@@ -1,3 +1,5 @@
+import { waitForCondition } from '../test/helpers/wait-for.mjs'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import assert from 'node:assert/strict'
 import { createServer as createTcpServer, connect as connectTcp } from 'node:net'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -5,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep, basename } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { ConnectionService } from '../src/host/connection-service.ts'
-import { memoryPasswordProtector } from '../src/host/saved-connections.ts'
+import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { registerRedisAiTools } from '../src/host/redis-ai-tools.ts'
 import { createClient } from 'redis'
@@ -21,9 +23,9 @@ const owner = 'redis-accept'
 const command = (connection, text) => service.redisRequest(owner, connection.id, connection.generation, 'redis-command', { command: text })
 const key = (connection, keyName, operation = 'read', more = {}) => service.redisRequest(owner, connection.id, connection.generation, 'redis-key', { key: keyName, operation, ...more })
 try {
-  const tested = await service.open(owner, input, true)
+  const tested = await service.open(input, true)
   assert.equal(tested.database, '2')
-  const connected = await service.open(owner, input, false)
+  const connected = await service.open(input, false)
   assert.equal(connected.live, true)
   assert.equal(connected.settings?.password, undefined)
   assert.equal((await command(connected, 'PING')).result.type, 'string')
@@ -46,7 +48,7 @@ try {
   assert.equal((await key(connected, 'dsh:test:large')).value.truncated, true)
   const scan = await service.redisRequest(owner, connected.id, connected.generation, 'redis-scan', { cursor: '0', match: 'dsh:test:*' })
   assert.ok(Array.isArray(scan.keys))
-  assert.equal(service.list(owner)[0]?.generation, connected.generation)
+  assert.equal(service.list()[0]?.generation, connected.generation)
   const explorerPage = await service.explorerList(owner, connected.id, connected.generation, { search: 'dsh:test:*' })
   assert.equal(explorerPage.sourceId, 'redis')
   const explorerKey = explorerPage.nodes.find(item => item.title === 'dsh:test:string')
@@ -90,7 +92,7 @@ try {
   await disconnectProbe.connect()
   try {
     const before = new Set(executions.list(owner).map(item => item.executionId))
-    const interrupted = service.executeText(owner, connected.id, connected.generation, 'BLPOP dsh:test:disconnect 0')
+    const interrupted = service.executeText({ owner, connectionId: connected.id, generation: connected.generation, text: 'BLPOP dsh:test:disconnect 0' })
     const rejected = assert.rejects(interrupted)
     let blockedId
     const deadline = Date.now() + 5000
@@ -112,10 +114,10 @@ try {
   const saved = readFileSync(join(directory, 'database-workspace.json'), 'utf8')
   assert.ok(!saved.includes('hello redis'))
   const failed = { ...input, port: 1 }
-  await assert.rejects(service.update(owner, connected.id, failed))
-  assert.equal(service.list(owner)[0].generation, connected.generation)
+  await assert.rejects(service.update(connected.id, failed))
+  assert.equal(service.list()[0].generation, connected.generation)
   const tools = new Map()
-  registerRedisAiTools({ tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, id => id === owner)
+  registerRedisAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, id => id === owner)
   const ai = (name, args, signal = new AbortController().signal) => tools.get(name).execute(args, { callId: randomUUID(), rootCallId: 'redis-accept', agent: { session: { id: owner } }, signal })
   const verifyReadTools = async (connection, config) => {
     const document = service.getExecutionDocument(owner, connection.id)
@@ -142,12 +144,9 @@ try {
     })
     await new Promise(done => relay.listen(0, '127.0.0.1', done))
     let proxy
-    const until = async check => {
-      const deadline = Date.now() + 5000
-      while (!check()) { assert.ok(Date.now() < deadline, 'read relay wait timed out'); await new Promise(done => setTimeout(done, 5)) }
-    }
+    const until = check => waitForCondition(check, { timeoutMs: 5000, message: 'read relay wait timed out' })
     try {
-      proxy = await service.open(owner, { ...config, name: 'Redis owned read relay', port: relay.address().port }, false)
+      proxy = await service.open({ ...config, name: 'Redis owned read relay', port: relay.address().port }, false)
       hold = true
       const abort = new AbortController()
       const pending = ai('redis_keys', { connectionId: proxy.id, generation: proxy.generation }, abort.signal)
@@ -203,8 +202,8 @@ try {
   const documentAfter = service.getExecutionDocument(owner, connected.id)
   assert.equal(documentAfter.text, 'PING')
   assert.ok(documentAfter.revision > documentBefore.revision)
-  const uat = await service.open(owner, { ...input, name: 'Redis UAT', environment: 'uat' }, false)
-  const pvt = await service.open(owner, { ...input, name: 'Redis PVT', environment: 'pvt' }, false)
+  const uat = await service.open({ ...input, name: 'Redis UAT', environment: 'uat' }, false)
+  const pvt = await service.open({ ...input, name: 'Redis PVT', environment: 'pvt' }, false)
   assert.equal((await command(uat, 'PING')).result.value, 'PONG')
   assert.equal((await command(pvt, 'PING')).result.value, 'PONG')
   for (const other of [uat, pvt]) {
@@ -215,15 +214,15 @@ try {
   await command(connected, `ACL SETUSER dsh_accept on >${aclPassword} +@all ~*`)
   try {
     const aclInput = { ...input, username: 'dsh_accept', password: aclPassword, rememberPassword: true }
-    const acl = await service.open(owner, aclInput, false)
+    const acl = await service.open(aclInput, false)
     assert.equal((await command(acl, 'PING')).result.value, 'PONG')
-    await assert.rejects(service.open(owner, { ...aclInput, password: 'wrong-password' }, true))
+    await assert.rejects(service.open({ ...aclInput, password: 'wrong-password' }, true))
     const storedAcl = readFileSync(join(directory, 'database-workspace.json'), 'utf8')
     assert.ok(!storedAcl.includes(aclPassword))
   } finally { await command(connected, 'ACL DELUSER dsh_accept') }
   await command(connected, 'ACL SETUSER dsh_scan_denied on >scan-denied +ping +info +select ~*')
   try {
-    const restricted = await service.open(owner, { ...input, name: 'Restricted Redis', username: 'dsh_scan_denied', password: 'scan-denied' }, false)
+    const restricted = await service.open({ ...input, name: 'Restricted Redis', username: 'dsh_scan_denied', password: 'scan-denied' }, false)
     await assert.rejects(service.redisRequest(owner, restricted.id, restricted.generation, 'redis-key-suggest', { prefix: 'dsh:test:' }), /NOPERM|permission|允许|权限/i)
     for (const name of ['redis_keys', 'redis_value']) {
       const before = new Set(executions.list(owner).map(item => item.executionId))
@@ -238,21 +237,21 @@ try {
     const caPem = readFileSync(process.env.DSH_REDIS_CA_PATH, 'utf8')
     const wrongCa = readFileSync(process.env.DSH_REDIS_WRONG_CA_PATH, 'utf8')
     const tlsInput = { ...input, name: 'Disposable Redis TLS', port: Number(process.env.DSH_REDIS_TLS_PORT), tls: true, caPem }
-    await assert.rejects(service.open(owner, { ...tlsInput, caPem: '' }, true))
-    await assert.rejects(service.open(owner, { ...tlsInput, caPem: wrongCa }, true))
-    await assert.rejects(service.open(owner, { ...tlsInput, port: Number(process.env.DSH_REDIS_TLS_MISMATCH_PORT) }, true))
-    const tls = await service.open(owner, tlsInput, false)
+    await assert.rejects(service.open({ ...tlsInput, caPem: '' }, true))
+    await assert.rejects(service.open({ ...tlsInput, caPem: wrongCa }, true))
+    await assert.rejects(service.open({ ...tlsInput, port: Number(process.env.DSH_REDIS_TLS_MISMATCH_PORT) }, true))
+    const tls = await service.open(tlsInput, false)
     assert.equal((await command(tls, 'PING')).result.value, 'PONG')
     await command(tls, 'SET dsh:tls:test secure')
     assert.equal((await command(tls, 'GET dsh:tls:test')).result.value, 'secure')
-    await assert.rejects(service.open(owner, { ...tlsInput, caPem: wrongCa }, false, tls.id))
+    await assert.rejects(service.open({ ...tlsInput, caPem: wrongCa }, false, tls.id))
     assert.equal((await command(tls, 'PING')).result.value, 'PONG', 'failed edit retains old connection')
     assert.equal(tls.settings?.caPem, undefined)
     assert.equal(tls.hasCa, true)
-    assert.ok(!JSON.stringify(service.list(owner)).includes('BEGIN CERTIFICATE'))
+    assert.ok(!JSON.stringify(service.list()).includes('BEGIN CERTIFICATE'))
     assert.ok(!readFileSync(join(directory, 'database-workspace.json'), 'utf8').includes('BEGIN CERTIFICATE'))
     await service.disconnect(owner, tls.id)
-    const revived = await service.open(owner, { ...tlsInput, caPem: '', useSavedPassword: true }, false, tls.id)
+    const revived = await service.open({ ...tlsInput, caPem: '', useSavedPassword: true }, false, tls.id)
     assert.equal((await command(revived, 'PING')).result.value, 'PONG')
     await verifyReadTools(revived, tlsInput)
     if (process.env.DSH_REDIS_STAGE_REPORT) writeFileSync(process.env.DSH_REDIS_STAGE_REPORT, JSON.stringify({ plain: 'PASS', tls: 'PASS' }))

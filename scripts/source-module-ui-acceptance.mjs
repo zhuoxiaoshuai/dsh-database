@@ -1,10 +1,10 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile, mkdtemp } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 import { sourceFixtureRegistrations } from './source-fixture-registrations.mjs'
 
 const root = resolve('artifacts/ui/source-module')
@@ -14,21 +14,26 @@ await build({ stdin: { contents: "export { registerDatabase } from './src/host/r
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   import React from 'react'
   import { createRoot } from 'react-dom/client'
-  import { connectionBridge } from './src/client/connection-bridge.ts'
+  import {startAndWait} from './scripts/lib/start-and-wait.ts'
+import { connectionBridge } from './src/client/connection-bridge.ts'
   import { StandardSourceMount } from './src/client/workspace-sources.tsx'
   import { clientModules } from './src/client/data-sources/registry.ts'
   import './src/client/style.css'
   const host = connectionBridge('owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
-  const connection = await host.connect({ dialect: 'mock-source', name: '模拟连接', environment: 'sit', host: 'fixture', port: 1, username: '', password: '', database: '' })
+  const connection = await startAndWait(host,{ dialect: 'mock-source', name: '模拟连接', environment: 'sit', host: 'fixture', port: 1, username: '', password: '', database: '' })
   window.fixture = { host, connection }
   createRoot(document.getElementById('app')).render(<div className="db-workbench"><StandardSourceMount module={clientModules.get('mock-source')} context={{ host, connection }} /></div>)
 ` }, bundle: true, format: 'esm', outdir: run, entryNames: 'fixture', plugins: [sourceFixtureRegistrations()] })
 await writeFile(join(run, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>html,body,#app,.db-workbench{height:100%;margin:0}</style><div id="app"></div><script type="module" src="/fixture.js"></script>')
 const previousHome = process.env.DSH_HOME
 process.env.DSH_HOME = join(run, 'home')
-const routes = new Map(), tools = new Map()
+const routes = new Map(), tools = new Map(), approvalRequests = []
 const { registerDatabase } = await import(pathToFileURL(join(run, 'host.mjs')).href)
 const registration = registerDatabase({
+  get: name => name === 'approval' ? { request: async input => {
+    approvalRequests.push({ toolName: input.toolName, reason: input.reason })
+    return 'allowed-once'
+  } } : undefined,
   sessions: { get: id => id === 'owner' ? { id } : undefined },
   connection: { requestRejection: req => req.headers.cookie === 'dsh-fixture=1' ? undefined : 401 },
   webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
@@ -53,7 +58,7 @@ const server = createServer(async (req, res) => {
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const origin = `http://127.0.0.1:${server.address().port}`
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage()
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
@@ -67,22 +72,28 @@ try {
   await page.locator('.db-tab-body:not([hidden])').getByText('模拟读取完成', { exact: true }).waitFor()
   const records = () => page.evaluate(async () => window.fixture.host.executions('execution-list', {}))
   assert.equal((await records()).items.length, 1, 'one manual operation creates one main record')
-  await page.getByRole('tab', { name: 'AI Query' }).click()
+  assert.equal(approvalRequests.length, 0, 'human operations do not request AI approval')
+  await page.getByRole('tab', { name: 'AI 查询' }).click()
   const ai = text => page.evaluate(async text => {
     const connection = window.fixture.connection
-    const response = await fetch('/fixture-ai', { method: 'POST', body: JSON.stringify({ id: connection.id, generation: connection.generation, text }) })
+    const response = await fetch('/fixture-ai', { method: 'POST', body: JSON.stringify({ connectionId: connection.id, generation: connection.generation, text }) })
     return { status: response.status, body: await response.json() }
   }, text)
   const executed = await ai('READ item')
   assert.equal(executed.status, 200, JSON.stringify(executed.body))
-  assert.ok(executed.body.executionId)
+  assert.ok(executed.body.executionId, JSON.stringify(executed.body))
+  assert.equal(approvalRequests.length, 0, 'AI 调用默认放行，不再请求审批')
   await page.locator('.db-tab-body:not([hidden])').getByLabel('模拟源操作').fill('READ other')
   await page.waitForFunction(async () => {
     const { host, connection } = window.fixture
     const body = await host.executions('execution-document-get', { id: connection.id, generation: connection.generation })
     return body.document.text === 'READ other' && body.document.controller === 'user'
   })
-  assert.equal((await ai('READ item')).status, 400, 'human takeover rejects AI publication')
+  const takeover = await ai('READ item')
+  // 失败信封是 JSON 字符串（HTTP 200 + ok:false），断言拒绝语义而不是状态码。
+  const takeoverBody = typeof takeover.body === 'string' ? JSON.parse(takeover.body) : takeover.body
+  assert.equal(takeoverBody.ok, false, 'human takeover rejects AI publication')
+  assert.match(takeoverBody.error, /用户已接管/, 'rejection names the takeover reason')
   await page.getByRole('button', { name: '归还 AI', exact: true }).click()
   await page.waitForFunction(async () => {
     const { host, connection } = window.fixture
@@ -118,8 +129,9 @@ try {
     await page.getByRole('button', { name: '执行', exact: true }).first().click()
     await page.locator('.db-tab-body:not([hidden])').getByText('模拟读取完成', { exact: true }).waitFor()
   }
+  assert.equal(approvalRequests.length, 0, '后续 AI 调用同样不触发审批')
   assert.deepEqual(errors, [])
-  const report = { status: 'PASS', fixture: 'test-only-source', registrationOnly: true, checks: ['authenticated HTTP', 'invalid context rejected', 'real ConnectionService and Worker', 'public standard mount', 'single record', 'AI document and takeover/return', 'knowledge persistence without execution', 'knowledge trial with single record', '420/768/1200'], pageErrors: errors }
+  const report = { status: 'PASS', fixture: 'test-only-source', registrationOnly: false, fixtureAuthorizationScope: 'mock_read -> mock-source (isolated bundle only)', checks: ['authenticated HTTP', 'explicit mock scope without approval', 'invalid context rejected', 'real ConnectionService and Worker', 'public standard mount', 'single record', 'AI document and takeover/return', 'knowledge persistence without execution', 'knowledge trial with single record', '420/768/1200'], pageErrors: errors }
   await writeFile(join(run, 'report.json'), JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report))
 } finally {

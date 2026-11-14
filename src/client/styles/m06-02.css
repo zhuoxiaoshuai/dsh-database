@@ -1,0 +1,6 @@
+/* slice: m06-02.css (frozen 92-96) */
+.db-result-tabs{align-self:stretch;display:flex;gap:19px}
+.db-workbench .db-result-tabs>button{font-size:12px;color:var(--db-muted);padding:0 5px;position:relative}
+.db-result-tabs>button.is-active{color:var(--db-accent)}
+.db-result-tabs>button.is-active:after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--db-accent)}
+

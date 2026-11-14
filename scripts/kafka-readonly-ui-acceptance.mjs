@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const outdir = resolve('artifacts/kafka-readonly-ui')
 await mkdir(outdir, { recursive: true })
@@ -19,7 +19,7 @@ const server = createServer(async (request, response) => {
   } catch { response.writeHead(404); response.end() }
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const browser = await launchBrowser({ headless: true })
 const checks = [], errors = []
 try {
   for (const width of [420, 768, 1200]) for (const colorScheme of ['dark', 'light']) {
@@ -61,6 +61,8 @@ try {
       await workspace.getByText('"a": 1', { exact: false }).waitFor()
       await workspace.getByRole('button', { name: '查看原文' }).click()
       const download = page.waitForEvent('download')
+      // 结果操作默认收进摘要行末尾的“操作”折叠，先展开再导出。
+      await workspace.locator('.db-kafka-result-actions > summary').click()
       await workspace.getByRole('button', { name: '导出当前结果 JSON' }).click()
       const file = await (await download).path()
       const exported = JSON.parse(await readFile(file, 'utf8'))
@@ -84,17 +86,17 @@ try {
       await workspace.getByText('Broker 已确认发布到 orders', { exact: false }).waitFor()
       assert.match(publishConfirmation, /orders/)
       assert.equal(await page.evaluate(() => window.kafkaFixture.state.runs), 3)
-      await workspace.getByRole('tab', { name: 'AI Query', exact: true }).click()
+      await workspace.getByRole('tab', { name: 'AI 查询', exact: true }).click()
       await fillEditor('PRODUCE {"topic":"orders","value":"hello"}')
       let aiConfirmation = ''
       await workspace.getByRole('button', { name: '执行当前内容' }).click()
       const aiDialog=workspace.getByRole('dialog',{name:'确认 PRODUCE'});await aiDialog.waitFor();aiConfirmation=await aiDialog.innerText();await aiDialog.getByRole('button',{name:'取消',exact:true}).click()
       assert.match(aiConfirmation, /orders/)
       assert.equal(await page.evaluate(() => window.kafkaFixture.state.runs), 3)
-      for (const tab of ['AI Query', '经验库']) { await workspace.getByRole('tab', { name: tab, exact: true }).click(); await names() }
+      for (const tab of ['AI 查询', '经验库']) { await workspace.getByRole('tab', { name: tab, exact: true }).click(); await names() }
       await workspace.getByRole('tab', { name: '总览', exact: true }).click()
       await page.getByRole('button', { name: '消费组视图', exact: true }).click()
-      await workspace.locator('.db-search-tree-head > span', {hasText:'消费组'}).waitFor({state:'attached'})
+      await workspace.locator('input[aria-label="搜索消费组"]').waitFor({state:'attached'})
       await workspace.locator('button.db-tree-label[title="billing"]').waitFor({ state: 'attached' })
       if (width === 420) await workspace.getByRole('button', { name: '打开消费组列表', exact: true }).waitFor()
       const groupDrawer = workspace.getByRole('button', { name: '打开消费组列表', exact: true })
@@ -109,7 +111,7 @@ try {
       if (await groupDrawer.isVisible() && await groupDrawer.getAttribute('aria-expanded') !== 'true') await groupDrawer.click()
       await workspace.getByRole('button', { name: 'billing', exact: true }).waitFor()
       assert.equal(await page.getByText('STALE_OLD_TOPIC').count(), 0)
-      for (const tab of ['查询', 'AI Query', '经验库']) {
+      for (const tab of ['查询', 'AI 查询', '经验库']) {
         await workspace.getByRole('tab', { name: tab, exact: true }).click()
         await fillEditor('GROUP '); await editor().press('End'); await editor().press('Control+Shift+Space')
         await page.locator('.cm-tooltip-autocomplete').getByText('billing', { exact: true }).click()
@@ -180,6 +182,18 @@ try {
     assert.match(confirmation, /orders/)
     await workspace.getByRole('button', { name: '回读' }).click()
     assert.equal(await editor.innerText(), 'PEEK "orders" PARTITION 0 FROM OFFSET 43 LIMIT 1')
+    await workspace.getByRole('tab',{name:'总览',exact:true}).click()
+    await repairPage.getByRole('button',{name:'消费组视图',exact:true}).click()
+    await workspace.getByRole('button',{name:'billing',exact:true}).click()
+    await workspace.getByRole('heading',{name:'Topic 消费汇总',exact:true}).waitFor()
+    const retainedMetrics=workspace.locator('.db-resource-metrics:visible')
+    const retainedText=await retainedMetrics.innerText(),readCount=await repairPage.evaluate(()=>window.kafkaFixture.state.calls.length)
+    await repairPage.evaluate(()=>window.kafkaFixture.setLive(false));await repairPage.waitForTimeout(80)
+    assert.equal(await retainedMetrics.innerText(),retainedText)
+    await repairPage.evaluate(()=>window.kafkaFixture.setLive(true));await repairPage.waitForTimeout(80)
+    assert.equal(await retainedMetrics.innerText(),retainedText)
+    assert.equal(await repairPage.evaluate(()=>window.kafkaFixture.state.calls.length),readCount+1,'same-generation reentry refreshes metadata while retaining its visible snapshot')
+    checks.push({groupSummaryRecoveryRetention:true,noMetadataReplay:true})
     checks.push({ repairForms: true, binaryDraft: true, batchConfirmation: true, batchReceiptPeek: true })
   } finally { await repairPage.close() }
   assert.deepEqual(errors, [])

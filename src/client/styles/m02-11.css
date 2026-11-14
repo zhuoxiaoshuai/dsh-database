@@ -1,0 +1,25 @@
+/* slice: m02-11.css (frozen 597-620) */
+.db-tree-folder-row{position:relative;display:block;min-width:0}
+.db-tree-folder-row>.db-tree-folder{min-width:0}
+.db-tree-folder>.db-tree-row{padding-right:28px;font-weight:500;color:var(--db-text)}
+.db-tree-folder>.db-tree-row .db-tree-icon{color:var(--db-warn)}
+.db-tree-folder-actions{position:absolute;top:2px;right:2px;display:flex;align-items:center;z-index:1;visibility:hidden}
+.db-tree-folder-actions .db-icon-button{width:24px;height:24px}
+.db-tree-folder-row:hover>.db-tree-folder-actions,.db-tree-folder-row:focus-within>.db-tree-folder-actions{visibility:visible}
+@media(hover:none){.db-tree-folder-actions{visibility:visible}}
+/* 拖拽源行从布局中移除：插入线以“拿起后”的布局为基准，不预留大块空白 */
+.db-tree-conn-row.is-drag-source{display:none}
+/* 文件夹拖起时连同子树整体隐藏，落点按“移动后”的布局计算 */
+.db-tree-folder-row.is-drag-source{display:none}
+.db-conn-tree{position:relative}
+.db-tree-insert{position:absolute;right:6px;height:10px;display:flex;align-items:center;pointer-events:none;z-index:3;border-radius:3px;background:color-mix(in srgb,var(--db-accent) 12%,transparent)}
+.db-tree-insert-line{display:block;width:100%;height:2px;border-radius:1px;background:var(--db-accent)}
+.db-tree-folder-row.is-drop-into>.db-tree-folder>.db-tree-row{background:var(--db-tint);outline:1px dashed var(--db-accent);outline-offset:-1px}
+.db-tree-root-drop{margin:6px 8px 0;padding:6px;border:1px dashed var(--db-line);border-radius:var(--db-radius-control);color:var(--db-muted);font-size:12px;text-align:center;visibility:hidden}
+.db-conn-tree.is-dragging .db-tree-root-drop{visibility:visible}
+.db-tree-root-drop:hover{background:var(--db-hover);border-color:var(--db-accent)}
+.db-tree-drag-card{position:fixed;z-index:70;max-width:220px;padding:6px 10px;border:1px solid var(--db-line);border-radius:8px;background:var(--db-panel);box-shadow:0 8px 20px rgb(0 0 0 / .12);color:var(--db-text);font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.db-tree-draft-row{cursor:default}
+.db-tree-draft-input{flex:1;min-width:0;height:22px;padding:0 6px;border:1px solid var(--db-accent);border-radius:4px;background:var(--db-panel);color:var(--db-text);font:inherit;outline:none}
+.db-tree-draft-error{margin:2px 8px 0 26px;color:var(--db-danger);font-size:11px;line-height:1.4}
+body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}

@@ -1,0 +1,1611 @@
+{
+  "frozen": ".trae/documents/ui-verification/stage-c/baseline/style-frozen.css",
+  "frozenSha256": "04d4dd2a0c5398ea9ec5d935e59534f939e25a49c628bf08d1281c575ab1e1d7",
+  "strategy": "按位置切分：分片是冻结件的连续字节区间，片界落在两条顶层规则之间，at-rule 容器整块不拆；归属按选择器上下文（第一个可识别类名）逐单元判定，同 owner 相邻合并；owner 只影响写集归属，不影响层叠顺序",
+  "generatedBy": "scripts/style-ownership.mjs --emit",
+  "ranges": [
+    {
+      "owner": "m14",
+      "start": 1,
+      "end": 3,
+      "file": "m14-01.css"
+    },
+    {
+      "owner": "m09",
+      "start": 4,
+      "end": 5,
+      "file": "m09-01.css"
+    },
+    {
+      "owner": "m14",
+      "start": 6,
+      "end": 11,
+      "file": "m14-02.css"
+    },
+    {
+      "owner": "m11",
+      "start": 12,
+      "end": 21,
+      "file": "m11-01.css"
+    },
+    {
+      "owner": "m09",
+      "start": 22,
+      "end": 28,
+      "file": "m09-02.css"
+    },
+    {
+      "owner": "m01",
+      "start": 29,
+      "end": 29,
+      "file": "m01-01.css"
+    },
+    {
+      "owner": "m09",
+      "start": 30,
+      "end": 30,
+      "file": "m09-03.css"
+    },
+    {
+      "owner": "m10",
+      "start": 31,
+      "end": 33,
+      "file": "m10-01.css"
+    },
+    {
+      "owner": "m01",
+      "start": 34,
+      "end": 36,
+      "file": "m01-02.css"
+    },
+    {
+      "owner": "m03",
+      "start": 37,
+      "end": 42,
+      "file": "m03-01.css"
+    },
+    {
+      "owner": "m02",
+      "start": 43,
+      "end": 43,
+      "file": "m02-01.css"
+    },
+    {
+      "owner": "m14",
+      "start": 44,
+      "end": 44,
+      "file": "m14-03.css"
+    },
+    {
+      "owner": "m11",
+      "start": 45,
+      "end": 56,
+      "file": "m11-02.css"
+    },
+    {
+      "owner": "m14",
+      "start": 57,
+      "end": 61,
+      "file": "m14-04.css"
+    },
+    {
+      "owner": "m01",
+      "start": 62,
+      "end": 62,
+      "file": "m01-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 63,
+      "end": 74,
+      "file": "m14-05.css"
+    },
+    {
+      "owner": "m09",
+      "start": 75,
+      "end": 76,
+      "file": "m09-04.css"
+    },
+    {
+      "owner": "m06",
+      "start": 77,
+      "end": 81,
+      "file": "m06-01.css"
+    },
+    {
+      "owner": "m14",
+      "start": 82,
+      "end": 87,
+      "file": "m14-06.css"
+    },
+    {
+      "owner": "m02",
+      "start": 88,
+      "end": 88,
+      "file": "m02-02.css"
+    },
+    {
+      "owner": "m05",
+      "start": 89,
+      "end": 91,
+      "file": "m05-01.css"
+    },
+    {
+      "owner": "m06",
+      "start": 92,
+      "end": 96,
+      "file": "m06-02.css"
+    },
+    {
+      "owner": "m07",
+      "start": 97,
+      "end": 108,
+      "file": "m07-01.css"
+    },
+    {
+      "owner": "m14",
+      "start": 109,
+      "end": 110,
+      "file": "m14-07.css"
+    },
+    {
+      "owner": "m10",
+      "start": 111,
+      "end": 111,
+      "file": "m10-02.css"
+    },
+    {
+      "owner": "m14",
+      "start": 112,
+      "end": 118,
+      "file": "m14-08.css"
+    },
+    {
+      "owner": "m04",
+      "start": 119,
+      "end": 122,
+      "file": "m04-01.css"
+    },
+    {
+      "owner": "m14",
+      "start": 123,
+      "end": 124,
+      "file": "m14-09.css"
+    },
+    {
+      "owner": "m09",
+      "start": 125,
+      "end": 126,
+      "file": "m09-05.css"
+    },
+    {
+      "owner": "m08",
+      "start": 127,
+      "end": 127,
+      "file": "m08-01.css"
+    },
+    {
+      "owner": "m09",
+      "start": 128,
+      "end": 130,
+      "file": "m09-06.css"
+    },
+    {
+      "owner": "m14",
+      "start": 131,
+      "end": 149,
+      "file": "m14-10.css"
+    },
+    {
+      "owner": "m01",
+      "start": 150,
+      "end": 151,
+      "file": "m01-04.css"
+    },
+    {
+      "owner": "m14",
+      "start": 152,
+      "end": 154,
+      "file": "m14-11.css"
+    },
+    {
+      "owner": "m04",
+      "start": 155,
+      "end": 158,
+      "file": "m04-02.css"
+    },
+    {
+      "owner": "m14",
+      "start": 159,
+      "end": 167,
+      "file": "m14-12.css"
+    },
+    {
+      "owner": "m08",
+      "start": 168,
+      "end": 168,
+      "file": "m08-02.css"
+    },
+    {
+      "owner": "m14",
+      "start": 169,
+      "end": 171,
+      "file": "m14-13.css"
+    },
+    {
+      "owner": "m07",
+      "start": 172,
+      "end": 174,
+      "file": "m07-02.css"
+    },
+    {
+      "owner": "m09",
+      "start": 175,
+      "end": 179,
+      "file": "m09-07.css"
+    },
+    {
+      "owner": "m07",
+      "start": 180,
+      "end": 180,
+      "file": "m07-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 181,
+      "end": 182,
+      "file": "m14-14.css"
+    },
+    {
+      "owner": "m04",
+      "start": 183,
+      "end": 188,
+      "file": "m04-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 189,
+      "end": 190,
+      "file": "m14-15.css"
+    },
+    {
+      "owner": "m01",
+      "start": 191,
+      "end": 192,
+      "file": "m01-05.css"
+    },
+    {
+      "owner": "m02",
+      "start": 193,
+      "end": 198,
+      "file": "m02-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 199,
+      "end": 200,
+      "file": "m14-16.css"
+    },
+    {
+      "owner": "m02",
+      "start": 201,
+      "end": 203,
+      "file": "m02-04.css"
+    },
+    {
+      "owner": "m14",
+      "start": 204,
+      "end": 204,
+      "file": "m14-17.css"
+    },
+    {
+      "owner": "m07",
+      "start": 205,
+      "end": 205,
+      "file": "m07-04.css"
+    },
+    {
+      "owner": "m02",
+      "start": 206,
+      "end": 207,
+      "file": "m02-05.css"
+    },
+    {
+      "owner": "m14",
+      "start": 208,
+      "end": 212,
+      "file": "m14-18.css"
+    },
+    {
+      "owner": "m10",
+      "start": 213,
+      "end": 222,
+      "file": "m10-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 223,
+      "end": 225,
+      "file": "m14-19.css"
+    },
+    {
+      "owner": "m11",
+      "start": 226,
+      "end": 308,
+      "file": "m11-03.css"
+    },
+    {
+      "owner": "m03",
+      "start": 309,
+      "end": 310,
+      "file": "m03-02.css"
+    },
+    {
+      "owner": "m06",
+      "start": 311,
+      "end": 335,
+      "file": "m06-03.css"
+    },
+    {
+      "owner": "m03",
+      "start": 336,
+      "end": 337,
+      "file": "m03-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 338,
+      "end": 340,
+      "file": "m14-20.css"
+    },
+    {
+      "owner": "m03",
+      "start": 341,
+      "end": 347,
+      "file": "m03-04.css"
+    },
+    {
+      "owner": "m06",
+      "start": 348,
+      "end": 353,
+      "file": "m06-04.css"
+    },
+    {
+      "owner": "m08",
+      "start": 354,
+      "end": 355,
+      "file": "m08-03.css"
+    },
+    {
+      "owner": "m10",
+      "start": 356,
+      "end": 363,
+      "file": "m10-04.css"
+    },
+    {
+      "owner": "m06",
+      "start": 364,
+      "end": 365,
+      "file": "m06-05.css"
+    },
+    {
+      "owner": "m08",
+      "start": 366,
+      "end": 366,
+      "file": "m08-04.css"
+    },
+    {
+      "owner": "m06",
+      "start": 367,
+      "end": 368,
+      "file": "m06-06.css"
+    },
+    {
+      "owner": "m08",
+      "start": 369,
+      "end": 373,
+      "file": "m08-05.css"
+    },
+    {
+      "owner": "m14",
+      "start": 374,
+      "end": 374,
+      "file": "m14-21.css"
+    },
+    {
+      "owner": "m02",
+      "start": 375,
+      "end": 375,
+      "file": "m02-06.css"
+    },
+    {
+      "owner": "m11",
+      "start": 376,
+      "end": 377,
+      "file": "m11-04.css"
+    },
+    {
+      "owner": "m03",
+      "start": 378,
+      "end": 385,
+      "file": "m03-05.css"
+    },
+    {
+      "owner": "m04",
+      "start": 386,
+      "end": 391,
+      "file": "m04-04.css"
+    },
+    {
+      "owner": "m11",
+      "start": 392,
+      "end": 394,
+      "file": "m11-05.css"
+    },
+    {
+      "owner": "m03",
+      "start": 395,
+      "end": 407,
+      "file": "m03-06.css"
+    },
+    {
+      "owner": "m11",
+      "start": 408,
+      "end": 409,
+      "file": "m11-06.css"
+    },
+    {
+      "owner": "m09",
+      "start": 410,
+      "end": 415,
+      "file": "m09-08.css"
+    },
+    {
+      "owner": "m10",
+      "start": 416,
+      "end": 425,
+      "file": "m10-05.css"
+    },
+    {
+      "owner": "m09",
+      "start": 426,
+      "end": 443,
+      "file": "m09-09.css"
+    },
+    {
+      "owner": "m10",
+      "start": 444,
+      "end": 447,
+      "file": "m10-06.css"
+    },
+    {
+      "owner": "m09",
+      "start": 448,
+      "end": 454,
+      "file": "m09-10.css"
+    },
+    {
+      "owner": "m10",
+      "start": 455,
+      "end": 460,
+      "file": "m10-07.css"
+    },
+    {
+      "owner": "m05",
+      "start": 461,
+      "end": 462,
+      "file": "m05-02.css"
+    },
+    {
+      "owner": "m06",
+      "start": 463,
+      "end": 463,
+      "file": "m06-07.css"
+    },
+    {
+      "owner": "m07",
+      "start": 464,
+      "end": 476,
+      "file": "m07-05.css"
+    },
+    {
+      "owner": "m14",
+      "start": 477,
+      "end": 477,
+      "file": "m14-22.css"
+    },
+    {
+      "owner": "m07",
+      "start": 478,
+      "end": 479,
+      "file": "m07-06.css"
+    },
+    {
+      "owner": "m06",
+      "start": 480,
+      "end": 486,
+      "file": "m06-08.css"
+    },
+    {
+      "owner": "m08",
+      "start": 487,
+      "end": 509,
+      "file": "m08-06.css"
+    },
+    {
+      "owner": "m14",
+      "start": 510,
+      "end": 510,
+      "file": "m14-23.css"
+    },
+    {
+      "owner": "m08",
+      "start": 511,
+      "end": 515,
+      "file": "m08-07.css"
+    },
+    {
+      "owner": "m14",
+      "start": 516,
+      "end": 518,
+      "file": "m14-24.css"
+    },
+    {
+      "owner": "m10",
+      "start": 519,
+      "end": 520,
+      "file": "m10-08.css"
+    },
+    {
+      "owner": "m01",
+      "start": 521,
+      "end": 522,
+      "file": "m01-06.css"
+    },
+    {
+      "owner": "m10",
+      "start": 523,
+      "end": 523,
+      "file": "m10-09.css"
+    },
+    {
+      "owner": "m09",
+      "start": 524,
+      "end": 526,
+      "file": "m09-11.css"
+    },
+    {
+      "owner": "m10",
+      "start": 527,
+      "end": 528,
+      "file": "m10-10.css"
+    },
+    {
+      "owner": "m02",
+      "start": 529,
+      "end": 547,
+      "file": "m02-07.css"
+    },
+    {
+      "owner": "m14",
+      "start": 548,
+      "end": 548,
+      "file": "m14-25.css"
+    },
+    {
+      "owner": "m02",
+      "start": 549,
+      "end": 554,
+      "file": "m02-08.css"
+    },
+    {
+      "owner": "m10",
+      "start": 555,
+      "end": 557,
+      "file": "m10-11.css"
+    },
+    {
+      "owner": "m02",
+      "start": 558,
+      "end": 558,
+      "file": "m02-09.css"
+    },
+    {
+      "owner": "m13",
+      "start": 559,
+      "end": 559,
+      "file": "m13-01.css"
+    },
+    {
+      "owner": "m02",
+      "start": 560,
+      "end": 591,
+      "file": "m02-10.css"
+    },
+    {
+      "owner": "m01",
+      "start": 592,
+      "end": 596,
+      "file": "m01-07.css"
+    },
+    {
+      "owner": "m02",
+      "start": 597,
+      "end": 620,
+      "file": "m02-11.css"
+    },
+    {
+      "owner": "m04",
+      "start": 621,
+      "end": 624,
+      "file": "m04-05.css"
+    },
+    {
+      "owner": "m10",
+      "start": 625,
+      "end": 636,
+      "file": "m10-12.css"
+    },
+    {
+      "owner": "m09",
+      "start": 637,
+      "end": 641,
+      "file": "m09-12.css"
+    },
+    {
+      "owner": "m14",
+      "start": 642,
+      "end": 642,
+      "file": "m14-26.css"
+    },
+    {
+      "owner": "m09",
+      "start": 643,
+      "end": 646,
+      "file": "m09-13.css"
+    },
+    {
+      "owner": "m14",
+      "start": 647,
+      "end": 647,
+      "file": "m14-27.css"
+    },
+    {
+      "owner": "m09",
+      "start": 648,
+      "end": 652,
+      "file": "m09-14.css"
+    },
+    {
+      "owner": "m10",
+      "start": 653,
+      "end": 666,
+      "file": "m10-13.css"
+    },
+    {
+      "owner": "m14",
+      "start": 667,
+      "end": 667,
+      "file": "m14-28.css"
+    },
+    {
+      "owner": "m10",
+      "start": 668,
+      "end": 676,
+      "file": "m10-14.css"
+    },
+    {
+      "owner": "m07",
+      "start": 677,
+      "end": 682,
+      "file": "m07-07.css"
+    },
+    {
+      "owner": "m09",
+      "start": 683,
+      "end": 683,
+      "file": "m09-15.css"
+    },
+    {
+      "owner": "m11",
+      "start": 684,
+      "end": 685,
+      "file": "m11-07.css"
+    },
+    {
+      "owner": "m03",
+      "start": 686,
+      "end": 689,
+      "file": "m03-07.css"
+    },
+    {
+      "owner": "m10",
+      "start": 690,
+      "end": 694,
+      "file": "m10-15.css"
+    },
+    {
+      "owner": "m14",
+      "start": 695,
+      "end": 718,
+      "file": "m14-29.css"
+    },
+    {
+      "owner": "m01",
+      "start": 719,
+      "end": 730,
+      "file": "m01-08.css"
+    },
+    {
+      "owner": "m02",
+      "start": 731,
+      "end": 731,
+      "file": "m02-12.css"
+    },
+    {
+      "owner": "m07",
+      "start": 732,
+      "end": 761,
+      "file": "m07-08.css"
+    },
+    {
+      "owner": "m14",
+      "start": 762,
+      "end": 763,
+      "file": "m14-30.css"
+    },
+    {
+      "owner": "m06",
+      "start": 764,
+      "end": 764,
+      "file": "m06-09.css"
+    },
+    {
+      "owner": "m14",
+      "start": 765,
+      "end": 765,
+      "file": "m14-31.css"
+    },
+    {
+      "owner": "m02",
+      "start": 766,
+      "end": 770,
+      "file": "m02-13.css"
+    },
+    {
+      "owner": "m12",
+      "start": 771,
+      "end": 778,
+      "file": "m12-01.css"
+    },
+    {
+      "owner": "m13",
+      "start": 779,
+      "end": 779,
+      "file": "m13-02.css"
+    },
+    {
+      "owner": "m11",
+      "start": 780,
+      "end": 809,
+      "file": "m11-08.css"
+    },
+    {
+      "owner": "m13",
+      "start": 810,
+      "end": 810,
+      "file": "m13-03.css"
+    },
+    {
+      "owner": "m14",
+      "start": 811,
+      "end": 811,
+      "file": "m14-32.css"
+    },
+    {
+      "owner": "m13",
+      "start": 812,
+      "end": 817,
+      "file": "m13-04.css"
+    },
+    {
+      "owner": "m14",
+      "start": 818,
+      "end": 818,
+      "file": "m14-33.css"
+    },
+    {
+      "owner": "m13",
+      "start": 819,
+      "end": 826,
+      "file": "m13-05.css"
+    },
+    {
+      "owner": "m02",
+      "start": 827,
+      "end": 831,
+      "file": "m02-14.css"
+    },
+    {
+      "owner": "m13",
+      "start": 832,
+      "end": 832,
+      "file": "m13-06.css"
+    },
+    {
+      "owner": "m02",
+      "start": 833,
+      "end": 839,
+      "file": "m02-15.css"
+    },
+    {
+      "owner": "m07",
+      "start": 840,
+      "end": 842,
+      "file": "m07-09.css"
+    },
+    {
+      "owner": "m02",
+      "start": 843,
+      "end": 849,
+      "file": "m02-16.css"
+    },
+    {
+      "owner": "m13",
+      "start": 850,
+      "end": 856,
+      "file": "m13-07.css"
+    },
+    {
+      "owner": "m14",
+      "start": 857,
+      "end": 859,
+      "file": "m14-34.css"
+    },
+    {
+      "owner": "m13",
+      "start": 860,
+      "end": 890,
+      "file": "m13-08.css"
+    },
+    {
+      "owner": "m03",
+      "start": 891,
+      "end": 892,
+      "file": "m03-08.css"
+    },
+    {
+      "owner": "m10",
+      "start": 893,
+      "end": 894,
+      "file": "m10-16.css"
+    },
+    {
+      "owner": "m14",
+      "start": 895,
+      "end": 900,
+      "file": "m14-35.css"
+    },
+    {
+      "owner": "m13",
+      "start": 901,
+      "end": 904,
+      "file": "m13-09.css"
+    },
+    {
+      "owner": "m14",
+      "start": 905,
+      "end": 923,
+      "file": "m14-36.css"
+    },
+    {
+      "owner": "m07",
+      "start": 924,
+      "end": 928,
+      "file": "m07-10.css"
+    },
+    {
+      "owner": "m14",
+      "start": 929,
+      "end": 962,
+      "file": "m14-37.css"
+    },
+    {
+      "owner": "m07",
+      "start": 963,
+      "end": 965,
+      "file": "m07-11.css"
+    },
+    {
+      "owner": "m13",
+      "start": 966,
+      "end": 970,
+      "file": "m13-10.css"
+    },
+    {
+      "owner": "m14",
+      "start": 971,
+      "end": 974,
+      "file": "m14-38.css"
+    },
+    {
+      "owner": "m13",
+      "start": 975,
+      "end": 988,
+      "file": "m13-11.css"
+    },
+    {
+      "owner": "m14",
+      "start": 989,
+      "end": 991,
+      "file": "m14-39.css"
+    },
+    {
+      "owner": "m13",
+      "start": 992,
+      "end": 994,
+      "file": "m13-12.css"
+    },
+    {
+      "owner": "m14",
+      "start": 995,
+      "end": 995,
+      "file": "m14-40.css"
+    },
+    {
+      "owner": "m13",
+      "start": 996,
+      "end": 1001,
+      "file": "m13-13.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1002,
+      "end": 1008,
+      "file": "m14-41.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1009,
+      "end": 1040,
+      "file": "m12-02.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1041,
+      "end": 1046,
+      "file": "m14-42.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1047,
+      "end": 1053,
+      "file": "m12-03.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1054,
+      "end": 1060,
+      "file": "m13-14.css"
+    },
+    {
+      "owner": "m04",
+      "start": 1061,
+      "end": 1065,
+      "file": "m04-06.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1066,
+      "end": 1066,
+      "file": "m14-43.css"
+    },
+    {
+      "owner": "m04",
+      "start": 1067,
+      "end": 1067,
+      "file": "m04-07.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1068,
+      "end": 1075,
+      "file": "m02-17.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1076,
+      "end": 1088,
+      "file": "m14-44.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1089,
+      "end": 1090,
+      "file": "m12-04.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1091,
+      "end": 1094,
+      "file": "m14-45.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1095,
+      "end": 1120,
+      "file": "m12-05.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1121,
+      "end": 1125,
+      "file": "m14-46.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1126,
+      "end": 1127,
+      "file": "m12-06.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1128,
+      "end": 1128,
+      "file": "m02-18.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1129,
+      "end": 1168,
+      "file": "m12-07.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1169,
+      "end": 1171,
+      "file": "m14-47.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1172,
+      "end": 1174,
+      "file": "m12-08.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1175,
+      "end": 1180,
+      "file": "m02-19.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1181,
+      "end": 1181,
+      "file": "m12-09.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1182,
+      "end": 1191,
+      "file": "m14-48.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1192,
+      "end": 1192,
+      "file": "m12-10.css"
+    },
+    {
+      "owner": "m07",
+      "start": 1193,
+      "end": 1194,
+      "file": "m07-12.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1195,
+      "end": 1204,
+      "file": "m13-15.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1205,
+      "end": 1208,
+      "file": "m02-20.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1209,
+      "end": 1209,
+      "file": "m06-10.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1210,
+      "end": 1210,
+      "file": "m14-49.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1211,
+      "end": 1211,
+      "file": "m06-11.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1212,
+      "end": 1220,
+      "file": "m12-11.css"
+    },
+    {
+      "owner": "m10",
+      "start": 1221,
+      "end": 1222,
+      "file": "m10-17.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1223,
+      "end": 1228,
+      "file": "m02-21.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1229,
+      "end": 1229,
+      "file": "m14-50.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1230,
+      "end": 1237,
+      "file": "m08-08.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1238,
+      "end": 1244,
+      "file": "m14-51.css"
+    },
+    {
+      "owner": "m10",
+      "start": 1245,
+      "end": 1246,
+      "file": "m10-18.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1247,
+      "end": 1247,
+      "file": "m13-16.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1248,
+      "end": 1248,
+      "file": "m14-52.css"
+    },
+    {
+      "owner": "m11",
+      "start": 1249,
+      "end": 1250,
+      "file": "m11-09.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1251,
+      "end": 1252,
+      "file": "m13-17.css"
+    },
+    {
+      "owner": "m07",
+      "start": 1253,
+      "end": 1260,
+      "file": "m07-13.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1261,
+      "end": 1279,
+      "file": "m14-53.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1280,
+      "end": 1282,
+      "file": "m02-22.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1283,
+      "end": 1284,
+      "file": "m14-54.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1285,
+      "end": 1287,
+      "file": "m12-12.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1288,
+      "end": 1294,
+      "file": "m14-55.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1295,
+      "end": 1295,
+      "file": "m02-23.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1296,
+      "end": 1297,
+      "file": "m03-09.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1298,
+      "end": 1304,
+      "file": "m06-12.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1305,
+      "end": 1308,
+      "file": "m03-10.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1309,
+      "end": 1324,
+      "file": "m14-56.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1325,
+      "end": 1329,
+      "file": "m08-09.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1330,
+      "end": 1350,
+      "file": "m14-57.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1351,
+      "end": 1352,
+      "file": "m02-24.css"
+    },
+    {
+      "owner": "m12",
+      "start": 1353,
+      "end": 1358,
+      "file": "m12-13.css"
+    },
+    {
+      "owner": "m01",
+      "start": 1359,
+      "end": 1359,
+      "file": "m01-09.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1360,
+      "end": 1361,
+      "file": "m02-25.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1362,
+      "end": 1365,
+      "file": "m14-58.css"
+    },
+    {
+      "owner": "m10",
+      "start": 1366,
+      "end": 1367,
+      "file": "m10-19.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1368,
+      "end": 1375,
+      "file": "m14-59.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1376,
+      "end": 1378,
+      "file": "m02-26.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1379,
+      "end": 1386,
+      "file": "m14-60.css"
+    },
+    {
+      "owner": "m09",
+      "start": 1387,
+      "end": 1390,
+      "file": "m09-16.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1391,
+      "end": 1395,
+      "file": "m14-61.css"
+    },
+    {
+      "owner": "m10",
+      "start": 1396,
+      "end": 1418,
+      "file": "m10-20.css"
+    },
+    {
+      "owner": "m11",
+      "start": 1419,
+      "end": 1420,
+      "file": "m11-10.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1421,
+      "end": 1480,
+      "file": "m13-18.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1481,
+      "end": 1484,
+      "file": "m03-11.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1485,
+      "end": 1485,
+      "file": "m02-27.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1486,
+      "end": 1497,
+      "file": "m03-12.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1498,
+      "end": 1502,
+      "file": "m06-13.css"
+    },
+    {
+      "owner": "m07",
+      "start": 1503,
+      "end": 1509,
+      "file": "m07-14.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1510,
+      "end": 1517,
+      "file": "m08-10.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1518,
+      "end": 1523,
+      "file": "m06-14.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1524,
+      "end": 1524,
+      "file": "m08-11.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1525,
+      "end": 1526,
+      "file": "m03-13.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1527,
+      "end": 1534,
+      "file": "m08-12.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1535,
+      "end": 1535,
+      "file": "m06-15.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1536,
+      "end": 1538,
+      "file": "m03-14.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1539,
+      "end": 1546,
+      "file": "m08-13.css"
+    },
+    {
+      "owner": "m07",
+      "start": 1547,
+      "end": 1553,
+      "file": "m07-15.css"
+    },
+    {
+      "owner": "m10",
+      "start": 1554,
+      "end": 1554,
+      "file": "m10-21.css"
+    },
+    {
+      "owner": "m07",
+      "start": 1555,
+      "end": 1559,
+      "file": "m07-16.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1560,
+      "end": 1564,
+      "file": "m06-16.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1565,
+      "end": 1568,
+      "file": "m08-14.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1569,
+      "end": 1574,
+      "file": "m06-17.css"
+    },
+    {
+      "owner": "m08",
+      "start": 1575,
+      "end": 1580,
+      "file": "m08-15.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1581,
+      "end": 1588,
+      "file": "m14-62.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1589,
+      "end": 1603,
+      "file": "m13-19.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1604,
+      "end": 1604,
+      "file": "m14-63.css"
+    },
+    {
+      "owner": "m07",
+      "start": 1605,
+      "end": 1605,
+      "file": "m07-17.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1606,
+      "end": 1612,
+      "file": "m13-20.css"
+    },
+    {
+      "owner": "m11",
+      "start": 1613,
+      "end": 1640,
+      "file": "m11-11.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1641,
+      "end": 1641,
+      "file": "m02-28.css"
+    },
+    {
+      "owner": "m11",
+      "start": 1642,
+      "end": 1651,
+      "file": "m11-12.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1652,
+      "end": 1662,
+      "file": "m13-21.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1663,
+      "end": 1663,
+      "file": "m14-64.css"
+    },
+    {
+      "owner": "m06",
+      "start": 1664,
+      "end": 1664,
+      "file": "m06-18.css"
+    },
+    {
+      "owner": "m14",
+      "start": 1665,
+      "end": 1665,
+      "file": "m14-65.css"
+    },
+    {
+      "owner": "m09",
+      "start": 1666,
+      "end": 1667,
+      "file": "m09-17.css"
+    },
+    {
+      "owner": "m10",
+      "start": 1668,
+      "end": 1679,
+      "file": "m10-22.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1680,
+      "end": 1685,
+      "file": "m02-29.css"
+    },
+    {
+      "owner": "m01",
+      "start": 1686,
+      "end": 1695,
+      "file": "m01-10.css"
+    },
+    {
+      "owner": "m13",
+      "start": 1696,
+      "end": 1703,
+      "file": "m13-22.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1704,
+      "end": 1706,
+      "file": "m03-15.css"
+    },
+    {
+      "owner": "m02",
+      "start": 1707,
+      "end": 1708,
+      "file": "m02-30.css"
+    },
+    {
+      "owner": "m03",
+      "start": 1709,
+      "end": 1739,
+      "file": "m03-16.css"
+    },
+    {
+      "owner": "m05",
+      "start": 1740,
+      "end": 1792,
+      "file": "m05-03.css"
+    }
+  ],
+  "sharedRules": []
+}

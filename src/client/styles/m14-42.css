@@ -1,0 +1,7 @@
+/* slice: m14-42.css (frozen 1041-1046) */
+.db-resource-form-columns{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.db-resource-form-columns label:has(textarea),.db-resource-form-columns>p,.db-resource-form-columns>button{grid-column:1/-1}
+.db-resource-form-columns>button{justify-self:start}
+.db-resource-form-columns input,.db-resource-form-columns select,.db-resource-form-columns textarea{width:100%;min-width:0;color:var(--db-text);background:var(--db-panel);border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);padding:6px 8px;font:12px/1.5 var(--db-font)}
+.db-resource-form-columns textarea{min-height:96px;resize:vertical;font-family:var(--db-mono)}
+.db-resource-form-columns>p{font-size:12px}

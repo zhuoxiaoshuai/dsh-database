@@ -1,0 +1,7 @@
+/* slice: m09-08.css (frozen 410-415) */
+.db-shell{flex:1;min-height:0;display:flex;flex-direction:column}
+.db-shell-top{height:48px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:var(--db-border-width) solid var(--db-line);flex-wrap:nowrap;overflow:auto}
+.db-shell-top label{display:flex;align-items:center;gap:6px;white-space:nowrap}
+
+.db-shell-body{flex:1;min-height:0;display:flex;overflow:hidden}
+.db-shell-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../src/password-protector.ts'
+import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 
 /** Called only with the disposable acceptance container's credentials and row_limit table. */
 export async function checkRootRepairSql(input, schema, readValue) {
@@ -18,7 +18,7 @@ export async function checkRootRepairSql(input, schema, readValue) {
   try {
     for (const [index, environment] of ['sit', 'uat', 'pvt'].entries()) {
       stage = `${environment}: open`
-      const connection = await service.open('probe', { ...input, environment }, false)
+      const connection = await service.open({ ...input, environment }, false)
       await service.catalog('probe', connection.id, connection.generation, { kind: 'schemas', search: schema })
       const target = { schema, limit: 10 }
       const request = sql => service.request('probe', connection.id, connection.generation, 'manual-query', { ...target, sql })
@@ -69,7 +69,7 @@ export async function checkRootRepairSql(input, schema, readValue) {
       assert.equal(records[0].events.filter(event => event.kind === 'dispatched').length, 1)
       assert.deepEqual(executions.get('probe', records[0].executionId, true).result.steps.map(step => step.status), ['succeeded', 'failed', 'not-run'])
       checks.push(`${environment}: manual/document DML, AI boundary, fail-closed preflight, committed partial batch and single lifecycle`)
-      await service.remove('probe', connection.id)
+      await service.remove(connection.id)
     }
     stage = 'committed receipt faults'
     checks.push(await checkCommittedReceiptFaults(input, schema, readValue))

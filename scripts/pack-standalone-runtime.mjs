@@ -69,8 +69,8 @@ if (await validCache()) {
     await copyFile(join(root, 'package.json'), join(stage, 'package.json'))
     await copyFile(join(root, 'package-lock.json'), join(stage, 'package-lock.json'))
     const npmCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    // This repository's lock was generated with legacy peer resolution; the
-    // standalone archive does not supply the optional DSH Host peer graph.
+    // The production-only standalone archive intentionally omits the optional
+    // DSH Host peer graph; keep that isolated install independent of Host peers.
     run(process.execPath, [npmCli, 'ci', '--omit=dev', '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', process.env.DSH_PACK_OFFLINE === '1' ? '--offline' : '--prefer-offline', '--loglevel=error'])
     let beforeBytes = 0, afterBytes = 0
     const files = []

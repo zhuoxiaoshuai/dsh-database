@@ -1,0 +1,4 @@
+/* slice: m02-22.css (frozen 1280-1282) */
+.db-workbench .db-search-tree-body .db-tree-row small.db-search-tree-count{color:var(--db-muted);font-weight:400}
+
+/* H2 分区标记：标题 / 筛选 / 表格 / 分页 四段，用不对称留白 + 细线分组，不加底色与卡片描边。 */

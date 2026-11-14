@@ -1,0 +1,8 @@
+/* slice: m14-41.css (frozen 1002-1008) */
+.db-workbench .cm-searchMatch{background:var(--db-search-match)!important}
+.db-workbench .cm-searchMatch-selected{outline:var(--db-border-width) solid var(--db-accent)}
+.db-resource-disclosure{border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel);overflow:hidden;flex-shrink:0}
+.db-resource-disclosure>summary{padding:6px 10px;min-height:32px;cursor:pointer;font-size:12px;font-weight:500;background:var(--db-nav);color:var(--db-text)}
+.db-resource-disclosure>summary:hover{background:var(--db-hover)}
+.db-resource-disclosure[open]>summary{border-bottom:var(--db-border-width) solid var(--db-line)}
+.db-resource-disclosure>.db-resource-form,.db-kafka-tools .db-resource-form{padding:10px}

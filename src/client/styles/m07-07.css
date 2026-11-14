@@ -1,0 +1,7 @@
+/* slice: m07-07.css (frozen 677-682) */
+.db-grid.is-column-resizing,.db-workbench .db-grid.db-data-grid.is-column-resizing .db-cell-text,.db-object-list.is-column-resizing td{user-select:none}
+.db-workbench .db-grid tbody tr.is-active,.db-object-list tbody tr.is-active,.db-data-grid tbody tr.is-active{background:var(--db-row-sel);box-shadow:none}
+.db-workbench .db-grid tbody tr.is-active:hover{background:var(--db-row-sel)}
+/* 行底色写在单元格上：Chromium 的 tr 计算样式不回报 background-color，只在绘制期传播，量化不到。 */
+.db-workbench .db-grid tbody tr.is-active td{background:var(--db-row-sel)}
+.db-workbench .db-data-grid tbody tr.is-active .db-row-number{box-shadow:inset 2px 0 0 var(--db-accent);color:var(--db-text)}

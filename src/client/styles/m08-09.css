@@ -1,0 +1,6 @@
+/* slice: m08-09.css (frozen 1325-1329) */
+.db-workbench pre.db-cell-detail[aria-busy]::before{
+  content:'';display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;
+  border-radius:50%;border:2px solid var(--db-line);border-top-color:var(--db-accent);
+  animation:db-spin .9s linear infinite
+}

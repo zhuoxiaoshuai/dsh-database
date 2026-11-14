@@ -1,0 +1,3 @@
+/* slice: m14-54.css (frozen 1283-1284) */
+.db-workbench .db-resource-filters{padding:0 0 8px;border-bottom:var(--db-border-width) solid color-mix(in srgb,var(--db-muted) 30%,transparent)}
+/* 面板内仍保持紧凑间距，不因分级把密度吹稀。 */

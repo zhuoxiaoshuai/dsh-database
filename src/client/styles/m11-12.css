@@ -1,0 +1,11 @@
+/* slice: m11-12.css (frozen 1642-1651) */
+@container db-queries (max-width: 620px){
+  .db-queries-col-tables{display:none}
+}
+@container db-queries (max-width: 520px){
+  .db-queries-col-tags{display:none}
+  .db-queries-heading>.db-muted{display:none}
+}
+@container db-queries (max-width: 430px){
+  .db-queries-head>.db-catalog-search{flex:1 1 100%}
+}

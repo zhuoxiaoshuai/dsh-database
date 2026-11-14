@@ -1,0 +1,31 @@
+/* slice: m07-08.css (frozen 732-761) */
+.db-workbench .db-grid-copy{display:flex;flex-direction:column;min-width:0;min-height:0}
+.db-workbench .db-grid-copy>.db-grid-scroll{flex:1;min-height:0}
+.db-workbench .db-grid.db-data-grid .db-cell-text{user-select:text}
+.db-workbench .db-grid.db-data-grid td.is-cell-range{outline:1px solid color-mix(in srgb,var(--db-accent) 55%,transparent);outline-offset:-1px}
+/* 浮层复用 .db-workbench 类只为主题作用域，会顺带命中 .db-workbench 的容器名声明；
+   它不建立尺寸容器（container-type:normal），必须清空名字，避免伪装成 db-workbench 容器。 */
+.db-workbench.db-grid-menu-layer{position:fixed;inset:0;z-index:80;width:100%;height:100%;min-height:0;display:block;overflow:visible;background:transparent;pointer-events:none;container-type:normal;container-name:none;isolation:auto}
+.db-grid-menu-layer .db-grid-copy-menu,.db-grid-menu-layer .db-grid-copy-fly{position:fixed;right:auto;bottom:auto;min-width:0;max-width:calc(100vw - 16px);max-height:min(360px,calc(100dvh - 16px));overflow:auto;padding:5px;background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);pointer-events:auto}
+.db-grid-menu-layer .db-grid-copy-menu{width:208px}
+.db-grid-menu-layer .db-grid-copy-fly{width:156px}
+.db-grid-menu-layer .db-dropdown button{min-width:0;min-height:32px;height:auto;padding:6px 8px;font-size:12px;line-height:1.3;white-space:nowrap;justify-content:flex-start;border-radius:var(--db-radius-overlay)}
+.db-grid-menu-layer .db-dropdown button:focus-visible{outline:2px solid var(--db-accent);outline-offset:-2px;background:var(--db-hover)}
+.db-grid-menu-layer .db-grid-copy-sub>button{width:100%;justify-content:space-between}
+.db-grid-menu-arrow{font-size:18px;line-height:1;color:var(--db-muted)}
+.db-grid-menu-divider{height:1px;margin:5px 4px;background:var(--db-line)}
+.db-grid-copy-inline{margin:3px 0 4px 10px;padding-left:4px;border-left:var(--db-border-width) solid var(--db-line)}
+.db-workbench .db-grid-column-head{display:flex;align-items:center;gap:4px;min-width:0;user-select:none}
+.db-workbench .db-grid-copy.is-drag-selecting .db-grid.db-data-grid,.db-workbench .db-grid-copy.is-drag-selecting .db-grid.db-data-grid .db-cell-text{user-select:none}
+.db-workbench .db-grid-column-head .db-grid-column-select{flex:1;min-width:0;padding:0;justify-content:flex-start;color:inherit;font:inherit}
+.db-workbench .db-grid-column-head .db-grid-column-select{display:block;text-align:left;line-height:24px;min-height:24px}
+.db-grid-column-label,.db-grid-column-comment{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-grid-column-comment{color:var(--db-muted);font:400 12px/13px var(--db-font)}
+.db-workbench .db-grid-column-head .db-grid-column-sort{flex:none;width:24px;height:24px;padding:0;border-radius:var(--db-radius-control);color:var(--db-muted);font-size:14px}
+.db-workbench .db-grid-column-sort:hover{background:var(--db-hover);color:var(--db-accent)}
+/* 表头固定 24：列注释改为与列名同行的后缀，不再折出第二行（13px 第二行会把表头顶到 37px）。 */
+.db-workbench .db-grid-column-head .db-grid-column-select{display:flex;align-items:center;gap:4px}
+.db-workbench .db-grid-column-label{flex:0 1 auto;min-width:0}
+/* 列名按内容优先：注释吃掉剩余宽度并省略（全文仍可 title 悬停查看），避免列名被压成一个字。 */
+.db-grid-column-comment{flex:1 1 0;min-width:24px;font:400 12px/24px var(--db-font)}
+.db-workbench .db-data-grid th.is-column-selected{background:var(--db-tint);color:var(--db-accent);box-shadow:inset 0 -2px var(--db-accent)}

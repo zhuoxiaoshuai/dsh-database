@@ -1,0 +1,5 @@
+/* slice: m09-13.css (frozen 643-646) */
+.db-detail-tab{height:var(--db-inline-height);padding:0 8px;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted);font:12px/var(--db-inline-height) var(--db-font);cursor:pointer}
+.db-detail-tab:hover{background:var(--db-hover);color:var(--db-text)}
+.db-detail-tab.is-active{background:var(--db-tint);color:var(--db-accent);font-weight:600}
+.db-detail-tab-collapse{margin-left:auto}

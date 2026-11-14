@@ -14,7 +14,7 @@ export async function installedSqlText({ api, input, originalConnection, schema 
         : { sql, schema, limit: 7, lane: 'manual', authorized: { kind: 'write' } } })
       const note = async () => { const response = await call('query', 'SELECT note FROM text_flow WHERE id=1'); assert.equal(response.status, 200, response.body.error); return response.body.rows[0][0] }
       for (const action of ['query', 'manual-query', 'source-execute']) {
-        const count = (await items()).length, before = await note(), marker = `${environment}_${action}`
+        const count = (await items()).length, marker = `${environment}_${action}`
         const allowed = true
         const updated = await call(action, `UPDATE text_flow SET note='${marker}' WHERE id=1`)
         assert.equal(updated.status, allowed ? 200 : 400, updated.body.error)
@@ -30,7 +30,7 @@ export async function installedSqlText({ api, input, originalConnection, schema 
       const fresh = await api({ action: 'execution-document-get', ...target })
       const edited = await api({ action: 'execution-document-update', ...target, text: sql, context: { schema }, revision: fresh.body.document.revision })
       assert.equal(edited.status, 200)
-      const previous = new Set((await items()).map(item => item.executionId)), before = await note()
+      const previous = new Set((await items()).map(item => item.executionId))
       const executed = await api({ action: 'execution-document-run', ...target, revision: edited.body.document.revision })
       assert.equal(executed.status, 200, executed.body.error)
       assert.equal(await note(), `shared_${environment}`)

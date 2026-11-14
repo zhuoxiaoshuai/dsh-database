@@ -1,24 +1,32 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const outdir = resolve('artifacts/ui/grid-copy')
 await mkdir(outdir, { recursive: true })
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { SchemaCache } from './src/client/schema/schema-cache.ts'
 import { QueryResultGrid } from './src/client/query-result-grid.tsx'
+import { commitCellChange } from './src/client/editable-grid-state.ts'
 import { QueryResultFrame } from './src/client/workspace/parts/layout/query-result-frame.tsx'
 import './src/client/style.css'
+const connection = { id: 'fixture', generation: 'g1', dialect: 'mysql', live: true }
+const cache = new SchemaCache(async (_connection, request) => request.kind === 'tables'
+  ? { items: [{ name: 'records', kind: 'BASE TABLE' }] }
+  : { columns: [{ name: 'id', type: 'int', comment: '记录编号' }, { name: 'original_note', type: 'varchar', comment: '业务备注' }, { name: 'extra', type: 'varchar' }] })
+const target = { schema: 'other', table: 'records' }
+const sqlSource = { dialect: 'mysql', singleTable: target, columns: ['id','original_note','extra'].map(column => ({ ...target, column })) }
 window.copied = ''
 Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copied = text } } })
 function Fixture() {
   const readOnly = new URLSearchParams(location.search).get('readonly') === '1'
   const [dark, setDark] = useState(false)
-  const [result, setResult] = useState({ columns: ['id', 'note', 'extra'], rows: [['1', "a'b", 'x'], ['2', '', null]], elapsedMs: 1, truncated: false })
+  const [result, setResult] = useState({ columns: ['id', 'note', 'extra'], rows: [['1', "a'b", 'x'], ['2', '', null]], elapsedMs: 1, truncated: false, sqlSource })
   const [draftRows, setDraftRows] = useState([{ id: 'draft', values: { id: '3', note: 'draft', extra: 'new' } }])
   const [selected, setSelected] = useState()
   const [editing, setEditing] = useState()
@@ -29,10 +37,10 @@ function Fixture() {
   return <div className={'db-workbench' + (dark ? ' db-dark' : '')}>
     <button id="theme" onClick={() => setDark(value => !value)}>切换主题</button>
     <QueryResultFrame summary="controlled fixture">
-      <QueryResultGrid result={result} readOnly={readOnly} allowInsert={!readOnly} primaryKeys={['id']} draftRows={draftRows} changed={changed}
+      <QueryResultGrid result={result} catalog={{ connection, cache }} readOnly={readOnly} allowInsert={!readOnly} primaryKeys={['id']} draftRows={draftRows} changed={changed}
         selected={selected} editing={editing} onSelect={setSelected} onRowSelect={row => setSelected({ row, col: 0 })}
         onEditStart={setEditing} onEditCancel={() => setEditing(undefined)}
-        onEditCommit={(pos, value) => { setChanged(old => ({ ...old, [result.rows[pos.row][0]]: { note: value } })); setEditing(undefined) }}
+        onEditCommit={(pos, value) => { setChanged(old => commitCellChange(result, ['id'], old, pos, value)); setEditing(undefined) }}
         onDraftChange={(id, column, value) => setDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row))}
         sortField="id" sortOrder={sortOrder} onSort={() => { window.sortCalls = (window.sortCalls || 0) + 1; setSortOrder(old => old === 'ASC' ? 'DESC' : 'ASC') }}
         columnTypes={['int', 'varchar', 'varchar']} onCopyError={message => { throw new Error(message) }}
@@ -45,18 +53,11 @@ function Fixture() {
 createRoot(document.getElementById('app')).render(<Fixture />)
 ` }, bundle: true, format: 'esm', outdir, entryNames: 'fixture', assetNames: 'fixture' })
 await writeFile(resolve(outdir, 'index.html'), '<html><head><link rel="stylesheet" href="/fixture.css"><style>html,body,#app{height:100%;margin:0}#app>.db-workbench{max-width:900px;margin:auto}.db-query-result-frame{flex:1;min-height:0}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
-const server = createServer(async (req, res) => {
-  try {
-    const pathname = new URL(req.url, 'http://fixture').pathname
-    const data = await readFile(resolve(outdir, '.' + (pathname === '/' ? '/index.html' : pathname)))
-    res.writeHead(200, { 'Content-Type': pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.css') ? 'text/css' : 'text/html' }); res.end(data)
-  } catch { res.writeHead(404); res.end() }
-})
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const server = await startFixtureServer(outdir)
 let browser
 const checks = [], pageErrors = []
 try {
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  browser = await launchBrowser({ headless: true })
   for (const readonly of [0, 1]) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
     page.on('pageerror', error => pageErrors.push(error.message))
@@ -78,6 +79,10 @@ try {
       await page.getByRole('menu', { name: '逗号分隔', exact: true }).getByRole('menuitem', { name: '数据', exact: true }).click()
       return page.evaluate(() => window.copied)
     }
+    await page.locator('th[data-col="1"] .db-grid-column-comment').filter({ hasText: '业务备注' }).waitFor()
+    await cell(0, 1).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '整行复制为 INSERT', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.copied), "INSERT INTO " + String.fromCharCode(96) + "other" + String.fromCharCode(96) + "." + String.fromCharCode(96) + "records" + String.fromCharCode(96) + " (" + ['id','original_note','extra'].map(name => String.fromCharCode(96) + name + String.fromCharCode(96)).join(', ') + ") VALUES (1, 'a''b', 'x');")
     await drag(header('id'), header('extra'))
     assert.deepEqual(await selectedColumns(), [0, 1, 2])
     assert.equal(await page.locator('td.is-cell-range').count(), 9)

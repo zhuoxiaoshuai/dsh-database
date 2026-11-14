@@ -1,0 +1,6 @@
+/* slice: m06-01.css (frozen 77-81) */
+.db-query-tabs{height:var(--db-tab-height);flex-shrink:0;display:flex;align-items:center;gap:2px;padding:0 8px;border-top:var(--db-border-width) solid var(--db-line);border-bottom:var(--db-border-width) solid var(--db-line);background:var(--db-nav);overflow:auto}
+.db-query-tab{display:flex;align-items:center;min-width:100px;padding:0 6px;border-right:var(--db-border-width) solid var(--db-line);height:100%;position:relative;flex-shrink:0}
+.db-query-tab.is-active{background:var(--db-panel)}
+.db-query-tab.is-active:after{content:'';position:absolute;height:2px;background:var(--db-accent);left:0;right:0;bottom:0;z-index:1;pointer-events:none}
+.db-query-tab>button[role=tab]{font-size:12px;gap:8px;flex:1;justify-content:flex-start;height:100%;padding:0 8px}

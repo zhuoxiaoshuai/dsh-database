@@ -1,0 +1,13 @@
+/* slice: m11-02.css (frozen 45-56) */
+.db-knowledge-library{position:relative;container-type:inline-size;container-name:db-knowledge}
+.db-knowledge-trigger{align-self:flex-start;min-height:28px;margin:4px 8px}
+.db-workbench .is-knowledge-compact .db-template-list-pane{position:absolute;inset:0 auto 0 0;z-index:41;max-width:calc(100% - 40px);visibility:hidden;pointer-events:none;background:var(--db-panel);box-shadow:var(--db-shadow)}
+.is-knowledge-compact.is-list-open .db-template-list-pane{visibility:visible;pointer-events:auto}
+.is-knowledge-compact .db-template-list-resizer{display:none}
+.db-ai-history-trigger{position:absolute;left:6px;top:3px;z-index:5;height:var(--db-control-height)}
+.db-ai-detail-slot{min-width:0;min-height:0;display:flex;overflow:hidden}
+.db-ai-detail-slot>.db-ai-drawer{flex:1}
+.db-ai-executions.is-detail-overlay .db-ai-detail-slot{position:absolute;inset:0 0 0 auto;width:min(420px,calc(100% - 24px));z-index:41;box-shadow:var(--db-shadow);background:var(--db-overlay-panel)}
+.db-ai-executions.is-compact>.db-ai-list:not(.is-drawer){display:none}
+.db-ai-executions.is-compact>.db-ai-list.is-drawer{z-index:41;width:min(280px,calc(100% - 40px))}
+.db-ai-executions.is-compact>.db-ai-detail{grid-column:1;grid-row:1}

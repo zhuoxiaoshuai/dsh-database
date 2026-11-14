@@ -1,0 +1,61 @@
+/* slice: m13-18.css (frozen 1421-1480) */
+.db-merge-dialog{height:100%}
+.db-merge-dialog .db-dialog-body{display:flex;flex-direction:column;min-width:0}
+.db-merge-panel{display:flex;flex-direction:column;gap:8px;flex:1 0 auto;min-width:0;min-height:0;container-type:inline-size}
+/* v4 裁决：合并对比固定 900 档——两栏对比 + 结果抽屉，不单开 1120 三栏档。 */
+.db-merge-columns{flex:1 1 auto;min-height:320px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) var(--merge-drawer,38%);grid-template-areas:"left right" "result result"}
+@container (max-width:759px){.db-merge-columns{--merge-drawer:55%}}
+.db-merge-col{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:auto;border:1px solid var(--db-line);border-radius:4px;padding:6px 8px;background:var(--db-bg,transparent)}
+.db-merge-col:nth-child(1){grid-area:left}
+.db-merge-col:nth-child(2){grid-area:result}
+.db-merge-col:nth-child(3){grid-area:right}
+.db-merge-result{grid-area:result}
+/* 手柄需盖过吸顶标题的绘制层，整条 6px 都可抓取。 */
+.db-merge-drawer{display:block;position:relative;z-index:2;height:6px;margin:-6px -8px 4px;border-radius:3px;background:var(--db-line);cursor:row-resize;flex:none}
+.db-merge-col-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--db-muted);padding-bottom:4px;position:sticky;top:0;background:var(--db-overlay-panel)}
+.db-merge-col-head>span:first-child{flex:1 1 96px;min-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-merge-block{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;margin:2px 0;padding:4px 6px;border:1px solid transparent;border-left:3px solid var(--db-line);border-radius:3px;background:color-mix(in srgb,var(--db-accent) 6%,transparent);color:var(--db-text);font:12px/17px var(--db-mono)}
+.db-merge-block.is-adopted{border-left-color:var(--db-accent);background:color-mix(in srgb,var(--db-accent) 14%,transparent)}
+.db-merge-block.is-closed{border-left-color:var(--db-line);background:transparent;color:var(--db-muted)}
+.db-merge-block.is-closed code{text-decoration:line-through}
+.db-merge-block.is-selected{outline:2px solid var(--db-accent);outline-offset:-1px}
+.db-merge-block-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.db-merge-block-actions{display:flex;align-items:center;gap:2px;flex:none}
+.db-merge-adopt{height:20px;padding:0 6px;border:1px solid var(--db-line);border-radius:3px;background:transparent;color:var(--db-text);font:11px/16px var(--db-sans);cursor:pointer}
+.db-merge-adopt:hover:not(:disabled){border-color:var(--db-accent);color:var(--db-accent)}
+.db-merge-close{width:20px;height:20px;padding:0;border:1px solid var(--db-line);border-radius:3px;background:transparent;color:var(--db-muted);font:13px/16px var(--db-sans);cursor:pointer}
+.db-merge-close:hover:not(:disabled){border-color:var(--db-warn);color:var(--db-warn)}
+.db-merge-adopt:disabled,.db-merge-close:disabled{opacity:.45;cursor:default}
+.db-merge-block.is-processed .db-merge-block-tag{color:var(--db-muted)}
+.db-merge-col-tools{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.db-merge-nav{display:flex;align-items:center;gap:2px}
+.db-merge-confirm-check{display:flex;align-items:center;gap:6px;color:var(--db-muted)}
+.db-merge-block code{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.db-merge-block-tag{font:11px/16px var(--db-sans);color:var(--db-muted)}
+.db-merge-same{margin:2px 0;padding:2px 6px;color:var(--db-muted);font:12px/17px var(--db-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.db-merge-seg{display:flex;flex-direction:column;gap:2px;margin:2px 0;padding:4px 6px;border:1px solid var(--db-line);border-radius:3px}
+.db-merge-seg.is-manual{border:2px solid var(--db-accent)}
+.db-merge-seg.is-empty{border-style:dashed;color:var(--db-muted)}
+.db-merge-seg textarea{min-height:54px;resize:vertical;padding:4px 6px;border:none;background:transparent;color:var(--db-text);font:12px/17px var(--db-mono)}
+.db-merge-placeholder{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0;padding:6px 8px;border:1px dashed var(--db-warn);border-radius:3px;font-size:12px;color:var(--db-text)}
+.db-merge-placeholder strong{color:var(--db-warn)}
+.db-merge-chip{height:22px;padding:0 8px;border:1px solid var(--db-line);border-radius:11px;background:transparent;color:var(--db-text);font-size:12px;cursor:pointer}
+.db-merge-chip.is-on{border-color:var(--db-accent);color:var(--db-accent)}
+.db-merge-struct-wrap{font-size:12px}
+.db-merge-struct-wrap summary{cursor:pointer;color:var(--db-muted);padding:2px 0}
+.db-merge-pick{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--db-muted)}
+.db-merge-pick select{height:24px;max-width:320px;font-size:12px}
+.db-merge-struct{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.db-merge-struct th,.db-merge-struct td{padding:4px 8px;border-bottom:1px solid var(--db-line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.db-merge-struct thead th{font-weight:600;color:var(--db-muted)}
+.db-merge-struct tbody th{width:80px;font-weight:500;color:var(--db-muted);white-space:nowrap}
+.db-merge-struct tr.is-different td{background:color-mix(in srgb,var(--db-accent) 12%,transparent);color:var(--db-text);font-weight:600}
+.db-merge-diff{min-height:220px;max-height:340px;display:flex;flex-direction:column}
+.db-merge-diff .db-config-diff-panel{display:flex;flex-direction:column;min-height:0;flex:1}
+.db-merge-diff .db-nacos-diff{flex:1;min-height:180px}
+.db-merge-adopt{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.db-merge-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--db-muted)}
+.db-merge-field textarea{min-height:160px;resize:vertical;padding:8px;border:1px solid var(--db-line);border-radius:4px;background:var(--db-panel);color:var(--db-text);font:12px/18px var(--db-mono)}
+.db-merge-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+
+/* v4：命令条里的文本按钮与主控件同高（宽 25 / 窄 24），不再比主控件矮 1px。 */

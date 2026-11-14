@@ -1,0 +1,4 @@
+/* slice: m09-11.css (frozen 524-526) */
+.db-tab-body .db-template-library{flex:1;min-height:0;overflow:auto;padding:12px}
+.db-tab-body .db-ai-executions{flex:1;min-height:0}
+/* v4 裁决：树字号统一 12（不再低于 fontMin 12px 闸门），密度由 20px 行高承担。 */

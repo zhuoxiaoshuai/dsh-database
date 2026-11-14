@@ -1,0 +1,4 @@
+/* slice: m10-11.css (frozen 555-557) */
+.db-object-tree.db-conn-tree .db-tree-mark,.db-object-tree.db-conn-tree .db-tree-mark:empty{display:flex;flex-direction:column;align-items:center;justify-content:center;width:20px;min-width:0;flex-shrink:0;gap:1px;line-height:1;overflow:hidden}
+.db-object-tree.db-conn-tree .db-tree-row{padding-left:8px;min-height:20px}
+.db-object-tree.db-conn-tree .db-tree-leaf{padding-left:22px;min-height:20px}

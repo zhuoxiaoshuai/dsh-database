@@ -1,0 +1,4 @@
+/* slice: m02-04.css (frozen 201-203) */
+.db-workbench .db-catalog-source{font-size:12px;opacity:.65;line-height:1.8;padding:8px 16px;overflow-wrap:anywhere}
+.db-workbench .db-catalog summary{padding:10px 16px;margin:0;cursor:pointer}
+.db-workbench .db-catalog .db-grid-scroll{max-height:none;flex:1;min-height:0}

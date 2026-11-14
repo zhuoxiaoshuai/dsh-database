@@ -1,0 +1,4 @@
+/* slice: m14-20.css (frozen 338-340) */
+.db-result-export-actions{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+/* 「更多导出」入口与头部其余动作同规格 23×23，避免在页脚内联时沿用 25×25 撑高行。 */
+.db-workbench .db-result-export-actions>.db-icon-button{width:23px;height:23px;min-width:23px;min-height:23px}

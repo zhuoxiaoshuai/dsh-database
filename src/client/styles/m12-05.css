@@ -1,0 +1,27 @@
+/* slice: m12-05.css (frozen 1095-1120) */
+.db-kafka-builder-stack,.db-kafka-message-fields{display:flex;flex-direction:column;gap:10px;min-width:0}
+.db-kafka-builder-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;align-items:start}
+.db-kafka-builder input:not([type=checkbox]),.db-kafka-builder select,.db-kafka-builder textarea{box-sizing:border-box;width:100%;min-width:0}
+.db-kafka-builder textarea{resize:vertical;font:12px/1.5 var(--db-mono)}
+.db-workbench .db-kafka-builder textarea{padding:6px 8px;color:var(--db-text);background:var(--db-panel);border:1px solid var(--db-line);border-radius:var(--db-radius-control)}
+.db-workbench .db-kafka-builder fieldset.db-kafka-builder-card{padding:10px;border:1px solid var(--db-line);border-radius:var(--db-radius-control)}
+.db-kafka-builder-toggle{display:flex;align-items:center;gap:6px;font-size:12px}
+.db-kafka-builder-toggle input{margin:0}
+.db-kafka-byte-fields{display:grid;grid-template-columns:minmax(120px,150px) minmax(0,1fr);gap:10px;align-items:start}
+.db-kafka-builder-card{display:flex;flex-direction:column;gap:10px;min-width:0;margin:0;padding:10px;border:1px solid var(--db-line);border-radius:var(--db-radius-control)}
+.db-kafka-builder-card legend{padding:0 4px;color:var(--db-muted);font-size:12px}
+.db-kafka-builder-card>button,.db-kafka-builder-stack>button{align-self:flex-start}
+.db-kafka-builder-actions{display:flex;gap:6px;flex-wrap:wrap}
+.db-kafka-builder-preview{padding:10px;border:1px solid var(--db-line);border-radius:var(--db-radius-control);font-size:12px}
+.db-kafka-builder-preview pre,.db-kafka-write-summary,.db-kafka-executed-command pre{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--db-mono);margin:6px 0 0}
+.db-kafka-write-summary{max-height:35vh}
+.db-kafka-builder .db-form-field{min-width:0}
+.db-kafka-builder-advanced>.db-kafka-builder-stack{padding:8px 0}
+.db-kafka-batch-messages{padding:10px;display:flex;flex-direction:column;gap:10px;font-size:12px}
+.db-kafka-batch-messages section{border-bottom:1px solid var(--db-line);padding-bottom:8px;overflow-wrap:anywhere}
+.db-kafka-batch-messages small{display:block;color:var(--db-muted);margin-top:4px}
+.db-kafka-executed-command{font-size:12px;padding:4px 8px}
+.db-kafka-executed-command summary{cursor:pointer}
+@media(max-width:540px){.db-kafka-byte-fields{grid-template-columns:minmax(0,1fr)}}
+
+/* ===== Kafka 总览视觉：状态徽章 / Lag 警示 / 分段页签 / 指标卡 / 表格卡片 ===== */

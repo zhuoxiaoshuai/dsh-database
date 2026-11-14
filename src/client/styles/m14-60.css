@@ -1,0 +1,9 @@
+/* slice: m14-60.css (frozen 1379-1386) */
+.db-resource-metric.is-hero .db-resource-metric-value{font-size:20px}
+
+.db-resource-heading.has-icon{gap:4px 8px}
+.db-resource-heading-icon{display:grid;place-items:center;width:24px;height:32px;color:var(--db-muted)}
+.db-resource-heading-icon>svg{max-width:24px;max-height:24px}
+.db-resource-metadata.is-stacked{display:block;margin:0;padding:4px 0}
+.db-resource-metadata.is-stacked>div{display:grid;grid-template-columns:minmax(64px,88px) minmax(0,1fr);gap:8px}
+.db-resource-metadata.is-stacked dd{font-size:13px;overflow-wrap:anywhere}

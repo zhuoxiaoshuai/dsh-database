@@ -1,0 +1,3 @@
+/* slice: m09-17.css (frozen 1666-1667) */
+.db-workbench .db-task-strip .db-query-tab>.db-icon-button:hover:not(:disabled){background:var(--db-line-strong);color:var(--db-text)}
+/* GA-02 左树：选中条通栏，层级缩进改由行内 padding 承载（8 + depth×14）。 */

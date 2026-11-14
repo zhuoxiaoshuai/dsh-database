@@ -1,0 +1,7 @@
+/* slice: m13-04.css (frozen 812-817) */
+.db-command-editor{flex:1;min-width:0;min-height:0;display:flex}
+.db-command-editor>.cm-editor{flex:1;min-height:0;max-height:none;height:auto;border:0;border-radius:0;background:transparent;color:var(--db-text);font:13px/1.6 var(--db-mono);overflow:hidden}
+.db-command-editor .cm-scroller{max-height:none;height:100%;overflow:auto}
+.db-command-editor .cm-content{padding:8px 12px;min-height:56px}
+.db-command-editor .cm-gutters{display:none}
+.db-command-editor .cm-focused{outline:2px solid var(--db-accent);outline-offset:-2px}

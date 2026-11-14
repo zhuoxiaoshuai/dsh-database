@@ -1,0 +1,5 @@
+/* slice: m08-14.css (frozen 1565-1568) */
+.db-grid-search-field{position:relative;display:inline-flex;align-items:center;flex:none}
+.db-grid-search-field>svg{position:absolute;left:6px;top:50%;transform:translateY(-50%);color:var(--db-placeholder);pointer-events:none}
+.db-grid-search-field>.db-grid-search-count{position:absolute;right:6px;top:50%;transform:translateY(-50%);pointer-events:none}
+/* 键盘焦点：设计 .fb-field:focus-within 只改边框为 accent（main-v2 #L414），不加额外 outline。 */

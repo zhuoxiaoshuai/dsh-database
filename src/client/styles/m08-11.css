@@ -1,0 +1,6 @@
+/* slice: m08-11.css (frozen 1524-1524) */
+.db-sql-result-foot .db-maintenance-small{height:24px;min-height:24px;font-size:14px;line-height:24px;border-color:var(--db-line-strong)}
+/* 维护菜单强调项：设计 main-v2#L276（.maint-item.primary）是 accent 文字 + 600，不是填充按钮；
+   故菜单内用 .db-menu-primary 类，而不是复用直出按钮的 primary 变体。禁用态仍走 .db-operation-menu 的灰化规则。 */
+.db-operation-menu button.db-menu-primary:not([aria-disabled="true"]){color:var(--db-accent);font-weight:600}
+.db-operation-menu button.db-menu-primary:not([aria-disabled="true"]):hover{color:var(--db-accent);background:var(--db-hover)}

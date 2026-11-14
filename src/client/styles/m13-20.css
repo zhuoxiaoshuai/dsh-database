@@ -1,0 +1,8 @@
+/* slice: m13-20.css (frozen 1606-1612) */
+.db-similar-table .db-grid{table-layout:fixed}
+.db-similar-table .db-grid th{min-width:0;resize:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-similar-table .db-grid td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-similar-table .db-grid tbody tr{cursor:pointer}
+.db-similar-table .db-similar-cell{display:block;overflow:hidden;text-overflow:ellipsis}
+.db-similar-table .db-similar-score{font-family:var(--db-mono);font-variant-numeric:tabular-nums}
+.db-similar-table .db-similar-col-action{overflow:visible}

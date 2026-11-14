@@ -1,0 +1,8 @@
+/* slice: m12-03.css (frozen 1047-1053) */
+.db-kafka-assignment{white-space:normal;min-width:120px;line-height:1.5}
+.db-kafka-message{padding:10px;border-radius:var(--db-radius-panel);background:var(--db-panel);margin:0}
+.db-kafka-message>header{flex-wrap:wrap;align-items:center;border-bottom:var(--db-border-width) solid var(--db-line);padding-bottom:6px;margin-bottom:8px;font-size:12px;color:var(--db-muted)}
+.db-kafka-message>header>strong{color:var(--db-text);font-size:12px;margin-right:auto}
+.db-kafka-message>p{padding:6px 8px;background:var(--db-nav);border-radius:var(--db-radius-control);font-size:12px}
+.db-kafka-message>.db-resource-disclosure{margin-top:8px}
+.db-kafka-message>.db-resource-disclosure>p{padding:6px 10px}

@@ -1,0 +1,4 @@
+/* slice: m03-07.css (frozen 686-689) */
+
+.db-sql-tab .db-structure-pane{max-height:none;border-bottom:0}
+.db-sql-tab .db-structure-pane .db-grid th,.db-sql-tab .db-structure-pane .db-grid td{min-width:0;padding:0 8px;height:var(--db-row-height)}

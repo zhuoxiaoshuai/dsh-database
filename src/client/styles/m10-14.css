@@ -1,0 +1,10 @@
+/* slice: m10-14.css (frozen 668-676) */
+.db-object-list tbody tr.is-active .db-stat-null,
+.db-object-list tbody tr.is-active .db-text-button{color:var(--db-muted-strong)}
+/* 列宽手柄按设计稿：常驻 1px 边线（不 hover 也可见），hover 变主色，拖拽时 2px + 浅底。 */
+.db-object-column-resizer{position:absolute;top:0;right:0;bottom:0;width:7px;cursor:col-resize;touch-action:none;z-index:2}
+.db-object-column-resizer::after{content:"";position:absolute;top:6px;right:3px;bottom:6px;width:1px;background:var(--db-line-strong);transition:background-color .12s ease,width .12s ease}
+.db-object-column-resizer:hover::after{background:var(--db-accent)}
+.db-object-column-resizer.is-resizing{background:color-mix(in srgb,var(--db-accent) 14%,transparent)}
+.db-object-column-resizer.is-resizing::after{top:0;bottom:0;right:2px;width:2px;background:var(--db-accent)}
+/* 拖拽列宽期间锁住文字选择，避免拖出整页蓝色选区。 */

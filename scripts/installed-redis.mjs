@@ -1,3 +1,4 @@
+import { installedApi } from './lib/installed-api.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -26,11 +27,7 @@ export async function installedRedis(page, sessionId) {
       port = Number((await docker(['port', id, '6379/tcp'])).match(/127\.0\.0\.1:(\d+)/)?.[1])
     }
     assert.ok(port)
-    const api = body => page.evaluate(async ({ sessionId, body }) => {
-      const response = await fetch('/plugins/database/connections?conversationId=' + encodeURIComponent(sessionId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      return { status: response.status, body: await response.json() }
-    }, { sessionId, body })
-    const input = { name: 'Redis Web acceptance', dialect: 'redis', host: '127.0.0.1', port, database: '0', oracleMode: 'service', username, password, environment: 'sit', tls: false }
+    const api = installedApi(page, sessionId)
     stage = 'new Redis connection form'
     await page.getByRole('button', { name: '添加连接', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建数据库连接' })

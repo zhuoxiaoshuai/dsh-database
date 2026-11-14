@@ -1,0 +1,5 @@
+/* slice: m04-01.css (frozen 119-122) */
+.db-menu-owner{position:relative}
+.db-dropdown{position:absolute;right:0;top:var(--db-control-height);z-index:20;min-width:190px;padding:5px;background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow)}
+.db-dropdown button{display:flex;width:100%;justify-content:flex-start}
+.db-dropdown button:hover{background:var(--db-hover)}

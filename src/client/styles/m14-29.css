@@ -1,0 +1,25 @@
+/* slice: m14-29.css (frozen 695-718) */
+.cm-tooltip.cm-tooltip-autocomplete{box-sizing:border-box;background:var(--db-overlay-panel) !important;color:var(--db-text) !important;border:var(--db-border-width) solid var(--db-line) !important;border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);padding:4px;z-index:10000 !important;color-scheme:inherit}
+.cm-tooltip.cm-tooltip-autocomplete.db-dark,body[data-ds-dark-theme] .cm-tooltip.cm-tooltip-autocomplete,html.dark .cm-tooltip.cm-tooltip-autocomplete,html[data-theme=dark] .cm-tooltip.cm-tooltip-autocomplete{background:var(--db-overlay-panel) !important;color:var(--db-text) !important;border-color:var(--db-line) !important;color-scheme:dark}
+.cm-tooltip.cm-tooltip-autocomplete>ul{font-family:var(--ds-font-family-code,Consolas,monospace) !important;font-size:12px !important;min-width:180px !important;max-width:min(420px,95vw) !important;max-height:280px !important;height:auto !important;margin:0 !important;padding:0 !important}
+.cm-tooltip.cm-tooltip-autocomplete>ul>li{display:flex !important;align-items:center;width:100%;box-sizing:border-box;padding:5px 8px !important;line-height:1.35 !important;border-radius:var(--db-radius-overlay);cursor:pointer}
+.cm-tooltip.cm-tooltip-autocomplete>ul>li:hover:not([aria-selected]){background:var(--db-hover) !important;color:var(--db-text) !important}
+.cm-tooltip.cm-tooltip-autocomplete>ul>li[aria-selected]{background:var(--db-tint) !important;color:var(--db-accent) !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionLabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionMatchedText{text-decoration:none;font-weight:650;color:var(--db-accent)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail{margin-left:auto !important;padding-left:12px;font-style:normal !important;font-size:12px;color:var(--db-muted) !important;flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon{width:1.6em !important;opacity:1 !important;font:650 12px/1 var(--dsw-font-family,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif) !important;text-align:center;padding-right:6px !important;color:var(--db-muted)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-keyword:after{content:"词" !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-keyword{color:var(--db-accent)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-namespace:after{content:"表" !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-namespace{color:var(--db-info)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-property:after{content:"列" !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-property{color:var(--db-muted)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-command:after{content:"命" !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-command{color:var(--db-accent)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-argument:after{content:"参" !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-argument{color:var(--db-muted)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-key:after{content:"键" !important}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-key{color:var(--db-warn)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionInfo{max-width:min(360px,90vw);padding:10px 12px;white-space:pre-wrap;line-height:1.6;font-size:12px;color:var(--db-text);background:var(--db-panel);border-left:var(--db-border-width) solid var(--db-line)}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon:not([class*="cm-completionIcon-"]){display:none}

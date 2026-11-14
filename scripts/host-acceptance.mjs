@@ -1,3 +1,4 @@
+import { launchBrowser } from './lib/browser.mjs'
 /** Boot the installed Harness with a disposable profile, never the user's profile. */
 import { mkdir, mkdtemp, writeFile, readFile, realpath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -5,7 +6,6 @@ import { resolve, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { installedBusiness } from './installed-business.mjs'
 import { installedRedis } from './installed-redis.mjs'
@@ -43,7 +43,7 @@ const packOutput = await command(process.execPath, [npmCli, 'pack', '--json', '-
 const jsonStart = Math.max(packOutput.lastIndexOf('\n['), packOutput.startsWith('[') ? 0 : -1)
 if (jsonStart < 0) throw new Error(`npm pack did not return JSON: ${packOutput.slice(-1000)}`)
 const [packed] = JSON.parse(packOutput.slice(jsonStart).trim())
-for (const file of packed.files) assert.ok(/^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
+for (const file of packed.files) assert.ok(/^(?:lib\/data-sources\/oceanbase-oracle\/(?:licenses\/)?[a-zA-Z0-9_.-]+\.(?:jar|txt|md)|lib\/shared\/(?:[a-z-]+\/)*[a-z-]+\.mjs|docs\/[a-zA-Z0-9_./-]+\.md|dsh-database\.cmd|lib\/(?:launch|serve|runtime-[a-zA-Z0-9_-]+)\.js|lib\/preview\/[a-zA-Z0-9_./-]+)$/.test(file.path) || /^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
 const tarball = join(run, packed.filename)
 await mkdir(profile, { recursive: true })
 // Thin mode uses pure JS; explicitly decline the driver's optional native installation check.
@@ -81,7 +81,7 @@ try {
   const unauthorized = await fetch(`${origin}/plugins/database/status?conversationId=unknown`)
   assert.equal(unauthorized.status, 401)
   report.checks.push('Uncredentialed plugin HTTP request rejected by real host authentication')
-  browser = await chromium.launch({ channel: process.env.DSH_TEST_BROWSER || 'chrome', headless: true })
+  browser = await launchBrowser({  headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 980 } })
   page = await context.newPage()
   page.on('pageerror', error => pageErrors.push(error.message))

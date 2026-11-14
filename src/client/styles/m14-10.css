@@ -1,0 +1,20 @@
+/* slice: m14-10.css (frozen 131-149) */
+.db-toast-error{border-color:color-mix(in srgb,var(--db-error) 35%,var(--db-line));background:color-mix(in srgb,var(--db-error) 12%,var(--db-panel));color:var(--db-error)}
+.db-toast-ok{border-color:var(--db-line);background:var(--db-tint);color:var(--db-accent)}
+.db-toast-info{border-color:var(--db-line);background:var(--db-nav);color:var(--db-text)}
+/* Shared dialogs own header/body/footer; business pages only supply content. */
+.db-overlay{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:12px;background:var(--db-backdrop);overflow:hidden}
+.db-dialog{display:flex;flex-direction:column;min-width:0;min-height:0;width:min(600px,100%);max-width:100%;max-height:100%;padding:12px;background:var(--db-overlay-panel);color:var(--db-text);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);overflow:hidden;gap:8px}
+.db-dialog-confirm{width:min(400px,100%)}
+.db-dialog-wide{width:min(880px,100%)}
+/* 合并对比 900 档：两栏对比 + 结果抽屉；仍受 100% 上限，窄容器自动回落。 */
+.db-dialog-xwide{width:min(900px,100%)}
+.db-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:31px;flex-shrink:0;margin:0}
+/* 标题与说明同行：说明截断并保留 title，标题栏总高稳定在 31，不被换行撑高。 */
+.db-dialog-heading>div{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1}
+.db-dialog-heading h2{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;line-height:20px;letter-spacing:normal;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-dialog-context{flex:1 1 auto;min-width:0;font-size:12px;line-height:20px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 标题旁的类型徽章：与标题同行，不额外占高 */
+.db-dialog-badge{display:inline-block;margin-left:8px;padding:2px 7px;border-radius:999px;background:var(--db-hover);color:var(--db-muted);font-size:12px;font-weight:550;line-height:1.4;letter-spacing:.2px;vertical-align:middle;white-space:nowrap;max-width:38%;overflow:hidden;text-overflow:ellipsis}
+.db-dialog-body{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.db-dialog-footer{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;flex-shrink:0;box-sizing:border-box;height:42px;min-height:42px;padding:0;margin:0;border-top:var(--db-border-width) solid var(--db-line)}

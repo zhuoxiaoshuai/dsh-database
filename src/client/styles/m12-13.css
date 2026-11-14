@@ -1,0 +1,7 @@
+/* slice: m12-13.css (frozen 1353-1358) */
+@container db-source (max-width:639px){
+  .db-workbench .db-kafka-overview-detail>.db-empty-state{align-self:flex-start;border:0;background:transparent;justify-content:flex-start;padding:6px 0}
+  .db-search-tree .db-tree-row small.db-kafka-members{display:none}
+}
+
+/* Shared navigation toolbar belongs to the tree so folder actions share its ownership. */

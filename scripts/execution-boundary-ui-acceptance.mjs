@@ -1,3 +1,5 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -9,7 +11,6 @@ import { hostModules } from '../src/host/data-sources/modules.ts'
 import { temporaryDirectory, connectionInput } from '../test/helpers.mjs'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 const directory = resolve('artifacts/execution-boundary')
 await mkdir(directory, { recursive: true })
 const hostStorage = temporaryDirectory('functional-chain-')
@@ -22,8 +23,8 @@ const hostConnections = {}, tools = new Map()
 for (const source of ['mysql', 'oracle', 'redis', 'kafka']) {
   const input = source === 'kafka' ? { name: 'Kafka fixture', dialect: source, brokers: ['broker.test:9092'], saslMechanism: 'none', environment: 'sit' }
     : connectionInput({ dialect: source, ...(source === 'redis' ? { port: 6379, database: '0' } : {}) })
-  hostConnections[source] = await service.open('owner', input, false)
-  hostModules.get(source).ai.register({ tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, () => true, [])
+  hostConnections[source] = await service.open(input, false)
+  hostModules.get(source).ai.register({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, () => true, [])
 }
 
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
@@ -50,7 +51,7 @@ const bridge = { mode: 'host', tables: () => [],
   catalog: async () => ({ items: [{ name: 'app' }, { name: 'other' }], columns: [], indexes: { values: [] } }),
   maintenance: async (_connection, input) => {
     if (input.kind === 'capability') {
-      const capability = { id: 'cap', source: 'query', schema: input.schema, table: 'demo', canEnable: true, canUpdate: true, canInsert: false, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
+      const capability = { id: 'cap', source: 'query', schema: input.schema, table: 'demo', canEnable: true, canUpdate: true, canInsert: false, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], insertColumns: [], updateColumns: ['value'], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
       if (api.holdCapability) { api.holdCapability = false; return new Promise(resolve => { api.releaseCapability = () => resolve(capability) }) }
       return capability
     }
@@ -132,7 +133,7 @@ const server = createServer(async (request, response) => {
   catch { response.writeHead(404); response.end() }
 })
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const browser = await launchBrowser({ headless: true })
 const findings = [], errors = []
 async function page(mode) { const page = await browser.newPage(); page.on('pageerror', error => errors.push(error.message)); await page.goto('http://127.0.0.1:' + server.address().port + '/?mode=' + mode); await page.waitForFunction(() => window.probe); return page }
 try {
@@ -147,7 +148,7 @@ try {
     await current.locator('.db-sql-result').waitFor()
     const expected = source === 'redis' ? 'OK' : source === 'kafka' ? 'demo' : '1'
     await current.locator('.db-sql-result').getByText(expected, { exact: true }).first().waitFor()
-    const record = executions.get('owner', executed.executionId)
+    const record = executions.get(executed.executionId)
     assert.deepEqual(await current.evaluate(() => window.probe.results.current.identity), record.identity)
     assert.equal(await current.evaluate(() => window.probe.userEdits || 0), 0, 'remote CodeMirror synchronization must not become user edits')
     assert.equal(await current.evaluate(() => window.probe.document.confirmedController), 'ai')
@@ -174,10 +175,10 @@ try {
     findings.push({ id: source + '-registered-ai-host-worker-event-hook-renderer', status: 'PASS', executionId: executed.executionId })
     await current.close()
     if (source === 'redis' || source === 'kafka') {
-      const latest = executions.latestDisplay('owner', hostConnections[source].id)
+      const latest = executions.latestDisplay(hostConnections[source].id, 'owner')
       assert.equal(latest.resultEnvelope.sourceId, source)
       for (let i = 0; i < 90; i++) executions.emitWorkbench('owner', { type: 'EXECUTION_DOCUMENT_CHANGED', connectionId: hostConnections[source].id,
-        generation: hostConnections[source].generation, document: service.getExecutionDocument('owner', hostConnections[source].id) })
+        generation: hostConnections[source].generation, document: service.getExecutionDocument(hostConnections[source].id) })
       current = await page('chain-' + source)
       await current.waitForFunction(id => window.probe.results?.current?.executionId === id, latest.executionId)
       await current.locator('.db-sql-result').getByText(expected, { exact: true }).first().waitFor()
@@ -214,7 +215,9 @@ try {
   await current.getByRole('button', { name: '开启维护', exact: true }).click()
   await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.getByLabel('编辑 value', { exact: true }).fill('changed'); await current.getByLabel('编辑 value', { exact: true }).press('Enter')
   await current.evaluate(() => { window.probe.holdPreview = true })
-  await current.getByRole('button', { name: '保存修改', exact: true }).click()
+  // 保存修改收进「更多维护操作」菜单（main-v2#L1374）。
+  await current.getByRole('button', { name: '更多维护操作', exact: true }).click()
+  await current.getByRole('menuitem', { name: '保存修改', exact: true }).click()
   await current.getByRole('button', { name: '提交修改', exact: true }).click()
   await current.waitForFunction(() => window.probe.releasePreview)
   await current.evaluate(() => window.probe.setSchema('other')); await current.waitForFunction(() => window.probe.schema === 'other')

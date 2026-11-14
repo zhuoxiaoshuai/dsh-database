@@ -1,0 +1,12 @@
+/* slice: m13-21.css (frozen 1652-1662) */
+@media (max-width:760px){.db-similar-table .db-similar-col-dialect{display:none}}
+@media (max-width:560px){.db-similar-table .db-similar-col-tables{display:none}}
+.db-merge-equal-note{font-size:12px;line-height:18px;color:var(--db-muted);overflow-wrap:anywhere}
+.db-merge-skip{position:relative}
+.db-merge-skip>summary{list-style:none;cursor:pointer;height:24px;display:inline-flex;align-items:center}
+.db-merge-skip>summary::-webkit-details-marker{display:none}
+.db-merge-skip-menu{position:absolute;left:0;bottom:calc(100% + 4px);z-index:25;min-width:190px;display:flex;flex-direction:column;gap:2px;padding:6px;border:1px solid var(--db-line);border-radius:4px;background:var(--db-overlay-panel);box-shadow:0 8px 24px rgba(0,0,0,.24)}
+.db-merge-source-note{position:relative;flex:none}
+
+/* ===== 区域验收 A/C/D 修复（2026-11-14，按 GA-02/03/06/07/08/09 裁决） ===== */
+/* GA-03 页签条：动作组移到右端；hover 用 --db-hover，未激活脏点用 warn，关闭位 hover 用 line-strong。 */

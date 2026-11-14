@@ -1,0 +1,44 @@
+/* slice: m02-29.css (frozen 1680-1685) */
+.db-conn-tree .db-tree-icon{width:13px;height:13px}
+.db-workbench .db-tree-dialect{width:13px;height:13px;color:var(--db-accent)}
+.db-conn-tree .db-tree-status{width:5px;height:5px}
+.db-tree-folder>.db-tree-row .db-tree-icon{color:var(--db-muted)}
+.db-workbench .db-conn-tree .db-tree-icon-table{color:var(--db-muted)}
+/* ===== 共享层 SC-TREE-HIER（m02 定义；m12/m13 只消费，不得再写第二份）=====
+   设计缺省登记：main-v2 只规定了缩进（L124-125 padding-left = 8 + depth*14、L26 --indent/--twist = 14），
+   全文没有阶层线规格。本块的连接线 = 「设计缺省 + Navicat 惯例 + 用户明确要求」三者合成的口径：
+   导轨 1px、拐角半径 8、横臂 7（= 14/2，正好落到子级箭头列左缘）、步长仍 14、末子项截断。
+   颜色设计未定义，按档取值：浅色 --db-line；深色 --db-line-strong（--db-line 在深底只有约 1.4:1，等于没画）。
+   缩进阶梯在这里是唯一一份定义，几何全由 --tree-step 参与计算；m10 旧台阶的 5 条固定值规则已被本块逐级覆盖，
+   m10 侧可择机删除那 5 条死规则（本模块不改别人的片）。 */
+.db-conn-tree{--tree-step:14px;--tree-rail:1px;--tree-line:var(--db-line)}
+/* 缩进阶梯（padding 模式：连接树 / 对象树）：8 + depth×step，depth 1..7；depth 0 由基础规则 8px 给出 */
+.db-object-tree.db-conn-tree .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 1 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 2 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 3 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 4 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 5 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 6 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 7 * var(--tree-step))}
+/* 导轨 x：margin 模式（搜索树）kids 已随缩进右移，导轨贴 kids 左缘 1px；padding 模式 kids 不右移，需逐层给值 15 + 14×(父级深度) */
+.db-object-tree.db-conn-tree .db-tree-kids{--tree-rail:15px}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids{--tree-rail:29px}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:43px}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:57px}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:71px}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:85px}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:99px}
+/* 每个子项自绘一段竖导轨，铺满自身高度（含子树），兄弟间自然接续；z-index 保证悬停/选中底色不吞掉导轨 */
+.db-conn-tree .db-tree-kids>:is(.db-tree-branch,.db-tree-folder-row,.db-tree-conn-row,.db-tree-leaf){position:relative}
+.db-conn-tree .db-tree-kids>:is(.db-tree-branch,.db-tree-folder-row,.db-tree-conn-row,.db-tree-leaf)::before{content:'';position:absolute;left:var(--tree-rail);top:0;bottom:0;width:1px;background:var(--tree-line);pointer-events:none;z-index:1}
+/* 横臂 7px：从导轨右缘伸到子级箭头列左缘，落在子行垂直中线 */
+.db-conn-tree .db-tree-kids>:is(.db-tree-branch,.db-tree-folder-row,.db-tree-conn-row,.db-tree-leaf)::after{content:'';position:absolute;left:var(--tree-rail);top:10px;width:7px;height:1px;background:var(--tree-line);pointer-events:none;z-index:1}
+/* 末子项截断：竖线止于自身行中线并右折成 └ 拐角 */
+.db-conn-tree .db-tree-kids>:is(.db-tree-branch,.db-tree-folder-row,.db-tree-conn-row,.db-tree-leaf):last-child::before{bottom:auto;height:11px;width:8px;box-sizing:border-box;background:none;border-left:1px solid var(--tree-line);border-bottom:1px solid var(--tree-line);border-bottom-left-radius:8px}
+.db-conn-tree .db-tree-kids>:is(.db-tree-branch,.db-tree-folder-row,.db-tree-conn-row,.db-tree-leaf):last-child::after{content:none}
+/* 根分组缝 6px（main-v2 L139 .tree-gap）：模型保证同层子文件夹在连接之前，故唯一分组边界 = 末个根文件夹行接首个根连接行。
+   纯 CSS（margin）实现，不插 DOM，不参与拖拽落点索引。 */
+.db-object-tree.db-conn-tree>.db-tree-folder-row+.db-tree-conn-row{margin-top:6px}
+/* 深色档导轨亮一档（浅色 --db-line 在深底约 1.4:1，无法承担层级标记） */
+.db-workbench.db-dark .db-conn-tree,.db-workbench .db-conn-tree.db-dark,html.dark .db-conn-tree,html[data-theme=dark] .db-conn-tree,body[data-ds-dark-theme] .db-conn-tree{--tree-line:var(--db-line-strong)}
+/* GA-02 搜索框 24、工具条按钮 20（设计 main-v2 .side-tools .icon-btn）。 */

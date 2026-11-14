@@ -1,3 +1,4 @@
+import { installedApi } from './lib/installed-api.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID, randomBytes } from 'node:crypto'
@@ -60,7 +61,7 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     }
     stage = 'installed connection and API'
     const input = { name: `${dialect} installed acceptance`, dialect, host: '127.0.0.1', port, database: dialect === 'mysql' ? schema : service, username: dialect === 'mysql' ? 'root' : schema, password, oracleMode: 'service', environment: 'test' }
-    const api = body => page.evaluate(async ({ sessionId, body }) => { const response = await fetch('/plugins/database/connections?conversationId=' + encodeURIComponent(sessionId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: response.status, body: await response.json() } }, { sessionId, body })
+    const api = installedApi(page, sessionId)
     const connected = await api({ action: 'connect', input }); assert.equal(connected.status, 200); const connection = connected.body
     removePluginConnection = () => api({ action: 'remove', id: connection.id })
     assert.ok(connection.generation)

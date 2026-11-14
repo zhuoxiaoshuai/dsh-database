@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 const directory = resolve('artifacts/fact-adoption')
 await mkdir(directory, { recursive: true })
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
@@ -22,7 +22,7 @@ const bridge = { mode: 'host', tables: () => [],
   catalog: async () => ({ items: [{ name: 'app' }, { name: 'other' }], columns: [], indexes: { values: [] } }),
   maintenance: async (_connection, input) => {
     if (input.kind === 'capability') {
-      const capability = { id: 'cap', source: 'query', schema: input.schema, table: 'demo', canEnable: true, canUpdate: true, canInsert: false, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
+      const capability = { id: 'cap', source: 'query', schema: input.schema, table: 'demo', canEnable: true, canUpdate: true, canInsert: false, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], insertColumns: [], updateColumns: ['value'], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
       if (api.holdCapability) { api.holdCapability = false; return new Promise(resolve => { api.releaseCapability = () => resolve(capability) }) }
       return capability
     }
@@ -65,13 +65,8 @@ function GridApp() {
 createRoot(document.getElementById('app')).render(mode === 'bus' ? <BusApp /> : mode === 'grid' ? <GridApp /> : <HookApp />)
 ` }, bundle: true, format: 'esm', outdir: directory, entryNames: 'probe' })
 await writeFile(resolve(directory, 'index.html'), '<html><head><meta charset="utf-8"><link rel="stylesheet" href="/probe.css"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app" class="db-workbench"></div><script type="module" src="/probe.js"></script></body></html>')
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://fixture').pathname
-  try { response.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html'); response.end(await readFile(resolve(directory, '.' + (path === '/' ? '/index.html' : path)))) }
-  catch { response.writeHead(404); response.end() }
-})
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const server = await startFixtureServer(directory)
+const browser = await launchBrowser({ headless: true })
 const findings = [], errors = []
 async function page(mode) { const page = await browser.newPage(); page.on('pageerror', error => errors.push(error.message)); await page.goto('http://127.0.0.1:' + server.address().port + '/?mode=' + mode); await page.waitForFunction(() => window.probe); return page }
 try {
@@ -158,10 +153,15 @@ try {
   await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.getByLabel('编辑 value', { exact: true }).fill('changed'); await current.getByLabel('编辑 value', { exact: true }).press('Enter')
   await current.evaluate(() => window.probe.setSchema('other'))
   await current.getByText(/原目标 app 的结果仅供查看/).waitFor()
-  assert.equal(await current.getByRole('button', { name: '保存修改', exact: true }).isDisabled(), true)
+  // 保存修改是「更多维护操作」菜单项（main-v2#L1374），先从菜单取。
+  await current.getByRole('button', { name: '更多维护操作', exact: true }).click()
+  assert.equal(await current.getByRole('menuitem', { name: '保存修改', exact: true }).isDisabled(), true)
+  await current.keyboard.press('Escape')
   assert.equal(await current.evaluate(() => window.probe.maintenanceTargets.length), 0)
   await current.evaluate(() => window.probe.setSchema('app'))
-  assert.equal(await current.getByRole('button', { name: '保存修改', exact: true }).isDisabled(), true)
+  await current.getByRole('button', { name: '更多维护操作', exact: true }).click()
+  assert.equal(await current.getByRole('menuitem', { name: '保存修改', exact: true }).isDisabled(), true)
+  await current.keyboard.press('Escape')
   findings.push({ id: 'manual-grid-frozen-draft', status: 'PASS' }); await current.close()
 
   assert.deepEqual(errors, [])

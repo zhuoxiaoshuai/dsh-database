@@ -1,0 +1,33 @@
+/* slice: m02-10.css (frozen 560-591) */
+.db-workbench .db-conn-tree .db-tree-icon-schema{color:var(--db-muted)}
+.db-workbench .db-conn-tree .db-tree-icon-schema.is-current{color:var(--db-ok)}
+
+.db-workbench .db-conn-tree .db-tree-icon-table{color:var(--db-info)}
+.db-workbench .db-conn-tree .db-tree-icon-view{color:var(--db-sql-keyword)}
+.db-workbench .db-conn-tree .db-tree-icon-fields{color:var(--db-info)}
+.db-workbench .db-conn-tree .db-tree-icon-col{color:var(--db-muted)}
+.db-workbench .db-conn-tree .db-tree-icon-pk{color:var(--db-warn)}
+.db-workbench .db-conn-tree .db-tree-icon-indexes,.db-workbench .db-conn-tree .db-tree-icon-index{color:var(--db-warn)}
+/* 未连接的连接行只把方言标识去饱和为灰色，行底与文字保持常规。 */
+.db-conn-tree :where(.db-tree-conn-row.is-off)>.db-tree-conn>.db-tree-row :where(.db-tree-dialect-mark){filter:grayscale(1);opacity:.75}
+.db-conn-tree .db-tree-row:hover,.db-conn-tree .db-tree-leaf:hover{background:var(--db-hover)}
+.db-conn-tree .db-tree-row.is-selected,.db-conn-tree .db-tree-leaf.is-selected{background:var(--db-row-sel);color:var(--db-text);box-shadow:inset 2px 0 0 var(--db-accent)}
+.db-dark .db-conn-tree .db-tree-row.is-selected,.db-dark .db-conn-tree .db-tree-leaf.is-selected{color:var(--db-text)}
+.db-conn-tree .db-tree-row.is-selected .db-tree-label{color:var(--db-text)}
+.db-conn-tree .db-tree-row small,.db-conn-tree .db-tree-leaf small{color:var(--db-muted);font-weight:400;margin-left:2px;flex:none;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-tree-conn>.db-tree-row{padding-left:8px;font-weight:500;min-height:20px;line-height:20px;align-items:center}
+.db-tree-conn-row{position:relative;display:block;min-width:0}
+.db-tree-conn-row>.db-tree-conn{min-width:0}
+.db-tree-conn-row>.db-tree-conn>.db-tree-row{padding-right:28px}
+/* 取消常驻：常驻按钮出现时把名称让开，避免压到按钮下面 */
+.db-tree-conn-row:has(.db-tree-conn-actions .is-pinned)>.db-tree-conn>.db-tree-row{padding-right:52px}
+.db-tree-conn-actions{position:absolute;top:2px;right:2px;display:flex;align-items:center;gap:0;padding:0;flex-shrink:0;z-index:1}
+.db-tree-conn-actions .db-icon-button{width:24px;height:24px;visibility:hidden}
+.db-tree-conn-actions .db-icon-button.is-pinned{visibility:visible}
+.db-tree-conn-row:hover>.db-tree-conn-actions .db-icon-button,.db-tree-conn-row:focus-within>.db-tree-conn-actions .db-icon-button,.db-tree-conn-row:has(>.db-tree-conn>.is-selected)>.db-tree-conn-actions .db-icon-button{visibility:visible}
+@media(hover:none){.db-tree-conn-actions .db-icon-button{visibility:visible}}
+.db-conn-tree .db-tree-leaf{padding-left:22px;font-weight:400;border:0;background:transparent;min-height:20px}
+.db-tree-hint{margin:2px 0 4px 0;padding-left:22px;font-size:12px}
+/* 搜索命中高亮：只强调片段，不改变行高与配色层级 */
+.db-tree-hit{background:color-mix(in srgb,var(--db-accent) 22%,transparent);color:inherit;border-radius:2px;padding:0 1px}
+/* 结果区顶部提示条：命中数 / 搜索全部 / 进度与取消 */

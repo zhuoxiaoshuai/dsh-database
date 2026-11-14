@@ -1,0 +1,3 @@
+/* slice: m01-06.css (frozen 521-522) */
+.db-sidebar-toolbar{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:var(--db-border-width) solid var(--db-line);flex-shrink:0}
+.db-sidebar-toolbar .db-catalog-search{flex:1;padding:0;border:0;min-width:0}

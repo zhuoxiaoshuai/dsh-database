@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 import { parseKafkaCommand } from '../src/shared/kafka-command.mjs'
 
 const outdir = resolve('artifacts/kafka-command-builder/ui')
@@ -17,7 +17,7 @@ const server=createServer(async(request,response)=>{
   try{const body=await readFile(file);response.writeHead(200,{'Content-Type':file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'text/html'});response.end(body)}catch{response.writeHead(404);response.end()}
 })
 await new Promise(done=>server.listen(0,'127.0.0.1',done))
-const browser=await chromium.launch({channel:'msedge',headless:true})
+const browser=await launchBrowser({headless:true})
 const checks=[],errors=[]
 const url=`http://127.0.0.1:${server.address().port}/`
 async function create(width=1200,theme='light'){
@@ -176,9 +176,10 @@ try{
       await workspace.getByRole('tab',{name:'查询',exact:true}).click()
       await page.evaluate(()=>window.kafkaBuilderFixture.state.releaseRun())
       await page.waitForTimeout(100)
-      assert.equal((await editor.innerText()).trim(),'')
+      assert.equal((await editor.innerText()).trim(),'TOPICS\nGROUPS', 'reconnect preserves the manual command draft')
       assert.equal(await page.evaluate(()=>window.kafkaBuilderFixture.state.runs.length),1)
-      assert.equal(await workspace.getByRole('tab',{name:/结果 1/}).count(),0)
+      await workspace.getByText('这是原连接的结果快照，仅供查看。', { exact: true }).waitFor()
+      assert.equal(await workspace.getByRole('tab',{name:/结果 1/}).count(),1)
       checks.push({partialSelectionRejected:true,lateRunIsolated:true,noNextDispatchAfterReconnect:true})
     }finally{await page.close()}
   }
@@ -214,13 +215,13 @@ try{
       await again.getByRole('button',{name:'取消',exact:true}).click()
       await page.evaluate(()=>window.kafkaBuilderFixture.reconnect())
       await workspace.getByRole('tab',{name:'查询',exact:true}).click()
-      const fresh=await builder();assert.equal(await fresh.getByLabel('Kafka 命令操作').inputValue(),'peek')
+      const fresh=await builder();assert.equal(await fresh.getByLabel('Kafka 命令操作').inputValue(),'group', 'reconnect retains the selected builder draft')
       await fresh.getByRole('button',{name:'取消',exact:true}).click()
       await page.evaluate(()=>window.kafkaBuilderFixture.setEnvironment('uat'))
       const uat=await builder()
       assert.equal(await uat.locator('option[value="produce"]').isDisabled(),true)
       await uat.getByRole('button',{name:'取消',exact:true}).click()
-      checks.push({onDemand:true,paging:true,manualInput:true,retry:true,staleCandidates:true,generationReset:true,uat:true})
+      checks.push({onDemand:true,paging:true,manualInput:true,retry:true,staleCandidates:true,generationDraftPreserved:true,uat:true})
     }finally{await page.close()}
   }
   assert.deepEqual(errors,[])

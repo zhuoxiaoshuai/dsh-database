@@ -1,0 +1,5 @@
+/* slice: m13-09.css (frozen 901-904) */
+.db-nacos-config{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;padding:12px;gap:8px;overflow:hidden}
+.db-nacos-editor{flex:1;min-height:100px;min-width:0;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);overflow:hidden;background:var(--db-editor)}
+.db-nacos-editor .cm-editor{height:100%;background:var(--db-editor);color:var(--db-text)}
+.db-nacos-config p{margin:0}

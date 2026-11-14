@@ -1,0 +1,7 @@
+/* slice: m06-17.css (frozen 1569-1574) */
+.db-workbench .db-query-result-search-slot .db-grid-search input.db-grid-search-input:focus,
+.db-workbench .db-query-result-search-slot .db-grid-search input.db-grid-search-input:focus-visible{border-color:var(--db-accent);outline:none}
+.db-query-result-search-slot .db-grid-search-count{min-width:34px;text-align:right}
+.db-workbench .db-query-result-search-slot .db-grid-search>button.db-grid-search-btn{width:19px;height:19px;min-height:19px;padding:0;display:grid;place-items:center;border:0;background:transparent;color:var(--db-muted)}
+.db-workbench .db-query-result-search-slot .db-grid-search>button.db-grid-search-btn:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+/* 设计 .fb-hint（main-v2#L421）：纯文本、margin-left:auto 贴右、无边框；字号 9.5 与可读性下限冲突，保留 10 并登记偏差。 */

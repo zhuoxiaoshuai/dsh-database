@@ -1,0 +1,77 @@
+/* slice: m05-03.css (frozen 1740-1792) */
+.db-workbench .db-editor .cm-gutters{width:38px;min-width:38px;box-sizing:border-box;padding:0;background:var(--db-panel);color:var(--db-placeholder);border-right:1px solid var(--db-line)}
+.db-workbench .db-editor .cm-gutter{width:100%;min-width:0}
+.db-workbench .db-editor .cm-lineNumbers .cm-gutterElement{width:100%;min-width:0;box-sizing:border-box;padding:0 7px 0 0;color:var(--db-placeholder)}
+.db-workbench .db-editor .cm-content{padding-left:10px;padding-right:10px}
+@media (max-width:1024px){
+  .db-workbench .db-editor .cm-gutters{width:32px;min-width:32px}
+  .db-workbench .db-editor .cm-lineNumbers .cm-gutterElement{padding-right:5px}
+  .db-workbench .db-editor .cm-content{padding-left:8px;padding-right:8px}
+}
+
+/* GA-05-C04：命中底色用设计值 #F4EDDD/#3A3323（--db-warn-tint），不再用旧的 --db-search-match。 */
+.db-workbench .db-editor .cm-searchMatch,
+.db-workbench .db-editor .cm-searchMatch.cm-searchMatch-selected{background:var(--db-warn-tint)!important}
+
+/* GA-05-L06~L13（设计：main-v2 L446-456 / L784-798；窄稿 L300-310 / L563-576）。
+   面板 = 编辑器右上浮层：326 宽；查找行 28 / 替换行 28 / 快捷键栏 18。
+   两行控件按列对齐，快捷键提示独占底栏，不再与 Aa / .* / W 同排。 */
+.db-workbench .db-editor .cm-panels{position:absolute;left:auto;top:6px;right:10px;width:326px;z-index:5;border:1px solid var(--db-line-strong);background:var(--db-panel);box-shadow:0 6px 18px rgba(38,53,47,.16)}
+.db-workbench[data-db-scheme=dark] .db-editor .cm-panels{box-shadow:0 6px 18px rgba(0,0,0,.42)}
+.db-workbench .db-editor .cm-search{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 30px 19px 19px 19px 20px 20px 20px 19px;grid-template-rows:28px 28px 18px;row-gap:0;align-items:center;column-gap:4px;padding:0 5px;box-sizing:border-box;background:var(--db-panel)}
+/* 设计 .cmf-row 每行带底分隔线（main-v2 L449）；用伪元素画，不改 DOM。 */
+.db-workbench .db-editor .cm-search::before{content:'';position:absolute;left:0;right:0;top:28px;height:1px;background:var(--db-line);pointer-events:none}
+.db-workbench .db-editor .cm-search>br{display:none}
+.db-workbench .db-editor .cm-search>input,
+.db-workbench .db-editor .cm-search>button,
+.db-workbench .db-editor .cm-search>label,
+.db-workbench .db-editor .cm-search>.db-cm-search-count,
+.db-workbench .db-editor .cm-search>.db-cm-search-foot{margin:0}
+/* 输入框：设计 .cmf-field（main-v2 L450-451）20 高、5px 内距、11px 字。 */
+.db-workbench .db-editor .cm-search>input{height:20px;min-width:0;box-sizing:border-box;padding:0 5px;border:1px solid var(--db-line);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:11px;outline:none}
+.db-workbench .db-editor .cm-search>input:focus{border-color:var(--db-accent)}
+.db-workbench .db-editor .cm-search>input[name=search]{grid-area:1/1}
+.db-workbench .db-editor .cm-search>.db-cm-search-count{grid-area:1/2;font:10px/1 var(--db-mono);color:var(--db-placeholder);text-align:right;white-space:nowrap}
+/* 按钮：设计 .cmf-act（main-v2 L452-453）19 高、10px 字；图标键收成 19 方框，避免原生文本挤在一起。 */
+.db-workbench .db-editor .cm-search>button{height:19px;padding:0 6px;box-sizing:border-box;border:1px solid var(--db-line);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:10px;line-height:1;white-space:nowrap}
+.db-workbench .db-editor .cm-search>button:hover{background:var(--db-hover)}
+.db-workbench .db-editor .cm-search>button[name=prev],
+.db-workbench .db-editor .cm-search>button[name=next],
+.db-workbench .db-editor .cm-search>button[name=select]{width:19px;padding:0;font-size:0}
+.db-workbench .db-editor .cm-search>button[name=prev]::before{content:'↑';font-size:11px;line-height:1}
+.db-workbench .db-editor .cm-search>button[name=next]::before{content:'↓';font-size:11px;line-height:1}
+.db-workbench .db-editor .cm-search>button[name=select]::before{content:'≡';font-size:11px;line-height:1}
+.db-workbench .db-editor .cm-search>button[name=prev]{grid-area:1/3}
+.db-workbench .db-editor .cm-search>button[name=next]{grid-area:1/4}
+.db-workbench .db-editor .cm-search>button[name=select]{grid-area:1/5}
+/* 三个开关：原生 checkbox 隐藏，::after 显示 Aa / .* / W；选中态用强调色（对应设计 Aa 按钮语义）。 */
+.db-workbench .db-editor .cm-search>label{position:relative;height:19px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;border:1px solid var(--db-line);background:var(--db-surface);color:var(--db-muted);font-size:0;line-height:1;cursor:pointer}
+.db-workbench .db-editor .cm-search>label>input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
+.db-workbench .db-editor .cm-search>label::after{font-size:10px;line-height:1}
+.db-workbench .db-editor .cm-search>label:has(input:checked){border-color:var(--db-accent);background:var(--db-accent);color:var(--db-on-accent)}
+.db-workbench .db-editor .cm-search>label:nth-of-type(1){grid-area:1/6}
+.db-workbench .db-editor .cm-search>label:nth-of-type(2){grid-area:1/7}
+.db-workbench .db-editor .cm-search>label:nth-of-type(3){grid-area:1/8}
+.db-workbench .db-editor .cm-search>label:nth-of-type(1)::after{content:'Aa'}
+.db-workbench .db-editor .cm-search>label:nth-of-type(2)::after{content:'.*'}
+.db-workbench .db-editor .cm-search>label:nth-of-type(3)::after{content:'W'}
+.db-workbench .db-editor .cm-search>input[name=replace]{grid-area:2/1/3/5}
+.db-workbench .db-editor .cm-search>button[name=replace]{grid-area:2/5/3/7}
+.db-workbench .db-editor .cm-search>button[name=replaceAll]{grid-area:2/7/3/10}
+.db-workbench .db-editor .cm-search>button[name=close]{grid-area:1/9;position:static;width:19px;height:19px;padding:0;border:1px solid var(--db-line);background:var(--db-surface);font-size:11px;line-height:1}
+.db-workbench .db-editor .cm-search>.db-cm-search-foot{grid-area:3/1/4/10;margin:0 -5px;height:18px;display:flex;align-items:center;padding:0 6px;border-top:1px solid var(--db-line);background:var(--db-nav);font-size:9px;line-height:1;color:var(--db-muted);white-space:nowrap;overflow:hidden}
+/* 窄档（spec-v2 L692：300 宽；C-08 裁决行高与宽档一致 28/28/18），控件整体降 1px。 */
+@media (max-width:1024px){
+  .db-workbench .db-editor .cm-panels{top:5px;right:6px;width:300px;box-shadow:var(--db-shadow)}
+  .db-workbench .db-editor .cm-search{grid-template-columns:minmax(0,1fr) 26px 18px 18px 18px 18px 18px 18px 18px;grid-template-rows:28px 28px 18px;row-gap:0;column-gap:3px;padding:0 4px}
+  .db-workbench .db-editor .cm-search::before{top:28px}
+  .db-workbench .db-editor .cm-search>input{height:19px;font-size:12px}
+  .db-workbench .db-editor .cm-search>button{height:18px;font-size:9.5px}
+  .db-workbench .db-editor .cm-search>button[name=prev],
+  .db-workbench .db-editor .cm-search>button[name=next],
+  .db-workbench .db-editor .cm-search>button[name=select],
+  .db-workbench .db-editor .cm-search>button[name=close]{width:18px;height:18px}
+  .db-workbench .db-editor .cm-search>label{height:18px}
+  .db-workbench .db-editor .cm-search>.db-cm-search-count{font-size:9.5px}
+  .db-workbench .db-editor .cm-search>.db-cm-search-foot{height:18px;margin:0 -4px;padding:0 5px;font-size:8.5px}
+}

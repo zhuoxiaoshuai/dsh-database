@@ -5,7 +5,7 @@ import { join, resolve, sep } from 'node:path'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { chromium } from 'playwright'
+import { launchBrowser } from './lib/browser.mjs'
 
 const receipt = JSON.parse(await readFile(resolve('../plugin-installer/.pack/state/latest.json'), 'utf8'))
 const item = receipt.packages.find(p => p.id === 'database')
@@ -63,7 +63,7 @@ try {
       if (label !== 'warm') assert.match(run.stdout(), /正在准备/)
       else assert.doesNotMatch(run.stdout(), /正在准备|正在展开|正在安装/)
       if (label === 'cold') {
-        browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+        browser = await launchBrowser({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
         const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
         const errors = []; page.on('pageerror', e => errors.push(e.message))
         const external = []; await page.route('**/*', route => { if (route.request().url().startsWith(run.url)) return route.continue(); external.push(route.request().url()); return route.abort() })

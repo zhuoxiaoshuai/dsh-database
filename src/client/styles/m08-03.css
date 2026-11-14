@@ -1,0 +1,3 @@
+/* slice: m08-03.css (frozen 354-355) */
+.db-query-result-foot{grid-row:4;min-height:24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:2px 8px;padding:0 8px;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-panel);overflow:hidden}
+/* 对象页页脚固定两行：查找/翻页一行、维护动作一行，避免窄栏下逐项换行堆到 4 行。须置于 .db-query-result-foot 之后才能覆盖 flex-wrap。 */

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { createServer } from 'node:net'
+import { freePort } from './lib/free-port.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Kafka, logLevel } from 'kafkajs'
 import { ConnectionService } from '../src/host/connection-service.ts'
-import { memoryPasswordProtector } from '../src/host/saved-connections.ts'
+import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 
 const exec = promisify(execFile)
 const image = 'apache/kafka@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837'
@@ -16,13 +16,6 @@ const label = 'dsh.database.kafka.tls.probe'
 const run = (file, args, timeout = 120000) => exec(file, args, { windowsHide: true, timeout, maxBuffer: 1048576 })
 const docker = async args => (await run('docker', args)).stdout.trim()
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function freePort() {
-  const server = createServer()
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
-  const port = server.address().port
-  await new Promise(resolve => server.close(resolve))
-  return port
-}
 
 const marker = randomUUID()
 const root = await mkdtemp(join(tmpdir(), 'dsh-kafka-tls-'))
@@ -96,22 +89,22 @@ try {
   service = new ConnectionService(() => true, root, undefined, memoryPasswordProtector)
   const input = { dialect: 'kafka', name: 'TLS probe', brokers: [`127.0.0.1:${tlsPort}`], tls: true, caPem,
     saslMechanism: 'none', username: '', password: '', environment: 'sit', rememberPassword: true }
-  const accepted = await service.open('owner', input, true)
+  const accepted = await service.open(input, true)
   assert.equal(accepted.version, 'Kafka')
-  const tlsConnection = await service.open('owner', input, false)
+  const tlsConnection = await service.open(input, false)
   const peekText = `PEEK ${JSON.stringify(topic)} PARTITION 0 FROM BEGINNING LIMIT 1`
   const read = async connection => {
-    const result = await service.executeText('owner', connection.id, connection.generation, peekText)
+    const result = await service.executeText({ owner: 'owner', connectionId: connection.id, generation: connection.generation, text: peekText })
     assert.equal(result.messages?.[0]?.value?.text, 'authenticated-read')
   }
   await read(tlsConnection)
-  await assert.rejects(service.open('owner', { ...input, caPem: '' }, true))
+  await assert.rejects(service.open({ ...input, caPem: '' }, true))
   const saslInput = { ...input, brokers: [`127.0.0.1:${saslPort}`], saslMechanism: 'plain', username: 'reader', password: readerPassword }
-  assert.equal((await service.open('owner', saslInput, true)).version, 'Kafka')
-  await read(await service.open('owner', saslInput, false))
+  assert.equal((await service.open(saslInput, true)).version, 'Kafka')
+  await read(await service.open(saslInput, false))
   const plainWithoutTls = { ...saslInput, brokers: [`127.0.0.1:${saslPlainPort}`], tls: false, caPem: '' }
-  await read(await service.open('owner', plainWithoutTls, false))
-  await assert.rejects(service.open('owner', { ...saslInput, password: 'wrong' }, true))
+  await read(await service.open(plainWithoutTls, false))
+  await assert.rejects(service.open({ ...saslInput, password: 'wrong' }, true))
   try {
     for (const mechanism of ['SCRAM-SHA-256', 'SCRAM-SHA-512']) {
       await docker(['exec', id, '/opt/kafka/bin/kafka-configs.sh', '--bootstrap-server', 'localhost:9096', '--alter',
@@ -121,37 +114,37 @@ try {
     const detail = String(error.stderr || error.message || '').replaceAll(readerPassword, '[REDACTED]').replaceAll(password, '[REDACTED]')
     throw new Error(`SCRAM 测试凭据创建失败：${detail.slice(-600)}`)
   }
-  assert.equal((await service.open('owner', { ...saslInput, saslMechanism: 'scram-sha-256' }, true)).version, 'Kafka')
-  await read(await service.open('owner', { ...saslInput, saslMechanism: 'scram-sha-256' }, false))
+  assert.equal((await service.open({ ...saslInput, saslMechanism: 'scram-sha-256' }, true)).version, 'Kafka')
+  await read(await service.open({ ...saslInput, saslMechanism: 'scram-sha-256' }, false))
   const scramInput = { ...saslInput, saslMechanism: 'scram-sha-512' }
-  assert.equal((await service.open('owner', scramInput, true)).version, 'Kafka')
-  await read(await service.open('owner', scramInput, false))
-  const saved = await service.open('owner', scramInput, false)
+  assert.equal((await service.open(scramInput, true)).version, 'Kafka')
+  await read(await service.open(scramInput, false))
+  const saved = await service.open(scramInput, false)
   const record = await readFile(join(root, 'database-workspace.json'), 'utf8')
   if (record.includes(readerPassword) || record.includes(caPem) || !saved.hasPassword || !saved.hasCa) {
     throw new Error('Kafka SCRAM 凭据或 CA 保存及脱敏异常。')
   }
   await service.dispose()
   service = new ConnectionService(() => true, root, undefined, memoryPasswordProtector)
-  await service.restoreRemembered('owner')
+  await service.open({...scramInput,password:'',caPem:'',useSavedPassword:true,rememberPassword:true},false,saved.id)
   const restoreDeadline = Date.now() + 15000
-  while (!service.list('owner').some(item => item.id === saved.id && item.live) && Date.now() < restoreDeadline) {
+  while (!service.list().some(item => item.id === saved.id && item.live) && Date.now() < restoreDeadline) {
     await new Promise(resolve => setTimeout(resolve, 100))
   }
-  if (!service.list('owner').some(item => item.id === saved.id && item.live)) throw new Error('Kafka SCRAM 保存连接恢复异常。')
+  if (!service.list().some(item => item.id === saved.id && item.live)) throw new Error('Kafka SCRAM 保存连接恢复异常。')
   const acl = async args => docker(['exec', id, '/opt/kafka/bin/kafka-acls.sh', '--bootstrap-server', 'localhost:9096', ...args])
   const deniedGroup = ['--deny-principal', 'User:reader', '--operation', 'READ', '--group', 'dsh-peek-', '--resource-pattern-type', 'prefixed']
   await acl(['--add', ...deniedGroup])
   try {
-    const restricted = await service.open('owner', saslInput, false)
-    const denied = await service.executeText('owner', restricted.id, restricted.generation, peekText).then(value => value.reason === 'error' || !value.messages?.length, () => true)
+    const restricted = await service.open(saslInput, false)
+    const denied = await service.executeText({ owner: 'owner', connectionId: restricted.id, generation: restricted.generation, text: peekText }).then(value => value.reason === 'error' || !value.messages?.length, () => true)
     assert.equal(denied, true, 'Group ACL 拒绝后不得读取消息')
   } finally { await acl(['--remove', '--force', ...deniedGroup]) }
   const deniedTopic = ['--deny-principal', 'User:reader', '--operation', 'READ', '--topic', topic]
   await acl(['--add', ...deniedTopic])
   try {
-    const restricted = await service.open('owner', saslInput, false)
-    const denied = await service.executeText('owner', restricted.id, restricted.generation, peekText).then(value => value.reason === 'error' || !value.messages?.length, () => true)
+    const restricted = await service.open(saslInput, false)
+    const denied = await service.executeText({ owner: 'owner', connectionId: restricted.id, generation: restricted.generation, text: peekText }).then(value => value.reason === 'error' || !value.messages?.length, () => true)
     assert.equal(denied, true, 'Topic ACL 拒绝后不得读取消息')
   } finally { await acl(['--remove', '--force', ...deniedTopic]) }
   console.log(JSON.stringify({ tlsRead: 'PASS', customCa: 'PASS', badCa: 'PASS', saslPlainTlsRead: 'PASS', saslPlainNoTlsRead: 'PASS',

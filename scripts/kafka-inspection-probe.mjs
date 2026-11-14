@@ -3,7 +3,7 @@ import { Kafka, logLevel } from 'kafkajs'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { ConnectionService } from '../src/host/connection-service.ts'
-import { memoryPasswordProtector } from '../src/host/saved-connections.ts'
+import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 
 if (!process.env.DSH_KAFKA_BROKERS) throw new Error('此验收仅允许 withKafkaFixture 提供的隔离 Broker。')
 const brokers = process.env.DSH_KAFKA_BROKERS.split(',')
@@ -20,7 +20,7 @@ try {
   await admin.setOffsets({ groupId: old, topic, partitions: [{ partition: 0, offset: '1' }, { partition: 1, offset: '0' }] })
   await consumer.connect(); await consumer.subscribe({ topic, fromBeginning: true })
   await consumer.run({ autoCommit: false, eachMessage: async () => {} })
-  const connection = await service.open('inspection', { dialect: 'kafka', name: 'Isolated Kafka inspection', brokers, tls: false, saslMechanism: 'none', environment: 'sit' }, false)
+  const connection = await service.open({ dialect: 'kafka', name: 'Isolated Kafka inspection', brokers, tls: false, saslMechanism: 'none', environment: 'sit' }, false)
   const read = input => service.explorerRead('inspection', connection.id, connection.generation, input)
   const fresh = await read({ ref: `topic-groups:${encodeURIComponent(topic)}`, refresh: true })
   assert.equal(fresh.complete, true)
@@ -35,7 +35,7 @@ try {
   assert.equal(summary.totalLag, '1'); assert.equal(summary.topics[0].assignedPartitions, 2)
   const described = await read({ ref: `topic:${encodeURIComponent(topic)}`, refresh: true })
   assert.ok(described.partitions.every(row => row.health === '正常' && row.isr.length === 1))
-  const command = await service.executeText('inspection', connection.id, connection.generation, `TOPIC_GROUPS ${JSON.stringify(topic)}`)
+  const command = await service.executeText({ owner: 'inspection', connectionId: connection.id, generation: connection.generation, text: `TOPIC_GROUPS ${JSON.stringify(topic)}` })
   assert.equal(command.executionStatus, 'succeeded'); assert.ok(command.associations.some(item => item.groupId === active))
   await consumer.disconnect()
   const stopped = await read({ ref: `topic-groups:${encodeURIComponent(topic)}`, refresh: true })

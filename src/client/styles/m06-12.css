@@ -1,0 +1,8 @@
+/* slice: m06-12.css (frozen 1298-1304) */
+.db-workbench .db-query-tab>button[role=tab]{color:var(--db-muted);font-weight:400}
+.db-workbench .db-query-tab.is-active>button[role=tab]{color:var(--db-text);font-weight:600}
+.db-workbench .db-query-tab.is-active .db-unsaved-dot{background:var(--db-accent)}
+.db-workbench .db-result-tabs>button{color:var(--db-muted);font-weight:400}
+.db-workbench .db-result-tabs>button.is-active{color:var(--db-accent);font-weight:600}
+.db-workbench .db-query-result-tabs>button{color:var(--db-muted);font-weight:400}
+.db-workbench .db-query-result-tabs>button[aria-selected=true]{color:var(--db-text);font-weight:600}

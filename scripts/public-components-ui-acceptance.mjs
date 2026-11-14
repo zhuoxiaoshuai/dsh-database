@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {build} from 'esbuild'
-import {chromium} from 'playwright'
 const out=resolve('artifacts/ui/public-components/after');await mkdir(out,{recursive:true})
 await build({stdin:{resolveDir:resolve('.'),loader:'tsx',contents:`
 import React,{useState,useRef} from 'react';import {createRoot} from 'react-dom/client';import './src/client/style.css';
@@ -44,7 +44,7 @@ return <div className={'db-workbench'+(theme.dark?' db-dark':'')} {...theme.attr
 `},bundle:true,format:'esm',outfile:resolve(out,'fixture.js')})
 const html='<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>html,body{margin:0}#app{padding:20px}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>'
 const server=createServer(async(req,res)=>{const name=req.url==='/fixture.js'?'fixture.js':req.url==='/fixture.css'?'fixture.css':null;res.setHeader('content-type',name?.endsWith('.js')?'application/javascript':name?.endsWith('.css')?'text/css':'text/html');res.end(name?await readFile(resolve(out,name)):html)})
-await new Promise(done=>server.listen(0,'127.0.0.1',done));const browser=await chromium.launch({channel:'msedge',headless:true}),page=await browser.newPage({viewport:{width:1280,height:850}}),errors=[],checks=[]
+await new Promise(done=>server.listen(0,'127.0.0.1',done));const browser=await launchBrowser({headless:true}),page=await browser.newPage({viewport:{width:1280,height:850}}),errors=[],checks=[]
 page.on('pageerror',error=>errors.push(error.message));const root=page.locator('[data-instance=main]')
 const show=async name=>{await page.evaluate(name=>window.fixture.setShow(name),name);await page.waitForTimeout(80)}
 const bounded=async locator=>{const bounds=await root.boundingBox(),box=await locator.boundingBox();assert.ok(box&&box.x>=bounds.x-1&&box.y>=bounds.y-1&&box.x+box.width<=bounds.x+bounds.width+1&&box.y+box.height<=bounds.y+bounds.height+1,JSON.stringify({bounds,box}))}
@@ -56,7 +56,7 @@ try{
  }
  checks.push('actual save/structure/filter/connection dialogs: 420/768/1200, light/dark, 14px titles, owned bounds and one scroll body')
  await page.evaluate(()=>window.fixture.setWidth(420));const more=root.getByRole('button',{name:'更多 fixture-long-connection 操作'})
- await more.focus();await page.keyboard.press('Enter');let menu=page.getByRole('menu',{name:'fixture-long-connection 操作'});await menu.waitFor();await bounded(menu);assert.equal(await menu.getByRole('menuitem').count(),5);await page.keyboard.press('End');assert.equal(await page.evaluate(()=>document.activeElement.textContent),'删除');await page.keyboard.press('Escape');assert.equal(await more.evaluate(el=>el===document.activeElement),true)
+ await more.focus();await page.keyboard.press('Enter');let menu=page.getByRole('menu',{name:'fixture-long-connection 操作'});await menu.waitFor();await bounded(menu);assert.equal(await menu.getByRole('menuitem').count(),6);assert.equal(await menu.getByRole('menuitem',{name:'刷新',exact:true}).count(),1);await page.keyboard.press('End');assert.equal(await page.evaluate(()=>document.activeElement.textContent),'删除');await page.keyboard.press('Escape');assert.equal(await more.evaluate(el=>el===document.activeElement),true)
  const row=root.locator('.db-tree-conn>.db-tree-row');await row.click({button:'right'});await menu.waitFor();await bounded(menu);await page.keyboard.press('Escape');await row.focus();await page.keyboard.press('Shift+F10');await menu.waitFor();await bounded(menu);await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>window.fixture.calls.includes('pick')),false)
  checks.push('connection ellipsis, mouse right-click and keyboard context menu share items, placement and focus; opening does not select/reconnect')
  await root.getByRole('button',{name:'公共更多'}).click();await page.getByRole('menu',{name:'公共更多'}).waitFor();await root.getByRole('button',{name:'复制菜单夹具'}).click();await page.getByRole('menu',{name:'结果复制菜单'}).waitFor();assert.equal(await page.getByRole('menu',{name:'公共更多'}).count(),0);await bounded(page.getByRole('menu',{name:'结果复制菜单'}));await page.keyboard.press('Escape')
@@ -69,7 +69,7 @@ try{
 
 
  const input=root.getByRole('textbox',{name:'公共选择'});await input.focus();await page.getByRole('listbox').waitFor();await bounded(page.getByRole('listbox'));await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');assert.equal(await input.inputValue(),'alpha')
- const picker=root.getByRole('textbox',{name:'搜索经验库'});await picker.focus();await page.getByText('经验一',{exact:true}).waitFor();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await page.waitForFunction(()=>window.fixture.calls.includes('SELECT 1'))
+ const picker=root.getByRole('textbox',{name:'搜索查询'});await picker.focus();await page.getByText('经验一',{exact:true}).waitFor();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await page.waitForFunction(()=>window.fixture.calls.includes('SELECT 1'))
  checks.push('search and experience selectors share floating placement and keyboard selection without sharing retrieval logic')
  await show('nested');const parent=root.getByRole('dialog',{name:'父窗口'}),draft=parent.getByRole('textbox',{name:'保持的草稿'});await draft.fill('kept draft');await parent.getByRole('button',{name:'嵌套帮助'}).click();await page.getByRole('dialog',{name:'嵌套帮助'}).waitFor();await page.keyboard.press('Escape');assert.equal(await parent.count(),1);await parent.getByRole('button',{name:'嵌套更多'}).click();await page.getByRole('menu',{name:'嵌套更多'}).getByRole('menuitem',{name:'打开确认'}).click();await root.getByRole('dialog',{name:'嵌套确认'}).waitFor();await page.keyboard.press('Escape');assert.equal(await draft.inputValue(),'kept draft');await page.keyboard.press('Escape');assert.equal(await parent.count(),0)
  checks.push('nested help/menu/confirmation Escape closes only the top surface; parent draft survives')

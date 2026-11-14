@@ -1,0 +1,9 @@
+/* slice: m10-04.css (frozen 356-363) */
+.db-object-result-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:min-content;align-items:center;column-gap:8px;row-gap:2px}
+.db-object-result-foot .db-query-result-summary{grid-column:1;grid-row:2;justify-self:start;max-width:100%;min-width:0}
+.db-object-result-foot .db-query-result-actions{display:contents}
+.db-object-result-foot .db-query-result-search-slot{grid-column:1;grid-row:1;min-width:0}
+.db-object-result-foot .db-result-pager,.db-object-result-foot .db-result-tools{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+.db-object-result-foot .db-result-pager{grid-column:2;grid-row:1;justify-self:end;justify-content:flex-end}
+.db-object-result-foot .db-result-tools{grid-column:2;grid-row:2;justify-self:end}
+

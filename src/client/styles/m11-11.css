@@ -1,0 +1,29 @@
+/* slice: m11-11.css (frozen 1613-1640) */
+.db-queries-page{display:flex;flex-direction:column;gap:8px;min-height:0;height:100%;padding:10px 12px 12px;container-type:inline-size;container-name:db-queries;overflow:hidden}
+/* 页内横幅/待审批行与页标题同沿（页面 12px 基线），不叠加工具条 16px 左内边距。 */
+.db-queries-page .db-catalog-tools{padding-left:0;padding-right:0}
+.db-queries-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;flex:none;min-width:0}
+.db-queries-heading{display:flex;align-items:baseline;gap:8px;min-width:0;margin-right:auto}
+.db-queries-heading>strong{font-size:16px;font-weight:650;white-space:nowrap}
+.db-queries-heading>.db-muted{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 查询页搜索框由 SearchField 渲染（.db-catalog-search），此处按真实 DOM 对齐样式与容器查询选择器。 */
+.db-queries-head>.db-catalog-search{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-muted);flex:0 1 240px;min-width:120px}
+.db-queries-head>.db-catalog-search input{flex:1;min-width:0;border:0;background:transparent;padding:0;height:24px;font:inherit;font-size:12px;color:var(--db-text)}
+.db-queries-head>.db-catalog-search input:focus{outline:none}
+.db-queries-sort{height:26px;min-height:26px;padding:0 6px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px}
+/* 页内按钮不复用工具条作用域选择器，需单独给出 26px 控件刻度，避免落到浏览器默认 21.5px。 */
+.db-queries-head>.db-sql-toolbar-btn{display:inline-flex;align-items:center;gap:4px;height:26px;min-height:26px;padding:0 10px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px;line-height:1;white-space:nowrap;flex-shrink:0}
+.db-queries-head>.db-sql-toolbar-btn:hover:not(:disabled){background:var(--db-hover)}
+.db-queries-head>.db-sql-toolbar-btn.db-primary{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}
+.db-queries-head>.db-sql-toolbar-btn.db-primary:hover:not(:disabled){background:var(--db-accent-hover)}
+.db-queries-title{display:flex;align-items:center;gap:6px;min-width:0}
+.db-queries-title>span:not(.db-queries-version){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-queries-version{flex:none;font-size:12px;color:var(--db-muted);font-family:var(--db-mono)}
+.db-queries-status{font-size:12px;color:var(--db-muted);white-space:nowrap}
+.db-queries-status.is-merged{color:var(--db-accent)}
+/* 历史条目没有库归属：明确标注，不与正常状态混色。 */
+.db-queries-status.is-unassigned{color:var(--db-warn,#b26b00);font-style:italic}
+.db-queries-actions{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+.db-queries-tidy-picks{flex-wrap:wrap;flex:none;gap:6px 10px}
+.db-queries-page>.db-table{flex:1;min-height:0;overflow:hidden}
+.db-queries-page>.db-table .db-grid-scroll{height:100%}

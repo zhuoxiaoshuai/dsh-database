@@ -1,0 +1,5 @@
+/* slice: m04-02.css (frozen 155-158) */
+.db-operation-menu button,.db-dropdown button,.db-search-select-menu button{min-height:22px;height:22px;font-size:12px;line-height:22px;padding:0 8px;gap:6px;border-radius:var(--db-radius-control);white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.db-operation-menu [role=separator]{height:1px;margin:2px 4px;background:var(--db-line)}
+.db-operation-menu .db-menu-head{padding:2px 8px;font-size:11px;line-height:1.4;color:var(--db-muted);max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-operation-menu button[aria-disabled=true]{color:var(--db-disabled-text);background:var(--db-disabled-bg);-webkit-text-fill-color:var(--db-disabled-text);cursor:not-allowed}

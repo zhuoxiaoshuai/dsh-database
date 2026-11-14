@@ -1,0 +1,33 @@
+/* slice: m04-07.css (frozen 1067-1067) */
+.db-dropdown,.db-search-select-menu,.cm-tooltip.cm-tooltip-autocomplete{background:var(--db-overlay-panel);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);border:var(--db-border-width) solid var(--db-line)}
+/* 选择器浮层底色按 main-v2 L382 .picker-menu 用 --db-panel（暗色同 token），覆盖上面通用浮层底；
+   只作用于命令条三个选择器，Kafka 命令构造器复用同组件的浮层仍走 --db-overlay-panel。 */
+.db-search-select-menu.db-schema-picker,
+.db-search-select-menu.db-table-picker,
+.db-search-select-menu.db-template-picker-menu{background:var(--db-panel)}
+/* DG-01：picker 定宽 —— **唯一权威，改这里**（全仓仅此一处声明 .db-schema-picker / .db-table-picker /
+   .db-template-toolbar-picker 的 width / min-width / max-width；m03-05/06/12/16 的同名规则已删除，
+   别再往别处分片加第二份，否则又变「同一问题两份定义」）。
+   设计只约束值文本（main-v2 L162 .val{max-width:96px}），外框宽度设计未定义，裁决分三档：
+     · ≥1025 → 117（真机基线；117/82 均为裁决值，无设计行号）
+     · 641–1024 → 82（DG-01 窄档裁决值）
+     · ≤640 → 44（**外推保护值**：沿用 GA-04-L01「575 命令条单行不溢出」的既有护栏，无设计出处，不得当设计值引用）
+   「117 是值区还是外框」的判据（写死避免下轮再问）：main-v2 L158-159 `.picker` 是外框容器，
+   只有 flex/gap/padding/border、**没有 width**；L162 `.picker .val` 才是被 max-width 约束的**子元素**。
+   即宽度规则作用在值区（input）上 → 117/82/44 落 input；宽档外框 = 117 + 图标 11 + caret 10 = 138 属正常，
+   **不要**为凑 117 把宽档图标/caret 改绝对定位（那只在 ≤1024 的 m03-16 里成立）。
+   同时关掉 field-sizing:content 并锁死 min/max，选中/打开即缩水的根因才被拔掉。
+   注：≤640 的内距 4/14 仍留在 m03-16（只保留 padding，宽度已交回这里）。 */
+.db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
+.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
+.db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}
+@media (min-width:641px) and (max-width:1024px){
+  .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
+  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
+  .db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{width:82px;min-width:82px;max-width:82px}
+}
+@media (max-width:640px){
+  .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
+  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
+  .db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{width:44px;min-width:44px;max-width:44px}
+}

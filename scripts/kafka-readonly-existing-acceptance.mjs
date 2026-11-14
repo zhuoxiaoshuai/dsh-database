@@ -1,3 +1,4 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,10 +37,10 @@ try {
   originalOffsets = await admin.fetchOffsets({ groupId: businessGroup, topics: [topic] })
   const input = { dialect: 'kafka', name: 'Read-only acceptance', brokers: settings.brokers, tls: false,
     saslMechanism: settings.sasl?.mechanism || 'none', username: settings.sasl?.username || '', password: settings.sasl?.password || '', environment: 'pvt' }
-  const connection = await service.open('owner', input, false)
+  const connection = await service.open(input, false)
   const tools = new Map(), events = [], emit = executions.emitWorkbench.bind(executions)
   executions.emitWorkbench = (owner, event) => { events.push(event); emit(owner, event) }
-  registerKafkaAiTools({ tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, id => id === 'owner')
+  registerKafkaAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, id => id === 'owner')
   const invoke = async (tool, args = {}) => JSON.parse(await tools.get(tool).execute({ connectionId: connection.id, generation: connection.generation, ...args },
     { agent: { session: { id: 'owner' } }, callId: `${prefix}_call`, rootCallId: `${prefix}_root` }))
   const first = await invoke('kafka_topics', { search: prefix })
@@ -63,7 +64,7 @@ try {
   assert.deepEqual(peek.messages[0].headers.multi.map(item => item.text), ['one', 'two'])
   assert.ok(Buffer.byteLength(JSON.stringify(peek)) <= 1048576)
   checks.push('Bounded binary, empty, JSON, oversized values and repeated headers')
-  const emptyRead = await service.executeText('owner', connection.id, connection.generation, `PEEK ${JSON.stringify(empty)} PARTITION 0 FROM BEGINNING`)
+  const emptyRead = await service.executeText({ owner: 'owner', connectionId: connection.id, generation: connection.generation, text: `PEEK ${JSON.stringify(empty)} PARTITION 0 FROM BEGINNING` })
   assert.equal(emptyRead.complete, true); assert.equal(emptyRead.messages.length, 0)
   for (const result of [first, second, groups, group, linked, lag, peek]) {
     const record = executions.get('owner', result.executionId)

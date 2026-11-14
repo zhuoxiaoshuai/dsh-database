@@ -1,0 +1,4 @@
+/* slice: m13-12.css (frozen 992-994) */
+.db-config-diff-panel .db-nacos-diff .cm-line.db-config-error-line{background:color-mix(in srgb,var(--db-error) 12%,var(--db-editor))!important;box-shadow:inset 3px 0 var(--db-error)}
+.db-config-diff-panel .db-nacos-diff .db-config-error-line,.db-config-diff-panel .db-nacos-diff .db-config-error-line span{color:var(--db-error)!important}
+.db-config-diff-panel .db-nacos-diff .db-config-error-line .cm-insertedText{background:transparent!important;text-decoration:underline wavy var(--db-error)}

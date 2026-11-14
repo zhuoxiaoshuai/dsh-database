@@ -1,0 +1,20 @@
+/* slice: m02-07.css (frozen 529-547) */
+.db-conn-tree>strong{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--db-muted);font-size:12px;font-weight:650}
+.db-conn-tree>strong .db-icon-button{margin-left:auto;width:24px;height:24px}
+.db-conn-tree .db-tree-branch{min-width:0}
+.db-conn-tree .db-tree-kids{margin-left:var(--db-tree-indent);min-width:0}
+.db-conn-tree .db-tree-row,.db-conn-tree .db-tree-leaf{display:flex;align-items:center;gap:4px;width:100%;min-width:0;justify-content:flex-start;text-align:left;padding:0 8px;border-radius:0;line-height:20px;min-height:20px}
+.db-conn-tree .db-tree-row{cursor:pointer;font-weight:500}
+.db-tree-twist{width:14px;height:16px;margin:0;padding:0;border:0;background:transparent;display:grid;place-items:center;flex-shrink:0;color:var(--db-muted);cursor:pointer}
+.db-conn-tree .db-tree-twist svg{width:10px;height:10px}
+.db-conn-tree .db-tree-twist-empty{visibility:hidden}
+.db-conn-tree .db-tree-twist .db-twist-open{display:none}
+.db-conn-tree .db-tree-twist[aria-expanded=true] .db-twist-closed{display:none}
+.db-conn-tree .db-tree-twist[aria-expanded=true] .db-twist-open{display:block}
+.db-conn-tree .db-tree-status{position:absolute;right:-1px;bottom:-1px;width:6px;height:6px;border:1px solid var(--db-nav);border-radius:50%;background:var(--db-muted)}
+.db-conn-tree .db-tree-status.is-live{background:var(--db-ok)}
+.db-conn-tree .db-tree-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.db-conn-tree .db-tree-icon{flex-shrink:0}
+/* 树内图标统一圆滑线性风格：线宽收敛到 1.75，避免默认 2px 的硬朗观感。 */
+.db-conn-tree .db-tree-row svg{stroke-width:1.75}
+.db-conn-tree .db-tree-icon.db-spin{width:14px;height:14px;color:var(--db-muted)}

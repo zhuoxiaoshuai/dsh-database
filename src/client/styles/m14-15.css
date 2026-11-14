@@ -1,0 +1,3 @@
+/* slice: m14-15.css (frozen 189-190) */
+.db-workbench .db-danger-button{background:var(--db-danger);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent);border-radius:var(--db-radius-control);padding:9px 14px}
+.db-workbench .db-danger-button:hover:not(:disabled){background:var(--db-danger-hover);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}

@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const outdir = resolve('artifacts/ui/kafka-catalog-tree')
 await mkdir(outdir, { recursive: true })
@@ -72,9 +72,10 @@ await build({
       const [id, setId] = useState(kafka.id)
       const active = rows.find(item => item.id === id) || rows[0]
       return <div className="db-workbench"><WorkbenchShell
-        bridge={bridge} conversationId="fixture" connection={active} connections={rows}
+        bridge={bridge} connection={active} connections={rows}
         onPick={setId} onAdd={() => {}} onEdit={() => {}}
         onWorkbench={(target, patch) => setRows(current => current.map(item => item.id === target ? { ...item, workbench: { ...item.workbench, ...patch } } : item))}
+        onVisibleSchemas={async (target, visibleSchemas) => setRows(current => current.map(item => item.id === target ? { ...item, workbench: { ...item.workbench, visibleSchemas } } : item))}
       /></div>
     }
     createRoot(document.getElementById('app')).render(<Fixture />)
@@ -82,16 +83,8 @@ await build({
   bundle: true, format: 'esm', outdir, entryNames: 'fixture', assetNames: 'fixture',
 })
 await writeFile(resolve(outdir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"><style>html,body,#app,.db-workbench,.db-shell{height:100%;margin:0}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://localhost').pathname === '/' ? '/index.html' : new URL(request.url, 'http://localhost').pathname
-  try {
-    const body = await readFile(resolve(outdir, `.${path}`))
-    response.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html' })
-    response.end(body)
-  } catch { response.writeHead(404); response.end() }
-})
-await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const server = await startFixtureServer(outdir)
+const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
@@ -102,7 +95,7 @@ try {
   const sidebar = page.getByLabel('我的连接')
   await sidebar.getByText('Topics', { exact: true }).waitFor()
   await sidebar.getByText('消费组', { exact: true }).waitFor()
-  assert.equal(await page.locator('.db-search-tree-head > span:visible').innerText(), 'Topics')
+  assert.equal(await page.locator('.db-search-tree .db-catalog-search input:visible').getAttribute('title'), 'Topics')
   assert.equal(await page.locator('.db-search-tree-modes').count(), 0)
   await page.getByRole('button', { name: 'orders' }).waitFor()
   await page.getByRole('button', { name: 'orders' }).click()
@@ -125,11 +118,14 @@ try {
   await page.getByRole('cell',{name:'/10.20.1.12',exact:true}).waitFor()
   await page.screenshot({path:resolve(outdir,'partition-consumption.png')})
   await page.evaluate(()=>window.kafkaTreeFixture.failDetails=true)
-  await page.getByRole('button',{name:'刷新当前详情',exact:true}).click()
+  // 刷新属于操作，收在“更多 Kafka 操作”菜单内。
+  await page.getByRole('button',{name:'更多 Kafka 操作'}).click()
+  await page.getByRole('menuitem',{name:'刷新当前详情',exact:true}).click()
   await page.getByText('FIXTURE_REFRESH_DENIED',{exact:true}).waitFor()
   await page.getByRole('cell',{name:'/10.10.1.11',exact:true}).waitFor()
   await page.evaluate(()=>window.kafkaTreeFixture.failDetails=false)
-  await page.getByRole('button',{name:'刷新当前详情',exact:true}).click()
+  await page.getByRole('button',{name:'更多 Kafka 操作'}).click()
+  await page.getByRole('menuitem',{name:'刷新当前详情',exact:true}).click()
   await page.getByText('FIXTURE_REFRESH_DENIED',{exact:true}).waitFor({state:'detached'})
   // 组内 Topic 详情面包屑：组名可点击返回组详情（替代原「分区消费」页签入口）
   await page.getByRole('button',{name:'返回消费组 billing',exact:true}).click()
@@ -143,7 +139,7 @@ try {
   await page.screenshot({path:resolve(outdir,'topic-dark.png')})
   await page.locator('.db-workbench').evaluate(el=>el.classList.remove('db-dark'))
   await sidebar.locator('.db-schema-node').filter({ hasText: '消费组' }).click()
-  await page.locator('.db-search-tree-head > span', { hasText: '消费组' }).waitFor()
+  await page.locator('.db-search-tree .db-catalog-search input:visible[title="消费组"]').waitFor()
   await page.locator('.db-search-tree-body').getByText('billing', { exact: true }).waitFor()
   await page.getByRole('button',{name:'billing',exact:true}).click()
   await page.getByRole('button',{name:'orders',exact:true}).waitFor()
@@ -155,32 +151,35 @@ try {
   await page.getByRole('cell',{name:'billing-worker',exact:true}).waitFor()
   await page.screenshot({path:resolve(outdir,'group.png')})
   assert.equal(await page.getByRole('button', { name: 'orders' }).filter({visible:true}).count(), 0)
-  assert.equal(await page.locator('.db-search-tree-head button[aria-pressed]').count(), 0)
-  const showOnly = async (connectionName, menuLabel, keepLabels) => {
+  assert.equal(await page.locator('.db-search-tree button[aria-pressed]').count(), 0)
+  const showOnly = async (connectionName, menuLabel, keepLabels, goneLabel) => {
     await page.getByRole('button', { name: `更多 ${connectionName} 操作`, exact: true }).click()
     await page.getByRole('menuitem', { name: menuLabel, exact: true }).click()
     await page.getByRole('button', { name: '清空', exact: true }).click()
     for (const label of keepLabels) await page.getByRole('checkbox', { name: label, exact: true }).check()
     await page.getByRole('button', { name: '保存', exact: true }).click()
+    // 保存必须当场生效：对话框关闭且被排除节点消失。接口不兼容时在这里立即失败，
+    // 而不是让失败退化成下游 30 秒超时。
+    await page.getByRole('button', { name: '保存', exact: true }).waitFor({ state: 'detached', timeout: 3000 })
+    await sidebar.getByText(goneLabel, { exact: true }).waitFor({ state: 'detached', timeout: 3000 })
   }
-  await showOnly('Kafka · 127.0.0.1', '显示的分类', ['消费组'])
-  await sidebar.getByText('Topics', { exact: true }).waitFor({ state: 'detached' })
+  await showOnly('Kafka · 127.0.0.1', '显示的分类', ['消费组'], 'Topics')
   await sidebar.getByText('消费组', { exact: true }).waitFor()
   await page.getByRole('button', { name: '更多 Kafka · 127.0.0.1 操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '显示的分类', exact: true }).click()
   await page.getByRole('button', { name: '清空', exact: true }).click()
   await page.getByRole('button', { name: '保存', exact: true }).click()
+  // 清空名单同样必须当场保存成功。
+  await page.getByRole('button', { name: '保存', exact: true }).waitFor({ state: 'detached', timeout: 3000 })
   await sidebar.getByText('Topics', { exact: true }).waitFor()
   await sidebar.locator('.db-schema-node').filter({ hasText: 'db1' }).click()
-  await showOnly('Redis · local', '显示的数据库', ['db1', 'db2'])
-  await sidebar.getByText('db0', { exact: true }).waitFor({ state: 'detached' })
+  await showOnly('Redis · local', '显示的数据库', ['db1', 'db2'], 'db0')
   await sidebar.getByText('db1', { exact: true }).waitFor()
   await sidebar.getByText('db2', { exact: true }).waitFor()
   await sidebar.getByText('app', { exact: true }).waitFor()
   await sidebar.getByText('hr', { exact: true }).waitFor()
   await sidebar.locator('.db-schema-node').filter({ hasText: 'app' }).click()
-  await showOnly('MySQL · local', '显示的数据库', ['app'])
-  await sidebar.getByText('hr', { exact: true }).waitFor({ state: 'detached' })
+  await showOnly('MySQL · local', '显示的数据库', ['app'], 'hr')
   await sidebar.getByText('app', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ status: 'PASS', checks: ['left catalog roots', 'topics list', 'describe table', 'groups from left tree', 'no right switcher', 'kafka child filter', 'redis child filter', 'mysql child filter','on-demand associations','direct message reading','association jump and return','partition Hosts','failed refresh retains detail','group summaries'], pageErrors: errors }))

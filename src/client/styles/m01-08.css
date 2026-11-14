@@ -1,0 +1,13 @@
+/* slice: m01-08.css (frozen 719-730) */
+.db-connection-dialog .db-connection-fields{padding:2px}
+.db-connection-dialog .db-connection-fields>*{flex-shrink:0}
+.db-connection-dialog .db-connection-success{flex-shrink:0}
+.db-connection-dialog .db-form-label{margin-bottom:0;flex:none}
+.db-connection-dialog .db-form-row>.db-form-label{flex:1}
+.db-connection-pick{display:flex;flex-direction:column;gap:12px}
+.db-connection-pick-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.db-connection-pick-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 12px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel);cursor:pointer;min-width:0;min-height:72px}
+.db-workbench .db-connection-pick-card{border:var(--db-border-width) solid var(--db-line)}
+.db-workbench .db-connection-pick-card:hover{background:var(--db-hover);border-color:var(--db-accent)}
+.db-connection-pick-card strong{font-size:12px;font-weight:550;line-height:1.2}
+.db-connection-permission-note{margin:-4px 0 8px;font-size:12px}

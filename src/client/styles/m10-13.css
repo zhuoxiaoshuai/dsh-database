@@ -1,0 +1,15 @@
+/* slice: m10-13.css (frozen 653-666) */
+.db-structure-pane{position:relative;flex:0 0 auto;min-width:0;min-height:0;border-left:var(--db-border-width) solid var(--db-line);display:flex;flex-direction:column;overflow:hidden}
+.db-structure-pane-body{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 12px 8px 14px;display:flex;flex-direction:column;gap:8px}
+.db-structure-pane-resizer{position:absolute;top:0;bottom:0;left:0;width:7px;z-index:2;cursor:col-resize;touch-action:none;background:var(--db-nav)}
+.db-structure-pane-resizer:hover{background:var(--db-hover)}
+.db-structure-pane h3{margin:0;font-size:14px}
+.db-object-home .db-grid-scroll{flex:1}
+.db-object-list tbody tr{cursor:pointer}
+/* 对象列表列宽由 colgroup 决定：fixed 布局让长表名不再参与宽度竞争，也才能让拖拽改宽生效。 */
+.db-object-list{table-layout:fixed}
+.db-object-list th,.db-object-list td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 对象列表与结果网格共用同一套列宽把手：7px 热区 + 2px 指示线，不做可见粗条。 */
+.db-object-list th,.db-workbench .db-grid.db-data-grid th{resize:none}
+.db-object-list td .db-text-button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:left}
+/* 选中行底色比普通面板更深，muted 在该底色上只有 3.44：次要文字改用 muted-strong，实测 ≥4.5（灯/暗同档）。 */

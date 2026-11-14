@@ -1,3 +1,4 @@
+import { installedApi } from './lib/installed-api.mjs'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
@@ -9,7 +10,7 @@ export async function installedNacos(page,sessionId,run){
  const target={namespaceId:namespace,group:'G',dataId:'installed.yaml'}
  async function remote(path,method='GET',params={}){const url=new URL(base+path);if(token)url.searchParams.set('accessToken',token);if(method==='GET'||method==='DELETE')for(const[k,v]of Object.entries(params))url.searchParams.set(k,v)
  const res=await fetch(url,{method,headers:{'content-type':'application/x-www-form-urlencoded'},body:['GET','DELETE'].includes(method)?undefined:new URLSearchParams(params)});assert.ok(res.ok,'dedicated fixture request failed');const text=await res.text();try{return JSON.parse(text)}catch{return text}}
- const api=body=>page.evaluate(async({sessionId,body})=>{const response=await fetch('/plugins/database/connections?conversationId='+encodeURIComponent(sessionId),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return {status:response.status,body:await response.json()}},{sessionId,body})
+ const api = installedApi(page, sessionId)
  try{
  token=(await remote('/v1/auth/login','POST',{username:'nacos',password:'nacos'})).accessToken
  await remote('/v1/console/namespaces','POST',{customNamespaceId:namespace,namespaceName:namespace})

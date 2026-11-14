@@ -1,0 +1,6 @@
+/* slice: m07-10.css (frozen 924-928) */
+.db-workbench .db-grid{font-size:12px}
+.db-workbench .db-grid th,.db-workbench .db-grid td{border-right:0}
+/* 行号列与数据区之间保留 1px 分隔线（设计稿 td.rownum）。 */
+.db-workbench .db-grid .db-row-number{border-right:var(--db-border-width) solid var(--db-line)}
+.db-workbench .db-grid .db-text-button{min-height:24px;height:24px;line-height:18px;padding:0 4px}

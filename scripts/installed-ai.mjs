@@ -1,12 +1,10 @@
+import { installedApi } from './lib/installed-api.mjs'
 /** Installed Harness AI execution surface checks. Does not start Docker by itself. */
 import assert from 'node:assert/strict'
 import { format } from 'sql-formatter'
 
 export async function installedAi(page, sessionId, connection, schema) {
-  const api = body => page.evaluate(async ({ sessionId, body }) => {
-    const response = await fetch('/plugins/database/connections?conversationId=' + encodeURIComponent(sessionId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    return { status: response.status, body: await response.json() }
-  }, { sessionId, body })
+  const api = installedApi(page, sessionId)
   const listed = await api({ action: 'execution-list' })
   assert.equal(listed.status, 200)
   assert.ok(Array.isArray(listed.body.items))

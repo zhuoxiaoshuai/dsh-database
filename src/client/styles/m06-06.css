@@ -1,0 +1,3 @@
+/* slice: m06-06.css (frozen 367-368) */
+.db-query-result-search-slot:empty{display:none}
+/* Esc 关闭时整条卸载（槽位 :empty 收起），Ctrl+F 重新挂载；默认常驻，不是弹层。 */

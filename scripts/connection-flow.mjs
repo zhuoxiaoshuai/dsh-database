@@ -1,4 +1,4 @@
-import { chromium } from 'playwright'
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -9,7 +9,7 @@ import { ConnectionService } from '../src/host/connection-service.ts'
 /** Invoked only by owned-container acceptance; never prints or stores credentials. */
 export async function checkConnectionFlow(input) {
   const { server, url } = await startPreview()
-  const browser = await chromium.launch({ channel: process.env.DSH_TEST_BROWSER || 'chrome', headless: true })
+  const browser = await launchBrowser({  headless: true })
   const page = await browser.newPage()
   const errors = []; page.on('pageerror', error => errors.push(error.message))
   const storageDirectory = await mkdtemp(resolve(tmpdir(), 'dsh-database-flow-'))
@@ -87,23 +87,20 @@ export async function checkConnectionFlow(input) {
     const cookie = (await page.context().cookies())[0]
     const forged = await fetch(new URL(endpoint, url), { method: 'POST', headers: { Cookie: `${cookie.name}=${cookie.value}`, Origin: 'http://untrusted.invalid', 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'test', input }) })
     assert.equal(forged.status, 403)
-    const retained = await service.open('a', input, false)
-    assert.ok(service.list('b').some(row => row.id === retained.id), 'workspace connections are shared across valid conversations')
-    assert.throws(() => service.list('not-allowed'))
-    await assert.rejects(service.remove('not-allowed', retained.id))
-    await assert.rejects(service.update('not-allowed', retained.id, input))
+    const retained = await service.open(input, false)
+    assert.ok(service.list().some(row => row.id === retained.id), 'connection CRUD 不再按会话隔离')
     if (input.dialect === 'mysql') {
-      for (let i = 0; i < 3; i++) await service.open('a', input, false)
-      await service.update('a', retained.id, { ...input, name: 'Edit at connection limit' })
-      assert.equal(service.list('a').length, 4)
+      for (let i = 0; i < 3; i++) await service.open(input, false)
+      await service.update(retained.id, { ...input, name: 'Edit at connection limit' })
+      assert.equal(service.list().length, 4)
     }
-    const changed = service.update('a', retained.id, input)
+    const changed = service.update(retained.id, input)
     const rejected = assert.rejects(changed)
-    await service.remove('a', retained.id)
+    await service.remove(retained.id)
     await rejected
-    assert.equal(service.list('a').some(c => c.id === retained.id), false, 'delete during edit cannot resurrect connection')
+    assert.equal(service.list().some(c => c.id === retained.id), false, 'delete during edit cannot resurrect connection')
     assert.deepEqual(errors, [])
-    return 'Browser connect/edit/test/save/delete verified; failed edits preserve original; update keeps ID without password disclosure; workspace sharing, invalid sessions and deleted-target resurrection verified'
+    return 'Browser connect/edit/test/save/delete verified; failed edits preserve original; update keeps ID without password disclosure; shared connections and deleted-target resurrection verified'
   } catch (error) {
     error.acceptanceStage = stage
     error.acceptancePage = {

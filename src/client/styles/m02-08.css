@@ -1,0 +1,7 @@
+/* slice: m02-08.css (frozen 549-554) */
+.db-dialect-logo{display:block;width:32px;height:32px;flex-shrink:0}
+.db-tree-dialect-mark{position:relative;display:flex;flex-direction:column;align-items:center;width:20px;flex-shrink:0;gap:1px;line-height:1}
+.db-workbench .db-tree-dialect{display:block;width:16px;height:16px;flex-shrink:0}
+
+/* 连接树行的统一列：扭转 16 + 图标 36，名称从同一竖线起排。只作用于侧边栏连接树，其它复用节点的树保持原布局。 */
+.db-tree-mark:empty{display:none}

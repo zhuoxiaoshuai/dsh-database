@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { createServer } from 'node:net'
+import { freePort } from './lib/free-port.mjs'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 
@@ -9,13 +9,6 @@ const IMAGE = 'apache/kafka@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d58
 const LABEL = 'dsh.database.kafka.acceptance'
 const docker = async args => (await exec('docker', args, { windowsHide: true, timeout: 120000, maxBuffer: 1048576 })).stdout.trim()
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function freePort() {
-  const server = createServer()
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
-  const port = server.address().port
-  await new Promise(resolve => server.close(resolve))
-  return port
-}
 
 /** Create and clean only this run's labelled broker. No existing local Kafka instance is touched. */
 export async function withKafkaFixture(work) {

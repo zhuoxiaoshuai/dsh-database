@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../src/password-protector.ts'
+import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 
 async function within(promise, timeout, message) {
   let timer
@@ -44,7 +44,7 @@ export async function checkCommittedReceiptFaults(input, schema, readValue) {
     })
     await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
     try {
-      const connection = await service.open('fault', { ...input, port: proxy.address().port, environment: 'sit' }, false)
+      const connection = await service.open({ ...input, port: proxy.address().port, environment: 'sit' }, false)
       await service.catalog('fault', connection.id, connection.generation, { kind: 'schemas', search: schema })
       const before = Number(await readValue(2))
       const sql = `UPDATE row_limit SET value=value+1 WHERE id=2; UPDATE row_limit SET value=${marker} WHERE id=1; UPDATE row_limit SET value=999 WHERE id=1`

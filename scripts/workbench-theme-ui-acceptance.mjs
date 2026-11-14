@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const out = resolve('artifacts/ui/theme-review')
 await mkdir(out, { recursive: true })
@@ -51,12 +51,20 @@ const server = createServer(async (req,res) => {
   catch {res.writeHead(404);res.end()}
 })
 await new Promise(done => server.listen(0,'127.0.0.1',done))
-const browser=await chromium.launch({channel:'msedge',headless:true})
+const browser=await launchBrowser({headless:true})
 const page=await browser.newPage({viewport:{width:1200,height:850}}),errors=[],checks=[]
 page.on('pageerror',error=>errors.push(error.message))
 const origin=`http://127.0.0.1:${server.address().port}`
 const main=page.locator('[data-instance=main]')
 const source=async dialect=>{await page.evaluate(d=>window.fixture.setSource(d),dialect);await main.getByLabel(dialect==='kafka'?'Kafka 工作区':dialect==='redis'?'Redis 工作区':'Nacos 工作区',{exact:true}).waitFor()}
+// 产品裁决：默认页签为 overview|ai|knowledge，查询页签不再默认打开（OPEN_QUERY_TAB_BY_DEFAULT=false）。
+// 这里显式走手动入口「新建任务 → 查询」，顺带证明查询入口仍可手动打开；不可达则直接失败。
+const openQueryTab=async()=>{
+  const tab=main.getByRole('tab',{name:'查询',exact:true})
+  if(!await tab.count()){await main.getByRole('button',{name:'新建任务',exact:true}).click();await page.getByRole('menuitem',{name:'查询',exact:true}).click()}
+  await tab.waitFor()
+  assert.equal(await tab.count(),1,'查询页签必须能从手动入口打开')
+}
 const drawer=async label=>{const button=main.getByRole('button',{name:label,exact:true});if(await button.isVisible())await button.click()}
 const theme=async mode=>{await page.evaluate(mode=>window.fixture.setTheme({paletteId:'mist-green',mode}),mode);await page.waitForFunction(mode=>document.querySelector('[data-instance=main]').dataset.dbScheme===mode,mode);await page.waitForFunction(()=>document.getAnimations().every(animation=>animation.playState!=='running'))}
 const noOverflow=async()=>assert.equal(await main.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'outer workspace does not overflow')
@@ -68,7 +76,7 @@ try {
   for(const dialect of ['kafka','redis','nacos']){
     await source(dialect)
     if(dialect==='kafka'){await drawer('打开 Topic 列表');await main.getByRole('button',{name:'orders',exact:true}).click()}
-    if(dialect==='redis'){await drawer('打开 Key 列表');await main.locator('button[title="sample:key"]').click();await main.getByLabel('String 值',{exact:true}).waitFor()}
+    if(dialect==='redis'){await drawer('打开 Key 列表');await main.locator('button[title="sample:key"]:visible').click();await main.getByLabel('String 值',{exact:true}).waitFor()}
     for(const width of [420,768,1200]){
       await page.setViewportSize({width,height:850})
       for(const mode of ['light','dark']){await theme(mode);await noOverflow();await page.screenshot({animations:'disabled',path:resolve(out,`${dialect}-${width}-${mode}.png`)})}
@@ -77,13 +85,13 @@ try {
       // Kafka 同时常驻 topics/groups 两个概览（data-sources/kafka.tsx 的 keep-alive 隐藏挂载），
       // 两个 .db-search-tree-toggle 同时在 DOM 中；断言必须限定到当前激活面板的抽屉开关。
       const treeDrawer=dialect==='kafka'?'打开 Topic 列表':'打开 Key 列表'
-      for(const width of [759,760]){await page.setViewportSize({width,height:850});assert.equal(await main.getByRole('button',{name:treeDrawer,exact:true}).isVisible(),width<760)}
+      for(const width of [639,640]){await page.setViewportSize({width,height:850});assert.equal(await main.getByRole('button',{name:treeDrawer,exact:true}).isVisible(),width<640)}
       await page.setViewportSize({width:600,height:850});await drawer(treeDrawer);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.classList.contains('db-search-tree-toggle'))
     }
   }
   checks.push('three sources at 420/768/1200 in light/dark, container breakpoints and drawer focus')
   await page.setViewportSize({width:1200,height:850});await theme('light')
-  await source('redis');await main.locator('button[title="sample:key"]').click();const value=main.getByLabel('String 值',{exact:true})
+  await source('redis');await main.locator('button[title="sample:key"]:visible').click();const value=main.getByLabel('String 值',{exact:true})
   await value.fill('draft survives theme');await value.evaluate(el=>{el.selectionStart=3;el.selectionEnd=8;el.scrollTop=10})
   const beforeRedis=await value.evaluate(el=>({value:el.value,start:el.selectionStart,end:el.selectionEnd,scroll:el.scrollTop}))
   await main.getByRole('button',{name:'更多 Key 操作'}).click();await page.getByRole('menuitem',{name:'修改 TTL'}).click();await main.getByLabel('TTL 秒数').fill('300')
@@ -123,7 +131,7 @@ try {
   await page.evaluate(()=>{document.documentElement.dataset.theme='light'});await page.waitForFunction(()=>document.querySelector('[data-instance=main]').dataset.dbScheme==='light')
   await page.evaluate(()=>window.fixture.setSecond(false));await theme('dark');await page.reload();await page.waitForFunction(()=>document.querySelector('[data-instance=main]')?.dataset.dbScheme==='dark')
   checks.push('multiple instances, explicit host light over system dark, live host changes and persisted mode')
-  await source('kafka');await main.getByRole('tab',{name:'查询',exact:true}).click();const command=main.getByLabel('Kafka 命令',{exact:true})
+  await source('kafka');await openQueryTab();const command=main.getByLabel('Kafka 命令',{exact:true})
   await command.fill('TO');await command.press('Control+Shift+Space');await page.locator('.cm-tooltip-autocomplete').waitFor({state:'visible'})
   await theme('light');assert.equal(await page.locator('.cm-tooltip-autocomplete').evaluate(el=>getComputedStyle(el).getPropertyValue('--db-accent').trim()),'#496C5D')
   await page.evaluate(()=>window.fixture.custom());assert.equal(await page.locator('.cm-tooltip-autocomplete').evaluate(el=>getComputedStyle(el).getPropertyValue('--db-accent').trim()),'#536E87')
@@ -153,7 +161,7 @@ try {
     for(const version of ['before','after']){
       await comparison.goto(origin+`/comparison/${version}/`)
       await comparison.locator('.db-conn-tree .db-schema-node').filter({hasText:'db0'}).click()
-      await comparison.locator('button[title="sample:key"]').click();await comparison.getByLabel('String 值',{exact:true}).waitFor()
+      await comparison.locator('.db-search-tree button[title="sample:key"]:visible').click();await comparison.getByLabel('String 值',{exact:true}).waitFor()
       for(const mode of ['light','dark']){
         await comparison.locator('.db-workbench').evaluate((el,dark)=>el.classList.toggle('db-dark',dark),mode==='dark')
         await comparison.screenshot({animations:'disabled',path:resolve(out,version==='before'?`before/redis-1280-${mode}.png`:`redis-1280-${mode}.png`)})

@@ -1,0 +1,41 @@
+/* slice: m12-07.css (frozen 1129-1168) */
+.db-kafka-lag-zero{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:var(--db-disabled-bg);color:var(--db-muted);font-size:12px;font-variant-numeric:tabular-nums}
+.db-kafka-lag-ok{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:color-mix(in srgb,var(--db-ok) var(--db-state-mix),var(--db-panel));color:var(--db-ok);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.db-kafka-empty-pill{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--db-disabled-bg);color:var(--db-muted);font-size:12px}
+.db-kafka-relation{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+
+/* 详情区提示行：系统 Topic / 组状态 */
+.db-kafka-system-row{display:flex;align-items:center;gap:8px;margin:0;font-size:12px;flex-wrap:wrap}
+.db-kafka-system-note{font-size:12px;line-height:1.5;color:var(--db-muted);white-space:nowrap}
+.db-kafka-snapshot-note{margin:0;padding:4px 12px;font-size:12px;line-height:1.4;color:var(--db-muted);border-bottom:1px solid color-mix(in srgb,var(--db-line) 55%,transparent);font-variant-numeric:tabular-nums}
+
+/* 内部 Topic 标题：徽章后缀与摘要同排，摘要单行省略（完整内容由 title 兜底），避免标题区被挤成两行 */
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row){gap:4px 8px}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row)>.db-resource-title{flex-wrap:nowrap;gap:2px 6px}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row) .db-resource-title>h3,
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row) .db-resource-summary{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row) .db-resource-title>h3{flex:0 0 auto;max-width:100%}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row) .db-resource-summary{display:block;flex:1 100 auto}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row)>.db-kafka-system-row{flex:none}
+/* 详情栏窄于 660px 时摘要只剩半截，整条隐藏（全文仍在 hover title；分区数在指标卡与分区表可读），避免被误读为渲染故障 */
+@container db-kafka-detail (max-width:635px){
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading:has(>.db-kafka-system-row)>.db-resource-title>.db-resource-summary{display:none}
+}
+
+/* 危险折叠卡（SIT 位点调整） */
+.db-kafka-danger{border:var(--db-border-width) solid color-mix(in srgb,var(--db-error) 30%,var(--db-line));border-radius:var(--db-radius-panel);overflow:hidden}
+.db-kafka-danger>summary{color:var(--db-error);background:color-mix(in srgb,var(--db-error) 5%,var(--db-panel))}
+.db-kafka-sit-tag{display:inline-flex;align-items:center;height:16px;padding:0 6px;border-radius:4px;font-size:12px;font-weight:600;color:var(--db-warn);background:color-mix(in srgb,var(--db-warn) var(--db-state-mix),var(--db-panel))}
+
+/* 成员引导式空状态 */
+/* 空态卡：头部（标题+徽章+计数+采集时间）+ 居中说明体，与表格卡片结构对齐 */
+
+/* 消息折叠条目 */
+.db-kafka-msg-item{border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);overflow:hidden;margin:0 0 8px}
+.db-kafka-msg-item>summary{cursor:pointer;padding:7px 10px;font-size:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--db-panel)}
+.db-kafka-msg-item>summary:hover{background:var(--db-hover)}
+.db-kafka-msg-offset{font-family:var(--db-mono);font-size:12px;font-weight:600}
+.db-kafka-msg-time{font-size:12px;color:var(--db-muted);font-variant-numeric:tabular-nums}
+.db-kafka-msg-item>.db-kafka-message{border-top:var(--db-border-width) solid var(--db-line);margin:0}
+
+/* 消息读取表单卡 */

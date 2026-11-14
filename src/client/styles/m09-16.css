@@ -1,0 +1,14 @@
+/* slice: m09-16.css (frozen 1387-1390) */
+/* 状态行分组：设计 main-v2 L326-329（.grp 组内 gap 5；连接组可压缩，其余不压缩）。 */
+.db-shell-status{gap:10px;min-width:0;white-space:nowrap;overflow:hidden}
+.db-shell-status-conn{display:flex;align-items:center;gap:5px;min-width:0;flex:0 1 auto;overflow:hidden}
+.db-shell-status-dot{width:5px;height:5px;border-radius:50%;background:var(--db-muted);opacity:.55;flex:none}
+.db-shell-status-dot.is-live{background:var(--db-ok);opacity:1}
+.db-shell-status-state,.db-shell-status-sep,.db-shell-status-env{flex:none}
+.db-shell-status-vsep{width:1px;height:16px;background:var(--db-line);flex:none}
+.db-shell-status-name{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-family:var(--db-mono);font-weight:600;color:var(--db-text)}
+.db-shell-status-detail{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+/* 新建任务入口在页签左侧：设计 main-v2 L87-88（.task-new 在 .tabs 之前、padding 0 9、gap 4、右侧 1px 分隔）。
+   右侧任务列表容器保持 m14-64 的 border-left，两个容器分开，避免左入口继承右侧边线。 */
+.db-task-strip>.db-task-actions.is-new{padding:0 9px;gap:4px;border-left:0;border-right:var(--db-border-width) solid var(--db-line)}
+

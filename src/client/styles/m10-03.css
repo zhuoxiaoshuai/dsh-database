@@ -1,0 +1,11 @@
+/* slice: m10-03.css (frozen 213-222) */
+.db-workbench .db-structure-form{width:min(860px,100%);max-height:90vh;overflow:auto}
+.db-workbench .db-structure-form ol{padding-left:28px}
+.db-workbench .db-structure-form li{padding:8px 0;border-bottom:var(--db-border-width) solid var(--db-line)}
+.db-workbench .db-create-fields{display:flex;flex-direction:column;gap:12px;margin:16px 0}
+.db-workbench .db-create-fields>div{display:grid;grid-template-columns:minmax(90px,1fr) minmax(100px,1fr) auto auto auto;gap:8px;align-items:center}
+.db-workbench .db-create-fields input:not([type=checkbox]){width:100%;min-width:0}
+.db-workbench .db-create-fields label{display:flex;gap:4px;align-items:center;white-space:nowrap}
+@container(max-width:650px){.db-workbench .db-create-fields>div{grid-template-columns:1fr 1fr}
+.db-workbench .db-structure-form{max-height:85vh}
+}

@@ -1,0 +1,8 @@
+/* slice: m09-02.css (frozen 22-28) */
+.db-task-strip .db-query-tab{max-width:240px}
+/* 页签关闭：点击区 20×20、图标 14（v4 裁决）。 */
+.db-task-strip .db-query-tab>.db-icon-button{position:relative;width:20px;height:20px}
+/* v4：页签内关闭按钮视觉/布局 20×20（图标 14）；用 2px 伪元素把实际指针命中区补到 24×24，兼顾密度与可点性。 */
+.db-task-strip .db-query-tab>.db-icon-button::before{content:'';position:absolute;inset:-2px}
+.db-shell{container-name:db-plugin;position:relative}
+.db-shell-pane{position:relative}

@@ -1,0 +1,17 @@
+/* slice: m14-56.css (frozen 1309-1324) */
+.db-workbench .db-empty-state:not([aria-busy]){
+  justify-content:center;
+  border:1px dashed color-mix(in srgb,var(--db-muted) 35%,var(--db-line));
+  border-radius:var(--db-radius-panel)
+}
+.db-workbench .db-empty-state[aria-busy]{
+  justify-content:center;
+  border:var(--db-border-width) solid var(--db-line);
+  border-radius:var(--db-radius-panel)
+}
+.db-workbench .db-empty-state[aria-busy]::before{
+  content:'';flex:none;width:14px;height:14px;border-radius:50%;
+  border:2px solid var(--db-line);border-top-color:var(--db-accent);
+  animation:db-spin .9s linear infinite
+}
+/* 行内加载信号：执行中的结果行在同一行高内转圈，不把空态撑成大框。 */

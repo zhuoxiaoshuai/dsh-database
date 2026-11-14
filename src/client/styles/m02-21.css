@@ -1,0 +1,7 @@
+/* slice: m02-21.css (frozen 1223-1228) */
+@container db-source (min-width:640px){.db-search-tree{padding-bottom:28px}}
+.db-search-tree-split.is-desktop-collapsed .db-search-tree-slot{display:none}
+.db-search-tree-split.is-desktop-collapsed .db-search-tree-detail{padding-bottom:28px}
+
+/* @hierarchy-start 本批“层级与节奏”规则块；像素差对照以此为剔除边界。 */
+/* H1 标题台阶：页级标题 16/650（与 12px 正文尺寸比 1.33），面板级标题 13/650；正文 12–13/400 不动。 */

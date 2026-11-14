@@ -1,0 +1,9 @@
+/* slice: m13-05.css (frozen 819-826) */
+.db-redis-reply-body{overflow:auto;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--db-mono)}
+.db-redis-reply-body>.db-muted,.db-redis-value>.db-muted{font:12px/1.5 var(--db-font);color:var(--db-muted);padding:0 12px 8px}
+.db-redis-values{margin:4px 0;padding-left:22px}
+.db-redis-values li{padding:2px 0}
+.db-redis-error{color:var(--db-error)}
+.db-command-console details,.db-redis-command-history{border-top:var(--db-border-width) solid var(--db-line);padding:4px 8px 8px;flex-shrink:0}
+.db-command-console summary,.db-redis-command-history summary{cursor:pointer;padding:4px;font-size:12px;color:var(--db-muted)}
+.db-workbench .db-command-console details .db-text-button,.db-workbench .db-redis-command-history .db-text-button{display:flex;width:100%;justify-content:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis;font-family:var(--db-mono);font-size:12px}

@@ -1,0 +1,5 @@
+/* slice: m08-13.css (frozen 1539-1546) */
+@container db-result (max-width:300px){
+  .db-sql-result-foot .db-resource-actions>.db-icon-button{display:none}
+}
+/* 0 行空态：撑满网格可视区垂直居中；横向滚动时钉在可视区左侧。 */

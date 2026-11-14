@@ -1,0 +1,6 @@
+/* slice: m04-06.css (frozen 1061-1065) */
+.db-workbench.db-popover-layer{position:fixed;z-index:100;height:auto;min-height:0;display:block;overflow:auto;padding:2px;background:var(--db-overlay-panel);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);container-type:normal;container-name:none}
+.db-operation-menu{width:max-content;max-width:100%}
+.db-popover-layer>button{display:flex;width:100%;min-height:22px;height:22px;justify-content:flex-start;gap:6px;padding:0 8px;border-radius:var(--db-radius-control);font-size:12px;white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.db-popover-layer>button[aria-current=page]{background:var(--db-tree-sel);font-weight:600}
+.db-popover-layer>button:hover:not(:disabled):not([aria-disabled=true]){background:var(--db-hover)}

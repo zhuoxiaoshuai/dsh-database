@@ -1,3 +1,4 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {EventEmitter} from 'node:events'
@@ -5,11 +6,10 @@ import {mkdir, readFile, writeFile, mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {build} from 'esbuild'
-import {chromium} from 'playwright'
 import {ConnectionService} from '../src/host/connection-service.ts'
 import {ExecutionStore} from '../src/host/execution-store.ts'
 import {connectionApi} from '../src/host/connection-api.ts'
-import {memoryPasswordProtector} from '../src/host/saved-connections.ts'
+import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 
 // Actual workbench, HTTP handlers and lifecycle service; only database handshakes are controlled.
 const outdir = resolve('artifacts/ui/connection-isolation')
@@ -59,11 +59,11 @@ const server = createServer(async (request,response) => {
   } catch (error) {response.statusCode = 500; response.end(JSON.stringify({error:error.message}))}
 })
 await new Promise(ok => server.listen(0,'127.0.0.1',ok))
-const browser = await chromium.launch({channel:'msedge',headless:true})
+const browser = await launchBrowser({headless:true})
 const page = await browser.newPage({viewport:{width:1440,height:900}})
 page.setDefaultTimeout(7000)
 const errors = []; page.on('pageerror',error => errors.push(error.message))
-const row = name => page.locator('.db-tree-conn-row').filter({has:page.locator('.db-tree-label',{hasText:new RegExp('^'+name+'$')})})
+const row = name => page.locator('.db-tree-conn-row:visible').filter({has:page.locator('.db-tree-label',{hasText:new RegExp('^'+name+'$')})})
 const add = async name => {
   const button = page.getByRole('button',{name:'新建连接',exact:true})
   if (await button.count()) await button.click(); else await page.getByRole('button',{name:'添加连接',exact:true}).click()
@@ -79,11 +79,11 @@ const release = name => page.evaluate(name => fetch('/fixture-release/'+name),na
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   await add('slow-a')
-  assert.equal(service.list('fixture')[0].lifecycle.status,'running')
+  assert.equal(service.list()[0].lifecycle.status,'running')
   await add('fast-b')
   await row('fast-b').locator('.is-live').waitFor()
   await row('fast-b').getByText('fast-b',{exact:true}).click()
-  const b = service.list('fixture').find(row => row.name === 'fast-b')
+  const b = service.list().find(row => row.name === 'fast-b')
   await page.waitForFunction(id => document.getElementById('active').textContent === id,b.id)
   await page.getByText('没有匹配的 Key。',{exact:true}).waitFor()
   assert.ok(dispatched.some(item => item.name === 'fast-b' && item.action === 'redis-scan'))
@@ -91,11 +91,12 @@ try {
   await row('slow-a').locator('.is-live').waitFor()
   assert.equal(await page.locator('#active').textContent(),b.id,'late A cannot steal selection from B')
   await add('slow-cancel')
+  assert.equal(await row('slow-cancel').getByRole('button',{name:'取消连接 slow-cancel',exact:true}).isVisible(),true,'取消常驻：不悬停也可见')
   await row('slow-cancel').getByRole('button',{name:'取消连接 slow-cancel',exact:true}).click()
   await row('slow-cancel').locator('.is-off').waitFor()
   await release('slow-cancel')
-  assert.equal(service.list('fixture').find(row => row.name === 'slow-cancel').lifecycle.status,'cancelled')
-  assert.equal(service.list('fixture').find(row => row.name === 'slow-cancel').live,false)
+  assert.equal(service.list().find(row => row.name === 'slow-cancel').lifecycle.status,'cancelled')
+  assert.equal(service.list().find(row => row.name === 'slow-cancel').live,false)
   assert.equal(await page.locator('#active').textContent(),b.id)
   await page.route('**/api/database/connections?*', async route => {
     const input = route.request().postDataJSON()
@@ -114,36 +115,47 @@ try {
   await editing.waitFor({state:'hidden'})
   await row('fast-b').getByRole('button',{name:'取消连接 fast-b',exact:true}).click()
   await release('slow-update')
-  assert.equal(service.list('fixture').find(row => row.id === b.id).generation,b.generation)
-  assert.equal(service.list('fixture').find(row => row.id === b.id).live,true)
+  assert.equal(service.list().find(row => row.id === b.id).generation,b.generation)
+  assert.equal(service.list().find(row => row.id === b.id).live,true)
   await add('failed')
-  await row('failed').getByText('连接失败',{exact:true}).waitFor()
+  await row('failed').getByRole('img',{name:/^连接失败/}).waitFor()
+  await row('failed').hover()
   await row('failed').getByRole('button',{name:'更多 failed 操作'}).click()
   await page.getByRole('menuitem',{name:'编辑',exact:true}).click()
   await page.getByRole('dialog',{name:'编辑数据库连接'}).waitFor()
   await page.getByRole('button',{name:'关闭连接窗口'}).click()
-  staleSnapshot = {...service.snapshot('fixture'),revision:0,connections:[]}
+  staleSnapshot = {...service.snapshot(),revision:0,connections:[]}
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await page.waitForTimeout(150)
   assert.equal(await row('fast-b').count(),1,'an old snapshot cannot erase current rows')
-  const a = service.list('fixture').find(item => item.name === 'slow-a')
+  const a = service.list().find(item => item.name === 'slow-a')
   await row('fast-b').getByText('fast-b',{exact:true}).click()
-  service.activate('fixture',b.id); service.activate('other',a.id)
+  // 连接与激活态不再按会话隔离：切换对话仍共享同一个 lastActiveId。
+  service.activate(b.id)
   await page.getByRole('button',{name:'对话 B',exact:true}).click()
-  await page.waitForFunction(id => document.getElementById('active').textContent === id,a.id)
+  await page.waitForFunction(id => document.getElementById('active').textContent === id,b.id)
   await page.getByRole('button',{name:'对话 A',exact:true}).click()
   await page.waitForFunction(id => document.getElementById('active').textContent === id,b.id)
-  assert.equal(service.snapshot('fixture').lastActiveId,b.id)
-  assert.equal(service.snapshot('other').lastActiveId,a.id)
+  assert.equal(service.snapshot().lastActiveId,b.id,'连接激活态跨对话共享')
   await row('fast-b').getByRole('button',{name:'更多 fast-b 操作'}).click()
   await page.getByRole('menuitem',{name:'断开',exact:true}).click()
   await page.getByRole('button',{name:'断开共享连接',exact:true}).click()
   await row('fast-b').locator('.is-off').waitFor()
-  assert.equal(service.list('fixture').find(row => row.id === b.id).desiredState,'offline')
+  assert.equal(service.list().find(row => row.id === b.id).desiredState,'offline')
+  for (const [index, resource, label] of [[1,'catalog','目录恢复中'],[2,'query','查询资源恢复中'],[3,undefined,'连接重建中']]) {
+    const snapshot = service.snapshot()
+    staleSnapshot = {...snapshot, revision:snapshot.revision+index, connections:snapshot.connections.map(item=>item.id!==a.id ? item : {
+      ...item, live:!!resource, health:resource?'degraded':'offline',
+      generation:resource?item.generation:undefined,
+      resources:resource?[{id:resource,epoch:index,state:'degraded',category:'network'}]:[],
+      lifecycle:{operationId:'recovery-'+index,kind:'recover',status:'running'},
+    })}
+    await row('slow-a').locator('[aria-label="'+label+'"]').waitFor()
+  }
   assert.deepEqual(errors,[])
   await page.screenshot({path:join(outdir,'workbench.png')})
-  await writeFile(join(outdir,'acceptance.json'),JSON.stringify({scope:'controlled real workbench + HTTP + Host, simulated database Workers',passed:['background form closes','A and B handshakes overlap','B independently reads','late A preserves B selection','cancel ignores late success','lost receipt reconciled without redispatch','cancelled update preserves login','failed profile editable','stale snapshot rejected','independent disconnect','conversation switching restores independent active connections'],liveDatabase:'NOT_RUN',installedDesktop:'NOT_RUN'},null,2))
-  console.log('PASS: 11 controlled connection isolation browser checks')
+  await writeFile(join(outdir,'acceptance.json'),JSON.stringify({scope:'controlled real workbench + HTTP + Host, simulated database Workers',passed:['background form closes','A and B handshakes overlap','B independently reads','late A preserves B selection','cancel ignores late success','lost receipt reconciled without redispatch','cancelled update preserves login','failed profile editable','stale snapshot rejected','independent disconnect','conversation switching shares one active connection','three recovery labels reflect the failing scope'],liveDatabase:'NOT_RUN',installedDesktop:'NOT_RUN'},null,2))
+  console.log('PASS: 12 controlled connection isolation browser checks')
 } finally {
   await page.close(); await browser.close(); await service.dispose(); executions.dispose(); server.closeAllConnections(); await new Promise(ok => server.close(ok)); await rm(directory,{recursive:true,force:true})
 }

@@ -1,0 +1,7 @@
+/* slice: m14-02.css (frozen 6-11) */
+.db-task-actions{display:flex;align-items:center;gap:2px;padding:0 4px;flex:none;border-right:var(--db-border-width) solid var(--db-line)}
+.db-task-label{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-task-binding{display:inline-flex;align-items:center;gap:3px;min-width:0;max-width:100%}
+.db-task-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-task-icon{flex:none;color:var(--db-muted)}
+.db-task-version{flex:none;font-size:11px;color:var(--db-muted);font-variant-numeric:tabular-nums}

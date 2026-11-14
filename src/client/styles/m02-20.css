@@ -1,0 +1,5 @@
+/* slice: m02-20.css (frozen 1205-1208) */
+.db-tree-conn>.db-tree-row{font-weight:400}
+.db-tree-conn>.db-tree-row.is-selected{font-weight:600}
+.db-tree-status.is-off{background:var(--db-muted)}
+.db-tree-status.is-failed{background:var(--db-error)}

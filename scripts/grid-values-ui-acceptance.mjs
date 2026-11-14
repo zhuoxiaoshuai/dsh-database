@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 const outdir = resolve('artifacts/ui/grid-values')
 await mkdir(outdir, { recursive: true })
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
@@ -18,9 +18,15 @@ const kind = new URLSearchParams(location.search).get('kind')
 const connection = { id: 'fixture', generation: 'original', name: 'Fixture', dialect: 'mysql', environment: 'sit', database: 'app', live: true }
 const rows = [['1','one'],['2','two']], previews = new Map()
 let count = 0
-const capability = { source: 'query', id: 'cap', schema: 'app', table: 'demo', canEnable: true, canUpdate: true, canInsert: true, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
+const capability = { source: 'query', id: 'cap', schema: 'app', table: 'demo', canEnable: true, canUpdate: true, canInsert: true, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], insertColumns: ['id', 'value'], updateColumns: ['value'], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
 const bridge = { mode: 'host', tables: () => [],
   catalog: async () => ({ columns: [{ name: 'id', key: 'PRI', primaryKey: true, type: 'INT' }, { name: 'value', type: 'VARCHAR' }], indexes: { values: [] } }),
+  // 对象页数据读取走 browse 通道，SQL 页人工执行走 execute 通道。
+  browse: async (connection, input) => {
+    (window.reads ||= []).push({ target: connection.database, sql: 'SELECT id,value FROM ' + input.schema + '.' + input.table })
+    if (window.failRead) { window.failRead = false; throw new Error('fresh read failed') }
+    return { columns: ['id','value'], rows: rows.map(row => [...row]), elapsedMs: 1, truncated: false, generatedSql: 'SELECT id,value FROM demo', warning: '' }
+  },
   execute: async (connection, sql) => {
     (window.reads ||= []).push({ target: connection.database, sql })
     if (window.failRead) { window.failRead = false; throw new Error('fresh read failed') }
@@ -49,12 +55,8 @@ createRoot(document.getElementById('app')).render(kind === 'binary' ? <BinaryGri
   : <SqlWorkspaceTab {...props} schemas={['app']} initialSql="SELECT id,value FROM demo" onSql={() => {}} onSavedExperience={() => {}} onSchemaChange={() => {}} />)
 ` }, bundle: true, format: 'esm', outdir, entryNames: 'fixture', assetNames: 'fixture' })
 await writeFile(resolve(outdir, 'index.html'), '<html><head><link rel="stylesheet" href="/fixture.css"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app" class="db-workbench"></div><script type="module" src="/fixture.js"></script></body></html>')
-const server = createServer(async (req, res) => {
-  try { const path = new URL(req.url, 'http://fixture').pathname; const data = await readFile(resolve(outdir, '.' + (path === '/' ? '/index.html' : path))); res.writeHead(200, { 'Content-Type': path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html' }); res.end(data) }
-  catch { res.writeHead(404); res.end() }
-})
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const server = await startFixtureServer(outdir)
+const browser = await launchBrowser({ headless: true })
 const errors = [], checks = []
 try {
   const binary = await browser.newPage({ viewport: { width: 1200, height: 900 } })
@@ -76,6 +78,12 @@ try {
     assert.equal(await binary.getByRole('button', { name: '应用到单元格' }).count(), 0)
     checks.push('binary UTF-8 and hex details are readable and read-only; ordinary placeholder text stays editable')
   } finally { await binary.close() }
+  // 「保存修改」在 SQL 结果页脚是「更多维护操作」菜单项（main-v2#L1374）；对象页仍是直出「保存」。
+  const clickSave = async (target, kind) => {
+    if (kind === 'object') { await target.getByRole('button', { name: '保存', exact: true }).click(); return }
+    await target.getByRole('button', { name: '更多维护操作', exact: true }).click()
+    await target.getByRole('menuitem', { name: '保存修改', exact: true }).click()
+  }
   for (const kind of ['object', 'sql']) for (const assignment of ['empty', 'null', 'default']) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
     page.on('pageerror', error => errors.push(error.message))
@@ -83,9 +91,15 @@ try {
       await page.goto('http://127.0.0.1:' + server.address().port + '/?kind=' + kind)
       if (kind === 'sql') await page.getByRole('button', { name: '运行', exact: true }).first().click()
       await page.getByRole('button', { name: '开启维护', exact: true }).click()
-      await page.getByRole('button', { name: '新增', exact: true }).click()
-      const save = page.getByRole('button', { name: kind === 'object' ? '保存' : '保存修改', exact: true })
-      await save.click()
+      if (kind === 'sql') {
+        // 结果页脚：「新增」是维护菜单项（main-v2#L1372），先展开「…更多维护操作」。
+        await page.getByRole('button', { name: '更多维护操作', exact: true }).click()
+        await page.getByRole('menuitem', { name: '新增', exact: true }).click()
+      } else {
+        // 对象页维护条仍是直出按钮，取法不变。
+        await page.getByRole('button', { name: '新增', exact: true }).click()
+      }
+      await clickSave(page, kind)
       await page.getByText('新增行没有可提交字段', { exact: false }).first().waitFor()
       assert.equal(await page.evaluate(() => window.operations?.length || 0), 0)
       const cell = page.locator('td[data-row="-1"][data-col="1"]')
@@ -104,7 +118,7 @@ try {
           await page.getByLabel('编辑 id', { exact: true }).press('Enter')
         }
       }
-      await save.click()
+      await clickSave(page, kind)
       await page.getByRole('dialog', { name: '确认提交' }).getByRole('button', { name: '提交修改', exact: true }).click()
       await page.waitForFunction(() => window.operations?.length === 1)
       const operation = await page.evaluate(() => window.operations[0])

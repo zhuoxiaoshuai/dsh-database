@@ -1,0 +1,16 @@
+/* slice: m13-19.css (frozen 1589-1603) */
+.db-merge-meta label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--db-muted)}
+.db-merge-meta input{height:26px;padding:0 8px;border:1px solid var(--db-line);border-radius:4px;background:transparent;color:var(--db-text);font-size:12px}
+.db-merge-blocked{padding:8px 10px;border-left:3px solid var(--db-warn);background:color-mix(in srgb,var(--db-warn) 12%,transparent);font-size:12px;line-height:18px;color:var(--db-text);overflow-wrap:anywhere}
+.db-merge-blocked p{margin:4px 0 0}
+.db-merge-foot-count{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-merge-sources-wrap{font-size:12px}
+.db-merge-sources-wrap summary{cursor:pointer;color:var(--db-muted);padding:2px 0}
+.db-merge-sources{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.db-merge-sources th,.db-merge-sources td{padding:4px 8px;border-bottom:1px solid var(--db-line);text-align:left;overflow-wrap:anywhere}
+.db-merge-sources thead th{font-weight:600;color:var(--db-muted)}
+.db-merge-sources tr.is-on td{background:color-mix(in srgb,var(--db-accent) 10%,transparent)}
+.db-merge-block-state{margin-left:6px;padding:0 4px;border-radius:3px;background:color-mix(in srgb,var(--db-accent) 18%,transparent);color:var(--db-accent);font-style:normal}
+.db-merge-same-fold{margin:2px 0;color:var(--db-muted);font-size:12px}
+.db-merge-same-fold summary{cursor:pointer;padding:2px 6px;border-radius:3px;background:color-mix(in srgb,var(--db-line) 40%,transparent)}
+.db-merge-result-error{margin:2px 0;color:var(--db-warn);font-size:12px}

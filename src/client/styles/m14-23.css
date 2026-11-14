@@ -1,0 +1,2 @@
+/* slice: m14-23.css (frozen 510-510) */
+.db-spinner{display:inline-block;width:10px;height:10px;flex:none;border:1.5px solid var(--db-line);border-top-color:var(--db-muted);border-radius:50%;animation:db-spin .8s linear infinite}

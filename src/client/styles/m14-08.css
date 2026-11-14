@@ -1,0 +1,8 @@
+/* slice: m14-08.css (frozen 112-118) */
+.db-mono{font-family:var(--db-mono)}
+.db-muted{color:var(--db-muted)!important}
+
+.db-success{color:var(--db-ok)}
+
+.db-error{display:flex;gap:10px;margin:0;padding:6px 9px;min-height:28px;border:var(--db-border-width) solid color-mix(in srgb,var(--db-error) 35%,var(--db-line));border-radius:var(--db-radius-control);background:color-mix(in srgb,var(--db-error) var(--db-state-mix),var(--db-panel));color:var(--db-error);font-size:12px;line-height:1.5}
+.db-error strong{font-weight:600}

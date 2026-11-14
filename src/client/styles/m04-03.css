@@ -1,0 +1,7 @@
+/* slice: m04-03.css (frozen 183-188) */
+.db-schema-filter-list{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow:auto;overscroll-behavior:contain;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);padding:6px 8px;margin-top:4px}
+.db-schema-filter-item{display:flex;align-items:center;gap:8px;padding:4px 2px;cursor:pointer;font-size:12px;border-radius:var(--db-radius-control)}
+.db-schema-filter-item:hover{background:var(--db-hover)}
+.db-schema-filter-item input[type="checkbox"]{width:15px;height:15px;flex-shrink:0;accent-color:var(--db-accent)}
+.db-schema-filter-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--db-mono)}
+

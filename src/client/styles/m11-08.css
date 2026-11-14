@@ -1,0 +1,31 @@
+/* slice: m11-08.css (frozen 780-809) */
+.db-knowledge-library{min-width:0;width:100%;overflow:hidden}
+.db-knowledge-library .db-template-list-head input{min-width:0;width:100%;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);padding:4px 6px}
+.db-knowledge-library .db-template-list{min-height:0;overflow:auto}
+.db-knowledge-library .db-sql-editor-row>.db-command-row{width:100%}
+.db-template-list-count{font-size:12px;color:var(--db-muted);white-space:nowrap}
+.db-knowledge-library>.db-knowledge-error{align-items:center;margin:8px 12px}
+.db-knowledge-error>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.db-knowledge-error-action{height:26px;padding:0 12px;border:var(--db-border-width) solid color-mix(in srgb,var(--db-error) 35%,var(--db-line));background:var(--db-panel);color:var(--db-error);border-radius:var(--db-radius-control);font:inherit;font-size:12px;cursor:pointer;flex-shrink:0}
+/* 经验库单行工具条：主按钮 · 来源上下文 · 标题/简介/标签 · 语义提示 */
+.db-knowledge-bar.db-sql-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:6px 12px 8px}
+.db-knowledge-bar.db-sql-toolbar .db-sql-toolbar-btn{height:26px;padding:0 11px;font-size:12px}
+.db-knowledge-ctx{flex-shrink:0;max-width:220px;font-size:12px;color:var(--db-muted);padding:0 10px;border-left:var(--db-border-width) solid var(--db-line);border-right:var(--db-border-width) solid var(--db-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 元信息表给足基准宽度：工具条放不下时整块换行，三个标签再按等分吃满该行，输入框不会被挤成一个字。 */
+.db-knowledge-bar .db-template-meta-inline{display:flex;flex-wrap:nowrap;align-items:center;gap:10px;flex:1 1 480px;min-width:0;padding:0;border:0;background:transparent}
+.db-knowledge-bar .db-template-meta-inline .db-form-label{flex-direction:row;align-items:center;gap:5px;margin:0;font-size:12px;font-weight:400;min-width:0;flex:1 1 140px}
+.db-knowledge-bar .db-template-meta-inline .db-form-label>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.db-knowledge-bar .db-template-meta-inline input{flex:1;min-width:80px;height:26px;min-height:26px;font-size:12px;padding:0 8px}
+.db-knowledge-bar .db-knowledge-note{flex:0 1 240px;min-width:0;margin:0;padding:0;background:transparent;border:0;min-height:0;font-size:12px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 窄栏：元信息表单独占一行，标签与输入框成对排列；语义提示占满该行。 */
+@container db-knowledge (max-width:639px){
+  .db-knowledge-bar .db-template-meta-inline{flex:1 1 100%;flex-wrap:wrap;gap:6px 10px}
+  .db-knowledge-bar .db-template-meta-inline .db-form-label{flex:1 1 140px;flex-direction:column;align-items:stretch;gap:3px;white-space:normal}
+  .db-knowledge-bar .db-template-meta-inline input{width:100%}
+  .db-knowledge-bar .db-knowledge-note{flex:1 1 100%}
+}
+/* 43 字提示实测宽 504；提示宽 = 容器内容宽 − 16，内容宽 ≥520 才放得下。
+   ≤519 提前折行，两行按 12px 行高恰好 24，既不裁半句，也不越过 24px 提示高度上限。 */
+@container db-knowledge (max-width:519px){
+  .db-knowledge-bar .db-knowledge-note{white-space:normal;overflow:visible;text-overflow:clip;line-height:12px}
+}

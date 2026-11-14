@@ -1,0 +1,8 @@
+/* slice: m14-51.css (frozen 1238-1244) */
+.db-workbench .db-form-section-title{font-size:13px;font-weight:650;line-height:1.35}
+/* 小节标题的非尺寸约束（原来挂在被覆盖的低权重规则上，现收回同权重一条） */
+.db-workbench .db-resource-heading.is-section h4{margin:0;min-width:0;overflow-wrap:anywhere}
+/* 标题行：上方 12 / 下方 5 的不对称留白 + 一条细线，把标题层切出来。
+   分隔线按 muted 30% 混色：深色约 1.8:1、浅色约 1.5:1，两种主题都真实可见（--db-line 混合在深色只有 1.1:1）。 */
+.db-workbench .db-resource-heading{padding:12px 0 5px;border-bottom:var(--db-border-width) solid color-mix(in srgb,var(--db-muted) 30%,transparent)}
+/* 卡片/页签内的标题保留左右内边距，只把上下留白改成不对称节奏。 */

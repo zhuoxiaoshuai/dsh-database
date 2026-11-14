@@ -1,0 +1,4 @@
+/* slice: m14-19.css (frozen 223-225) */
+.db-workbench input[type=checkbox],.db-workbench input[type=radio]{width:16px!important;height:16px!important;min-width:16px!important;max-width:16px!important;padding:0!important;margin:0!important;flex:none!important;accent-color:var(--db-accent)}
+.db-workbench .db-remember{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;width:max-content;max-width:100%;margin:0;font-size:13px;font-weight:500;white-space:nowrap}
+.db-workbench .db-remember{margin:4px 0 12px}

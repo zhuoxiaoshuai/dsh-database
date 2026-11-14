@@ -1,0 +1,1148 @@
+{
+  "m14-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-02.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-connection-backdrop": 1,
+      ".db-panel-backdrop": 1
+    }
+  },
+  "m03-01.css": {
+    "total": 1,
+    "bySelector": {
+      ".is-compact-view.showing-editor>.db-sql-split>.db-sql-result": 1,
+      ".is-compact-view.showing-result>.db-sql-split>.db-sql-editor-row": 1
+    }
+  },
+  "m02-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m05-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-08.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-muted": 1
+    }
+  },
+  "m04-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m04-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-14.css": {
+    "total": 2,
+    "bySelector": {
+      "@media(prefers-reduced-motion:reduce)": 2
+    }
+  },
+  "m04-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-05.css": {
+    "total": 2,
+    "bySelector": {
+      ".db-connection-success": 2
+    }
+  },
+  "m02-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-16.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-workbench [hidden]": 1
+    }
+  },
+  "m02-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-17.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-18.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-19.css": {
+    "total": 7,
+    "bySelector": {
+      ".db-workbench input[type=checkbox]": 7,
+      ".db-workbench input[type=radio]": 7
+    }
+  },
+  "m11-03.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-workbench .db-ai-executions[hidden]": 1
+    }
+  },
+  "m03-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-20.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-21.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m04-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-10.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-tab-body[hidden]": 1
+    }
+  },
+  "m10-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m05-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-22.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-06.css": {
+    "total": 7,
+    "bySelector": {
+      ".db-cell-preview-bar": 6,
+      ".db-workbench.db-dark .db-cell-preview-bar": 1
+    }
+  },
+  "m14-23.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-24.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-25.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-11.css": {
+    "total": 1,
+    "bySelector": {
+      "body.db-tree-dragging": 1,
+      "body.db-tree-dragging *": 1
+    }
+  },
+  "m04-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-26.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-27.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-28.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-29.css": {
+    "total": 35,
+    "bySelector": {
+      ".cm-tooltip.cm-tooltip-autocomplete": 4,
+      ".cm-tooltip.cm-tooltip-autocomplete.db-dark": 3,
+      "body[data-ds-dark-theme] .cm-tooltip.cm-tooltip-autocomplete": 3,
+      "html.dark .cm-tooltip.cm-tooltip-autocomplete": 3,
+      "html[data-theme=dark] .cm-tooltip.cm-tooltip-autocomplete": 3,
+      ".cm-tooltip.cm-tooltip-autocomplete>ul": 8,
+      ".cm-tooltip.cm-tooltip-autocomplete>ul>li": 3,
+      ".cm-tooltip.cm-tooltip-autocomplete>ul>li:hover:not([aria-selected])": 2,
+      ".cm-tooltip.cm-tooltip-autocomplete>ul>li[aria-selected]": 2,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail": 3,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon": 4,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-keyword:after": 1,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-namespace:after": 1,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-property:after": 1,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-command:after": 1,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-argument:after": 1,
+      ".cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon-key:after": 1
+    }
+  },
+  "m01-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-30.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-31.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-13.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-search-tree-toggle": 1,
+      ".db-search-tree-close": 1,
+      ".db-search-tree-backdrop": 1
+    }
+  },
+  "m12-01.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-02.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-32.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-33.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-34.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-35.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-36.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-37.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-10.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-nacos-config-resource>[hidden]": 1
+    }
+  },
+  "m14-38.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-11.css": {
+    "total": 2,
+    "bySelector": {
+      ".db-nacos-diff .cm-deletedChunk": 1,
+      ".db-nacos-diff .cm-deletedLine": 1,
+      ".db-nacos-diff .cm-deletedText": 1,
+      ".db-nacos-diff .cm-insertedChunk": 1,
+      ".db-nacos-diff .cm-insertedLine": 1,
+      ".db-nacos-diff .cm-insertedText": 1
+    }
+  },
+  "m14-39.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-12.css": {
+    "total": 3,
+    "bySelector": {
+      ".db-config-diff-panel .db-nacos-diff .cm-line.db-config-error-line": 1,
+      ".db-config-diff-panel .db-nacos-diff .db-config-error-line": 1,
+      ".db-config-diff-panel .db-nacos-diff .db-config-error-line span": 1,
+      ".db-config-diff-panel .db-nacos-diff .db-config-error-line .cm-insertedText": 1
+    }
+  },
+  "m14-40.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-13.css": {
+    "total": 4,
+    "bySelector": {
+      ".db-config-diff-panel .db-nacos-diff .db-config-error-range": 3,
+      ".db-command-editor .cm-selectionBackground": 1,
+      ".db-nacos-editor .cm-selectionBackground": 1
+    }
+  },
+  "m14-41.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-workbench .cm-searchMatch": 1
+    }
+  },
+  "m12-02.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-kafka-tools [hidden]": 1
+    }
+  },
+  "m14-42.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-03.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m04-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-43.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m04-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-17.css": {
+    "total": 4,
+    "bySelector": {
+      "@container db-source (max-width:639px)": 4
+    }
+  },
+  "m14-44.css": {
+    "total": 3,
+    "bySelector": {
+      "@media(prefers-reduced-motion:reduce)": 3
+    }
+  },
+  "m12-04.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-45.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-05.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-46.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-06.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-18.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-07.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-47.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-19.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-48.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-20.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-49.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-17.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-21.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-50.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-08.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-51.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-18.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-52.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-17.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-53.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-22.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-54.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-55.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-23.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-56.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-57.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-24.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m12-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-09.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-25.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-58.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-19.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-59.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-26.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-60.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-61.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-20.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-18.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-27.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-13.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-21.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-14.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-17.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m08-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-62.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-19.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-63.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m07-17.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-20.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-11.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-28.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m11-12.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-21.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-64.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m06-18.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m14-65.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m09-17.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m10-22.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-29.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m01-10.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m13-22.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-15.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m02-30.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m03-16.css": {
+    "total": 0,
+    "bySelector": {}
+  },
+  "m05-03.css": {
+    "total": 1,
+    "bySelector": {
+      ".db-workbench .db-editor .cm-searchMatch": 1,
+      ".db-workbench .db-editor .cm-searchMatch.cm-searchMatch-selected": 1
+    }
+  }
+}

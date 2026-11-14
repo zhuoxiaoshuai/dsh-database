@@ -1,0 +1,11 @@
+/* slice: m14-48.css (frozen 1182-1191) */
+.db-resource-metrics{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:10px;min-height:62px;align-content:start}
+.db-resource-metric{display:flex;flex-direction:column;gap:4px;min-width:0;padding:10px 12px;background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);box-shadow:none}
+.db-resource-metric-label{font-size:12px;color:var(--db-muted)}
+.db-resource-metric-value{margin:0;font-size:16px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.db-resource-metric-value small{font-size:12px;font-weight:500;line-height:1.4;color:var(--db-muted)}
+.db-resource-metric.is-hero{background:var(--db-tint);border-color:color-mix(in srgb,var(--db-accent) 24%,var(--db-line))}
+.db-resource-metric.is-warn .db-resource-metric-value{color:var(--db-warn)}
+
+/* 表格卡片：标题行（时间 + 刷新）与表格同卡 */
+.db-resource-section{min-width:0;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);overflow:hidden}

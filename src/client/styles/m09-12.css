@@ -1,0 +1,6 @@
+/* slice: m09-12.css (frozen 637-641) */
+.db-detail-rail{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%;flex:none}
+.db-detail-rail-btn{width:26px;height:24px;display:flex;align-items:center;justify-content:center;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted);cursor:pointer;flex:none}
+.db-detail-rail-btn:hover{background:var(--db-hover);color:var(--db-text)}
+.db-detail-rail-btn.is-active{background:var(--db-tint);color:var(--db-accent)}
+.db-detail-rail-sep{width:18px;height:1px;background:var(--db-line);margin:2px 0;flex:none}

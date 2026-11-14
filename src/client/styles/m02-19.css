@@ -1,0 +1,7 @@
+/* slice: m02-19.css (frozen 1175-1180) */
+.db-catalog-tools.db-kafka-tabs{display:inline-flex;align-items:center;gap:2px;width:max-content;max-width:100%;min-height:34px;padding:2px;background:var(--db-nav);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control)}
+.db-catalog-tools.db-kafka-tabs>button{flex:none;min-height:24px;height:24px;padding:0 12px;border:0;border-radius:4px;background:transparent;color:var(--db-muted);font-size:12px;white-space:nowrap}
+.db-catalog-tools.db-kafka-tabs>button:hover:not(:disabled){background:transparent;color:var(--db-text)}
+.db-catalog-tools.db-kafka-tabs>button[aria-pressed=true]{background:var(--db-tint);color:var(--db-accent);font-weight:600;box-shadow:var(--db-shadow-soft)}
+
+/* 指标卡条 */

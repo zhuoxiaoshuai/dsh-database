@@ -1,0 +1,12 @@
+/* slice: m06-08.css (frozen 480-486) */
+.db-query-result-grid>.db-query-result-search-slot{height:26px;min-height:26px;padding:0 8px;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-bg)}
+/* 网格查找条撑满整行：基规则 flex:none 会让 hint 的 margin-left:auto 没有剩余空间可推。 */
+.db-query-result-grid>.db-query-result-search-slot>.db-grid-search{flex:1 1 auto;min-width:0}
+.db-query-result-grid>.db-query-result-search-slot:empty{display:none}
+/* 字段外框 172×20（设计 main-v2#L412 .fb-field 的 border-box）。172 是含边框的外框宽，不是文字宽。
+   量的是哪一层要说清：设计里 172 挂在 .fb-field 容器上、内层 input 是 flex:1 且无边框；
+   我方没有 .fb-field wrapper，外框角色由这个 input 自身承担（它的边框即字段边框），
+   图标与计数靠 m06-16 的内距让位、绝对定位画在框内。改这里的 172 = 改字段外框，不是改文字宽。 */
+.db-workbench .db-query-result-search-slot .db-grid-search-input{width:172px;min-width:172px;max-width:172px;height:20px;min-height:20px;max-height:20px;padding:0 5px;border-color:var(--db-line-strong);background:var(--db-surface);font-size:11px}
+.db-query-result-search-slot .db-grid-search-count{min-width:34px;font-size:10px}
+.db-workbench .db-query-result-search-slot .db-grid-search>button{height:19px;padding:0 5px;font-size:10px}

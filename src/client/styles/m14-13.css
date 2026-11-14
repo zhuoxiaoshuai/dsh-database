@@ -1,0 +1,4 @@
+/* slice: m14-13.css (frozen 169-171) */
+.db-spin{animation:db-spin .9s linear infinite}
+@keyframes db-spin{to{transform:rotate(360deg)}
+}

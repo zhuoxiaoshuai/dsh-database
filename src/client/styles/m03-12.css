@@ -1,0 +1,13 @@
+/* slice: m03-12.css (frozen 1486-1497) */
+.db-workbench .db-sql-toolbar .db-search-select input.db-search-select-input{
+  height:var(--db-control-height);min-height:var(--db-control-height);box-sizing:border-box;
+  padding:0 6px;border:var(--db-border-width) solid var(--db-line);
+  border-radius:var(--db-radius-control);background:var(--db-surface);
+  font-size:11px;line-height:1.4;
+}
+.db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
+.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
+.db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{
+  font-family:var(--db-mono);text-overflow:ellipsis;
+}
+/* 结果头：底色回到 --db-panel（GA-06-C01，设计要求与工作台面板同底）；页签 padding 10、间距 0；成功 chip 12px/#3E7056/padding 6/gap 4。 */

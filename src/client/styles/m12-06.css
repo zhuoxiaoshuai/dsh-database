@@ -1,0 +1,3 @@
+/* slice: m12-06.css (frozen 1126-1127) */
+.db-workbench small.db-kafka-members{font-size:12px;font-weight:400;color:var(--db-text);font-variant-numeric:tabular-nums;flex:none}
+.db-kafka-lag-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:color-mix(in srgb,var(--db-warn) var(--db-state-mix),var(--db-panel));color:var(--db-warn);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

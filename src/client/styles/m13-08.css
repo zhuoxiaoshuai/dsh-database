@@ -1,0 +1,34 @@
+/* slice: m13-08.css (frozen 860-890) */
+.db-redis-key-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+
+.db-redis-key-search{display:flex;align-items:center;height:26px;margin-left:auto;padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel)}
+.db-workbench .db-redis-key-search input{width:140px;height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0;border:0;border-radius:0;background:transparent;font-size:12px}
+.db-redis-key-scroll{flex:1;min-height:0;overflow:auto}
+.db-redis-key-grid{width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+/* 表头语义对齐 main-v2 L235-236：panel 底、muted 字、600 重、line-strong 下沿；刻度仍走 27/25 token。 */
+.db-redis-key-grid th{position:sticky;top:0;z-index:2;height:var(--db-row-head);padding:0 10px;background:var(--db-panel);color:var(--db-muted);font-weight:600;text-align:left;border-bottom:0;box-shadow:inset 0 calc(-1 * var(--db-border-width)) 0 var(--db-line-strong);font-variant-numeric:tabular-nums;white-space:nowrap}
+.db-redis-key-grid th>button{justify-content:flex-start;width:100%;height:var(--db-control-height);min-height:var(--db-control-height);padding:0;color:inherit;font:inherit}
+.db-redis-key-grid td{position:relative;height:var(--db-row-height);max-width:360px;padding:0 10px;border-bottom:var(--db-border-width) solid var(--db-line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;font-variant-numeric:tabular-nums}
+.db-redis-key-cell{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-redis-key-grid td.db-redis-key-wrap,.db-redis-key-grid td.db-redis-key-wrap .db-redis-key-cell{white-space:pre-wrap;overflow:visible;overflow-wrap:anywhere}
+.db-redis-key-grid td.is-editing{overflow:hidden}
+.db-redis-key-grid tbody tr:nth-child(even){background:color-mix(in srgb,var(--db-nav) 65%,var(--db-panel))}
+.db-redis-key-grid tbody tr:hover{background:var(--db-hover)}
+.db-redis-key-id{width:48px;color:var(--db-muted);text-align:center}
+.db-redis-key-actions{width:1%;white-space:nowrap;text-align:right}
+.db-workbench .db-redis-key-actions .db-icon-button{width:var(--db-inline-height);height:var(--db-inline-height)}
+.db-workbench .db-redis-key-actions .db-icon-button[aria-pressed=true]{color:var(--db-accent)}
+.db-workbench .db-redis-key-grid input{width:100%;height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 6px;border-radius:var(--db-radius-control);font-size:12px}
+.db-workbench .db-redis-key-grid input.db-redis-key-editor,.db-workbench .db-redis-key-grid input.db-redis-key-editor:focus,.db-workbench .db-redis-key-grid input.db-redis-key-editor:focus-visible{position:absolute;inset:0;z-index:1;width:100%;height:100%;min-width:0;min-height:0;max-height:none;margin:0;padding:0 10px;border:var(--db-border-width) solid var(--db-accent);border-radius:0;background:var(--db-panel);color:inherit;font:inherit;font-size:12px;line-height:30px;box-shadow:none;outline:none}
+/* 575 窄栏值面板不横向溢出：长 base64/哈希值按字符折行，与命令回复区（m13-05）同一处置。 */
+.db-redis-key-pre{flex:1;min-height:0;margin:0;padding:10px 12px;overflow:auto;background:var(--db-editor);color:var(--db-text);font:13px/1.6 var(--db-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.db-redis-key-hint{margin:0;padding:4px 12px;color:var(--db-warn);font-size:12px}
+.db-redis-key-preview{flex-shrink:0;max-height:160px;margin:8px 10px}
+.db-redis-key-card{flex:1;min-height:0;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:auto}
+.db-redis-key-count{margin:0;font-size:22px;font-weight:650}
+.db-redis-key-card dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:0}
+.db-redis-key-card dt{color:var(--db-muted)}
+.db-redis-key-card dd{margin:0;overflow-wrap:anywhere}
+.db-redis-key-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.db-workbench .db-redis-key-line input{width:180px;height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 8px;border-radius:var(--db-radius-control);font-size:12px}
+

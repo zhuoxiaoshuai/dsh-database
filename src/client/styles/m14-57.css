@@ -1,0 +1,22 @@
+/* slice: m14-57.css (frozen 1330-1350) */
+.db-workbench .db-error{box-shadow:inset 3px 0 0 var(--db-error)}
+@media(prefers-reduced-motion:reduce){.db-workbench .db-empty-state[aria-busy]::before,.db-workbench pre.db-cell-detail[aria-busy]::before{animation:none}}
+
+/* H5 交互反馈：沿用 140ms，补齐边框/阴影/位移与展开收起。 */
+.db-workbench button,
+.db-workbench input,
+.db-workbench select,
+.db-workbench textarea,
+.db-workbench .db-tree-row,
+.db-workbench .db-grid tbody tr,
+.db-workbench .db-result-tabs>button,
+.db-workbench summary,
+.db-search-select-menu>button{transition:background-color var(--db-transition),color var(--db-transition),border-color var(--db-transition),box-shadow var(--db-transition),transform var(--db-transition)}
+.db-workbench button:active:not(:disabled),
+.db-search-select-menu>button:active{transform:translateY(1px)}
+.db-workbench details[open]>:not(summary),
+.db-workbench .db-tree-children{animation:db-reveal var(--db-transition) ease-out}
+@keyframes db-reveal{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
+/* @hierarchy-end */
+/* 窄抽屉用自身开关控制列表；「收起列表」按钮在此宽度下隐藏。
+   条件写成带空格 + 提高一级特异性：原来的无空格查询被判为无效条件，且 display 被 .db-workbench button 压过。 */

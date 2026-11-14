@@ -1,0 +1,7 @@
+/* slice: m08-15.css (frozen 1575-1580) */
+.db-workbench .db-grid-search-hint{margin-left:auto;display:flex;align-items:center;gap:3px;height:auto;min-height:0;padding:0;border:0;background:transparent;font:inherit;font-size:10px;line-height:1;color:var(--db-placeholder);white-space:nowrap;cursor:pointer}
+.db-workbench .db-grid-search-hint:hover{color:var(--db-text)}
+/* 查找条把所有直系 button 钉成 19/26 高（.db-grid-search>button），提示按钮会被一起撑高；
+   设计 .fb-hint 只是一行文字，这里压到 13，键帽随之收到 11+2 边框。 */
+.db-workbench .db-grid-search>button.db-grid-search-hint{height:13px;min-height:0}
+.db-workbench .db-grid-search-hint>.db-kbd{line-height:11px;padding:0 3px}

@@ -1,0 +1,4 @@
+/* slice: m14-11.css (frozen 152-154) */
+.db-dialog-footer button:not(.db-icon-button){min-height:var(--db-control-height);height:var(--db-control-height);padding:0 10px;border-radius:var(--db-radius-control)}
+.db-form-field{display:flex;flex-direction:column;gap:6px;margin-bottom:8px;min-width:0}
+.db-form-field>.db-form-label{margin:0}

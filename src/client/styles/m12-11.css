@@ -1,0 +1,10 @@
+/* slice: m12-11.css (frozen 1212-1220) */
+@container db-source (max-width:639px){
+  .db-resource-heading>.db-resource-actions{justify-content:flex-start}
+  /* 窄栏 Kafka 详情标题：最多两行，超出部分裁掉；全文由 ResourceHeading 的 title 兜底。
+     摘要与标题同排会额外占一行，一并隐藏（header 的 title 仍含摘要全文，分区数在指标卡与分区表可读）。
+     对象页标题仍保持 nowrap + 省略，不受影响。 */
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title>h3{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title>.db-resource-summary{display:none}
+}
+

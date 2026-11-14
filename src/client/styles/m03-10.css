@@ -1,0 +1,5 @@
+/* slice: m03-10.css (frozen 1305-1308) */
+.db-workbench .db-execution-view-switch>button{color:var(--db-muted);font-weight:400}
+.db-workbench .db-execution-view-switch>button[aria-selected=true]{color:var(--db-text);font-weight:600}
+
+/* H4 四态：空 = 虚线占位 / 加载 = 实线 + 转圈 / 错误 = 左侧色条；不撑高。 */

@@ -1,0 +1,5 @@
+/* slice: m04-05.css (frozen 621-624) */
+.db-folder-choice-list{display:flex;flex-direction:column;max-height:280px;overflow:auto}
+.db-folder-choice{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--db-radius-control);cursor:pointer;font-size:13px}
+.db-folder-choice:hover{background:var(--db-hover)}
+.db-folder-choice input{margin:0}
