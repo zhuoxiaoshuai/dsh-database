@@ -37,3 +37,20 @@ export function stripLeadingComments(text: string): string {
     rest = next
   }
 }
+
+/** 有内容则换行追加，否则直接返回新文本的 trim；两端空白独立处理。 */
+export function appendSqlText(existing: string, next: string): string {
+  const trimmed = next.trim()
+  return existing.trim() ? `${existing.replace(/\s+$/, '')}\n${trimmed}` : trimmed
+}
+
+export function classifyManualSql(sql: string): import('./sql-batch.ts').SqlStatementKind {
+  const probe = stripLeadingComments(sql)
+  if (/^explain\b/i.test(probe)) return 'explain'
+  if (/^show\b/i.test(probe)) return 'show'
+  if (/^(with\b[\s\S]*\bselect\b|select\b)/i.test(probe)) return 'select'
+  if (/^insert\b/i.test(probe)) return 'insert'
+  if (/^update\b/i.test(probe)) return 'update'
+  if (/^delete\b/i.test(probe)) return 'delete'
+  return 'other'
+}

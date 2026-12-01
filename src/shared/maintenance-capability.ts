@@ -1,4 +1,4 @@
-export type MaintenanceOperation = 'insert' | 'update' | 'delete'
+import { unavailableMaintenanceCapability as unavailable } from './maintenance-capability.mjs'
 
 export type MaintenanceColumnCapability = {
   resultColumn: string
@@ -23,24 +23,11 @@ export type MaintenanceCapability = {
   primaryKeys: string[]
   resultPrimaryKeys: string[]
   identityColumns: string[]
+  /** 宿主判定可插入/可更新的来源列，界面必须复用同一份结果。 */
+  insertColumns: string[]
+  updateColumns: string[]
   columns: MaintenanceColumnCapability[]
 }
 
-export const unavailableMaintenanceCapability = (
-  source: MaintenanceCapability['source'],
-  reason: string,
-): MaintenanceCapability => ({
-  source,
-  canEnable: false,
-  canInsert: false,
-  canUpdate: false,
-  canDelete: false,
-  reason,
-  insertReason: reason,
-  updateReason: reason,
-  deleteReason: reason,
-  primaryKeys: [],
-  resultPrimaryKeys: [],
-  identityColumns: [],
-  columns: [],
-})
+/** 每次生成独立数组，调用方可以安全追加字段能力。 */
+export const unavailableMaintenanceCapability: (source: MaintenanceCapability['source'], reason: string) => MaintenanceCapability = unavailable

@@ -1,3 +1,11 @@
+export const SQL_PAYLOAD_HEADER = 'x-dsh-sql-payload'
+export const SQL_PAYLOAD_MAX_BYTES = 16 * 1024 * 1024
+
+export function acceptsManualSqlPayload(action: unknown): boolean {
+  return typeof action === 'string' && ['query', 'manual-query', 'sql-knowledge-run', 'source-execute',
+    'shared-query-update', 'shared-query-run', 'shared-query-explain', 'execution-document-update', 'execution-document-run', 'workbench', 'workbench-tabs'].includes(action)
+}
+
 /** Actions exposed through WorkspaceBridge.executions. */
 export const EXECUTION_API_ACTIONS = [
   'execution-list',
@@ -23,33 +31,44 @@ export type ExecutionApiAction = typeof EXECUTION_API_ACTIONS[number]
 export const CONNECTION_API_ACTIONS = [
   ...EXECUTION_API_ACTIONS,
   'catalog',
+  'table-stats',
   'query',
   'manual-query',
   'sql-knowledge-run',
   'browse',
   'maintenance',
+  'oracle-value',
   'redis-command',
   'redis-scan',
   'redis-key-suggest',
   'redis-key',
+  'redis-metadata',
   'nacos-request',
   'source-execute',
   'explorer-list',
   'explorer-read',
   'activate',
   'workbench',
+  'workbench-tabs',
+  'connection-visible-schemas',
+  'connection-state',
+  'organize',
+  'connection-move',
+  'import-connections',
+  'sync-navicat',
+  'import-queries',
+  'navicat-scan',
   'disconnect',
   'remove',
   'update',
-  'duplicate',
   'test',
   'connect',
   'connection-start',
-  'connection-cancel',
+  'connection-cancel', 'connection-stop-recovery', 'connection-resume-recovery',
 ] as const
 export type ConnectionApiAction = typeof CONNECTION_API_ACTIONS[number]
 
-export const SERVICE_REQUEST_ACTIONS = ['catalog', 'query', 'manual-query', 'browse', 'maintenance'] as const
+export const SERVICE_REQUEST_ACTIONS = ['catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance', 'oracle-value'] as const
 export type ServiceRequestAction = typeof SERVICE_REQUEST_ACTIONS[number]
 
 /** Database operations recorded in AI execution history. */

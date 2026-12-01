@@ -1,4 +1,4 @@
-export type SqlDataSourceId = 'mysql' | 'oracle'
+export type SqlDataSourceId = 'mysql' | 'oracle' | 'oceanbase-oracle'
 export type DataSourceId = SqlDataSourceId | 'redis' | 'kafka' | 'nacos'
 
 export interface SourceConnectionDescriptor {
@@ -6,7 +6,7 @@ export interface SourceConnectionDescriptor {
   requiresPassword: boolean
   validateConnectionTarget(database: string, input: Record<string, unknown>): void
   connectionExtras(input: Record<string, unknown>): Record<string, unknown>
-  connectionFingerprintSuffix(input: { oracleMode?: string; tls?: boolean; caPem?: string; redisMode?: 'standalone' | 'sentinel' | 'cluster'; sentinelMaster?: string }): string[]
+  connectionFingerprintSuffix(input: { tenant?: string; oracleMode?: string; oracleDriverMode?:string;oracleClientPath?:string; tls?: boolean; caPem?: string; redisMode?: 'standalone' | 'sentinel' | 'cluster'; sentinelMaster?: string; protocol?: string; contextPath?: string }): string[]
 }
 
 export interface RedisClientDescriptor {
@@ -48,7 +48,7 @@ export interface SqlClientDescriptor {
   defaultPort: number
   namespaceLabel: string
   namespaceCaseInsensitive: boolean
-  requiresServiceOrSid: boolean
+  supportsStructureMaintenance?: boolean
   supportsShowIndex: boolean
   supportsColumnComment: boolean
   inlineColumnComment: boolean
@@ -62,8 +62,8 @@ export interface SqlClientDescriptor {
   doubleDashNeedsSpace: boolean
   explainPrefix: string
   paginationKeywords: string[]
-  validateTarget(database: string, oracleMode: unknown): void
-  fingerprintSuffix(oracleMode?: string): string[]
   ownsSchema(connection: { database?: string; databases?: string[]; settings?: { username?: string } }, name: string): boolean
   pickDefaultSchema(names: string[], savedSchema?: string, database?: string, username?: string): string
+  /** 未显式指定目标时的默认 Schema。Oracle 的 database 是 Service Name/SID，不是 Schema，缺省只能落到登录用户。 */
+  defaultSchema?(connection: { database?: string; settings?: { username?: string } }): string
 }

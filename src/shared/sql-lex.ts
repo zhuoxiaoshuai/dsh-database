@@ -1,5 +1,6 @@
 import type { Dialect } from './workbench.ts'
 import { dialectCapabilities } from './dialect-capabilities.ts'
+import { stripLeadingComments } from './sql-text.ts'
 
 type SqlRegionKind = 'comment' | 'string' | 'quotedIdent'
 
@@ -44,7 +45,7 @@ export function skipRegion(sql: string, start: number, dialect: Dialect = 'mysql
     const kind: SqlRegionKind = quote === "'" || quote !== identQuote ? 'string' : 'quotedIdent'
     i += 1
     while (i < sql.length) {
-      if (kind === 'string' && sql[i] === '\\' && quote !== '`') { i += 2; continue }
+      if (dialect === 'mysql' && kind === 'string' && sql[i] === '\\' && quote !== '`') { i += 2; continue }
       if (sql[i] === quote) {
         if (sql[i + 1] === quote) { i += 2; continue }
         return { index: i + 1, kind, closed: true }
@@ -98,12 +99,7 @@ export function locateStatement(sql: string, offset: number, dialect: Dialect = 
 }
 
 function leadKind(sql: string): string {
-  let text = sql.trim()
-  for (;;) {
-    const next = text.replace(/^--[^\n]*(?:\r?\n|$)/, '').replace(/^#[^\n]*(?:\r?\n|$)/, '').replace(/^\/\*[\s\S]*?\*\//, '').trim()
-    if (next === text) return text
-    text = next
-  }
+  return stripLeadingComments(sql).trim()
 }
 
 /**

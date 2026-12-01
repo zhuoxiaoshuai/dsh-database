@@ -1,3 +1,4 @@
+import { isSqlDataSourceId } from './data-sources/registry.ts'
 import { isDataSourceId } from './data-sources/registry.ts'
 import type { Result, SharedQuery } from './workbench.ts'
 import type { DisplayResult, DocumentExecutionIdentity, DocumentExecutionResult } from './execution.ts'
@@ -22,14 +23,16 @@ export function documentResult(value: unknown): DocumentExecutionResult | undefi
   const identity = input.identity
   if (!identity || typeof input.executionId !== 'string' || !input.executionId
     || !input.result || typeof input.result !== 'object' || Array.isArray(input.result)) return
-  if (typeof identity.conversationId !== 'string' || typeof identity.connectionId !== 'string'
+  if (typeof identity.connectionId !== 'string'
     || !isDataSourceId(identity.sourceId) || typeof identity.generation !== 'string'
     || !identity.context || typeof identity.context !== 'object' || Array.isArray(identity.context)
     || Object.values(identity.context).some(value => typeof value !== 'string')
     || !Number.isInteger(identity.queryRevision) || identity.queryRevision < 1
     || typeof identity.documentText !== 'string' || typeof identity.executedSql !== 'string'
-    || !['ai', 'user'].includes(identity.initiator)) return
-  if (identity.sourceId === 'mysql' || identity.sourceId === 'oracle') {
+    || !['ai', 'user'].includes(identity.initiator)
+    || (identity.initiator === 'ai' ? typeof identity.conversationId !== 'string'
+      : identity.conversationId !== undefined && typeof identity.conversationId !== 'string')) return
+  if (isSqlDataSourceId(identity.sourceId)) {
     const result = input.result as Partial<Result>
     if (!Array.isArray(result.columns) || !Array.isArray(result.rows) || typeof result.elapsedMs !== 'number'
       || typeof result.truncated !== 'boolean') return
@@ -42,7 +45,9 @@ export function sameDocumentResultTarget(identity: DocumentExecutionIdentity, ow
   connectionId: string; generation?: string; conversationId?: string; document: ExecutionDocument
 }): boolean {
   return identity.connectionId === owner.connectionId && identity.generation === owner.generation
-    && identity.sourceId === owner.document.sourceId && (!owner.conversationId || identity.conversationId === owner.conversationId)
+    && identity.sourceId === owner.document.sourceId
+    && (!owner.conversationId || identity.conversationId === owner.conversationId
+      || (identity.initiator === 'user' && identity.conversationId === undefined))
     && sameStringMap(identity.context, owner.document.context)
 }
 
@@ -56,7 +61,7 @@ export function ownsDocumentResult(identity: DocumentExecutionIdentity, owner: {
 }
 
 export function sqlDisplay(value: DocumentExecutionResult | undefined): DisplayResult | undefined {
-  if (!value || (value.identity.sourceId !== 'mysql' && value.identity.sourceId !== 'oracle')) return
+  if (!value || (!isSqlDataSourceId(value.identity.sourceId))) return
   return { ...value.identity, identity: value.identity, schema: value.identity.context.schema || '',
     executionId: value.executionId, result: value.result as Result,
     kind: value.kind === 'explain' || value.kind === 'write' ? value.kind : 'query' }
@@ -70,7 +75,8 @@ export function matchesResultOwner(result: ResultIdentity, owner: ResultOwner): 
     && result.queryRevision === owner.queryRevision && typeof result.documentText === 'string'
     && result.documentText === owner.sql
     && typeof result.executedSql === 'string' && (result.initiator === 'user' || result.initiator === 'ai')
-    && (!owner.conversationId || result.conversationId === owner.conversationId)
+    && (!owner.conversationId || result.conversationId === owner.conversationId
+      || (result.initiator === 'user' && result.conversationId === undefined))
     && !(result.initiator === 'ai' && owner.controller === 'user')
 }
 

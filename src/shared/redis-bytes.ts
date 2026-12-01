@@ -55,28 +55,52 @@ function decodeUtf8(bytes: Uint8Array): string | null {
   }
 }
 
-function isDisplayableText(text: string): boolean {
+function isControl(code: number): boolean {
+  return code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)
+}
+
+function isDisplayableText(text: string, keepNewlines: boolean): boolean {
   for (const char of text) {
     const code = char.codePointAt(0) ?? 0
-    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return false
+    if (keepNewlines && code === 0x0a) continue
+    if (isControl(code)) return false
   }
   return true
 }
 
+function escapeByte(byte: number): string {
+  return '\\x' + byte.toString(16).toUpperCase().padStart(2, '0')
+}
+
 /**
  * bytes 串 → 展示串。
- * 合法 UTF-8 且无控制字符时原样显示（中文 key 保持原样），否则逐字节转义，
- * 保证 parseBytes(displayBytes(x)) === x。
+ * 合法 UTF-8 且无控制字符时原样显示（中文 key 保持原样）。
+ * 合法 UTF-8 但含控制字符时只转义控制字符，其余字符（含中文）保持可读；
+ * 非法 UTF-8 才逐字节转义。两种情况都保证 parseBytes(displayBytes(x)) === x。
+ * keepNewlines 用于 Stream 的 Fields 列，让字段分行可见而不是显示成 \x0A。
  */
-export function displayBytes(value: string): string {
+export function displayBytes(value: string, options: { keepNewlines?: boolean } = {}): string {
+  const keepNewlines = options.keepNewlines === true
   const bytes = fromBytesString(value)
   const decoded = decodeUtf8(bytes)
-  if (decoded !== null && isDisplayableText(decoded)) return decoded.replace(/\\/g, '\\\\')
+  if (decoded !== null) {
+    if (isDisplayableText(decoded, keepNewlines)) return decoded.replace(/\\/g, '\\\\')
+    let text = ''
+    for (const char of decoded) {
+      const code = char.codePointAt(0) ?? 0
+      if (char === '\\') text += '\\\\'
+      else if (code === 0x0a && keepNewlines) text += '\n'
+      else if (isControl(code)) { for (const byte of encoder.encode(char)) text += escapeByte(byte) }
+      else text += char
+    }
+    return text
+  }
   let text = ''
   for (const byte of bytes) {
     if (byte === 0x5c) text += '\\\\'
+    else if (byte === 0x0a && keepNewlines) text += '\n'
     else if (byte >= 0x20 && byte <= 0x7e) text += String.fromCharCode(byte)
-    else text += '\\x' + byte.toString(16).toUpperCase().padStart(2, '0')
+    else text += escapeByte(byte)
   }
   return text
 }

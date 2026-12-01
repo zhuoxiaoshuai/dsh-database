@@ -30,5 +30,16 @@ export type KafkaTopicGroupsResult = {
 }
 export type KafkaTopicConsumption = KafkaLagSummary & { topic: string; assignedPartitions: number }
 export type KafkaGroupSummary = KafkaLagSummary & {
-  kind: 'group-summary'; groupId: string; topics: KafkaTopicConsumption[]; topicCount: number; collectedAt: string; warning?: string; resultTruncated?: boolean
+  kind: 'group-summary'; groupId: string; topics: KafkaTopicConsumption[]; topicCount: number
+  /** 组内成员总数与其中当前持有分区的活跃成员数；分配信息无法解析的成员只计总数。 */
+  memberCount?: number; activeMembers?: number
+  collectedAt: string; warning?: string; resultTruncated?: boolean
+}
+/** 某个分区当前的持有者（消费实例）。Kafka 只提供 clientId / Host / memberId，没有业务服务名字段。 */
+export type KafkaTopicOwner = {
+  partition: number; groupId: string; clientId: string; host: string; memberId: string
+}
+export type KafkaTopicOwnersResult = {
+  kind: 'topic-owners'; topic: string; owners: KafkaTopicOwner[]; scannedGroups: number; failed?: number
+  complete: boolean; collectedAt: string; warning?: string; resultTruncated?: boolean
 }

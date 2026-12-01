@@ -8,11 +8,11 @@ function redisSettingsMode(settings: unknown): string | undefined {
   return typeof settings.redisMode === 'string' ? settings.redisMode : undefined
 }
 
-export function redisDatabaseIds(connection: { database?: string; databases?: readonly string[]; settings?: unknown }): string[] {
+export function redisDatabaseIds(connection: { database?: string; databases?: readonly (string | number)[]; settings?: unknown }): string[] {
   if (redisSettingsMode(connection.settings) === 'cluster') return ['0']
-  const listed = (connection.databases || []).filter(id => REDIS_DB_ID.test(id) && Number(id) <= 65535)
-  if (listed.length) return [...listed]
-  const current = connection.database && REDIS_DB_ID.test(connection.database) && Number(connection.database) <= 65535 ? connection.database : '0'
+  const listed = (connection.databases || []).map(id => String(id)).filter(id => REDIS_DB_ID.test(id) && Number(id) <= 65535)
+  if (listed.length) return listed
+  const current = connection.database !== undefined && connection.database !== null && REDIS_DB_ID.test(String(connection.database)) && Number(connection.database) <= 65535 ? String(connection.database) : '0'
   return [current]
 }
 
@@ -20,13 +20,14 @@ export function redisDatabaseLabel(id: string): string {
   return `db${id}`
 }
 
-export function redisSelectedDatabase(connection: { database?: string; databases?: readonly string[]; settings?: unknown }, catalogRoot: string): string {
+export function redisSelectedDatabase(connection: { database?: string; databases?: readonly (string | number)[]; settings?: unknown }, catalogRoot: string): string {
   return redisDatabaseIds(connection).includes(catalogRoot) ? catalogRoot : ''
 }
 
 /** 命令台和补全用的库。树没选中时回到建连主库。 */
-export function redisCommandDatabase(connection: { database?: string; databases?: readonly string[]; settings?: unknown }, catalogRoot: string): string {
-  return redisSelectedDatabase(connection, catalogRoot) || connection.database || '0'
+export function redisCommandDatabase(connection: { database?: string; databases?: readonly (string | number)[]; settings?: unknown }, catalogRoot: string): string {
+  const fallback = connection.database === undefined || connection.database === null ? '0' : String(connection.database)
+  return redisSelectedDatabase(connection, catalogRoot) || fallback
 }
 
 export function redisConnectionMode(input: { redisMode?: unknown }): 'standalone' | 'sentinel' | 'cluster' {
