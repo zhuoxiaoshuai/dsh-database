@@ -12,6 +12,8 @@ export type KnowledgeTidyController = {
   select(id: string): void
   approve(id?: string): void
   reject(id?: string): void
+  /** 与列表一起刷新待审批；横幅的「刷新」动作使用 */
+  refresh(): void
 }
 
 type TidyResult = { tidy?: KnowledgeTidyBatch | null; applied?: string[]; failed?: { id: string; message: string }[]; remaining?: number }
@@ -104,5 +106,6 @@ export function useKnowledgeTidy(bridge: WorkspaceBridge, connection: Pick<Conne
     select: setSelectedId,
     approve: id => decide('apply', id),
     reject: id => decide('reject', id),
+    refresh: () => { void refresh().catch(caught => setError(caught instanceof Error ? caught.message : '读取待审批失败。')) },
   }
 }

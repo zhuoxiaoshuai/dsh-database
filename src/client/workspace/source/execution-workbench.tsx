@@ -5,15 +5,21 @@ import { DockSplitContext } from '../../dock-split-context.ts'
 import { clampSplitRatio, ratioAfterDrag, splitGridRows, stealEditorPixels, SQL_PANE_GUTTER, SQL_SPLIT_RATIO_DEFAULT } from '../../sql-pane-layout.ts'
 import { usePanelSize } from '../parts/hooks/use-panel-size.ts'
 
+/** 设计稿默认编辑区高度：主稿 252，窄档 / 紧凑视图 186。 */
+const EDITOR_HEIGHT_WIDE = 252
+const EDITOR_HEIGHT_NARROW = 186
+const NARROW_LAYOUT_QUERY = '(max-width: 1024px)'
+
 /** The editor and result renderer belong to the source; split, resize and collapse belong here. */
-export function ExecutionWorkbench({ className = '', toolbar, editor, result, rail, resultOpen: controlledResultOpen,
+export function ExecutionWorkbench({ className = '', toolbar, editor, result, resultHint, resultOpen: controlledResultOpen,
   onResultOpenChange, resultKey, editorOpen: controlledEditorOpen, onEditorOpenChange, editorRatio: controlledRatio, onRatioChange,
 }: {
   className?: string
   toolbar?: React.ReactNode
   editor: React.ReactNode | ((visible: boolean) => React.ReactNode)
   result: React.ReactNode
-  rail?: React.ReactNode
+  /** 结果收起时恢复条上的可发现提示（如「8 行」），避免用户以为结果丢失。 */
+  resultHint?: React.ReactNode
   resultKey?: string
   resultOpen?: boolean
   onResultOpenChange?(open: boolean): void
@@ -50,6 +56,13 @@ export function ExecutionWorkbench({ className = '', toolbar, editor, result, ra
     onRatioChange?.(clamped)
     if (controlledRatio === undefined) setLocalRatio(clamped)
   }
+  // 双击分隔条回到设计默认高度（E §10 I2），与首次量到高度后的默认换算共用一套口径。
+  const resetSplit = () => {
+    const available = (splitRef.current?.clientHeight || splitHeight) - SQL_PANE_GUTTER
+    if (available <= 0) return
+    const target = window.matchMedia(NARROW_LAYOUT_QUERY).matches ? EDITOR_HEIGHT_NARROW : EDITOR_HEIGHT_WIDE
+    if (available > target) setRatio(target / available)
+  }
   const stealOrigin = useRef(0)
   const stealEditor = useCallback((pixels: number) => {
     if (!editorOpen || !resultOpen) return 0
@@ -59,7 +72,6 @@ export function ExecutionWorkbench({ className = '', toolbar, editor, result, ra
     return stolen
   }, [editorOpen, resultOpen, splitHeight])
   const beginSteal = useCallback(() => { stealOrigin.current = ratio }, [ratio])
-  const dockSplit = useMemo(() => ({ beginSteal, stealEditor }), [beginSteal, stealEditor])
   const onHandle = useDragResize((start, next) => setRatio(ratioAfterDrag(ratio, next.clientY - start.clientY, splitRef.current?.clientHeight || splitHeight)))
   useEffect(() => {
     const node = splitRef.current
@@ -70,18 +82,26 @@ export function ExecutionWorkbench({ className = '', toolbar, editor, result, ra
     observer.observe(node)
     return () => observer.disconnect()
   }, [])
-  const collapseEditor = () => { if (!resultOpen) setResultOpen(true); setEditorOpen(false) }
-  const collapseResult = () => { if (!editorOpen) setEditorOpen(true); setResultOpen(false) }
+  const collapseResult = useCallback(() => { if (!editorOpen) setEditorOpen(true); setResultOpen(false) }, [editorOpen, resultOpen])
+  // 首次量到分栏高度后，把默认比例换算成设计稿的像素高度；之后用户拖拽不再改写。
+  const defaultRatioApplied = useRef(false)
+  useEffect(() => {
+    if (defaultRatioApplied.current || compact || !splitHeight) return
+    defaultRatioApplied.current = true
+    resetSplit()
+  }, [splitHeight, compact])
+  // 收起结果收敛到结果头右侧（GA-06），分隔条不再提供同名按钮，避免两个入口。
+  const dockSplit = useMemo(() => ({ beginSteal, stealEditor, collapseResult }), [beginSteal, stealEditor, collapseResult])
   return <DockSplitContext.Provider value={dockSplit}>
     <div className={`${className}${resultOpen ? ' is-result-open' : ' is-result-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}${compact ? ` is-compact-view showing-${compactView}` : ''}`}>
       {compact && <div className="db-execution-view-switch" role="tablist" aria-label="编辑与结果"><button type="button" role="tab" aria-selected={compactView==='editor'} onClick={()=>{setEditorOpen(true);setCompactView('editor')}}>编辑</button><button type="button" role="tab" aria-selected={compactView==='result'} onClick={()=>{setResultOpen(true);setCompactView('result')}}>结果</button></div>}
       {editorOpen && toolbar}
-      <div className="db-sql-split" ref={splitRef} style={{ gridTemplateRows: compact ? 'minmax(0,1fr)' : splitGridRows(editorOpen, resultOpen, ratio, splitHeight) }}>
+      <div className="db-sql-split" ref={splitRef} style={{ gridTemplateRows: compact ? (compactView === 'editor' ? `${EDITOR_HEIGHT_NARROW}px` : 'minmax(0,1fr)') : splitGridRows(editorOpen, resultOpen, ratio, splitHeight) }}>
         <div className="db-sql-editor-row" style={editorOpen ? undefined : { display: 'none' }}>{typeof editor === 'function' ? editor(editorOpen) : editor}</div>
-        {!editorOpen && <PaneGutter axis="y" collapsed collapsedEdge="start" onExpand={() => setEditorOpen(true)} start={rail} />}
-        {editorOpen && resultOpen && <PaneGutter axis="y" onCollapseStart={collapseEditor} onCollapseEnd={collapseResult} onResize={onHandle} />}
+        {/* 编辑器收起无入口（setEditorOpen(false) 不存在），不再渲染带按钮的 14px 收起条。 */}
+        {editorOpen && resultOpen && <PaneGutter axis="y" onResize={onHandle} onReset={resetSplit} />}
         {resultOpen && <div className="db-sql-result"><div className="db-sql-result-body">{result}</div></div>}
-        {!resultOpen && <PaneGutter axis="y" collapsed collapsedEdge="end" onExpand={() => setResultOpen(true)} />}
+        {!resultOpen && <PaneGutter axis="y" collapsed hint={resultHint} onExpand={() => setResultOpen(true)} />}
       </div>
     </div>
   </DockSplitContext.Provider>

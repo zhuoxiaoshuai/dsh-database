@@ -1,4 +1,4 @@
-import React from 'react'
+import { redisText } from '../../../shared/connection-text.ts'
 import type { ConnectionFormSource } from './connection-form-types.ts'
 import type { ConnectionInput } from '../../../shared/workbench.ts'
 import { hostPortConnectionInput, hostPortRow } from './connection-form-host-port.tsx'
@@ -20,8 +20,9 @@ function applyRedisMode(input: ConnectionInput, mode: 'standalone' | 'sentinel' 
 }
 
 export const redisConnectionForm: ConnectionFormSource = {
+  importText: redisText,
   id: 'redis', displayName: redisSource.displayName,
-  optionalUser: true, optionalPassword: true,
+
   permissionNote: '人工命令台在三种环境均可执行命令；AI 仅在 SIT 可执行任意命令。',
   createInput: options => hostPortConnectionInput('redis', redisSource.defaultPort, '0', options, {
     tls: false, caPem: '', redisMode: 'standalone', sentinelMaster: '',

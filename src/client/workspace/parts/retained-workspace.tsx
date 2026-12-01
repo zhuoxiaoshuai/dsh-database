@@ -1,0 +1,50 @@
+import React, {createContext, useContext, useEffect, useId, useMemo, useReducer, useRef} from 'react'
+
+const RESULT_BYTES = 32 * 1024 * 1024
+type Usage = {bytes:number; pending:boolean; dirty:boolean}
+type Pane = {node?:React.ReactNode; connectionId:string; touched:number; usage:Map<string,Usage>; memory:Map<string,unknown>; changed():void}
+const PaneContext = createContext<{pane:Pane; visible:boolean}|undefined>(undefined)
+export function useWorkspaceVisible():boolean {return useContext(PaneContext)?.visible ?? true}
+export function useForgetWorkspaceMemory() {
+  const memory = useContext(PaneContext)?.pane.memory
+  return (key: string) => memory?.delete(key)
+}
+export function useWorkspaceMemory<T>(key:string):{value:T|undefined;save(value:T):void} {
+  const context=useContext(PaneContext)
+  return {value:context?.pane.memory.get(key) as T|undefined,save:value=>context?.pane.memory.set(key,value)}
+}
+/** Report display payload only. Drafts and running work pin their owning pane independently. */
+export function useWorkspaceUsage(value:unknown,pending=false,dirty=false):void {
+  const context=useContext(PaneContext),id=useId()
+  const bytes=useMemo(()=>{try{return new TextEncoder().encode(JSON.stringify(value)).byteLength}catch{return 0}},[value])
+  useEffect(()=>{
+    if(!context)return
+    const pane=context.pane,previous=pane.usage.get(id)
+    if(!previous||previous.bytes!==bytes||previous.pending!==pending||previous.dirty!==dirty){pane.usage.set(id,{bytes,pending,dirty});pane.changed()}
+  },[context?.pane,id,bytes,pending,dirty])
+  useEffect(()=>()=>{context?.pane.usage.delete(id)},[context?.pane,id])
+}
+
+/** Existing workspaces keep ownership while their view is hidden; only idle results are evictable. */
+export function RetainedWorkspaces({scope,connectionId,knownIds,children,render}:{scope:string;connectionId:string;knownIds:readonly string[];children:React.ReactNode;render?(scope:string,node:React.ReactNode):React.ReactNode}) {
+  const records=useRef(new Map<string,Pane>()),alive=useRef(true),[,update]=useReducer(value=>value+1,0)
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
+  let current=records.current.get(scope)
+  if(!current){current={connectionId,touched:Date.now(),usage:new Map(),memory:new Map(),changed:()=>{queueMicrotask(()=>{if(alive.current)update()})}};records.current.set(scope,current)}
+  current.node=children;current.touched=Date.now()
+  for(const [key,pane]of records.current)if(!knownIds.includes(pane.connectionId))records.current.delete(key)
+  const panes=[...records.current]
+  let bytes=panes.reduce((total,[,pane])=>total+[...pane.usage.values()].reduce((sum,item)=>sum+item.bytes,0),0)
+  let mounted=panes.filter(([,pane])=>pane.node!==undefined).length
+  for(const [key,pane]of panes.sort((a,b)=>a[1].touched-b[1].touched)){
+    if(bytes<=RESULT_BYTES&&mounted<=20)break
+    if(key===scope||pane.node===undefined||[...pane.usage.values()].some(item=>item.pending||item.dirty))continue
+    bytes-=[...pane.usage.values()].reduce((sum,item)=>sum+item.bytes,0);mounted--
+    pane.node=undefined;pane.usage.clear()
+  }
+  return <>{[...records.current].filter(([,pane])=>pane.node!==undefined).map(([key,pane])=><RetainedPane key={key} pane={pane} visible={key===scope} node={render?render(key,pane.node):pane.node}/>)}</>
+}
+function RetainedPane({pane,visible,node}:{pane:Pane;visible:boolean;node:React.ReactNode}){
+  const context=useMemo(()=>({pane,visible}),[pane,visible])
+  return <PaneContext.Provider value={context}><div hidden={!visible} className="db-retained-workspace" style={{height:'100%',width:'100%',minHeight:0,minWidth:0,flex:1,display:visible?'flex':'none',flexDirection:'column',overflow:'hidden'}}>{node}</div></PaneContext.Provider>
+}

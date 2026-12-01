@@ -2,6 +2,7 @@ import { createElement, Fragment, useEffect, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge } from '../../../shared/workbench.ts'
 import type { KnowledgeItem } from '../../../shared/knowledge.ts'
 import { createRequestScope } from '../parts/request-scope.ts'
+import { useWorkspaceUsage } from '../parts/retained-workspace.tsx'
 import { useKnowledgeTidy } from './use-knowledge-tidy.ts'
 import { acceptDraft, DraftSessions, editDraft, newDraft, shouldRetainDraft, type DraftSession } from './draft-session.ts'
 import { DraftRecovery } from './draft-recovery.tsx'
@@ -187,13 +188,15 @@ export function useKnowledgeLibrary(bridge: WorkspaceBridge, connection: Connect
   }
   const mutationBusy = saving || executing
   const busy = mutationBusy || draft.loadState !== 'ready'
-  const analysis = createElement(Fragment, null,
+  useWorkspaceUsage([items, draft], saving || executing || draft.loadState === 'loading', shouldRetainDraft(draft))
+  const actions = createElement(Fragment, null,
     draft.base && createElement('button', { type: 'button', disabled: mutationBusy || draft.loadState === 'loading', onClick: () => void reload() }, draft.loadState === 'error' ? '重新读取' : draft.dirty ? '重新加载（保留草稿）' : '重新加载'),
-    draft.archived && createElement('button', { type: 'button', disabled: busy, onClick: () => void save(true) }, '另存为新模板'),
-    createElement(DraftRecovery, { drafts: sessions.current.recoverable(draft.token), disabled: mutationBusy, onRestore: restore }))
+    draft.archived && createElement('button', { type: 'button', disabled: busy, onClick: () => void save(true) }, '另存为新模板'))
+  const analysis = createElement(DraftRecovery, { drafts: sessions.current.recoverable(draft.token), disabled: mutationBusy, onRestore: restore })
   return { items, search, setSearch, selectedId: draft.base?.id || '', select, text: draft.text, setText: (text: string) => change({ text }),
     title: draft.title, setTitle: (title: string) => change({ title }), summary: draft.summary, setSummary: (summary: string) => change({ summary }),
-    tags: draft.tags, setTags: (tags: string) => change({ tags }), analysis, editorDisabled: draft.loadState !== 'ready',
+    tags: draft.tags, setTags: (tags: string) => change({ tags }), actions, analysis, editorDisabled: draft.loadState !== 'ready',
+    onRefresh: () => { void reload(); tidy.refresh() },
     result: draft.run?.result, error, runError: draft.run?.error || '', busy,
     executionInfo: createElement(Fragment, null,
       executing && runs.current.current?.owner !== draft.token && createElement('p', { role: 'status' }, '其他草稿正在执行…'),

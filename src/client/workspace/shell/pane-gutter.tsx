@@ -1,64 +1,64 @@
 import React from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 
 export { SQL_PANE_GUTTER as PANE_GUTTER } from '../../sql-pane-layout.ts'
+
+/** 折叠后的侧栏图标轨宽（设计稿 40）；x 轴拖拽命中带与 5px 分隔线一致，两者不共用。 */
+export const PANE_RAIL = 40
 
 export function PaneGutter({
   axis,
   collapsed = false,
-  collapsedEdge = 'start',
+  hint,
   onToggle,
-  onCollapseStart,
-  onCollapseEnd,
   onExpand,
   onResize,
-  start,
+  onReset,
 }: {
   axis: 'x' | 'y'
   collapsed?: boolean
-  collapsedEdge?: 'start' | 'end'
+  /** 收起态恢复条上的可发现提示（如「8 行」）。 */
+  hint?: React.ReactNode
   onToggle?(): void
-  onCollapseStart?(): void
-  onCollapseEnd?(): void
   onExpand?(): void
   onResize?(event: React.PointerEvent): void
-  start?: React.ReactNode
+  /** 双击分隔条回到设计默认分栏（E §10 I2）；未提供时不响应双击。 */
+  onReset?(): void
 }): React.ReactElement {
   const vertical = axis === 'x'
-  const split = !collapsed && !onToggle && !!(onCollapseStart && onCollapseEnd)
+  // 横向分隔条收起只有一个形态：设计规定的 24px 整条可点恢复条（spec-v2#L511/#L790），
+  // 不是 14px 拖拽缝里的按钮，也不再区分起止边（纵向编辑器收起已无入口）。
+  if (!vertical && collapsed) {
+    return <button type="button" className="db-result-restore" aria-label="展开结果" title="展开结果" onClick={onExpand || onToggle}>
+      {/* 设计 #i-chev 11px、rotate(-90deg)、stroke 1.7：右向箭头转成向上。 */}
+      <ChevronRight size={11} strokeWidth={1.7} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true" />
+      <span>展开结果</span>
+      {hint && <span className="db-result-restore-hint">{hint}</span>}
+    </button>
+  }
   const onRailDown = (event: React.PointerEvent) => {
-    if (!onResize || collapsed) return
+    if (!onResize) return
     if ((event.target as HTMLElement).closest('button')) return
     onResize(event)
   }
   return <div
-    className={`db-pane-gutter db-pane-gutter-${vertical ? 'x' : 'y'}${collapsed ? ' is-collapsed' : ''}${onResize && !collapsed ? ' is-resizable' : ''}`}
+    className={`db-pane-gutter db-pane-gutter-${vertical ? 'x' : 'y'}${collapsed ? ' is-collapsed' : ''}${onResize ? ' is-resizable' : ''}`}
     role="separator"
     aria-orientation={vertical ? 'vertical' : 'horizontal'}
     onPointerDown={onRailDown}
+    onDoubleClick={onReset}
   >
-    {start && <div className="db-pane-gutter-start">{start}</div>}
-    <div className="db-pane-gutter-btns">
-      {collapsed ? <button
+    {/* 展开态只留 5px 拖拽线，折叠入口在标题行；收起后的 40px 图标轨保留展开按钮，确保能拉回来。 */}
+    {vertical && collapsed && <div className="db-pane-gutter-btns">
+      <button
         type="button"
         className="db-pane-gutter-btn"
-        aria-label={vertical ? '展开面板' : collapsedEdge === 'start' ? '展开编辑器' : '展开结果'}
+        aria-label="展开面板"
         onPointerDown={event => event.stopPropagation()}
         onClick={onExpand || onToggle}
       >
-        {vertical ? <ChevronRight size={14} /> : collapsedEdge === 'start' ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-      </button> : onToggle ? <button
-        type="button"
-        className="db-pane-gutter-btn"
-        aria-label={vertical ? '折叠面板' : '折叠'}
-        onPointerDown={event => event.stopPropagation()}
-        onClick={onToggle}
-      >
-        {vertical ? <ChevronLeft size={14} /> : <ChevronUp size={14} />}
-      </button> : split ? <>
-        <button type="button" className="db-pane-gutter-btn" aria-label="收起编辑器" onPointerDown={event => event.stopPropagation()} onClick={onCollapseStart}><ChevronUp size={14} /></button>
-        <button type="button" className="db-pane-gutter-btn" aria-label="收起结果" onPointerDown={event => event.stopPropagation()} onClick={onCollapseEnd}><ChevronDown size={14} /></button>
-      </> : null}
-    </div>
+        <ChevronRight size={14} strokeWidth={1.7} />
+      </button>
+    </div>}
   </div>
 }

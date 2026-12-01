@@ -1,4 +1,4 @@
-import React,{useEffect,useRef} from 'react'
+import {useEffect,useRef} from 'react'
 import {resolveWorkbenchTheme,subscribeWorkbenchTheme} from '../theme/workbench-theme.ts'
 import {workbenchBoundary} from './overlay-events.ts'
 const installed=new WeakMap<Element,{count:number;dispose():void}>()
@@ -11,8 +11,10 @@ export function WorkbenchTooltips(){
     const current=installed.get(owner)
     if(current){current.count++;return()=>{if(--current.count===0){current.dispose();installed.delete(owner)}}}
     let target:HTMLElement|null=null,timer:number|undefined,tip:HTMLDivElement|null=null,title='',description:string|null=null
+    let titleObserver:MutationObserver|null=null
     const hide=()=>{
       window.clearTimeout(timer);tip?.remove();tip=null
+      titleObserver?.disconnect();titleObserver=null
       if(target){target.setAttribute('title',title);delete target.dataset.dbTooltip;if(description===null)target.removeAttribute('aria-describedby');else target.setAttribute('aria-describedby',description)}
       target=null
     }
@@ -23,14 +25,23 @@ export function WorkbenchTooltips(){
       tip.dataset.dbPalette=theme.paletteId;tip.dataset.dbScheme=theme.scheme
       const boundary=owner.getBoundingClientRect(),rect=target.getBoundingClientRect(),width=Math.min(300,Math.max(0,boundary.width-16))
       tip.style.maxWidth=width+'px'
-      const box=tip.getBoundingClientRect(),left=Math.max(boundary.left+8,Math.min(rect.left,boundary.right-box.width-8))
-      const top=rect.bottom+box.height+6<=boundary.bottom-8?rect.bottom+6:Math.max(boundary.top+8,rect.top-box.height-6)
+      // 锚点矩形可能带小数，取整后定位，提示文字才不会落在半像素上发虚。
+      const box=tip.getBoundingClientRect(),left=Math.round(Math.max(boundary.left+8,Math.min(rect.left,boundary.right-box.width-8)))
+      const top=Math.round(rect.bottom+box.height+6<=boundary.bottom-8?rect.bottom+6:Math.max(boundary.top+8,rect.top-box.height-6))
       tip.style.left=left+'px';tip.style.top=top+'px'
     }
     const show=(element:HTMLElement,delay:number)=>{
       if(target===element)return
       hide();title=element.getAttribute('title')??'';if(!title)return
       target=element;description=element.getAttribute('aria-describedby');element.dataset.dbTooltip=title;element.removeAttribute('title')
+      // 状态类按钮的 title 会在停留期间变化，跟随更新提示文案，避免提示停留在旧状态。
+      titleObserver=new MutationObserver(()=>{
+        const next=element.getAttribute('title')
+        if(next===null)return
+        title=next;element.dataset.dbTooltip=next;element.removeAttribute('title')
+        if(tip)tip.textContent=next
+      })
+      titleObserver.observe(element,{attributes:true,attributeFilter:['title']})
       timer=window.setTimeout(()=>{
         if(!target)return
         tip=document.createElement('div');tip.className='db-tooltip-layer';tip.id='db-tooltip-'+crypto.randomUUID();tip.setAttribute('role','tooltip');tip.textContent=title

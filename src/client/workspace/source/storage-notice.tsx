@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceBridge } from '../../../shared/workbench.ts'
 import { useExecutionItems } from '../../ai-query-bus.ts'
 

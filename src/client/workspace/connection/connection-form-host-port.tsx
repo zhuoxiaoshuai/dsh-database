@@ -1,4 +1,3 @@
-import React from 'react'
 import { normalizeEnvironment } from '../../../shared/connection-permission.ts'
 import type { Connection, ConnectionInput } from '../../../shared/workbench.ts'
 

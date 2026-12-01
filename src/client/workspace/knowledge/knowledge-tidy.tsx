@@ -45,14 +45,14 @@ export function tidyRiskLabel(change: KnowledgeTidyChange): string {
   return change.risk === 'executable-changed' ? '可执行内容已变化' : '说明或格式'
 }
 
-export function KnowledgeTidyBanner({ tidy }: { tidy: KnowledgeTidyController }): React.ReactElement | null {
-  if (!tidy.changes.length && !tidy.notice && !tidy.error) return null
+export function KnowledgeTidyBanner({ tidy, hideError = false }: { tidy: KnowledgeTidyController; hideError?: boolean }): React.ReactElement | null {
+  if (!tidy.changes.length && !tidy.notice && !(tidy.error && !hideError)) return null
   return <div className="db-template-tidy-banner">
     {!!tidy.changes.length && <div className="db-catalog-tools"><strong>待审批 {tidy.changes.length} 条</strong>
       <button type="button" className="db-sql-toolbar-btn db-primary" disabled={tidy.busy} onClick={() => tidy.approve()}>全部通过</button>
       <button type="button" className="db-sql-toolbar-btn" disabled={tidy.busy} onClick={() => tidy.reject()}>全部驳回</button>
     </div>}
     {tidy.notice && <p className="db-info-note" role="status">{tidy.notice}</p>}
-    {tidy.error && <p className="db-error" role="alert">{tidy.error}</p>}
+    {tidy.error && !hideError && <p className="db-error" role="alert">{tidy.error}</p>}
   </div>
 }

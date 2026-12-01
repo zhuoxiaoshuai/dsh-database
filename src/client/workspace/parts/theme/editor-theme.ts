@@ -15,5 +15,6 @@ export const workbenchEditorTheme = EditorView.theme({
   '.cm-content': { caretColor: 'var(--db-text)' },
   '.cm-cursor': { borderLeftColor: 'var(--db-text)' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--db-selection) !important' },
+  '.cm-activeLine': { backgroundColor: 'var(--db-hover)' },
   '.cm-gutters': { background: 'var(--db-nav)', color: 'var(--db-muted)', borderRight: 'var(--db-border-width) solid var(--db-line)' },
 })

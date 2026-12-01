@@ -1,7 +1,10 @@
 import {EmptyState} from '../feedback/empty-state.tsx'
+import {ChevronRight, Copy, X} from 'lucide-react'
 import React from 'react'
+import {useDockSplit} from '../../../dock-split-context.ts'
+import {ResultCopyContext, moveResultTabFocus, type ResultCopyApi} from '../../../result-head-context.ts'
 
-export type QueryResultPane = 'result' | 'message'
+export type QueryResultPane = 'result' | 'message' | 'summary'
 export type QueryResultTab = { key: string; label: string }
 
 export type QueryResultFrameProps = {
@@ -9,15 +12,35 @@ export type QueryResultFrameProps = {
   onPaneChange?(pane: QueryResultPane): void
   resultLabel?: string
   messageLabel?: string
+  /** 摘要页签文案；仅在传入 summaryView 时出现，避免给其他结果区硬造空页签。 */
+  summaryLabel?: string
+  /** 摘要页内容：只放本次执行已有数据（行数/耗时/影响行数）。 */
+  summaryView?: React.ReactNode
+  /** 结果头条状态 chip（如执行成功）。 */
+  status?: React.ReactNode
+  /** 是否还有结果集可看：为 false 时不渲染「结果」页签。设计 main-v2#L1745 规定结果区不可关尽，
+   *  正常路径不可达；多结果页签逐个关闭时才可能出现，故保留这层兜底。 */
+  showResult?: boolean
   resultTabs?: QueryResultTab[]
   activeResultTab?: string
   onResultTabChange?(key: string): void
+  /** 关闭单个结果页签：由调用方只移除该结果集；不传则不渲染关闭位。 */
+  onResultTabClose?(key: string): void
+  /** 是否允许关闭结果页签：设计 main-v2#L1745 规定只剩一个结果集时关闭位置灰（不可关尽）。 */
+  canCloseResultTab?: boolean
   summary?: React.ReactNode
+  /** 结果头右端的导出动作（CSV/JSON）：由调用方按序放入动作组，与复制/收起同一容器渲染。 */
+  exportActions?: React.ReactNode
   actions?: React.ReactNode
+  footClassName?: string
   secondaryHeader?: React.ReactNode
   children?: React.ReactNode
   message?: React.ReactNode
   empty?: React.ReactNode
+  /** 无 summary/actions 时也保留底栏轨道，避免运行开始/结束时结果区内部高度跳变。 */
+  keepFoot?: boolean
+  /** 固定底栏高度：摘要/导出按钮出现前后同一高度，避免底栏轨道伸缩。 */
+  footHeight?: number
 }
 
 /** Owns all vertical tracks inside a SQL result pane. */
@@ -26,41 +49,105 @@ export function QueryResultFrame({
   onPaneChange,
   resultLabel = '结果',
   messageLabel = '消息',
+  summaryLabel = '摘要',
+  summaryView,
+  status,
+  showResult = true,
   resultTabs,
   activeResultTab,
   onResultTabChange,
+  onResultTabClose,
+  canCloseResultTab = true,
   summary,
+  exportActions,
   actions,
+  footClassName,
   secondaryHeader,
   children,
   message,
   empty = <EmptyState>运行查询后在此显示结果。</EmptyState>,
+  keepFoot = false,
+  footHeight,
 }: QueryResultFrameProps): React.ReactElement {
-  const body = pane === 'message' ? message : children
+  const body = pane === 'message' ? message : pane === 'summary' ? summaryView : children
   const tabs = resultTabs && resultTabs.length > 1 ? resultTabs : undefined
-  return <section className="db-query-result-frame" aria-label="查询结果">
+  const hasFoot = !!(summary || actions)
+  const showFoot = hasFoot || keepFoot
+  // 结果头右侧动作按裁决顺序渲染（2026-11-15）：收起结果 → 复制 → CSV/JSON（调用方传入）。
+  // 前三项取设计 spec-v2#L511 的书写顺序；设计 main-v2#L873-880 的动作组不含删除项，
+  // 删除单位是「该结果集」，入口只留在结果页签的关闭位上（D47 已作废）。
+  // 不再用 portal 追加（portal 只能排在末尾，且会让 Tab 顺序与视觉顺序分离）。
+  const copyHandler = React.useRef<(() => void) | null>(null)
+  const copyApi = React.useMemo<ResultCopyApi>(() => ({
+    register(handler) {
+      copyHandler.current = handler
+      return () => { if (copyHandler.current === handler) copyHandler.current = null }
+    },
+  }), [])
+  const dock = useDockSplit()
+  // 结果页签关闭位（设计 main-v2#L231-235）：只挂在一级结果集的第 2 枚起（多结果批次），
+  // 单个「结果」页签不渲染 ×（用户 2026-11-15 裁决：一级「结果」页签不需要删除入口）；
+  // 二级「归档结果集」的关闭位由 ResultSetTabs 自己维护，保留。
+  const closeTab = (label: string, close?: () => void) => {
+    if (!close) return null
+    // 设计 main-v2#L1745：结果区不可全部关闭，剩最后一个结果页签时关闭位置灰、点击不生效。
+    // 置灰/禁用光标复用设计 L206 的 disabled 配方（产品全局规则 style.css:998）。
+    const disabled = !canCloseResultTab
+    return <button type="button" className="rtab-close" aria-label={`关闭${label}`} title={`关闭${label}`}
+        disabled={disabled}
+        onClick={(event) => { event.stopPropagation(); close() }}>
+        <X size={9} strokeWidth={1.7} aria-hidden="true" />
+      </button>
+  }
+  return <ResultCopyContext.Provider value={copyApi}>
+    <section className="db-query-result-frame" aria-label="查询结果">
     <header className="db-query-result-head">
-      {onPaneChange && <div className="db-query-result-tabs" role="tablist" aria-label="结果视图">
-        {tabs
-          ? tabs.map(tab => <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={pane === 'result' && activeResultTab === tab.key}
-              onClick={() => { onResultTabChange?.(tab.key); onPaneChange('result') }}
-            >{tab.label}</button>)
-          : <button type="button" role="tab" aria-selected={pane === 'result'} onClick={() => onPaneChange('result')}>{resultLabel}</button>}
+      {/* 动作组视觉在右端，DOM 放在页签之前：页签内 Tab 顺序不被动作组打断。 */}
+      <div className="db-query-result-head-actions">
+        {dock.collapseResult && <button type="button" className="db-icon-button" aria-label="收起结果" title="收起结果" onClick={dock.collapseResult}>
+          {/* 设计三元组：#i-chev 12px、rotate(90deg)、stroke 1.7（右向箭头转成向下 = 收起）。 */}
+          <ChevronRight size={12} strokeWidth={1.7} style={{ transform: 'rotate(90deg)' }} aria-hidden="true" />
+          {/* 宽档（容器 ≥1024）显示文字，窄档由 CSS 隐藏：裁决 C-06-03。 */}
+          <span className="db-result-action-label">收起结果</span>
+        </button>}
+        <button type="button" className="db-icon-button" aria-label="复制" title="复制结果（Ctrl+C）" onClick={() => copyHandler.current?.()}>
+          <Copy size={12} strokeWidth={1.7} aria-hidden="true" />
+          <span className="db-result-action-label">复制</span>
+        </button>
+        {exportActions}
+      </div>
+      {onPaneChange && <div className="db-query-result-tabs" role="tablist" aria-label="结果视图" onKeyDown={moveResultTabFocus}>
+        {/* 页签顺序按裁决：消息 → 摘要 → 结果；默认仍激活「结果」。 */}
         <button type="button" role="tab" aria-selected={pane === 'message'} onClick={() => onPaneChange('message')}>{messageLabel}</button>
+        {summaryView !== undefined && <button type="button" role="tab" aria-selected={pane === 'summary'} onClick={() => onPaneChange('summary')}>{summaryLabel}</button>}
+        {showResult && (tabs
+          ? tabs.map(tab => <span className="rtab-item" key={tab.key}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={pane === 'result' && activeResultTab === tab.key}
+                onClick={() => { onResultTabChange?.(tab.key); onPaneChange('result') }}
+              ><span className="rtab-label">{tab.label}</span></button>
+              {closeTab(tab.label, onResultTabClose ? () => onResultTabClose(tab.key) : undefined)}
+            </span>)
+          : <button type="button" role="tab" aria-selected={pane === 'result'} onClick={() => onPaneChange('result')}>
+              <span className="rtab-label">{resultLabel}</span>
+            </button>)}
       </div>}
+      {status}
     </header>
     {secondaryHeader && <div className="db-query-result-secondary">{secondaryHeader}</div>}
     <div className="db-query-result-body">
       {body ?? empty}
     </div>
-    {(summary || actions) && <footer className="db-query-result-foot">
+    {/* 固定底栏高度（含空态占位）：摘要/导出按钮出现前后底栏不伸缩，结果网格不被挤动。 */}
+    {showFoot && <footer className={`db-query-result-foot${footClassName ? ' ' + footClassName : ''}`}
+      style={footHeight ? { height: footHeight, minHeight: footHeight, ...(hasFoot ? null : { visibility: 'hidden' as const }) } : hasFoot ? undefined : { visibility: 'hidden' }}
+      aria-hidden={hasFoot ? undefined : true}>
       <div className="db-query-result-search-slot" />
       {summary && <div className="db-query-result-summary">{summary}</div>}
       {actions && <div className="db-query-result-actions">{actions}</div>}
     </footer>}
-  </section>
+    </section>
+    </ResultCopyContext.Provider>
 }

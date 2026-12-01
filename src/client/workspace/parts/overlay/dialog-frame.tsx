@@ -1,16 +1,33 @@
-import React, {useId,useRef} from 'react'
+import React, {useId,useLayoutEffect,useRef,useState} from 'react'
+import {createPortal} from 'react-dom'
 import {X} from 'lucide-react'
 import {useDialog,useBackdropDismiss} from './dialog.ts'
+import {dialogLayer} from './dialog-layer.tsx'
+import {useWorkbenchTheme} from '../theme/use-workbench-theme.ts'
 import {IconButton} from '../controls/button.tsx'
-export function DialogFrame({title,ariaLabel,close,busy=false,children,footer,context,size='form',className='',closeLabel='关闭',onSubmit,onInvalidCapture}: {
+export function DialogFrame({title,ariaLabel,close,busy=false,children,footer,context,lead,badge,size='form',className='',closeLabel='关闭',onSubmit,onInvalidCapture}: {
   title:string;ariaLabel?:string;close():void;busy?:boolean;children:React.ReactNode;footer?:React.ReactNode;context?:React.ReactNode;
-  size?:'confirm'|'form'|'wide';className?:string;closeLabel?:string;onSubmit?:React.FormEventHandler<HTMLFormElement>;onInvalidCapture?:React.FormEventHandler<HTMLFormElement>;
+  /** 标题前的返回/导航控件，与标题同一行，不额外占高 */
+  lead?:React.ReactNode;
+  /** 标题后的类型徽章，与标题同一行，不额外占高 */
+  badge?:React.ReactNode;
+  size?:'confirm'|'form'|'wide'|'xwide';className?:string;closeLabel?:string;onSubmit?:React.FormEventHandler<HTMLFormElement>;onInvalidCapture?:React.FormEventHandler<HTMLFormElement>;
 }) {
   const ref=useRef<HTMLElement>(null),id=useId()
+  // 弹框要跳出侧栏/工作台的尺寸约束：原位只留隐藏锚点（取所属工作台主题），正文 portal 到视口级层。
+  // 层容器必须在首帧就定下来：换 portal 容器会让 React 重建子树，弹框的焦点/键盘归属会跟着丢。
+  const [host]=useState(()=>typeof document==='undefined'?null:dialogLayer())
+  const anchor=useRef<HTMLSpanElement>(null)
+  const [owner,setOwner]=useState<HTMLElement|null>(null)
+  useLayoutEffect(()=>{setOwner(anchor.current?.closest<HTMLElement>('.db-workbench')??null)},[])
+  const theme=useWorkbenchTheme(owner)
   const dismiss=()=>{if(!busy)close()}
   useDialog(ref,dismiss);const backdrop=useBackdropDismiss(dismiss)
-  const heading=<header className="db-dialog-heading"><div><h2>{title}</h2>{context&&<div className="db-dialog-context">{context}</div>}</div><IconButton label={closeLabel} disabled={busy} onClick={dismiss}><X size={16}/></IconButton></header>
+  const heading=<header className="db-dialog-heading">{lead}<div><h2 title={title}>{title}{badge&&<span className="db-dialog-badge" title={typeof badge==='string'?badge:undefined}>{badge}</span>}</h2>{context&&<div className="db-dialog-context" title={typeof context==='string'?context:undefined}>{context}</div>}</div><IconButton label={closeLabel} disabled={busy} onClick={dismiss}><X size={16}/></IconButton></header>
   const body=<>{heading}<div className="db-dialog-body">{children}</div>{footer&&<footer className="db-dialog-footer">{footer}</footer>}</>
   const attributes={className:`db-dialog db-dialog-${size} ${className}`,role:'dialog','aria-modal':true as const,'aria-label':ariaLabel??title,'data-db-dialog-id':id,tabIndex:-1}
-  return <div className="db-overlay db-modal" {...backdrop}>{onSubmit?<form {...attributes} ref={ref as React.RefObject<HTMLFormElement>} onSubmit={onSubmit} onInvalidCapture={onInvalidCapture}>{body}</form>:<div {...attributes} ref={ref as React.RefObject<HTMLDivElement>}>{body}</div>}</div>
+  const content=onSubmit?<form {...attributes} ref={ref as React.RefObject<HTMLFormElement>} onSubmit={onSubmit} onInvalidCapture={onInvalidCapture}>{body}</form>:<div {...attributes} ref={ref as React.RefObject<HTMLDivElement>}>{body}</div>
+  // 主题 token 只声明在 .db-workbench 上，portal 到 body 后必须用内联变量带过去。
+  const overlay=<div className="db-overlay db-modal" style={theme.style} {...theme.attributes} {...backdrop}>{content}</div>
+  return <><span ref={anchor} hidden aria-hidden="true"/>{host?createPortal(overlay,host):overlay}</>
 }

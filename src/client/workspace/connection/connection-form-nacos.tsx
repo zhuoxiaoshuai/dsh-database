@@ -1,11 +1,10 @@
-import React from 'react'
 import type { ConnectionFormSource } from './connection-form-types.ts'
 import { hostPortConnectionInput, hostPortRow } from './connection-form-host-port.tsx'
 import { nacosSource } from '../../../shared/data-sources/nacos.ts'
 
 export const nacosConnectionForm: ConnectionFormSource = {
   id: 'nacos', displayName: nacosSource.displayName,
-  optionalUser: true, optionalPassword: true,
+
   permissionNote: '人工配置写入需预览确认；AI 仅在 SIT 写入。未填密码时使用匿名访问。',
   createInput: options => hostPortConnectionInput('nacos', nacosSource.defaultPort, '', options),
   showCredentials: () => true,
