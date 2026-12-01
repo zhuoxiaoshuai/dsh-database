@@ -1,6 +1,7 @@
+import {ResourceToolbar} from '../workspace/parts/layout/resource-toolbar.tsx'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Check, Copy, Eye, Pencil, Trash2 } from 'lucide-react'
-import { displayCell, filterRows, filterTime, rowCopyText, rowPreview, rowSubmittable, sortRows, type KeyColumn, type KeyRow } from './key-model.ts'
+import { defaultSortKey, displayCell, filterRows, filterTime, rowCopyText, rowPreview, rowSubmittable, sortRows, type KeyColumn, type KeyRow } from './key-model.ts'
 import { parseBytes } from '../../shared/redis-bytes.ts'
 
 /** 单元格是 latin1 字节串，展示前转义；写回时再还原成字节。 */
@@ -35,7 +36,7 @@ export function RedisKeyTable({
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [sortKey, setSortKey] = useState<string>()
-  const [direction, setDirection] = useState<'asc' | 'desc'>('desc')
+  const [direction, setDirection] = useState<'asc' | 'desc'>(scoreSort ? 'desc' : 'asc')
   const [creating, setCreating] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>[]>([])
   const [editing, setEditing] = useState<string>()
@@ -43,9 +44,9 @@ export function RedisKeyTable({
   const [pendingDelete, setPendingDelete] = useState<string>()
   const [preview, setPreview] = useState('')
   const [formError, setFormError] = useState('')
-  useEffect(() => { setKeyword(''); setSortKey(undefined); setDirection('desc'); setFrom(''); setTo('') }, [name])
+  useEffect(() => { setKeyword(''); setSortKey(undefined); setDirection(scoreSort ? 'desc' : 'asc'); setFrom(''); setTo('') }, [name, scoreSort])
   useEffect(() => { setCreating(false); setEditing(undefined); setPendingDelete(undefined); setPreview(''); setFormError('') }, [revision])
-  const activeKey = sortKey ?? (scoreSort ? 'score' : undefined)
+  const activeKey = sortKey ?? defaultSortKey(kind, scoreSort)
   const activeDir = direction
   const shown = useMemo(() => {
     let next = filterRows(rows, columns, keyword)
@@ -54,6 +55,7 @@ export function RedisKeyTable({
     return next
   }, [rows, columns, keyword, timeFilter, from, to, activeKey, activeDir])
   const blank = () => Object.fromEntries(createFields.map(field => [field.key, '']))
+  const createFieldsByKey = useMemo(() => new Map(createFields.map(field => [field.key, field])), [createFields])
   const startCreate = () => { setCreating(true); setDrafts([blank()]); setFormError(''); setEditing(undefined) }
   const submitCreate = () => {
     if (drafts.some(row => !rowSubmittable(kind, row))) { setFormError('请填写完整后再添加。'); return }
@@ -78,22 +80,20 @@ export function RedisKeyTable({
   }
   const aligned = createFields.every(field => columns.some(column => column.key === field.key))
   const formColumns = aligned ? columns : createFields
-  const total = `Total: ${rows.length}${more ? ' · 未完' : ''}`
+  const total = `共 ${rows.length} 行${more ? ' · 未完' : ''}`
   return <>
-    <div className="db-redis-key-tools">
-      <div className="db-redis-key-tools-main">
-        {onCreate && <button className="db-redis-btn db-primary" type="button" disabled={writing} onClick={startCreate}>Add New Line</button>}
-        {scoreSort && <>
-          <button className={activeKey === 'score' && activeDir === 'desc' ? 'db-redis-btn db-primary' : 'db-redis-btn'} type="button" onClick={() => { setSortKey('score'); setDirection('desc') }}>DESC</button>
-          <button className={activeKey === 'score' && activeDir === 'asc' ? 'db-redis-btn db-primary' : 'db-redis-btn'} type="button" onClick={() => { setSortKey('score'); setDirection('asc') }}>ASC</button>
-        </>}
-        {timeFilter && <>
-          <input aria-label="起始时间" value={from} placeholder="From" onChange={event => setFrom(event.target.value)} />
-          <input aria-label="结束时间" value={to} placeholder="To" onChange={event => setTo(event.target.value)} />
-        </>}
-      </div>
+    <ResourceToolbar>
+      {onCreate && <button className="db-redis-btn db-primary" type="button" disabled={writing} onClick={startCreate}>添加行</button>}
+      {scoreSort && <>
+        <button className={activeKey === 'score' && activeDir === 'desc' ? 'db-redis-btn db-primary' : 'db-redis-btn'} type="button" onClick={() => { setSortKey('score'); setDirection('desc') }}>DESC</button>
+        <button className={activeKey === 'score' && activeDir === 'asc' ? 'db-redis-btn db-primary' : 'db-redis-btn'} type="button" onClick={() => { setSortKey('score'); setDirection('asc') }}>ASC</button>
+      </>}
+      {timeFilter && <>
+        <input aria-label="起始时间" value={from} placeholder="From" onChange={event => setFrom(event.target.value)} />
+        <input aria-label="结束时间" value={to} placeholder="To" onChange={event => setTo(event.target.value)} />
+      </>}
       <label className="db-redis-key-search"><input aria-label="Keyword Search" placeholder="Keyword Search" value={keyword} onChange={event => setKeyword(event.target.value)} /></label>
-    </div>
+    </ResourceToolbar>
     {formError && <p className="db-redis-key-hint">{formError}</p>}
     <div className="db-redis-key-scroll">
       <table className="db-redis-key-grid">
@@ -108,7 +108,7 @@ export function RedisKeyTable({
           {creating && drafts.map((draft, index) => <tr key={`new-${index}`}>
             {sequence && <td className="db-redis-key-id">…</td>}
             {formColumns.map(column => {
-              const field = createFields.find(item => item.key === column.key)
+              const field = createFieldsByKey.get(column.key)
               return <td key={column.key}>{field ? <input aria-label={field.label} placeholder={field.label} value={draft[field.key] ?? ''} onChange={event => setDrafts(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, [field.key]: event.target.value } : item))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitCreate() } if (event.key === 'Escape') setCreating(false) }} /> : null}</td>
             })}
             <td className="db-redis-key-actions">
@@ -120,10 +120,10 @@ export function RedisKeyTable({
           {shown.map(row => <tr key={row.id} onClick={() => startEdit(row)}>
             {sequence && <td className="db-redis-key-id">{row.id}</td>}
             {columns.map(column => {
-              const field = createFields.find(item => item.key === column.key)
+              const field = createFieldsByKey.get(column.key)
               const editingRow = editing === row.id && field
               return <td key={column.key} className={[wrapColumn === column.key ? 'db-redis-key-wrap' : '', editingRow ? 'is-editing' : ''].filter(Boolean).join(' ') || undefined} title={displayCell(row.cells[column.key])} onClick={event => { if (onCell) { event.stopPropagation(); onCell(column.key, row) } }}>
-                <span className="db-redis-key-cell">{displayCell(row.cells[column.key])}</span>
+                <span className="db-redis-key-cell">{displayCell(row.cells[column.key], { keepNewlines: column.key === wrapColumn })}</span>
                 {editingRow && <input className="db-redis-key-editor" aria-label={field.label} placeholder={field.label} value={editValues[field.key] ?? ''} onClick={event => event.stopPropagation()} onChange={event => setEditValues(current => ({ ...current, [field.key]: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitEdit(row) } if (event.key === 'Escape') setEditing(undefined) }} />}
               </td>
             })}
@@ -131,7 +131,7 @@ export function RedisKeyTable({
               <button className="db-icon-button" type="button" aria-label="复制行" onClick={() => onCopy(rowCopyText(kind, row))}><Copy size={14} /></button>
               {allowEdit && <button className="db-icon-button" type="button" aria-label={editing === row.id ? '保存行' : '编辑行'} aria-pressed={editing === row.id} disabled={writing} onClick={() => editing === row.id ? submitEdit(row) : startEdit(row)}>{editing === row.id ? <Check size={14} /> : <Pencil size={14} />}</button>}
               {allowDelete && <button className="db-icon-button" type="button" aria-label={pendingDelete === row.id ? '确认删除' : '删除行'} disabled={writing} onClick={() => pendingDelete === row.id ? onDelete?.(row) : setPendingDelete(row.id)}>{pendingDelete === row.id ? '确认' : <Trash2 size={14} />}</button>}
-              <button className="db-icon-button" type="button" aria-label="查看行" onClick={() => setPreview(current => current === rowPreview(row) ? '' : rowPreview(row))}><Eye size={14} /></button>
+              <button className="db-icon-button" type="button" aria-label="查看行" onClick={() => { const previewText = rowPreview(row); setPreview(current => current === previewText ? '' : previewText) }}><Eye size={14} /></button>
             </td>
           </tr>)}
           {!shown.length && !creating && <tr><td className="db-muted" colSpan={columns.length + (sequence ? 2 : 1)}>{keyword.trim() || from.trim() || to.trim() ? '没有匹配的行。' : '没有数据。'}</td></tr>}

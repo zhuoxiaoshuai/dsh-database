@@ -5,6 +5,7 @@ import { closeCompletion, completionStatus, startCompletion, type CompletionSour
 import { createCompletionInteraction } from '../completion/interaction.ts'
 import { hasUserTextChange, useEditorHost } from '../workspace/parts/hooks/editor-host.ts'
 import { createRedisCompletionSource, redisKeySlot, redisRemoteKeyCompletion } from './completion.ts'
+import type { RedisCommandMetadata } from './completion.ts'
 import type { RedisKeySuggestResult } from '../../shared/redis-result.ts'
 
 export function RedisCommandEditor(props: {
@@ -15,14 +16,15 @@ export function RedisCommandEditor(props: {
   onRun(command: string): void
   keys?: readonly string[]
   identity?: string
+  metadata?: RedisCommandMetadata
   suggestKeys?(prefix: string, signal: AbortSignal): Promise<RedisKeySuggestResult>
   onKeySuggestionStatus?(status: 'loading' | 'partial' | 'complete' | 'failed'): void
 }): React.ReactElement {
   const pending = useRef(new Set<AbortController>())
-  const { root, view, current } = useEditorHost(props, current => {
+  const { root, view } = useEditorHost(props, current => {
     const remoteSource: CompletionSource = async context => {
       const live = current.current
-      const slot = redisKeySlot(context.state.doc.toString(), context.pos)
+      const slot = redisKeySlot(context.state.doc.toString(), context.pos, current.current.metadata)
       if (!slot || !live.suggestKeys || Array.from(slot.prefix).length < 2 || new TextEncoder().encode(slot.prefix).length > 128) return null
       const cached = (live.keys || []).filter(key => key.startsWith(slot.prefix))
       if (cached.length >= 30) return null
@@ -46,7 +48,7 @@ export function RedisCommandEditor(props: {
         return null
       } finally { pending.current.delete(controller) }
     }
-    const interaction = createCompletionInteraction([createRedisCompletionSource(() => current.current.keys || []), remoteSource])
+    const interaction = createCompletionInteraction([createRedisCompletionSource(() => current.current.keys || [], () => current.current.metadata), remoteSource])
     return { extensions: [
         ...textEditorExtensions('Redis 命令',65536,text=>current.current.onRun(text)), ...interaction.extensions,
         EditorView.updateListener.of(update => {
@@ -64,8 +66,12 @@ export function RedisCommandEditor(props: {
 
   useEffect(() => {
     const instance = view.current
-    if (instance?.hasFocus && completionStatus(instance.state) && redisKeySlot(instance.state.doc.toString(), instance.state.selection.main.head)) startCompletion(instance)
+    if (instance?.hasFocus && completionStatus(instance.state) && redisKeySlot(instance.state.doc.toString(), instance.state.selection.main.head, props.metadata)) startCompletion(instance)
   }, [props.keys])
+  useEffect(() => {
+    const instance = view.current
+    if (instance?.hasFocus && completionStatus(instance.state)) startCompletion(instance)
+  }, [props.metadata])
 
   return <div className="db-command-editor" ref={root} />
 }

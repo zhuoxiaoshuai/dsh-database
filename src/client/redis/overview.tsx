@@ -1,3 +1,6 @@
+import { memo } from 'react'
+import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/live-render.ts'
+import {EmptyState} from '../workspace/parts/feedback/empty-state.tsx'
 import {copyText as writeClipboard} from '../workspace/parts/feedback/clipboard.ts'
 import {FormField} from '../workspace/parts/controls/form-field.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
@@ -5,17 +8,19 @@ import {useWorkbenchConfirm} from '../workspace/parts/overlay/confirm.tsx'
 import {ResourceError} from '../workspace/parts/feedback/resource-error.tsx'
 import {createRequestScope} from '../workspace/parts/request-scope.ts'
 import {useNavigationGuard} from '../workspace/parts/navigation-guard.ts'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Folder, KeyRound, Plus, X } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { KeyRound } from 'lucide-react'
+import { SolidFolder, SolidIndex } from '../workspace/tree/solid-icons.tsx'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { RedisValue } from '../../shared/redis-result.ts'
 import { RedisValueView as Value } from './value.tsx'
 import { formatValue } from '../workspace/parts/formatted-cell-value.ts'
 import { useDragResize } from '../workspace/parts/hooks/use-drag-resize.ts'
 import { usePagedList } from '../workspace/parts/use-paged-list.ts'
+import { useWorkspaceUsage } from '../workspace/parts/retained-workspace.tsx'
 import { SearchTree, SearchTreeNode, SearchTreeSplit } from '../workspace/tree/search-tree.tsx'
 import { redisKeyMatches, redisScanMatch } from '../../shared/redis-scan-match.ts'
-import { displayBytes, parseBytes } from '../../shared/redis-bytes.ts'
+import { displayBytes, parseBytes, encodeTextBytes } from '../../shared/redis-bytes.ts'
 import { buildKeyTree, type KeyFolder } from './key-tree.ts'
 import { detailCard, detailRows, nextPage, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind, type KeyRow, type StringEncoding } from './key-model.ts'
 import { RedisKeyToolbar } from './key-toolbar.tsx'
@@ -26,7 +31,18 @@ import { RedisKeyBitmap } from './key-bitmap.tsx'
 import { RedisKeyCard } from './key-card.tsx'
 
 const SCAN_ALL_PAGES = 200
+const SCAN_PAGE_LIMIT = 10
 type KeyKind = 'string' | 'hash' | 'list' | 'set' | 'zset'
+
+/** Overview must never be a silent blank pane: a render error shows a visible message. */
+class RedisOverviewBoundary extends React.Component<{ children: React.ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {}
+  static getDerivedStateFromError(error: Error) { return { error } }
+  render(): React.ReactNode {
+    if (this.state.error) return <ResourceError message={`Key 总览渲染失败：${this.state.error.message}`} />
+    return this.props.children
+  }
+}
 type KeyView = StringEncoding | 'bit'
 type KeyDraft = {
   name: string
@@ -50,8 +66,8 @@ function flagText(payload: Record<string, unknown> | undefined): string {
 }
 
 function RedisKeyBranch({ folder, depth, active, onOpen }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void }): React.ReactElement {
-  const icon = <Folder size={12} className="db-search-tree-icon" />
-  const keyIcon = <KeyRound size={12} className="db-search-tree-icon" />
+  const icon = <SolidFolder className="db-search-tree-icon" />
+  const keyIcon = <SolidIndex className="db-search-tree-icon" />
   if (!folder.children.length && folder.key) {
     return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={keyIcon} onSelect={() => onOpen(folder.key!)} />
   }
@@ -61,7 +77,11 @@ function RedisKeyBranch({ folder, depth, active, onOpen }: { folder: KeyFolder; 
   </SearchTreeNode>
 }
 
-export function RedisOverview({ bridge, connection, refreshToken = 0, database = '', onKeys, onKeyChange }: {
+function RedisOverviewContents(props: { bridge: WorkspaceBridge; connection: Connection; refreshToken?: number; database?: string; onKeys?(names: readonly string[]): void; onKeyChange?(change: { operation: 'add' | 'remove' | 'rename'; name: string; next?: string }): void }): React.ReactElement {
+  return <RedisOverviewBoundary><RedisOverviewInner {...props} /></RedisOverviewBoundary>
+}
+
+function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '', onKeys, onKeyChange }: {
   bridge: WorkspaceBridge; connection: Connection; refreshToken?: number; database?: string
   onKeys?(names: readonly string[]): void
   onKeyChange?(change: { operation: 'add' | 'remove' | 'rename'; name: string; next?: string }): void
@@ -72,6 +92,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
   const [started, setStarted] = useState(false)
   const [selected, setSelected] = useState<string>()
   const [draft, setDraft] = useState<KeyDraft>()
+  const [reading, setReading] = useState(false)
   const [writing, setWriting] = useState(false)
   const [detailError, setDetailError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -81,7 +102,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
   const [newField, setNewField] = useState('')
   const [newScore, setNewScore] = useState('0')
   const [newValue, setNewValue] = useState('')
-  const [treeWidth, setTreeWidth] = useState(220)
+  const [treeWidth, setTreeWidth] = useState(200)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const patternRef = useRef(pattern)
   const patternTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -94,11 +115,10 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
   databaseRef.current = database
   const pageRef = useRef({ cursor: '0', offset: 0, bits: false })
   const writingRef = useRef(false)
-  const createDialog = useRef<HTMLDivElement>(null)
   patternRef.current = pattern
   const {confirm,confirmation}=useWorkbenchConfirm()
   const startTreeResize = useDragResize((start, next) => {
-    setTreeWidth(Math.min(320, Math.max(180, treeWidth + (next.clientX - start.clientX))))
+    setTreeWidth(Math.round(Math.min(320, Math.max(180, treeWidth + (next.clientX - start.clientX)))))
   })
   const loadKeys = async (cursor: string | undefined, signal: AbortSignal) => {
     if (!databaseRef.current) return { items: [], nextCursor: undefined }
@@ -108,12 +128,12 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     const match = redisScanMatch(patternRef.current)
     let next = cursor ?? '0'
     const items: string[] = []
-    for (let page = 0; page < (all ? SCAN_ALL_PAGES : 1); page++) {
+    for (let page = 0; page < (all ? SCAN_ALL_PAGES : SCAN_PAGE_LIMIT); page++) {
       if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
       const result = await bridge.explorer(connection, 'list', { cursor: next, search: match, database: databaseRef.current }, signal)
       items.push(...result.nodes.map(node => node.title).filter(name => redisKeyMatches(displayBytes(name), patternRef.current)))
       next = result.nextCursor || '0'
-      if (next === '0') break
+      if (next === '0' || (!all && items.length > 0)) break
     }
     if (!signal.aborted) onKeys?.(items)
     return { items, nextCursor: next === '0' ? undefined : next }
@@ -123,14 +143,31 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     if (!bridge.redis || !connection.live) throw new Error('请先连接 Redis。')
     return bridge.redis(connection, 'redis-key', { ...input, database: databaseRef.current }, signal) as unknown as Record<string, unknown>
   }
-  const fresh = async () => {
-    if (patternTimer.current) clearTimeout(patternTimer.current)
+  const refreshGate = useRef<{ id: number; promise?: Promise<boolean>; queued: boolean }>({ id: 0, queued: false })
+  const refreshKeys = useCallback((abort = false) => {
+    const gate = refreshGate.current
+    if (!abort && gate.promise) { gate.queued = true; return gate.promise }
+    const runId = ++gate.id
+    gate.queued = false
     const token = ++scanToken.current
     setCreated([])
     setRemoved(new Set())
     scanMode.current = 'page'
-    const ok = await paged.replace()
-    if (ok && token === scanToken.current) setStarted(true)
+    const promise = paged.replace().then(ok => {
+      if (ok && token === scanToken.current) setStarted(true)
+      return ok
+    })
+    gate.promise = promise
+    void promise.finally(() => {
+      if (gate.id !== runId) return
+      gate.promise = undefined
+      if (gate.queued) { gate.queued = false; void refreshKeys() }
+    })
+    return promise
+  }, [paged.replace])
+  const fresh = async () => {
+    if (patternTimer.current) clearTimeout(patternTimer.current)
+    await refreshKeys(true)
   }
   const more = async (all: boolean) => {
     const token = ++scanToken.current
@@ -139,8 +176,9 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     if (ok && token === scanToken.current) setStarted(true)
   }
 
+  const loadedIdentity = useRef('')
   useEffect(() => {
-    const token = ++scanToken.current
+    ++scanToken.current
     setStarted(false)
     setCreated([])
     setRemoved(new Set())
@@ -149,11 +187,28 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     shownKey.current = ''
     setDetailError('')
     setCreating(false)
+    loadedIdentity.current = ''
+    refreshGate.current = { id: refreshGate.current.id, queued: false }
     paged.reset()
-    if (!connection.live || !database) return () => { scanToken.current += 1; paged.reset(); readScope.current.invalidate(`${connection.id}:${connection.generation}:${database}`) }
-    void paged.replace().then(ok => { if (ok && token === scanToken.current) setStarted(true) })
     return () => { scanToken.current += 1; paged.reset(); readScope.current.invalidate(`${connection.id}:${connection.generation}:${database}`) }
-  }, [connection.id, connection.generation, connection.live, refreshToken, database])
+  }, [connection.id, connection.generation, database])
+  useEffect(() => {
+    if (!connection.live || !database) return
+    const identity = `${connection.id}\0${connection.generation || ''}\0${database}`
+    if (loadedIdentity.current === identity) return
+    loadedIdentity.current = identity
+    void refreshKeys()
+  }, [connection.id, connection.generation, connection.live, database, refreshKeys])
+  useEffect(() => {
+    if (!refreshToken || !connection.live || !database) return
+    void refreshKeys()
+  }, [refreshToken, connection.live, database, refreshKeys])
+  const lastHealth = useRef(connection.health)
+  useEffect(() => {
+    const previous = lastHealth.current
+    lastHealth.current = connection.health
+    if (previous !== 'ready' && connection.health === 'ready' && connection.live && database) void refreshKeys()
+  }, [connection.health, connection.live, database, refreshKeys])
 
   useEffect(() => {
     if (!patternReady.current) { patternReady.current = true; return }
@@ -164,10 +219,13 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
   }, [pattern])
 
   const read = async (name: string, nextCursor = '0', nextOffset = 0, mode: { bits?: boolean } = {}) => {
+    // 键名为空（树里没有名字的行）不发起读取，避免空 Key 请求与详情区停在加载态。
+    if (!name) return
     if (!bridge.redis || !connection.live) { setDetailError('请先连接 Redis。'); return }
     readScope.current.invalidate(`${connection.id}:${connection.generation}:${database}`)
     const ticket = readScope.current.latest('key')
     pageRef.current = { cursor: nextCursor, offset: nextOffset, bits: !!mode.bits }
+    setReading(true)
     setDetailError('')
     try {
       const result = await redisKey({ key: name, operation: 'read', cursor: nextCursor, offset: nextOffset, ...(mode.bits ? { bits: true } : {}) }, ticket.signal)
@@ -186,13 +244,14 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
       })
     } catch (caught) {
       if (readScope.current.isCurrent(ticket)) setDetailError(caught instanceof Error ? caught.message : '读取 Key 失败。')
-    } finally {readScope.current.finish(ticket)}
+    } finally {readScope.current.finish(ticket);if(readScope.current.isCurrent(ticket))setReading(false)}
   }
-  useNavigationGuard(bridge.conversationId || '', connection.id, !!draft?.dirty, () => confirm({title:'放弃 Key 修改',body:'Key 有未保存更改，确定离开？',confirmLabel:'放弃修改'}))
+  useWorkspaceUsage([paged.items, draft, newName, newValue, newField, newScore], paged.loading || reading || writing, !!draft?.dirty || creating)
+  useNavigationGuard(connection.id, !!draft?.dirty, () => confirm({title:'放弃 Key 修改',body:'Key 有未保存更改，确定离开？',confirmLabel:'放弃修改'}),connection.id)
   const keyOwner=JSON.stringify([connection.id,connection.generation,database])
   const currentKeyOwner=useRef(keyOwner);currentKeyOwner.current=keyOwner
   const openKey = async (name: string) => {
-    if(writingRef.current)return
+    if(!name||writingRef.current)return
     const previous=shownKey.current
     if(draft?.dirty&&!await confirm({title:'切换 Key',body:'Key 有未保存更改，确定切换？',confirmLabel:'放弃并切换'}))return
     if(writingRef.current||shownKey.current!==previous||currentKeyOwner.current!==keyOwner)return
@@ -204,6 +263,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
   }
   const edit = async (name: string, operation: string, extra: Record<string, unknown> = {}) => {
     if (writingRef.current || !name) return { ok: false as const }
+    const owner = keyOwner
     writingRef.current = true
     setWriting(true)
     setDetailError('')
@@ -213,6 +273,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
         const next = parseBytes(String(extra.value ?? ''))
         if (!next || next === name) return { ok: true as const }
         await redisKey({ key: name, operation: 'rename', value: next })
+        if (currentKeyOwner.current !== owner || shownKey.current !== name) return { ok: true as const }
         shownKey.current = next
         setRemoved(previous => new Set(previous).add(name))
         setCreated(previous => [...previous.filter(key => key !== name && key !== next), next])
@@ -223,6 +284,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
         return { ok: true as const }
       }
       const written = await redisKey({ key: name, operation, ...extra })
+      if (currentKeyOwner.current !== owner || shownKey.current !== name) return { ok: true as const }
       if (operation === 'delete') {
         setRemoved(previous => new Set(previous).add(name))
         setCreated(previous => previous.filter(key => key !== name))
@@ -236,12 +298,13 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
       }
       return { ok: true as const, result: written }
     } catch (caught) {
-      setDetailError(caught instanceof Error ? caught.message : '编辑失败，执行结果可能未知，请核验。')
+      if (currentKeyOwner.current === owner && shownKey.current === name) setDetailError(caught instanceof Error ? caught.message : '编辑失败，执行结果可能未知，请核验。')
       return { ok: false as const }
     } finally { writingRef.current = false; setWriting(false) }
   }
   const createKey = async () => {
     if (writingRef.current) return
+    const owner = keyOwner
     // 先按文本 trim，再解析 \xNN：这样首尾空白约束保留，同时不破坏字节转义。
     const name = parseBytes(newName.trim())
     if (!name) { setCreateError('请填写 Key。'); return }
@@ -254,7 +317,8 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     setDetailError('')
     try {
       const operation = { string: 'set', hash: 'hset', list: 'lpush', set: 'sadd', zset: 'zadd' }[newType]
-      await redisKey({ key: name, operation, value: newValue, field: fieldName, score: Number(newScore) })
+      await redisKey({ key: name, operation, createOnly: true, value: parseBytes(newValue), field: fieldName, score: Number(newScore) })
+      if (currentKeyOwner.current !== owner) return
       setRemoved(previous => { const next = new Set(previous); next.delete(name); return next })
       setCreated(previous => previous.includes(name) ? previous : [...previous, name])
       onKeyChange?.({ operation: 'add', name })
@@ -263,7 +327,9 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
       setDraft(blankDraft(name))
       setCreating(false)
       await read(name)
-    } catch (caught) { setCreateError(caught instanceof Error ? caught.message : '新建 Key 失败，执行结果可能未知，请核验。') }
+    } catch (caught) {
+      if (currentKeyOwner.current === owner) setCreateError(caught instanceof Error ? caught.message : '新建 Key 失败，执行结果可能未知，请核验。')
+    }
     finally { writingRef.current = false; setWriting(false) }
   }
   const copyText = async (text: string) => {
@@ -274,9 +340,11 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
   const tree = buildKeyTree(names)
   const keyType = String(draft?.detail?.keyType || '')
   const kind = draft?.detail ? viewKind(keyType, draft.view) : undefined
+  // 列定义同时用于表头与新增行表单，只按类型算一次。
+  const keyColumns = kind === 'table' ? tableColumns(keyType) : []
   const rows = useMemo(() => draft?.detail ? detailRows(draft.detail) : [], [draft?.detail])
   const card = useMemo(() => draft?.detail ? detailCard(draft.detail) : undefined, [draft?.detail])
-  const loaded = draft?.detail ? stringFromDetail(draft.detail) : { text: '' }
+  const loaded = draft?.detail ? stringFromDetail(draft.detail) : { text: '', truncated: false }
   const reported = draft?.detail?.value && typeof draft.detail.value === 'object' && draft.detail.value !== null && 'result' in draft.detail.value && typeof (draft.detail.value as { result?: { length?: number } }).result?.length === 'number'
     ? (draft.detail.value as { result: { length: number } }).result.length : undefined
   const size = draft?.dirty ? bytes(draft.value) : (loaded.binary?.length ?? reported ?? bytes(draft?.value || ''))
@@ -290,7 +358,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     if (!draft) return
     const reason = rejectStringSave(encoding, draft.value)
     if (reason) { setDetailError(reason); return }
-    void edit(draft.name, keyType === 'json' ? 'jsonset' : 'set', { value: draft.value })
+    void edit(draft.name, keyType === 'json' ? 'jsonset' : 'set', { value: encodeTextBytes(draft.value) })
   }
   const fieldTtl = (values: Record<string, string>, previous?: string) => {
     if (!values.ttl || values.ttl === '-1' || values.ttl === previous) return undefined
@@ -335,17 +403,24 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     const page = nextPage(keyType, String(draft.detail.cursor || draft.pageCursor || '0'), Number(draft.detail.offset ?? draft.offset) || 0)
     void read(draft.name, page.cursor, page.offset, { bits: keyType === 'bitmap' || draft.view === 'bit' })
   }
-  const keyIcon = <KeyRound size={12} className="db-search-tree-icon" />
+  const keyIcon = <SolidIndex className="db-search-tree-icon" />
 
   return <>
-    <SearchTreeSplit open={drawerOpen} onOpenChange={setDrawerOpen} openLabel="打开 Key 列表" toggle={<><KeyRound size={13} />Key</>}
+    {!connection.live && <p className="db-context-line" aria-label="Key 总览状态">总览状态：连接未就绪</p>}
+    <SearchTreeSplit available={!!connection.live} open={drawerOpen} onOpenChange={setDrawerOpen} openLabel="打开 Key 列表" toggle={<><KeyRound size={13} />Key</>}
       tree={<SearchTree label="搜索 Key" searchPlaceholder="搜索 Key" resetSearchValue="" refreshLabel="重新扫描" title={database ? `db${database}${started ? ` · ${names.length}${paged.nextCursor ? ' · 未扫完' : ''}` : ''}` : '数据库'}
-        width={treeWidth} onResize={startTreeResize} search={pattern} onSearch={setPattern} onSubmitSearch={() => void fresh()} onRefresh={() => void fresh()}
+        width={treeWidth} onResize={startTreeResize} search={pattern} onSearch={setPattern} onSubmitSearch={() => void fresh()} onRefresh={() => void refreshKeys()}
         busy={paged.loading} disabled={!connection.live || !database} error={paged.error}
-        action={<><button className="db-search-tree-close db-icon-button" type="button" aria-label="关闭 Key 列表" onClick={() => setDrawerOpen(false)}><X size={13} /></button><button className="db-redis-btn" type="button" disabled={!connection.live || !database || writing} onClick={() => { setCreateError(''); setNewName(''); setNewType('string'); setNewField(''); setNewScore('0'); setNewValue(''); setCreating(true) }}><Plus size={13} />新建 Key</button></>}
-        empty={<p className="db-muted">{!database ? '在左侧选择数据库。' : (paged.loading || !started ? '正在扫描 Key…' : '没有匹配的 Key。')}</p>}
-        footer={<><button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="SCAN 可能返回空页或重复 Key。" onClick={() => void more(false)}>加载更多</button>
-          <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="连续 SCAN 直到本轮结束或达到上限。" onClick={() => void more(true)}>加载全部</button></>}>
+        onClose={()=>setDrawerOpen(false)} closeLabel="关闭 Key 列表" createAction={{id:'create',label:'新建 Key',disabled:!connection.live||!database||writing,onClick:()=>{setCreateError('');setNewName('');setNewType('string');setNewField('');setNewScore('0');setNewValue('');setCreating(true)}}}
+        empty={<p className="db-muted">{!database ? '在左侧选择数据库。' : (paged.loading || !started ? '正在扫描 Key…' : paged.nextCursor ? '本轮尚未找到匹配的 Key，扫描未完成，请继续加载。' : '没有匹配的 Key。')}</p>}
+        footer={<><span className="db-muted db-tree-foot-note"
+          title={database ? `db${database}${started ? ` · ${names.length}${paged.nextCursor ? ' · 未扫完' : ''}` : ''}` : undefined}>
+          {started && database ? `${names.length} 个 Key${paged.nextCursor ? ' · 未扫完' : ''}` : ''}
+        </span>
+          <span className="db-tree-foot-actions">
+            <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="SCAN 可能返回空页或重复 Key。" onClick={() => void more(false)}>加载更多</button>
+            <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="连续 SCAN 直到本轮结束或达到上限。" onClick={() => void more(true)}>加载全部</button>
+          </span></>}>
         {names.length ? <>
           {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} />)}
           {tree.leaves.map(name => <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={keyIcon} onSelect={() => openKey(name)} />)}
@@ -353,6 +428,7 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
       </SearchTree>}
       detail={<div className="db-redis-key-detail">
         {detailError && <ResourceError message={detailError}/>}
+        {paged.error && <ResourceError message={paged.error}/>}
         {draft && <RedisKeyToolbar scopeIdentity={keyOwner} key={draft.name} name={draft.name} keyType={draft.detail ? keyType : ''} ttl={ttl} operable={operable} canRefresh={live && !writing}
           onRename={async next => (await edit(draft.name, 'rename', { value: next })).ok}
           onExpire={seconds => { void edit(draft.name, 'expire', { seconds }) }}
@@ -362,16 +438,16 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
           onCopy={() => { void copyText(displayBytes(draft.name)) }}
           onTtlError={setDetailError} />}
         {draft && <div className="db-redis-key-body">
-          {!draft.detail && !detailError && <p className="db-muted db-redis-empty">正在读取 Key…</p>}
-          {keyType === 'none' && <p className="db-muted db-redis-empty">该 Key 不存在。</p>}
-          {kind === 'string' && <RedisKeyString encoding={encoding} value={draft.value} dirty={draft.dirty} binary={loaded.binary} size={size} busy={writing} readOnly={!!loaded.binary}
+          {!draft.detail && !detailError && <EmptyState loading>正在读取 Key…</EmptyState>}
+          {keyType === 'none' && <EmptyState>该 Key 不存在。</EmptyState>}
+          {kind === 'string' && <RedisKeyString encoding={encoding} value={draft.value} dirty={draft.dirty} binary={loaded.binary} truncated={loaded.truncated} size={size} busy={writing} readOnly={!!loaded.binary || loaded.truncated}
             onEncoding={next => setDraft(current => current ? { ...current, view: next, value: next === 'json' ? formatValue(current.value, 'json') : current.value } : current)}
             onBit={() => { setDraft(current => current ? { ...current, view: 'bit' } : current); void read(draft.name, '0', 0, { bits: true }) }}
             onChange={value => setDraft(current => current ? { ...current, value, dirty: true } : current)}
             onSave={saveString} onCopy={text => { void copyText(text) }} />}
-          {kind === 'table' && <RedisKeyTable name={draft.name} kind={keyType} columns={tableColumns(keyType)} rows={rows} more={draft.detail?.more === true} revision={draft.detail} writing={writing}
+          {kind === 'table' && <RedisKeyTable name={draft.name} kind={keyType} columns={keyColumns} rows={rows} more={draft.detail?.more === true} revision={draft.detail} writing={writing}
             scoreSort={keyType === 'zset'} timeFilter={keyType === 'timeseries'} allowEdit={keyType !== 'timeseries'} allowDelete={keyType !== 'timeseries'}
-            createFields={tableColumns(keyType)} onCreate={saveCreate} onEdit={saveEdit} onDelete={deleteRow} onCopy={text => { void copyText(text) }} />}
+            createFields={keyColumns} onCreate={saveCreate} onEdit={saveEdit} onDelete={deleteRow} onCopy={text => { void copyText(text) }} />}
           {kind === 'stream' && <RedisKeyStream name={draft.name} rows={rows} more={draft.detail?.more === true} revision={draft.detail} writing={writing}
             onCreate={items => { if (items.some(item => !rowSubmittable('stream', item))) return; void edit(draft.name, 'xadd', { entries: items.flatMap(item => [item.field ?? '', item.value ?? '']) }) }}
             onDelete={deleteRow} onCopy={text => { void copyText(text) }} />}
@@ -380,17 +456,18 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
             onToggle={row => { void edit(draft.name, 'setbit', { offset: Number(row.cells.offset), value: row.cells.bit === '1' ? '0' : '1' }) }}
             onText={() => { setDraft(current => current ? { ...current, view: 'text' } : current); void read(draft.name, '0', 0) }}
             onCopy={text => { void copyText(text) }} />}
-          {kind === 'card' && (keyType === 'hyperloglog' || keyType === 'bloom') && <RedisKeyCard kind={keyType} card={card} writing={writing}
-            onAdd={value => { if (!value) return; void edit(draft.name, keyType === 'hyperloglog' ? 'pfadd' : 'bfadd', { value }) }}
+          {kind === 'card' && (keyType === 'hyperloglog' || keyType === 'bloom') && <RedisKeyCard kind={keyType} owner={`${keyOwner}\0${draft.name}`} card={card} writing={writing}
+            onAdd={value => { if (!value) return; void edit(draft.name, keyType === 'hyperloglog' ? 'pfadd' : 'bfadd', { value: parseBytes(value) }) }}
             onExists={async value => {
-              const done = await edit(draft.name, 'bfexists', { value })
+              const done = await edit(draft.name, 'bfexists', { value: parseBytes(value) })
               if (!done.ok) return undefined
               return flagText('result' in done ? done.result : undefined) === '1' ? '存在' : '不存在'
-            }} />}
+            }}
+            onText={keyType === 'hyperloglog' ? () => { setDraft(current => current ? { ...current, view: 'text' } : current); void read(draft.name, '0', 0) } : undefined} />}
           {kind === 'raw' && <div className="db-redis-value"><div className="db-redis-reply-body"><Value data={encoded?.result as RedisValue | undefined} />{encoded?.truncated && <p className="db-muted">值已截断。</p>}</div><p className="db-muted">此类型没有专用编辑区，可在命令台操作。</p></div>}
           {draft.detail?.more === true && (kind === 'table' || kind === 'stream' || kind === 'bitmap') && <div className="db-redis-value-more"><button className="db-redis-btn" type="button" disabled={writing} onClick={loadPage}>加载更多</button></div>}
         </div>}
-        {!draft && <p className="db-muted db-redis-empty">{!database ? '在左侧选择数据库后显示 Key。' : (started ? '选择 Key 查看类型、TTL 和内容。' : '正在扫描 Key…')}</p>}
+        {!draft && <EmptyState loading={!!connection.live&&!!database&&!started}>{!connection.live?'连接后可浏览 Key。':!database?'在左侧选择数据库后显示 Key。':started?'选择 Key 查看类型、TTL 和内容。':'正在扫描 Key…'}</EmptyState>}
       </div>} />
     {creating && <DialogFrame title="新建 Key" close={()=>setCreating(false)} busy={writing} footer={      <>
         <button type="button" className="db-btn" disabled={writing} onClick={() => setCreating(false)}>取消</button>
@@ -406,4 +483,9 @@ export function RedisOverview({ bridge, connection, refreshToken = 0, database =
     </DialogFrame>}
     {confirmation}
   </>
+}
+
+const MemoRedisOverview = memo(RedisOverviewContents, sameDisplayProps)
+export function RedisOverview(props: Parameters<typeof RedisOverviewContents>[0]) {
+  return <MemoRedisOverview {...useLiveCallbacks(props)} />
 }

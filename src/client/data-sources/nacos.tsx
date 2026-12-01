@@ -1,5 +1,4 @@
 import { useNacosBindings, NacosTree } from '../nacos/workspace.tsx'
-import React from 'react'
 import { nacosSource } from '../../shared/data-sources/nacos.ts'
 import { nacosConnectionForm } from '../workspace/connection/connection-form-nacos.tsx'
 import { nacosHistory } from './nacos-history.tsx'

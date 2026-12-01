@@ -1,6 +1,7 @@
 import type { RedisValue } from '../../shared/redis-result.ts'
 import { formatValue } from '../workspace/parts/formatted-cell-value.ts'
 import { displayBytes, isBytesString, toBytesString } from '../../shared/redis-bytes.ts'
+import { base64FromBytes, bytesFromBase64 } from '../../shared/base64-bytes.ts'
 
 export type ViewKind = 'string' | 'table' | 'stream' | 'bitmap' | 'card' | 'raw'
 export type StringEncoding = 'text' | 'json' | 'hex' | 'binary'
@@ -29,6 +30,14 @@ export function typeLabel(keyType: string): string {
   return LABELS[keyType] || keyType[0].toUpperCase() + keyType.slice(1)
 }
 
+/** 集合类类型的默认排序列：SCAN 顺序不稳定，默认按字段/成员升序展示。 */
+export function defaultSortKey(keyType: string, scoreSort: boolean): string | undefined {
+  if (scoreSort) return 'score'
+  if (keyType === 'hash') return 'field'
+  if (keyType === 'set' || keyType === 'geo') return 'member'
+  return undefined
+}
+
 export function tableColumns(keyType: string): KeyColumn[] {
   if (keyType === 'hash') return [{ key: 'field', label: 'Key' }, { key: 'value', label: 'Value' }, { key: 'ttl', label: 'TTL' }]
   if (keyType === 'list') return [{ key: 'value', label: 'Value' }]
@@ -48,9 +57,9 @@ export function filterRows(rows: KeyRow[], columns: KeyColumn[], keyword: string
 }
 
 /** 单元格渲染：driver 返回的是 latin1 字节串，编码值回退路径可能已是普通文本，两种都兼容。 */
-export function displayCell(value: string | undefined): string {
+export function displayCell(value: string | undefined, options?: { keepNewlines?: boolean }): string {
   const text = value ?? ''
-  return isBytesString(text) ? displayBytes(text) : text
+  return isBytesString(text) ? displayBytes(text, options) : text
 }
 
 export function filterTime(rows: KeyRow[], from: string, to: string): KeyRow[] {
@@ -82,8 +91,8 @@ export function rowSubmittable(keyType: string, values: Record<string, string>):
   if (keyType === 'hash' || keyType === 'stream') return filled('field')
   if (keyType === 'list') return filled('value')
   if (keyType === 'set') return filled('member')
-  if (keyType === 'zset') return filled('member') && Number.isFinite(Number(values.score))
-  if (keyType === 'geo') return filled('member') && Number.isFinite(Number(values.lon)) && Number.isFinite(Number(values.lat))
+  if (keyType === 'zset') return filled('member') && filled('score') && Number.isFinite(Number(values.score))
+  if (keyType === 'geo') return filled('member') && filled('lon') && filled('lat') && Number.isFinite(Number(values.lon)) && Number.isFinite(Number(values.lat))
   if (keyType === 'timeseries') return filled('value') && /^\d+$/.test((values.time ?? '').trim())
   if (keyType === 'bitmap') return /^\d+$/.test((values.offset ?? '').trim()) && (values.bit === '0' || values.bit === '1')
   return false
@@ -106,7 +115,7 @@ export function presentEncoding(encoding: StringEncoding, value: string, binary?
   if (encoding === 'hex') return { text: formatHex(binary ? bytesFromBase64(binary.base64) : utf8(value)), editable: false, invalidJson: false }
   if (encoding === 'binary') {
     const length = binary?.length ?? utf8(value).length
-    const encoded = binary?.base64 ?? base64(value)
+    const encoded = binary?.base64 ?? base64Text(value)
     return { text: `长度 ${length} 字节\n${encoded}`, editable: false, invalidJson: false }
   }
   if (encoding === 'json') {
@@ -153,11 +162,17 @@ export function detailCard(detail: { card?: unknown }): KeyCard | undefined {
   return { count, lines }
 }
 
-export function stringFromDetail(detail: { value?: unknown }): { text: string; binary?: { base64: string; length: number } } {
-  const value = (detail.value as { result?: RedisValue } | undefined)?.result
-  if (value?.type === 'binary') return { text: '', binary: { base64: String(value.value), length: value.length } }
-  if (value && 'value' in value && (value.type === 'string' || value.type === 'integer')) return { text: String(value.value ?? '') }
-  return { text: '' }
+export function stringFromDetail(detail: { value?: unknown }): { text: string; binary?: { base64: string; length: number }; truncated: boolean } {
+  const encoded = detail.value as { result?: RedisValue; truncated?: boolean } | undefined
+  const value = encoded?.result
+  const truncated = encoded?.truncated === true
+  if (value?.type === 'binary') {
+    // 非 UTF-8 字节无法直接当文本显示：Text 视图用 \xNN 转义串（可读、可核验），
+    // 原始字节仍通过 Hex / Binary 视图查看。转义串不能回写，因此该视图只读。
+    return { text: displayBytes(toBytesString(bytesFromBase64(value.value))), binary: { base64: String(value.value), length: value.length }, truncated }
+  }
+  if (value && 'value' in value && (value.type === 'string' || value.type === 'integer')) return { text: String(value.value ?? ''), truncated }
+  return { text: '', truncated }
 }
 
 function rowsFromEncoded(keyType: string, value: RedisValue | undefined, offset: number): KeyRow[] {
@@ -190,20 +205,9 @@ function redisText(value: RedisValue | undefined): string {
 function utf8(value: string): Uint8Array {
   return new TextEncoder().encode(value)
 }
+function base64Text(value: string): string {
+  return base64FromBytes(utf8(value))
+}
 function formatHex(bytes: Uint8Array): string {
   return [...bytes].map(byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ')
-}
-function base64(value: string): string {
-  const bytes = utf8(value)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  if (typeof btoa === 'function') return btoa(binary)
-  return Buffer.from(bytes).toString('base64')
-}
-function bytesFromBase64(value: string): Uint8Array {
-  if (typeof atob === 'function') {
-    const binary = atob(value)
-    return Uint8Array.from(binary, char => char.charCodeAt(0))
-  }
-  return new Uint8Array(Buffer.from(value, 'base64'))
 }

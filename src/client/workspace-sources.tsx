@@ -1,40 +1,49 @@
 import React from 'react'
-import type { Connection, ConnectionWorkbench, PendingSchemaPick, WorkspaceBridge } from '../shared/workbench.ts'
+import type { Connection, ConnectionWorkbench, WorkspaceBridge } from '../shared/workbench.ts'
+import type { ConnectionWorkspaceBridge } from './workspace/connection-workspace-bridge.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
-import { supportedAllDataSources } from '../shared/data-sources/registry.ts'
-import { createWorkspaceRegistry, type WorkspaceRegistration } from './workspace/parts/workspace-registry.ts'
-import type { SchemaCache } from './schema/schema-cache.ts'
-import type { TreePaneActions } from './tree-pane-actions.ts'
-import type { TreeFocus } from './tree-focus.ts'
 import { clientModules } from './data-sources/registry.ts'
 import type { ClientSourceModule } from './data-sources/types.ts'
 import { SourceWorkspace } from './workspace/source/source-workspace.tsx'
 import { useWorkspaceNavigation, type WorkspaceNavigation } from './workspace/source/workspace-navigation.ts'
+import type { CatalogObjectSelection } from './workspace/workspace-action.ts'
 
 export type WorkspaceSourceContext = {
   navigation?: WorkspaceNavigation
-  conversationId: string
-  host: WorkspaceBridge
+  host: ConnectionWorkspaceBridge
   connection: Connection
-  connections: Connection[]
+  /** 工作台级页签下，源侧可能需要跨连接解析页签目标。 */
+  connections?: readonly Connection[]
+  /** 按连接取 scoped bridge：页签目标可能不是当前工作区连接。 */
+  hostFor?(connectionId: string): ConnectionWorkspaceBridge
+  /** 新建查询：工作台统一入口，写入工作台级页签。 */
+  openQuery?(schema?: string, sql?: string): void
+  /** 关闭页签统一走工作台：脏态确认与「保存并关闭」都在那里，避免每个连接各持一份。 */
+  requestCloseTab?(id: string): void
+  /** 页签把自己的保存句柄交给工作台，供关闭确认里「保存并关闭」使用。 */
+  registerSaveHandle?(tabId: string, handler?: () => Promise<boolean>): void
   sql?: ReturnType<typeof import('./sql/catalog-controller.ts').useSqlCatalogController>
   refreshToken: number
   catalogRoot: string
+  /** 左树选中的具体对象；sequence 递增时工作区据此重新打开详情。 */
+  catalogSelection?: CatalogObjectSelection & {root: string; sequence: number}
   onCatalogRoot?(id: string): void
-  onPick(id: string): void
+  onCatalogObject?(root: string, selection: CatalogObjectSelection): void
   onWorkbench?(id: string, patch: ConnectionWorkbench): void
 
 }
 
-export type WorkspaceSource = WorkspaceRegistration<DataSourceId, WorkspaceSourceContext, React.ReactElement>
+export type WorkspaceSource = {id:DataSourceId;render(context:WorkspaceSourceContext):React.ReactElement}
 
 export function StandardSourceMount({ module, context }: { module: ClientSourceModule; context: WorkspaceSourceContext }) {
-  const navigation = useWorkspaceNavigation()
+  // 工作台注入的 navigation 是唯一真相；没有注入时源侧自持（Redis/Nacos 等独立面板）。
+  const localNavigation = useWorkspaceNavigation()
+  const navigation = context.navigation ?? localNavigation
   const bindings = module.workspace.useBindings({ ...context, navigation })
-  return <SourceWorkspace bridge={context.host} connection={context.connection} navigation={navigation} {...bindings} />
+  return <SourceWorkspace bridge={context.host as WorkspaceBridge} connection={context.connection} navigation={navigation} {...bindings} />
 }
 
-export const workspaceSources = createWorkspaceRegistry(clientModules.ids().map(id => {
-  const module = clientModules.get(id)
-  return { id, render: (context: WorkspaceSourceContext) => <StandardSourceMount module={module} context={context} /> }
-}), supportedAllDataSources)
+export const workspaceSources = {get(id:DataSourceId):WorkspaceSource {
+  const module=clientModules.get(id)
+  return {id,render:context=><StandardSourceMount module={module} context={context}/>}
+}}

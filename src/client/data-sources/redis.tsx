@@ -1,4 +1,3 @@
-import React from 'react'
 import { redisDatabaseIds, redisDatabaseLabel, redisSource } from '../../shared/data-sources/redis.ts'
 import { redisConnectionForm } from '../workspace/connection/connection-form-redis.tsx'
 import { useRedisBindings } from '../redis/workspace.tsx'

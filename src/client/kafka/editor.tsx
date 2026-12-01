@@ -21,7 +21,7 @@ export function KafkaCommandEditor(props: { value: string; disabled?: boolean; o
         current.current.onRun(current.current.apiRef ? (selection.empty ? editor.state.doc.toString() : editor.state.sliceDoc(selection.from, selection.to)) : editor.state.doc.toString())
         return true
       } }]),
-      ...textEditorExtensions('Kafka 命令'), ...interaction.extensions,
+      ...textEditorExtensions('Kafka 命令', undefined, undefined, '--'), ...interaction.extensions,
       EditorState.changeFilter.of(transaction => {
         if (transaction.newDoc.length <= KAFKA_DOCUMENT_MAX_LENGTH) return true
         queueMicrotask(() => current.current.onLimit?.('查询内容不能超过 524288 字符，请精简后重试。'))

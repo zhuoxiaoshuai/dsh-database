@@ -5,7 +5,7 @@ import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
 import { FormField } from '../workspace/parts/controls/form-field.tsx'
 import { SearchSelect, type SearchSelectFieldProps } from '../workspace/parts/controls/search-select.tsx'
 import { KafkaNameInput, useKafkaPartitions } from './builder-candidates.tsx'
-import { byteDraft, generateKafkaCommand, kafkaBuilderOperations, messageDraft, newBuilderDraft, partitionDraft, type BuilderDraft, type BuilderErrors, type BuilderKind, type ByteDraft, type MessageDraft } from './builder-model.ts'
+import { ACL_OPERATIONS, byteDraft, generateKafkaCommand, kafkaBuilderOperations, messageDraft, newBuilderDraft, partitionDraft, type BuilderDraft, type BuilderErrors, type BuilderKind, type ByteDraft, type MessageDraft } from './builder-model.ts'
 import type { KafkaNames } from './completion.ts'
 import { isKafkaWrite } from '../../shared/kafka-command.mjs'
 
@@ -59,9 +59,12 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
   const patch = (next: Partial<BuilderDraft>) => onChange({ ...draft, ...next })
   const draftRef = useRef(draft); draftRef.current = draft
   const lookup = useRef<AbortController | null>(null)
+  const lookupTicket = useRef(0)
+  const generation = `${connection.id}:${connection.generation || ''}`
+  const generationRef = useRef(generation); generationRef.current = generation
   const [offsetLoading, setOffsetLoading] = useState(false), [offsetError, setOffsetError] = useState('')
   React.useEffect(() => () => lookup.current?.abort(), [])
-  React.useEffect(() => { lookup.current?.abort(); setOffsetLoading(false); setOffsetError('') }, [draft.topic, draft.groupId])
+  React.useEffect(() => { lookup.current?.abort(); ++lookupTicket.current; setOffsetLoading(false); setOffsetError('') }, [draft.topic, draft.groupId, generation])
   const partitionFields = ['peek', 'scan', 'set-group-offsets'].includes(kind)
     || (kind === 'produce' || kind === 'tombstone') && draft.message.partitionEnabled
     || kind === 'produce-batch' && draft.messages.some(item => item.partitionEnabled)
@@ -72,12 +75,15 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
   const loadOffsets = async () => {
     lookup.current?.abort()
     const controller = new AbortController(); lookup.current = controller
+    const ticket = ++lookupTicket.current
+    const owner = generationRef.current
     const topic = draft.topic, groupId = draft.groupId
+    const current = () => ticket === lookupTicket.current && generationRef.current === owner && !controller.signal.aborted
     setOffsetLoading(true); setOffsetError('')
     try {
       if (!bridge.explorer || !connection.live) throw new Error('当前位点读取不可用，请手工填写。')
       const result = await bridge.explorer(connection, 'read', { ref: `gtopic:${encodeURIComponent(groupId)}:${encodeURIComponent(topic)}`, refresh: true }, controller.signal) as { partitions?: { partition: number; current?: string | null; status?: string }[] }
-      if (controller.signal.aborted) return
+      if (!current()) return
       const latest = draftRef.current
       if (latest.topic !== topic || latest.groupId !== groupId) return
       const rows = latest.partitions.map(row => {
@@ -86,13 +92,13 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
         return { ...row, expected: found.current ?? '', uncommitted: found.current === null }
       })
       onChange({ ...latest, partitions: rows })
-    } catch (caught) { if (!controller.signal.aborted) setOffsetError(caught instanceof Error ? caught.message : '读取失败。') }
-    finally { if (!controller.signal.aborted) setOffsetLoading(false) }
+    } catch (caught) { if (current()) setOffsetError(caught instanceof Error ? caught.message : '读取失败。') }
+    finally { if (current()) setOffsetLoading(false) }
   }
   return <div className="db-kafka-builder-stack">
     {needsGroup && <Field label="消费组" path="groupId" errors={errors}><KafkaNameInput bridge={bridge} connection={connection} category="groups" value={draft.groupId} onChange={groupId => patch({ groupId })} names={names.groups} label="消费组" /></Field>}
-    {needsTopic && <Field label={kind === 'create-topic' ? '测试 Topic 名称' : 'Topic'} path="topic" errors={errors} help={kind === 'create-topic' ? '名称必须以 dsh-test- 开头。' : undefined}>{kind === 'create-topic'
-      ? <input aria-label="测试 Topic 名称" value={draft.topic} onChange={event => patch({ topic: event.target.value })} />
+    {needsTopic && <Field label={kind === 'create-topic' ? 'Topic 名称' : 'Topic'} path="topic" errors={errors} help={kind === 'create-topic' ? '仅 SIT 可执行，执行前会二次确认。' : undefined}>{kind === 'create-topic'
+      ? <input aria-label="Topic 名称" value={draft.topic} onChange={event => patch({ topic: event.target.value })} />
       : <KafkaNameInput bridge={bridge} connection={connection} category="topics" value={draft.topic} onChange={topic => patch({ topic })} names={names.topics} label="Topic" />}</Field>}
     {partitionFields && (partitions.loading || partitions.error) && <p className="db-muted" role="status">{partitions.loading ? '正在读取分区候选…' : <>{partitions.error} <button type="button" onClick={partitions.retry}>重试分区读取</button></>}</p>}
     {['topics', 'groups'].includes(kind) && <Field label="名称片段（可选）" path="search" errors={errors}><input aria-label="名称片段" value={draft.search} onChange={event => patch({ search: event.target.value })} /></Field>}
@@ -145,6 +151,22 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
       <Field label="分区数" path="partitionCount" errors={errors}><input aria-label="分区数" inputMode="numeric" value={draft.partitionCount} onChange={event => patch({ partitionCount: event.target.value })} /></Field>
       <Field label="复制因子" path="replicationFactor" errors={errors}><input aria-label="复制因子" inputMode="numeric" value={draft.replicationFactor} onChange={event => patch({ replicationFactor: event.target.value })} /></Field>
       <Field label="清理策略" path="cleanupPolicy" errors={errors}><select aria-label="清理策略" value={draft.cleanupPolicy} onChange={event => patch({ cleanupPolicy: event.target.value as BuilderDraft['cleanupPolicy'] })}><option value="delete">delete · 按保留策略删除</option><option value="compact">compact · 按 Key 压缩</option></select></Field>
+    </div>}
+    {kind === 'create-partitions' && <div className="db-kafka-builder-grid">
+      <Field label="目标分区总数" path="partitionCount" errors={errors} help="Kafka 只能增加分区，不能减少；填写扩容后的分区总数。"><input aria-label="目标分区总数" inputMode="numeric" value={draft.partitionCount} onChange={event => patch({ partitionCount: event.target.value })} /></Field>
+    </div>}
+    {kind === 'delete-topic' && <p className="db-warning-note">删除 Topic 不可恢复；是否真正删除还取决于 Broker 的 delete.topic.enable。执行前会二次确认。</p>}
+    {kind === 'create-acls' && <div className="db-kafka-builder-stack">
+      <div className="db-kafka-builder-grid">
+        <Field label="Principal" path="principal" errors={errors} help="形如 User:app-name"><input aria-label="Principal" value={draft.principal} onChange={event => patch({ principal: event.target.value })} /></Field>
+        <Field label="Host" path="aclHost" errors={errors} help="默认 * 表示任意主机"><input aria-label="Host" value={draft.aclHost} onChange={event => patch({ aclHost: event.target.value })} /></Field>
+        <Field label="权限类型" path="aclPermission" errors={errors}><select aria-label="权限类型" value={draft.aclPermission} onChange={event => patch({ aclPermission: event.target.value as 'allow' | 'deny' })}><option value="allow">allow</option><option value="deny">deny</option></select></Field>
+      </div>
+      <div data-builder-field="aclOperations" className="db-kafka-builder-stack"><p className="db-muted">操作（至少一项，作用于单个 Topic）</p>
+        {ACL_OPERATIONS.map(item => <Toggle key={item} label={item} checked={draft.aclOperations.includes(item)}
+          onChange={checked => patch({ aclOperations: checked ? [...draft.aclOperations, item] : draft.aclOperations.filter(value => value !== item) })} />)}
+        {errors.aclOperations && <p className="db-error">{errors.aclOperations}</p>}
+      </div>
     </div>}
   </div>
 }
