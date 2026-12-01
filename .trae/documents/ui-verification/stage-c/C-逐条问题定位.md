@@ -78,7 +78,7 @@
 |---|---|---|
 | 宿主在 window 捕获阶段抢先 `preventDefault` | `window capture` / `document capture` / `document bubble` / `window bubble` 四阶段 `defaultPrevented` 全为 **false**；`preventDefault` 调用 **0 次** | **推翻**。宿主没拦 |
 | 面板拿到了焦点但没显示 | Ctrl+F 后 `.cm-search` 节点数 **0**、`.cm-panels` **0** | **推翻**。面板根本没打开 |
-| 真实原因 | 产品侧**没有给 Ctrl+F 绑任何处理**；编辑器只注册了 `Mod-Alt-f` / `Mod-Alt-r`；`editor.tsx` L149 用的是 `search()` 而非带 keymap 的 `searchKeymap` | **快捷键缺失** |
+| 真实原因 | 产品侧**没有给 Ctrl+F 绑任何处理**；编辑器只注册了 `Mod-Alt-f` / `Mod-Alt-r`；当时 `editor.tsx` 用的是 `search()` 而非带 keymap 的 `searchKeymap`（锚点失实，已勘误：原记 L149 现为 `dialect: Dialect`；`search()`/`searchKeymap` 的 import 在 L5，`Mod-Alt-f` 在 L187，`...searchKeymap` 在 L191） | **快捷键缺失** |
 
 Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入框（查找/替换）、键入 `select` 后计数 `0/0 → 1/1`、Esc 关闭并回焦。
 
@@ -92,12 +92,12 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 
 | 场景 | 设计值（出处） | 当前实现 | 判定 |
 |---|---|---|---|
-| 结果网格内 Ctrl+F | 打开网格查找条，作用域 `.db-grid-scroll`（`spec-v2` **L662**） | `query-result-grid.tsx` 有 window capture 监听，但 `onKey` 里「焦点在编辑器」直接 return；`inFrame = frame.contains(active) \|\| frame.matches(':hover')` | 需真机复验：焦点在网格内按 Ctrl+F 是否真的能开 |
-| 编辑器内 Ctrl+F | 设计 L664 写「不绑，避让宿主」 | 已落地 `searchKeymap`（`editor.tsx` L147），宿主实测不消费 | **已裁决 DG-03，按落地状态判** |
+| 结果网格内 Ctrl+F | 打开网格查找条，作用域 `.db-grid-scroll`（`spec-v2` **L684 / L694**；锚点失实已勘误：原记 L662 为空行） | `query-result-grid.tsx` 有 window capture 监听，但 `onKey` 里「焦点在编辑器」直接 return；`inFrame = frame.contains(active) \|\| frame.matches(':hover')` | 需真机复验：焦点在网格内按 Ctrl+F 是否真的能开 |
+| 编辑器内 Ctrl+F | 设计 L664 写「不绑，避让宿主」 | 已落地 `searchKeymap`（`editor.tsx` L191；锚点失实已勘误：原记 L147 现为 `dialect: Dialect`），宿主实测不消费 | **已裁决 DG-03，按落地状态判** |
 | 编辑器内 Ctrl+Alt+F | 打开查找/替换浮层 | 正常 | 一致 |
 
 **DEV-N3 已裁决（DG-03，2026-11-15）**：设计写「Ctrl+F 让给宿主」，真机实测宿主 `preventDefault` 调用 0 次、`defaultPrevented` 全程 false，前提被推翻。裁定：Ctrl+F 打开编辑器查找（CodeMirror 官方 `searchKeymap`），Ctrl+Alt+F 保留兼容。已落地：
-- `editor.tsx` L147 注入 `...searchKeymap`，L143 保留 `Mod-Alt-f`；
+- `editor.tsx` L191 注入 `...searchKeymap`，L187 保留 `Mod-Alt-f`（锚点失实已勘误：原记 L147 / L143）；
 - 验收链 `scripts/ui-region-acceptance.mjs` L650-685（真实按键：`Control+f` → 面板 → 键入 → 计数 → Esc → `Control+Alt+f`）；
 - 偏差登记 `deviations.md` D14；m05 按已改状态设计，m07 只判「焦点在编辑器时不抢」。
 - m07 只断言「焦点在网格内 Ctrl+F 打开查找条」这一条设计有明确出处的。
@@ -110,11 +110,11 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 
 | 子现象 | 根因（代码） | 真机证据 | 设计值 | 归属 |
 |---|---|---|---|---|
-| 数据库框打开时变空 | 打开下拉即清空 `value` 进入搜索态，显示 placeholder「数据库」——这是**设计内的搜索态**，但叠加问题 1 的宽度塌陷，看起来像「框空了」 | 宽度 `117 → 67.33` 与「显示 placeholder」同时发生 | 设计未定义「打开即清空」；`main-v2` L156-164 的 picker 是「按钮 + 值文本」结构，不是输入框 | m04 |
-| 表结构长期显示占位符 | 表结构选项随当前 schema 的表列表为空而变空，下拉里只有一项「没有匹配项。」（高 26） | `sql-toolbar-schema-table.tsx` L65-L88 `placeholder=数据库/表结构`；真机该状态下下拉仅 1 项 | `main-v2` L718-L742 只有**两个** picker（库/表），无第三个 | m04（取值）+ m10（schema-cache 数据源） |
-| 第三个「查询」picker 取值 | `sql-toolbar-template-picker.tsx` L49 打开即 `load('')` 拉全量；L78 `items.slice(0, 20)`；L80-81 只有 `<strong>title</strong><small>summary</small>`，**无版本徽标** | 弹层宽 320（比库/表还宽 40） | `main-v2` L672-675 查询项带版本 tag；L718-742 命令条上没有第三个 picker | m04 |
+| 数据库框打开时变空 | 打开下拉即清空 `value` 进入搜索态，显示 placeholder「数据库」——这是**设计内的搜索态**，但叠加问题 1 的宽度塌陷，看起来像「框空了」 | 宽度 117 → 67.33 与「显示 placeholder」同时发生 | 设计未定义「打开即清空」；`main-v2` L156-164 的 picker 是「按钮 + 值文本」结构，不是输入框（`.picker{display:flex;align-items:center;gap:4px`） | m04 |
+| 表结构长期显示占位符 | 表结构选项随当前 schema 的表列表为空而变空，下拉里只有一项「没有匹配项。」（高 26） | `sql-toolbar-schema-table.tsx` L69 `placeholder="数据库"`、L81 `placeholder="表"`（实测两处）；真机该状态下下拉仅 1 项 | main-v2 第 820 / 823 行只有**两个** picker（库/表），无第三个；原记 L718-742 实为左树节点 DOM，已勘误 | m04（取值）+ m10（schema-cache 数据源） |
+| 第三个「查询」picker 取值 | `sql-toolbar-template-picker.tsx` L55 打开即 `load('')` 拉全量（锚点失实已勘误：原记 L49 现为 `setError(...)`）；L87-88 只有 `<strong title>` / `<small title>`，**无版本徽标**；**已勘误：无 20 项上限**（原记 L78 `items.slice(0, 20)` 全仓 0 命中，属凭空判据，已删；实际上限在 host 侧 `sql-template-similarity.ts:148` 的 `.slice(0, 30)`，客户端不截断） | 弹层宽 320（比库/表还宽 40） | `main-v2` L820 / L823 命令条上只有库/表两个 `.picker`，**无第三个 picker、也无查询项版本 tag**（L672-675 实为任务条 `.task-new`，已勘误；原记 L718-742 实为左树节点 DOM，一并勘误）；实现同样无版本徽标 → 判据：**不得出现版本 tag** | m04 |
 
-**DEV-N2 已裁决（DG-04）**：保留第三个「查询」picker。用户在用它，反馈是「选不对」不是多余；设计只画两个记为设计缺口（`deviations.md` D17）。要求三个 picker 各自定宽（117/82）且取值正确：查询集合 = 左树查询分组，项带版本 tag。
+**DEV-N2 已裁决（DG-04）**：保留第三个「查询」picker。用户在用它，反馈是「选不对」不是多余；设计只画两个记为设计缺口（`deviations.md` D17）。要求三个 picker 各自定宽（117/82）且取值正确：查询集合 = 左树查询分组；**不要求版本 tag**（设计稿与本实现均无此元素，判据为「不得出现」）。
 
 ---
 
@@ -136,7 +136,7 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 | 页签与表格左缘 | 486.7 = 486.7 = 486.7 | — | **对齐**（乱不是对齐问题） | — |
 | 查找条 | 481.3 × **26**，在表格下、页脚上 | L409 高 26 | 一致；与页脚顶边重叠 0.4 | m08 |
 | 页脚 | 497.3 × **25**；摘要 77.9×18；动作组 **395.5×24** 挤在 497 内；无溢出 | L251 高 24（已裁决 25）；L859 文案范式 | 高度 +1 已登记；动作组占比过大 | m08 |
-| 页脚文案 | `共 60 行 · 6 ms` + **`人工 SQL · 按数据库账号权限执行`** + 开启维护/保存修改 | L859 `共 <b>17</b> 行 · 0.5141s` + 维护开关 + **已选 / 共 N 条** | **保留不删**：「人工 SQL…」旧稿有出处（`ui-redesign-main.html` L562），但旧稿在编辑器页脚 `editor-foot`、现行 `main-v2` L858-863 未收录；「保存修改」属设计多出项（D26）。仍缺「已选 / 共 N 条」→ 记功能缺口 | m08 |
+| 页脚文案 | `共 60 行 · 6 ms` + **`人工 SQL · 按数据库账号权限执行`** + 开启维护/保存修改 | L859 `共 <b>17</b> 行 · 0.5141s` + 维护开关 + **已选 / 共 N 条** | **保留不删**：「人工 SQL…」旧稿有出处（`ui-redesign-main.html` L562），但旧稿在编辑器页脚 `editor-foot`、现行 `main-v2` L961 未收录；「保存修改」属设计多出项（D26）。仍缺「已选 / 共 N 条」→ 记功能缺口 | m08 |
 | 状态行 | `.db-shell-status` 497.3 × **28**，`SIT · 未连接` | L322 高 21 | 高 +7；且**返回了 60 行却显示未连接** | m09 |
 
 **「乱」的四个真实来源**（按影响排序）：
@@ -154,8 +154,8 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 
 | 项 | 当前 | 设计值（出处） | 归属 |
 |---|---|---|---|
-| 结构 | `connection-tree-list.tsx` 工具条**单行**：`SearchField` + `Plus(16)` / `FolderPlus(14)` / `RefreshCw(14)` | 两行：`.side-head` 26（`main-v2` L110）+ `.side-search` 24（L115） | m01 |
-| 工具条盒 | `style.css` L521 `padding:6px 8px; gap:4; border-bottom` | 设计两行各自高度，无 6px 上下 padding | m01 |
+| 结构 | `connection-tree-list.tsx` 工具条**单行**：`SearchField` + `Plus(16)` / `FolderPlus(14)` / `RefreshCw(14)` | 两行：`.side-head` 26（`main-v2` L119）+ `.side-search` 24（L119） | m01 |
+| 工具条盒 | `style.css` L586 `gap:4px; padding:6px 8px; border-bottom` | 设计两行各自高度，无 6px 上下 padding | m01 |
 | 内部 input | L522 `padding:0; border:0`（把输入框边框抹掉） | L115-116 搜索框自身 1px 边、padding 0 6、gap 5 | m01 |
 | 高度 | L1685-1686 高 **24** | 24 ✓ 但被塞进单行致总高 = 6+24+6+1 = 37 | m01 |
 | 冲突规则 | L523 `.db-object-sidebar .db-catalog-search{padding:8px 10px}` 与 L521 打架 | — | m01 |
@@ -173,9 +173,9 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 | depth 1（文件夹内连接） | **22px** | 302.7 / 14 | 344.7 | 20 |
 | depth 2（schema） | **36px** | 316.7 / 14 | 358.7 | 20 |
 
-- 缩进步长 14px，**与设计一致**（`main-v2` L124-125：`padding-left = 8 + depth*14`，箭头列 14）。
+- 缩进步长 14px，**与设计一致**（`main-v2` L128：`padding-left = 8 + depth*14`，箭头列 14）。
 - **连接线数量 = 0**：所有 `.db-tree-row` / `.db-tree-folder-row` 的 `::before` / `::after` 计算值均为 `content:none`、`background-image:none`、`border-left:0`；CSS 里也没有任何阶层线规则。
-- 结构：`.db-tree-folder-row`(relative) > `.db-tree-branch.is-open` > `.db-tree-row` + `.db-tree-kids{margin-left:14px}`（`style.css` L532、L597）。
+- 结构：`.db-tree-folder-row`(relative) > `.db-tree-branch.is-open` > `.db-tree-row` + `.db-tree-kids{margin-left:var(--db-tree-indent)`（`style.css` L597）。
 - **`.db-tree-folder-row` 是块级容器，rect 高度包含全部子行**（kafka 80、redis 60、aaa 160）→ 悬浮/拖拽高亮覆盖整棵子树，子行没有独立于父块的视觉边界。
 
 ### 8.2 为什么看起来一样
@@ -202,21 +202,21 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 | ID | 区域 | 当前（真机） | 应为（设计/裁决） | 出处 | 模块 |
 |---|---|---|---|---|---|
 | D-01 | picker 外框宽度 | 117→67.33→52.48（1280）/ 82（1024） | 定宽 117 / 82，三态差 ≤1px | DG-01（F 实测） | m04 |
-| D-02 | picker 弹层宽 | 280 / 320 | 186 | main-v2 L382 | m04 |
-| D-03 | picker 选项行高 | 32 | 23 | main-v2 L383 | m04 |
-| D-04 | picker 选项 padding | 6 8 | 0 8 | main-v2 L383 | m04 |
-| D-05 | picker 字体 | UI 12 | 等宽 12 | main-v2 L383 | m04 |
-| D-06 | picker 底色 | #FFFFFF | --db-panel | main-v2 L382 | m04 |
-| D-07 | picker 键盘页脚 | 无 | 20 高 | main-v2 L386 | m04 |
-| D-08 | picker 1024 左缘 | 左偏 20 | 与锚点左对齐 | main-v2 L382 | m04 |
+| D-02 | picker 弹层宽 | 280 / 320 | 186 | main-v2 L413 `.picker-menu{width:186px;…}`（原记 L382 为注释行，已勘误） | m04 |
+| D-03 | picker 选项行高 | 32 | 23 | main-v2 L414 `.pm-item{height:23px;…}`（原记 L383 已勘误） | m04 |
+| D-04 | picker 选项 padding | 6 8 | 0 8 | main-v2 L414 `.pm-item{…padding:0 8px;…}`（原记 L383 已勘误） | m04 |
+| D-05 | picker 字体 | UI 12 | 等宽 12 | main-v2 L414 `.pm-item{…font-family:var(--f-mono);font-size:12px}`（原记 L383 已勘误） | m04 |
+| D-06 | picker 底色 | #FFFFFF | --db-panel | main-v2 L413 `.picker-menu{…background:var(--db-panel)}`（原记 L382 为注释行，已勘误） | m04 |
+| D-07 | picker 键盘页脚 | 无 | 20 高 | main-v2 L417 `.pm-key{height:20px;…}`（原记 L386 为 `.rec-tree .tree-row`，已勘误） | m04 |
+| D-08 | picker 1024 左缘 | 左偏 20 | 与锚点左对齐 | main-v2 L413（原记 L382 为注释行，已勘误） | m04 |
 | D-09 | 编辑器 Ctrl+F | 无绑定 | Ctrl+F 打开编辑器查找，Ctrl+Alt+F 兼容 | DG-03；D14 | m05 |
-| D-10 | 网格 Ctrl+F | 焦点在编辑器时 return | 焦点在网格内必须开查找条 | spec-v2 L662 | m07 |
-| D-11 | 表结构长期占位符 | 只出「没有匹配项。」 | 随 schema 表列表刷新 | main-v2 L718-742 | m04/m10 |
-| D-12 | 第三个 picker | 存在，宽 320，无版本徽标 | **保留**（DG-04）：定宽 117/82 + 版本 tag | main-v2 L672-675 | m04 |
+| D-10 | 网格 Ctrl+F | 焦点在编辑器时 return | 焦点在网格内必须开查找条 | spec-v2 L684 / L694（原记 L662 为空行，已勘误） | m07 |
+| D-11 | 表结构长期占位符 | 只出「没有匹配项。」 | 随 schema 表列表刷新 | main-v2 L820 / L823（原记 L718-742 实为左树节点，已勘误） | m04/m10 |
+| D-12 | 第三个 picker | 存在，宽 320，无版本徽标 | **保留**（DG-04）：定宽 117/82；**不要求版本 tag**（设计稿与本实现均无） | 无设计依据（DG-04 我方独有；`main-v2` L820 / L823 只有两个 picker；原记 L718-742 实为左树节点，已勘误） | m04 |
 | D-13 | 结果表格宽 | 1510（溢出 1017） | 不超出结果框横向 | spec-v2 L861 | m07 |
-| D-14 | 子页签容器高 | 24.3 | 25 | main-v2 L24/L223 | m06 |
-| D-15 | 页脚「人工 SQL · 按数据库账号权限执行」 | 有（旧稿在编辑器页脚 `editor-foot`） | **保留，不删不搬**（旧稿 `ui-redesign-main.html` L562 有出处；位置与旧稿不同，现行 `main-v2` L858-863 未收录）；「已选 / 共 N 条」另记功能缺口 | D26 | m08 |
-| D-16 | 状态行高 + 文案 | 28；`SIT · 未连接` | 21；与结果一致 | main-v2 L322 | m09 |
+| D-14 | 子页签容器高 | 24.3 | 25 | main-v2 L452/L452 | m06 |
+| D-15 | 页脚「人工 SQL · 按数据库账号权限执行」 | 有（旧稿在编辑器页脚 `editor-foot`） | **保留，不删不搬**（旧稿 `ui-redesign-main.html` L562 有出处；位置与旧稿不同，现行 `main-v2` **全稿 0 命中**「人工 SQL」——原记 `L858-863 未收录` 的锚点实为查找条 `.fb-hint`，已勘误）；「已选 / 共 N 条」另记功能缺口 | D26 | m08 |
+| D-16 | 状态行高 + 文案 | 28；`SIT · 未连接` | 21；与结果一致 | main-v2 L452 | m09 |
 | D-17 | 侧栏搜索框 | 单行（37 高） | 两行 26 + 24 | main-v2 L110/L115 | m01 |
 | D-18 | 左树连接线 | 0 条（content:none） | 导轨 1px（浅色 `--db-line` / 深色 `--db-line-strong`）+ 拐角 8px + 横臂 7px，末子项截断 | DG-02；D24 | m02 |
 | D-19 | 文件夹行容器 | rect 高 = 整棵子树 | 行高 20，高亮不覆盖子树 | main-v2 L125 | m02 |

@@ -20,13 +20,14 @@
 | 数据源 | 常用功能 |
 | --- | --- |
 | MySQL／Oracle | 库／Schema、表、列和结构；多查询与对象页签、SQL 批量、执行计划、网格维护、SQL 经验分析 |
+| OceanBase Oracle（候选） | OB 3.2 系列直连、目录、查询、EXPLAIN、普通 DML 和受控网格编辑；需要已有 Java；OB 实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-oracle.md) |
 | Redis | DB／Key 浏览、类型、TTL、值和单条命令台 |
 | Kafka | Topic／消费组、分区、水位与 Lag、消息预览、有界检索，以及 SIT 发布与修复 |
-| Nacos 2.4.3 | Namespace、Group/Data ID 搜索、配置发布/删除、历史/Diff、监听者与服务实例读取 |
+| Nacos 2.4.3 | Namespace、Group/Data ID 搜索、配置发布/删除、历史/Diff、监听者、服务实例读取与上下线 |
 
 SQL、Redis、Kafka 共享查询、AI Query、历史和经验入口。Nacos 通过资源页面复用连接外壳、页签、编辑器、列表和操作记录，不创建 SQL/命令文档或经验库。
 
-Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询。人工在所有环境预览确认后可写；AI 仅 SIT 可写，局部修改保留敏感值。发布支持 YAML/JSON/Properties/XML/HTML 校验，在主题一致的对比框中显示错误并阻止提交；Text 明确不校验。XML/HTML 支持 SIT AI 安全局部修改。详见 [Nacos 指南](docs/datasource/nacos.md)。
+Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询。人工在所有环境预览确认后可写；AI 仅 SIT 可写，局部修改保留敏感值。服务实例可在服务详情里直接下线/上线（只切 enabled，不删实例；临时实例仍受客户端心跳影响）。发布支持 YAML/JSON/Properties/XML/HTML 校验，在主题一致的对比框中显示错误并阻止提交；Text 明确不校验。XML/HTML 支持 SIT AI 安全局部修改。详见 [Nacos 指南](docs/datasource/nacos.md)。
 
 ## 安装
 
@@ -39,9 +40,9 @@ dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/relea
 如果已经克隆了仓库，也可以在本地打包：
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
 npm pack
-dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.32.tgz
+dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.116.tgz
 ```
 
 卸载：
@@ -60,7 +61,7 @@ dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/r
 
 插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
 
-上述下载链接指向 `alpha.12.15` 发布包。本地源码当前为 `alpha.12.47`；包名以 `npm pack` 的输出为准，打包时会自动构建。发布包与本地源码的验收记录应分别核对。
+上述下载链接指向最近一次正式发布（`alpha.12.15`）。`package.json` 当前声明 `alpha.12.116`，`npm pack` 输出的文件名与之对应。发布包与本地源码的验收记录应分别核对。
 
 ## 首次使用
 
@@ -78,9 +79,13 @@ SQL 查询和 AI Query 的「格式化全文」在有选区时变为「格式化
 
 连接的建立、目录加载、失败和恢复按连接独立管理。A 正在连接时仍可连接、查询或断开 B；后台完成不会切换当前工作区。每个连接同时只接受一个生命周期操作，重复操作 ID 不会重复派发；编辑使用候选 Worker，失败或取消保留原配置与在线登录。关闭表单、切换对话或 HTTP 回执丢失不会撤销已接受的后台连接，显式取消、断开、删除或卸载会终止它。
 
-成功登录后的网络故障按 0.5、1、2、5、15、30、60 秒退避，随后每 60 秒恢复一次，加入 ±20% 抖动。认证、证书或配置错误停止自动恢复；首次登录失败保留离线条目，需修正配置后再连接。主动断开和停止恢复会持久保存离线意图，AI 状态查询只返回当前状态并触发符合该意图的后台恢复。Worker 丢失且无可复用凭据时需重新登录；密码和自定义 CA 仍只按既有加密保存选项保存。
+成功登录后的网络故障按 0.5、1、2、5、15、30、60 秒退避，随后每 60 秒恢复一次，加入 ±20% 抖动。认证、证书或配置错误停止自动恢复；首次登录失败保留离线条目，需修正配置后再连接。主动断开持久保存离线意图。停止自动恢复仅在当前 Host 运行期间暂停恢复，健康通道保持可用。AI 工具默认直接放行；需要重连主动离线或暂停恢复的连接时，会用已保存凭据自动连接并保持在线，没有可复用凭据则提示先在工作台登录。AI 状态查询只返回当前状态并触发符合该意图的后台恢复。Worker 丢失且无可复用凭据时需重新登录；密码和自定义 CA 仍只按既有加密保存选项保存。
 
-最多 20 个活动或待连接的逻辑连接；建连及测试总并发 6，后台恢复最多占 4 个。查询每连接最多 3 个、AI 最多 2 个，全局最多 16 个、AI 最多 14 个。目录预加载总并发 4、每连接最多 1 个，前台优先并按连接轮转。取消或超时后底层请求须结束，否则回收对应 Worker；旧连接代次的目录任务与结果会失效。恢复不重放结果未知的写入。导入或复制的配置默认离线；旧文件缺少离线意图时按原有可复用登录规则兼容。
+最多 20 个活动或待连接的逻辑连接；建连及测试总并发 6，后台恢复最多占 4 个。查询每连接最多 3 个、AI 最多 2 个，全局最多 16 个、AI 最多 14 个。按需目录读取每连接最多 1 个，总数受 20 个连接上限约束；后台目录并发另限总计 4 个。前台优先并按连接轮转。空闲时不运行周期探活，实际请求和驱动断线事件才触发后台恢复。取消或超时先结束或隔离对应资源，最多等待 10 秒清理；无法隔离时才回收对应 Worker。清理完成前保留配额，健康通道仍可使用；旧连接代次的目录任务与结果会失效。恢复只修复资源，不重放失败的查询或写入。导入或复制的配置默认离线；旧文件缺少离线意图时按原有可复用登录规则兼容。
+
+不再扫描整个 Schema 预热字段。展开目录时读取表名，SQL 引用具体对象时合并读取字段；索引、约束、DDL、存储和类型上下文在对应界面按需加载。类型目录按会话/Schema 缓存。目录读取共享一个绝对期限：可选详情软预算 10 秒、Worker 硬期限 12 秒、Host 兜底 15 秒，分项不可用不会伪装为空数据。局部恢复保留连接代次、左侧目录和现有结果，页签、连接及对话切换不会重新执行已有 SQL。显示结果缓存上限 32 MiB，优先回收非当前完成结果；草稿和在途操作保留，回收的结果优先从执行记录读取，无法读取时需手动执行。旧代次结果只供历史查看。
+
+SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 SELECT、DML、EXPLAIN、SHOW 和保留的大字段会话共同使用。Redis 保留主客户端 1 个、额外 DB 最多 2 个、独立命令客户端最多 3 个，只淘汰空闲客户端。业务回执与清理回执独立结算，关闭失败不会虚增空闲名额。删除创建连接的对话不会终止共享连接的后台恢复。实现与接入方式见 [连接运行架构](docs/connection-runtime.md)，本轮证据见 [整改验收记录](docs/plans/connection-complete-repair-2026-10-28.md)。
 
 受控生命周期回归和真实工作台组件验收使用模拟数据库 Worker。真实数据库断网与恢复、安装版 Desktop 验收仍需单独执行，未执行项为 `NOT_RUN`。
 
@@ -90,7 +95,7 @@ SQL 查询和 AI Query 的「格式化全文」在有选区时变为「格式化
 
 | 操作 | SIT | UAT／PVT |
 | --- | --- | --- |
-| 人工普通 SQL／接管后的共编 SQL | 读取及 DML，按账号权限自动提交 | 读取及 DML，按账号权限自动提交 |
+| 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
 | AI SQL | 读取及 DML | 只读 |
 | 网格改数／结构化 DDL | 人工预览与确认后执行 | 禁用 |
 | 人工 Redis 命令台 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 |
@@ -116,7 +121,7 @@ SELECT 9007199254740993 AS id;
 
 账号有权限时，目录里能看到字段、索引、约束和 `SHOW CREATE`。没有权限时会写出原因，而不是空白失败。
 
-查询的筛选、排序和分页在库端完成。默认返回 100 行，上限是 500 行或 1 MiB。取消查询不会断开这次登录。
+对象浏览的筛选、排序和分页在库端完成，默认返回 100 行，上限是 500 行或 1 MiB。人工 SQL 直接交给驱动执行，不注入只读事务、结果上限或插件执行超时，详见[人工 SQL 执行](docs/datasource/manual-sql.md)。取消查询不会断开这次登录。
 
 网格改数走参数化语句：先预览，确认一次，并按主键核对原记录。发生冲突会回滚，草稿还留着。
 
@@ -138,7 +143,7 @@ SQL 页面和 MySQL 相同。对象按 Schema 组织；未加双引号的 SQL �
 
 ![Redis Key](docs/screenshots/redis-keys.png)
 
-需要 Redis 7.2 或以上。对象树按 DB → Key 展开。SCAN 分页可能出现空页或重复，游标还没结束时界面会标明。
+需要 Redis 7.2 或以上；Hash 字段级 TTL 编辑使用 `HEXPIRE`，需要 Redis 7.4。对象树按 DB → Key 展开。SCAN 分页可能出现空页或重复，游标还没结束时界面会标明。
 
 ```text
 PING
@@ -170,7 +175,7 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 `database_status` 不传 topic 时返回已登录的 SQL 连接，以及带 `connectionId`、`generation` 的下一步参数。Redis、Kafka、Nacos 用各自的 `*_status`。传 topic 才加载某一节用法。缺连接或 generation 过期时，工具返回当前连接列表。该数据源只有一条已登录连接时，可以省略 `connectionId` 和 `generation`。`database_execute_sql` 传入 `sql` 就会执行，即使同时带了 `action=read`。`action=read` 且没有 `sql` 时读取最近活动的 SQL 连接的当前语句；工作台没有语句时返回 `empty`，不回空 `sql`。列表和结构用 `database_catalog`，不要 `SHOW TABLES`。
 
-`kafka_scan` 与 `kafka_set_group_offsets` 的 `spec`、`kafka_produce` 的 `headers` 是对象，`kafka_produce_batch` 的 `messages` 是数组。`kafka_peek` 的 `from` 取 `BEGINNING`、`LATEST` 或 `OFFSET`。
+`kafka_scan` 的 `offsets`/`timestamp`、`kafka_produce` 的 `headers` 是对象，`kafka_produce_batch` 的 `messages` 是数组；`kafka_produce` 的 `value`/`key` 可传文本或 `{base64}`。`kafka_peek` 的 `from` 取 `BEGINNING`、`LATEST` 或 `OFFSET`。
 
 <details>
 <summary>展开工具参考</summary>
@@ -179,19 +184,19 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 | --- | --- |
 | `database_status` | 已登录 SQL 连接，以及可直接套用的下一步参数。传 topic 只返回那一节用法 |
 | `database_catalog` | `schemas` / `tables` / `table`。不要用 SQL 去查 `information_schema` |
-| `database_execute_sql` | `action=read` 读取当前 AI Query 文本；带上 `sql` 则执行；UAT／PVT 只读，SIT 可写 |
-| `database_templates` | 保存和搜索文本，不会执行 |
-| `database_read_collab` | 当前打开的查询页签 |
+| `database_execute_sql` | `action=read` 读取当前 AI Query 文本；加 `scope=tabs` 读查询页页签；带上 `sql` 则执行；UAT／PVT 只读，SIT 可写 |
+| `database_templates` | 经验库只读：列出、检索、读取、分组。不执行，也不保存 |
 | `database_import_connections` | 登记主机，不接收密码 |
-| `redis_status` `redis_keys` `redis_value` | 已登录 Redis 连接；SCAN、类型、TTL、值 |
+| `redis_status` `redis_key` | 已登录 Redis 连接；`redis_key action=scan` 游标列 Key，`action=read` 读类型、TTL、值 |
 | `redis_execute` | 仅 SIT，一次一条命令 |
-| `kafka_status` `kafka_topics` `kafka_describe` | Topic、分区、水位 |
+| `kafka_status` `kafka_topics` | 连接；Topic 操作：`action=list` 搜索分页、`describe` 分区水位、`config` 配置、`time_offsets` 时间定位、`groups` 反查消费组 |
+| `kafka_groups` | 消费组操作：`action=list` 搜索分页、`status` 单组详情、`topics` 关联 Topic、`lag` 分区积压 |
 | `kafka_peek` | peek 一个分区。`from` 为 `BEGINNING`、`LATEST` 或 `OFFSET`。接管编辑器后会拒绝 |
-| `kafka_groups` `kafka_group` | 搜索／分页消费组，查看状态和成员 |
-| `kafka_group_topics` `kafka_group_topic` | 分页关联 Topic，查看提交位置和 Lag |
-| `kafka_topic_config` `kafka_time_offsets` `kafka_scan` | Topic 配置、按时间定位和有界跨分区检索。`kafka_scan` 的 `spec` 是对象 |
-| `kafka_produce` `kafka_produce_batch` `kafka_tombstone` | SIT 单条／批量发布及 compact 墓碑。`headers` 是对象，`messages` 是数组 |
+| `kafka_scan` | 有界跨分区扫描，按 `key`/`header` 精确匹配；`offsets` 与 `timestamp` 二选一 |
+| `kafka_produce` `kafka_produce_batch` `kafka_tombstone` | SIT 单条／批量发布及 compact 墓碑。`value`/`key` 传文本或 `{base64}`；`messages` 是数组 |
 | `kafka_create_topic` `kafka_set_group_offsets` | SIT 创建测试 Topic、调整无运行成员消费组位点 |
+| `nacos_status` `nacos_namespaces` | 已登录 Nacos 连接；Namespace 列表 |
+| `nacos_config` `nacos_config_write` `nacos_services` | 配置读（search/get/history/listeners）、配置写（仅 SIT 的 preview/publish/delete）、服务读（search/detail） |
 
 </details>
 
@@ -213,7 +218,7 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 需要 Node.js 24 或以上。在仓库目录安装依赖并检查：
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
 npm run check
 npm run test:package-closure
 ```
@@ -262,9 +267,16 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 - [Kafka 使用指南](docs/datasource/kafka.md)、[实施记录索引](docs/plans/README.md)
 - [Issues](https://github.com/zhuoxiaoshuai/dsh-database/issues)、[安全说明](SECURITY.md)
 
+## 打包与源码说明
+
+打包统一使用公共安装器流程，默认只打包；安装需显式指定 `-Install`。参见[打包与独立运行验收](docs/packaging.md)。
+
+插件包与独立网页包共用同一份产物：`lib/preview`、`lib/serve.js`、`lib/launch.js` 只服务 standalone 路径，`dsh plugin add` 会安装但永不加载它们。把两种分发形态拆开可为插件包减掉约 5 MB。
+
+OceanBase Oracle 候选修复：字符结果保持原值；创建中的 JDBC 会话可按操作取消，迟到资源清理后归还名额；目录预算按请求传递；生成列写入与权限故障由后端校验。真实 OB 补丁及断网恢复仍需独立验收。
+
+工作台公共视觉重构：六类数据源统一使用标题、操作、状态、指标、筛选和分栏组件；次级操作自动收进菜单，离线与失败区分，折叠与恢复保留已有内容。见[迁移与本轮验收记录](docs/plans/workbench-common-visual-refactor-2026-10-29.md)与[冗余审计](docs/plans/redundancy-audit-2026-11-02.md)。
+
 ## 许可证
 
 [MIT](LICENSE)
-
-
-打包统一使用公共安装器流程，默认只打包；安装需显式指定 `-Install`。参见[打包与独立运行验收](docs/packaging.md)。

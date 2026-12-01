@@ -10,6 +10,8 @@
     --db-bg:#F4F6F5; --db-panel:#FBFCFB; --db-surface:#FFFFFF; --db-nav:#EEF2F0;
     --db-hover:#E8EEEB; --db-tree-sel:#DFEAE5; --db-row-sel:#CCDED4;
     --db-text:#26352F; --db-muted:#596A61; --db-placeholder:#6E7F75;
+    /* 网格线独立 token（F1）：比 --db-line 深一档、比 --db-line-strong 浅一档。
+       浅 #D2DCD6 vs 白 = 1.41:1（--db-line 1.30:1）；只给结果网格四向单元格线用，不用于面板分隔。 */
     --db-line:#DCE4DF; --db-line-strong:#C3CFC8; --db-grid-line:#D2DCD6;
     --db-accent:#496C5D; --db-accent-hover:#3F5F51; --db-on-accent:#FFFFFF; --db-tint:#E8EFEB;
     --db-ok:#3E7056; --db-ok-tint:#E4EFE8;
@@ -32,6 +34,8 @@
     --db-bg:#181E1B; --db-panel:#202823; --db-surface:#27312B; --db-nav:#242E28;
     --db-hover:#2E3A32; --db-tree-sel:#34483D; --db-row-sel:#405D4C;
     --db-text:#E0E8E2; --db-muted:#A7B6AC; --db-placeholder:#92A399;
+    /* 深色配对值： #3E4C43 vs 面板 #27312B = 1.49:1（--db-line #354239 为 1.28:1），
+       可辨识度高于现有深色档 --db-line，满足 F1「不低于 --db-line 深色档」要求。 */
     --db-line:#354239; --db-line-strong:#47594D; --db-grid-line:#3E4C43;
     --db-accent:#94B6A2; --db-accent-hover:#A3C2B0; --db-on-accent:#18251D; --db-tint:#2C3B31;
     --db-ok:#9BBAA4; --db-ok-tint:#26382D;
@@ -222,13 +226,19 @@
   .results{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--db-surface)}
   .res-head{height:var(--h-rsub);flex:none;display:flex;align-items:stretch;border-bottom:1px solid var(--db-line);background:var(--db-panel)}
   .rtabs{display:flex;align-items:stretch;min-width:0}
-  .rtab{display:flex;align-items:center;gap:4px;padding:0 10px;font-size:12px;color:var(--db-muted);position:relative;white-space:nowrap}
+  .rtab{display:flex;align-items:center;gap:3px;padding:0 6px 0 10px;font-size:12px;color:var(--db-muted);position:relative;white-space:nowrap}
   .rtab:hover{background:var(--db-hover);color:var(--db-text)}
   .rtab.active{color:var(--db-text);font-weight:600;background:var(--db-surface)}
   .rtab.active::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--db-accent)}
   .rtab .cnt{font-family:var(--f-mono);font-size:10px;color:var(--db-muted);font-weight:500}
+  /* 结果页签关闭位（D8）：字形 9 / 命中区 16，激活常显、非激活 hover 显、执行中常显 */
+  .rtab-close{width:16px;height:16px;flex:none;display:grid;place-items:center;border-radius:2px;
+    color:var(--db-muted);opacity:0}
+  .rtab:hover .rtab-close,.rtab.active .rtab-close,.rtab.tab-running .rtab-close{opacity:1}
+  .rtab-close:hover{background:var(--db-line-strong);color:var(--db-text)}
+  .rtab-close .ic{width:9px;height:9px}
   .res-actions{margin-left:auto;display:flex;align-items:center;gap:1px;padding:0 5px}
-  .res-actions .icon-btn{width:23px;height:23px}
+  .res-actions .icon-btn{width:24px;height:24px}
   .stat-chip{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--db-ok);padding:0 6px}
   .grid-wrap{flex:1;min-height:0;overflow:auto;position:relative;background:var(--db-surface)}
   /* 表格外框 1px 强线收口四边：格自身画右+下，左+上由相邻格与外框补齐（D1） */
@@ -350,11 +360,11 @@
   .statusbar .right{margin-left:auto;display:flex;align-items:center;gap:10px;font-family:var(--f-mono);font-size:10px;flex:none}
 
   /* ===== 画板外的状态对照（1:1 同刻度，不属于产品 UI） ===== */
-  .states{width:1400px;margin:18px auto 0;padding-bottom:36px}
+  .states{width:100%;max-width:1400px;margin:18px auto 0;padding-bottom:36px}
   .states-title{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;font-size:13px;font-weight:700;color:var(--db-text)}
   .states-title span{font-size:11px;font-weight:400;color:var(--db-muted)}
-  .state-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .state-card{background:var(--db-panel);border:1px solid #6F7E76}
+  .state-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .state-card{min-width:0;overflow:hidden;background:var(--db-panel);border:1px solid #6F7E76}
   .state-head{height:26px;display:flex;align-items:center;gap:7px;padding:0 8px;background:var(--db-nav);
     border-bottom:1px solid var(--db-line);font-size:11px;font-weight:700;color:var(--db-text)}
   .state-head span{font-size:12px;font-weight:400;color:var(--db-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -441,6 +451,20 @@
   .fb-check input{width:10px;height:10px;margin:0;accent-color:var(--db-accent)}
   .fb-hint{margin-left:auto;font-size:9.5px;color:var(--db-placeholder);white-space:nowrap}
   .fb-hint .kbd{font-size:9px}
+  /* 查找条件（D8）：按钮 + 锚定下拉，五项文案与 navicat 左下「查找数据」一致 */
+  .fb-scope{display:flex;align-items:center;gap:3px;height:19px;padding:0 5px;border:1px solid var(--db-line);
+    background:var(--db-surface);font-size:11px;color:var(--db-text);white-space:nowrap;flex:none}
+  .fb-scope:hover{background:var(--db-hover)}
+  .fb-scope[aria-expanded="true"]{background:var(--db-tint);border-color:var(--db-line-strong);color:var(--db-accent);font-weight:600}
+  .fb-scope .ic{color:var(--db-muted);transform:rotate(90deg)}
+  .fb-menu{position:absolute;bottom:28px;left:8px;z-index:8;width:186px;padding:2px 0;
+    border:1px solid var(--db-line-strong);background:var(--db-panel);box-shadow:var(--db-shadow)}
+  .fb-grp{padding:3px 9px 2px;font-size:9.5px;font-weight:700;letter-spacing:.5px;color:var(--db-muted)}
+  .fb-mi{display:flex;align-items:center;gap:6px;height:22px;padding:0 9px;font-size:12px;color:var(--db-text);white-space:nowrap}
+  .fb-mi:hover{background:var(--db-hover)}
+  .fb-mi input{width:10px;height:10px;margin:0;accent-color:var(--db-accent);flex:none}
+  .fb-mi .kbd{margin-left:auto}
+  .fb-sep{height:1px;background:var(--db-line);margin:2px 0}
   /* 单元格编辑器浮层：与底部字段详情共用 .ce-* 结构，只换承载方式 */
   .cell-editor{position:absolute;top:28px;right:6px;z-index:7;width:420px;height:300px;display:flex;flex-direction:column;
     border:1px solid var(--db-line-strong);background:var(--db-surface);box-shadow:0 10px 26px rgba(38,53,47,.18)}
@@ -451,19 +475,16 @@
   .code mark{background:var(--db-warn-tint);color:inherit;box-shadow:inset 0 0 0 1px var(--db-warn)}
   .code mark.cur{box-shadow:inset 0 0 0 2px var(--db-warn)}
 
-  /* ===== SQL 编辑区查找 / 替换浮层（右上，28×2 + 18） ===== */
+  /* ===== SQL 编辑区查找 / 替换条：整行 26，与结果查找条同构，贴编辑器底部，不遮挡任何一行（D4） ===== */
   .editor{position:relative}
-  .cm-find{position:absolute;top:6px;right:10px;width:326px;z-index:5;
-    border:1px solid var(--db-line-strong);background:var(--db-panel);box-shadow:0 6px 18px rgba(38,53,47,.16)}
-  html[data-theme="dark"] .cm-find{box-shadow:0 6px 18px rgba(0,0,0,.42)}
-  .cmf-row{display:flex;align-items:center;gap:4px;height:28px;padding:0 5px;border-bottom:1px solid var(--db-line)}
-  .cmf-field{flex:1;min-width:0;display:flex;align-items:center;gap:4px;height:20px;padding:0 5px;
-    border:1px solid var(--db-line);background:var(--db-surface)}
-  .cmf-field input{flex:1;min-width:0;border:0;outline:0;background:none;font-size:11px;color:var(--db-text)}
-  .cmf-act{height:19px;padding:0 6px;border:1px solid var(--db-line);background:var(--db-surface);font-size:10px;color:var(--db-text);white-space:nowrap}
-  .cmf-act:hover{background:var(--db-hover)}
-  .cmf-key{font-family:var(--f-mono);font-size:9px;color:var(--db-placeholder);white-space:nowrap}
-  .cmf-foot{height:18px;display:flex;align-items:center;gap:6px;padding:0 6px;border-top:1px solid var(--db-line);background:var(--db-nav);font-size:9px;color:var(--db-muted)}
+  .cm-findbar{flex:none}
+  .cm-findbar .fb-field{width:190px}
+  .cm-findbar .fb-field.rep{width:170px}
+  .fb-act{height:19px;padding:0 6px;border:1px solid var(--db-line);background:var(--db-surface);
+    font-size:11px;color:var(--db-text);white-space:nowrap;flex:none}
+  .fb-act:hover{background:var(--db-hover)}
+  .fb-act[aria-pressed="true"]{background:var(--db-tint);border-color:var(--db-line-strong);color:var(--db-accent);font-weight:600}
+  .fb-rule{width:1px;height:14px;background:var(--db-line);flex:none;margin:0 2px}
 
   /* ===== 摘要（页签内容） ===== */
   .sum-panel{display:flex;gap:10px;padding:8px;background:var(--db-bg);border:1px solid var(--db-line)}
@@ -542,6 +563,38 @@
   .mini-result{height:82px;border:1px solid var(--db-line);border-bottom:0;background:var(--db-surface);overflow:hidden}
   .mini-result .grid th{height:23px}
   .mini-result .grid td{height:20px;line-height:20px}
+  /* ===== 窄屏收窄（D7）：1440 / 1280 / 1024 / 900 四档 ===== */
+  .rail-icons{display:none;flex-direction:column;align-items:center;gap:2px;padding:4px 0}
+  .rail-icons .icon-btn{width:26px;height:24px}
+  .rail-icons .icon-btn.on{background:var(--db-tint);color:var(--db-accent)}
+  .res-more{display:none}
+  @media (max-width:1440px){
+    body{padding:0;min-height:0}
+    .board{width:100%;max-width:1400px;height:100vh;border:0;border-radius:0}
+  }
+  @media (max-width:1280px){
+    .sidebar{width:176px}
+    .rail{width:220px}
+    .res-actions{gap:0}
+  }
+  @media (max-width:1024px){
+    .sidebar{width:176px}
+    .rail{width:40px}
+    .rail-head,.rail-body,.seg{display:none}
+    .rail-icons{display:flex}
+    .cmdbar,.res-head,.rtabs{overflow:hidden}
+    .res-actions .icon-btn{width:24px;height:24px}
+    /* 对照区先单列再换行，避免固定的示例表把页面撑出横向滚动 */
+    .state-grid{grid-template-columns:1fr}
+    .h-demo{flex-wrap:wrap}
+    .h-col{min-width:0}
+  }
+  @media (max-width:900px){
+    .res-actions .icon-btn{display:none}
+    .res-actions .icon-btn.res-more{display:grid}
+    .findbar .fb-hint{display:none}
+    /* 编辑器查找条窄档已改由容器查询驱动（900），见文末 v4.3 回写层；此处不再按视口重复，避免两套断点互相打脸 */
+  }
 </style>
 </head>
 <body>
@@ -619,7 +672,7 @@
 
   <!-- 二层 25 -->
   <div class="taskstrip">
-    <button class="task-new"><svg class="ic s12"><use href="#i-plus"/></svg>新建任务</button>
+    <button class="task-new" aria-label="新建任务" title="新建任务"><svg class="ic s12"><use href="#i-plus"/></svg><span class="tn-label">新建任务</span></button>
     <div class="tabs" role="tablist">
       <div class="tab" role="tab"><svg class="ic s12"><use href="#i-table"/></svg><span class="tab-label">orders</span><span class="tab-close"><svg class="ic s11"><use href="#i-close"/></svg></span></div>
       <div class="tab active" role="tab" aria-selected="true"><svg class="ic s12"><use href="#i-fn"/></svg><span class="tab-label">SQL-1</span><span class="tab-close" role="button" aria-label="关闭 SQL-1 页签"><svg class="ic s11"><use href="#i-close"/></svg></span></div>
@@ -790,22 +843,20 @@
 <span class="kw">GROUP BY</span> o.<mark>customer_name</mark>
 <span class="kw">ORDER BY</span> total_amount <span class="kw">DESC</span>
 <span class="kw">LIMIT</span> <span class="num">100</span>;</div>
-        <!-- 查找 / 替换浮层：宿主可能占用 Ctrl+F、Ctrl+R，故用 Ctrl+Alt+F / Ctrl+Alt+R -->
-        <div class="cm-find" role="search" aria-label="编辑器查找与替换">
-          <div class="cmf-row">
-            <span class="cmf-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="customer_name" aria-label="查找"><span class="fb-count">1 / 2</span></span>
-            <button class="fb-btn" aria-label="上一个"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
-            <button class="fb-btn" aria-label="下一个"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
-            <button class="cmf-act" aria-pressed="false">Aa</button>
-            <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
-          </div>
-          <div class="cmf-row">
-            <span class="cmf-field"><input value="customer_name AS 客户" aria-label="替换为"></span>
-            <button class="cmf-act">替换</button>
-            <button class="cmf-act">全部替换</button>
-          </div>
-          <div class="cmf-foot"><span>Ctrl+Alt+F 查找</span><span>Enter 下一个</span><span>Esc 关闭</span><span style="margin-left:auto">支持正则 / 区分大小写</span></div>
-        </div>
+      </div>
+
+      <!-- 查找 / 替换条：整行 26，与结果查找条同构，贴编辑器底部，不遮挡任何一行（D4） -->
+      <div class="findbar cm-findbar" role="search" aria-label="编辑器查找与替换">
+        <span class="fb-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="customer_name" aria-label="查找"><span class="fb-count">1 / 2</span></span>
+        <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
+        <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+        <button class="fb-act" aria-pressed="true" aria-label="区分大小写">Aa</button><button class="fb-act" aria-pressed="false" aria-label="使用正则表达式">.*</button><button class="fb-act" aria-pressed="false" aria-label="全词匹配">W</button>
+        <span class="fb-rule"></span>
+        <span class="fb-field rep"><input value="customer_name AS 客户" aria-label="替换为"></span>
+        <button class="fb-act">替换</button>
+        <button class="fb-act">全部替换</button>
+        <span class="fb-hint"><span class="kbd">Ctrl+Alt+F</span> 查找 · <span class="kbd">Enter</span> 下一个 · <span class="kbd">Esc</span> 关闭</span>
+        <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
       </div>
 
       <div class="split" role="separator" aria-label="调整编辑器高度"></div>
@@ -813,17 +864,19 @@
       <section class="results">
         <div class="res-head">
           <div class="rtabs" role="tablist">
-            <div class="rtab" role="tab">消息</div>
-            <div class="rtab new-dot" role="tab" title="摘要（新增需求 · 需开发）">摘要</div>
-            <div class="rtab active" role="tab" aria-selected="true">结果</div>
+            <div class="rtab" role="tab"><span class="rtab-label">消息</span><button class="rtab-close" aria-label="关闭消息页签" title="关闭消息页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="rtab new-dot" role="tab" title="摘要（新增需求 · 需开发）"><span class="rtab-label">摘要</span><button class="rtab-close" aria-label="关闭摘要页签" title="关闭摘要页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="rtab active" role="tab" aria-selected="true"><span class="rtab-label">结果 1</span><button class="rtab-close" aria-label="关闭结果页签 1" title="关闭结果页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="rtab" role="tab"><span class="rtab-label">结果 2</span><button class="rtab-close" aria-label="关闭结果页签 2" title="关闭结果页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
           </div>
           <div class="stat-chip"><svg class="ic s11"><use href="#i-check"/></svg>成功</div>
           <div class="res-actions">
-            <button class="icon-btn" aria-label="单元格编辑器" title="单元格编辑器（F2 / 双击单元格）"><svg class="ic s12"><use href="#i-edit"/></svg></button>
-            <button class="icon-btn" aria-label="收起结果区" title="收起结果区（Ctrl+J · 设计建议）"><svg class="ic s12" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
-            <button class="icon-btn" aria-label="复制结果（Ctrl+C）" title="复制结果（Ctrl+C）"><svg class="ic s12"><use href="#i-copy"/></svg></button>
-            <button class="icon-btn" aria-label="导出 CSV" title="导出 CSV"><svg class="ic s12"><use href="#i-down"/></svg></button>
-            <button class="icon-btn" aria-label="导出 JSON" title="导出 JSON"><svg class="ic s12"><use href="#i-braces"/></svg></button>
+            <button class="icon-btn" aria-label="单元格编辑器" title="单元格编辑器（双击单元格）"><svg class="ic s12"><use href="#i-edit"/></svg></button>
+            <button class="icon-btn wide" aria-label="收起结果区" title="收起结果区（Ctrl+J · 设计建议）"><svg class="ic s12" style="transform:rotate(90deg)"><use href="#i-chev"/></svg><span class="lbl">收起结果</span></button>
+            <button class="icon-btn wide" aria-label="复制结果（Ctrl+C）" title="复制结果（Ctrl+C）"><svg class="ic s12"><use href="#i-copy"/></svg><span class="lbl">复制</span></button>
+            <button class="icon-btn wide" aria-label="导出 CSV" title="导出 CSV"><svg class="ic s12"><use href="#i-down"/></svg><span class="lbl">CSV</span></button>
+            <button class="icon-btn wide" aria-label="导出 JSON" title="导出 JSON"><svg class="ic s12"><use href="#i-braces"/></svg><span class="lbl">JSON</span></button>
+            <button class="icon-btn res-more" aria-label="更多结果操作" title="更多结果操作" aria-haspopup="menu"><svg class="ic s12"><use href="#i-more"/></svg></button>
           </div>
         </div>
 
@@ -831,8 +884,8 @@
         <div class="grid-wrap">
           <table class="grid" style="width:904px">
             <colgroup>
-              <col style="width:36px"><col style="width:128px"><col style="width:108px"><col style="width:90px">
-              <col style="width:88px"><col style="width:90px"><col style="width:90px"><col style="width:274px">
+              <col style="width:36px"><col style="width:128px"><col style="width:136px"><col style="width:90px">
+              <col style="width:88px"><col style="width:90px"><col style="width:90px"><col style="width:244px">
             </colgroup>
             <thead>
               <tr>
@@ -862,7 +915,20 @@
           <span class="fb-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="待支付" aria-label="在结果中查找"><span class="fb-count">1 / 3</span></span>
           <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
           <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+          <button class="fb-scope" aria-haspopup="menu" aria-expanded="true">查找数据<svg class="ic s11"><use href="#i-chev"/></svg></button>
           <span class="fb-hint"><span class="kbd">Esc</span> 清除</span>
+          <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
+          <!-- 条件下拉：五项文案与 navicat 左下「查找数据」一致；前二单选、后三多选 -->
+          <div class="fb-menu" role="menu" aria-label="查找条件">
+            <div class="fb-grp">查找范围 · 单选</div>
+            <label class="fb-mi"><input type="radio" name="fbScope" checked>查找数据</label>
+            <label class="fb-mi"><input type="radio" name="fbScope">查找字段</label>
+            <div class="fb-sep"></div>
+            <div class="fb-grp">选项 · 多选</div>
+            <label class="fb-mi"><input type="checkbox" checked>全部高亮显示</label>
+            <label class="fb-mi"><input type="checkbox">递进搜索</label>
+            <label class="fb-mi"><input type="checkbox">大小写符合</label>
+          </div>
         </div>
 
         <div class="split" role="separator" aria-label="调整单元格编辑面板高度"></div>
@@ -877,7 +943,7 @@
               <span class="badge ok">可编辑</span>
             </span>
             <div class="ce-acts">
-              <span class="cmf-field" style="width:150px"><svg class="ic s11"><use href="#i-search"/></svg><input placeholder="搜索内容" aria-label="字段详情内搜索"></span>
+              <span class="fb-field" style="width:150px"><svg class="ic s11"><use href="#i-search"/></svg><input placeholder="搜索内容" aria-label="字段详情内搜索"></span>
               <select class="ce-format" aria-label="字段详情格式">
                 <option>原文</option><option>JSON</option><option>XML</option>
               </select>
@@ -904,6 +970,13 @@
 
     <!-- 右栏 -->
     <aside class="rail">
+      <!-- 窄屏 ≤1024：右栏收为 40 图标轨，入口常显，内容进抽屉（D7） -->
+      <div class="rail-icons">
+        <button class="icon-btn on" aria-label="对象" aria-pressed="true"><svg class="ic s12"><use href="#i-table"/></svg></button>
+        <button class="icon-btn" aria-label="字段"><svg class="ic s12"><use href="#i-key"/></svg></button>
+        <button class="icon-btn" aria-label="AI"><svg class="ic s12"><use href="#i-spark"/></svg></button>
+        <button class="icon-btn" aria-label="展开右栏抽屉"><svg class="ic s12"><use href="#i-panel-right"/></svg></button>
+      </div>
       <div class="rail-head">
         <span class="rail-name">orders</span>
         <span class="rail-tag">表</span>
@@ -995,7 +1068,7 @@
           <div class="ce-head">
             <span class="ce-title"><svg class="ic s11"><use href="#i-edit"/></svg>字段详情<span class="ce-col">orders.payload</span><span class="ce-row">第 4 行</span><span class="badge warn">只读</span></span>
             <div class="ce-acts">
-              <span class="cmf-field" style="width:130px"><svg class="ic s11"><use href="#i-search"/></svg><input placeholder="搜索内容" aria-label="字段详情内搜索"></span>
+              <span class="fb-field" style="width:130px"><svg class="ic s11"><use href="#i-search"/></svg><input placeholder="搜索内容" aria-label="字段详情内搜索"></span>
               <select class="ce-format" aria-label="字段详情格式"><option>原文</option><option>JSON</option><option>XML</option></select>
               <button class="btn quiet">复制</button>
               <button class="icon-btn" aria-label="下载完整值" title="下载完整值"><svg class="ic s11"><use href="#i-down"/></svg></button>
@@ -1212,28 +1285,25 @@
       <div class="state-body">
         <div class="h-demo">
           <div class="h-col" style="width:452px">
-            <p class="h-cap">① SQL 编辑区：Ctrl+Alt+F 查找，Ctrl+Alt+R 展开 / 收起替换行</p>
-            <div class="editor" style="height:150px;border:1px solid var(--db-line)">
-              <div class="gutter"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
-              <div class="code"><span class="kw">SELECT</span>
+            <p class="h-cap">① SQL 编辑区：查找条整行 26，贴编辑器底部，不压任何一行（D4）</p>
+            <div style="border:1px solid var(--db-line)">
+              <div class="editor" style="height:132px;border:0">
+                <div class="gutter"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+                <div class="code"><span class="kw">SELECT</span>
   o.<mark class="cur">customer_name</mark>,
   <span class="fn">COUNT</span>(*) <span class="kw">AS</span> order_count
 <span class="kw">FROM</span> orders o
 <span class="kw">GROUP BY</span> o.<mark>customer_name</mark>;</div>
-              <div class="cm-find" role="search" aria-label="编辑器查找与替换">
-                <div class="cmf-row">
-                  <span class="cmf-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="customer_name" aria-label="查找"><span class="fb-count">1 / 2</span></span>
-                  <button class="fb-btn" aria-label="上一个"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
-                  <button class="fb-btn" aria-label="下一个"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
-                  <button class="cmf-act" aria-pressed="false">Aa</button>
-                  <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
-                </div>
-                <div class="cmf-row">
-                  <span class="cmf-field"><input value="customer_name AS 客户" aria-label="替换为"></span>
-                  <button class="cmf-act">替换</button>
-                  <button class="cmf-act">全部替换</button>
-                </div>
-                <div class="cmf-foot"><span>Ctrl+Alt+F 查找</span><span>Esc 关闭</span><span style="margin-left:auto">正则 / 区分大小写</span></div>
+              </div>
+              <div class="findbar cm-findbar" role="search" aria-label="编辑器查找与替换">
+                <span class="fb-field" style="width:120px"><svg class="ic s11"><use href="#i-search"/></svg><input value="customer_name" aria-label="查找"><span class="fb-count">1 / 2</span></span>
+                <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
+                <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+                <button class="fb-act" aria-pressed="true" aria-label="区分大小写">Aa</button>
+                <span class="fb-rule"></span>
+                <span class="fb-field rep" style="width:98px"><input value="customer_name AS 客户" aria-label="替换为"></span>
+                <button class="fb-act">替换</button>
+                <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
               </div>
             </div>
           </div>
@@ -1244,6 +1314,7 @@
                 <span class="fb-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="待支付" aria-label="在结果中查找"><span class="fb-count">1 / 3</span></span>
                 <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
                 <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+                <button class="fb-scope" aria-haspopup="menu" aria-expanded="false">查找数据<svg class="ic s11"><use href="#i-chev"/></svg></button>
                 <span class="fb-hint"><span class="kbd">Esc</span> 清除</span>
               </div>
               <table class="grid">
@@ -1459,11 +1530,11 @@
     </div>
 
     <div class="state-card span2">
-      <div class="state-head"><b>O · 单元格边界：四向 1px + 表头底色 + 表头线深一档</b><span class="ev-tag">共同项</span><span>表头 1px 强分隔；数据区 1px 弱分隔；最右列不画右边线</span></div>
+      <div class="state-head"><b>O · 单元格边界：四向 1px + 表头底色 + 表头线深一档</b><span class="ev-tag">共同项</span><span>表头 1px 强分隔；数据区 1px --db-grid-line；最右列交给外框收口</span></div>
       <div class="state-body">
         <div class="h-demo">
           <div class="h-col" style="flex:1">
-            <p class="h-cap">① 边界形态：每格「右 + 下」各 1px，横向与纵向都可数清单元格</p>
+            <p class="h-cap">① 边界形态：每格「右 + 下」各 1px，首行 / 首列的左、上由相邻格与 table 外框（1px --db-line-strong）补齐 → 四向可分辨</p>
             <div class="mini-result" style="height:auto;border:1px solid var(--db-line)">
               <table class="grid">
                 <colgroup><col style="width:36px"><col style="width:96px"><col style="width:88px"><col style="width:76px"></colgroup>
@@ -1488,16 +1559,16 @@
             <p class="h-cap">navicat 默认档 #FFFFFF / 当前列 #AED4F2；本稿 --db-nav / --db-tree-sel。navicat 的「选中列」中间档随区域选中一起登记待办（S 卡），本轮不启用。</p>
           </div>
         </div>
-        <p class="state-note">分类：共同项（两方都有网格，只对齐边界与表头样式）。依据：navicat 截图（1661×574）逐像素扫描——表头竖线与表头下边线 #DCDCDC、数据区横竖线 #F0F0F0、行号列右侧与表右侧收口 #F0F0F0，即「表头线比数据线深一档，两者均 1px」，本稿用 --db-line-strong / --db-line 表达同一关系。navicat 表头默认是白底，浅蓝只出现在被选中列与当前列；本稿把默认档抬到 --db-nav 形成浅色表头带，因为 --db-panel 近白、与数据区无法区分（本轮第 1 条要求表头底色可分辨），属「结构对齐、色相沿用 sage-green」的有意偏差。深色模式 --db-line 在 --db-surface 上对比不足，数据区竖线在深色下统一改用 --db-line-strong。落地约束：th/td 现为 table-layout:fixed + border-box，加 1px 右边线不改变列宽；最右列靠 table 的 1px box-shadow 收口，避免 2px 双线。</p>
+        <p class="state-note">分类：共同项（两方都有网格，只对齐边界与表头样式）。依据：navicat 截图（1661×574）逐像素扫描——表头竖线与表头下边线 #DCDCDC、数据区横竖线 #F0F0F0，即「表头线比数据线深一档，两者均 1px」。本稿新增独立 token <code>--db-grid-line</code>（浅 #D2DCD6 / 深 #3E4C43）承载数据区线，不再借用 <code>--db-line</code>：数据线比 --db-line 深一档、比 --db-line-strong 浅一档，正好落进「表头 &gt; 数据 &gt; 分隔」的三级关系。四向闭合靠「格画右+下 + table 外框 1px 强线」，最右列与末行不画外侧线，避免 2px 双线。navicat 表头默认是白底，浅蓝只出现在被选中列与当前列；本稿把默认档抬到 --db-nav 形成浅色表头带（本轮第 1 条要求表头底色可分辨），属「结构对齐、色相沿用 sage-green」的有意偏差。DESIGN-GAP（口径冲突）：D1 要求网格线对比 ≥3:1，但 navicat 实测 #F0F0F0 对白底仅约 1.1:1，3:1 需到 #949494 量级，会破坏 navicat 观感与本稿 sage 调性；故本轮判据改为「比 --db-line 深一档 + 四向闭合 + 与截图同构」，3:1 未采纳，需产品裁决。落地约束：th/td 为 table-layout:fixed + border-box，加 1px 边线不改变列宽。</p>
       </div>
     </div>
 
     <div class="state-card span2">
-      <div class="state-head"><b>P · 选中两态：整行选中 / 当前单元格焦点框</b><span class="ev-tag">我方有 · 仿 navicat</span><span>互斥定义，优先级 焦点框 &gt; 整行 &gt; 命中 &gt; 悬停；区域矩形选中只登记待办</span></div>
+      <div class="state-head"><b>P · 选中三态：整行 / 当前单元格 / 区域矩形（第三态只登记）</b><span class="ev-tag">我方有 · 仿 navicat</span><span>三态互斥、各自独立 CSS 入口；优先级 焦点框 &gt; 整行 &gt; 命中 &gt; 悬停</span></div>
       <div class="state-body">
         <div class="h-demo">
           <div class="h-col" style="flex:1">
-            <p class="h-cap">① 两态同屏：第 4 行整行选中；第 5 行 paid_at 为当前单元格（焦点框，不填充）</p>
+            <p class="h-cap">① 两态同屏：第 4 行整行选中；第 5 行 paid_at 为当前单元格（实心 accent 底 + 反白）</p>
             <div class="mini-result" style="height:auto;border:1px solid var(--db-line)">
               <table class="grid">
                 <colgroup><col style="width:36px"><col style="width:88px"><col style="width:82px"><col style="width:82px"></colgroup>
@@ -1510,13 +1581,14 @@
                 </tbody>
               </table>
             </div>
-            <p class="h-cap">整行选中 = 淡底 + 行号列 2px 主色条；焦点框 = 2px 内描边、不填充，两者可同时在同屏出现但不共享 CSS 入口。</p>
+            <p class="h-cap">整行选中 = 淡底 + 行号列 2px 主色条；当前单元格 = 实心选中块（向 navicat 的单元格选中块靠）；两者可同屏但各有独立 CSS 入口，复合选择器保证单元格底不被整行淡底盖掉。</p>
           </div>
           <div class="h-col" style="flex:1">
             <p class="h-cap">② 参数（两态各自独立入口，不得混用）</p>
             <div class="u-table">
               <div class="u-row"><b>整行选中</b><code>tr.is-sel</code><span class="gap">底 --db-row-sel · 行号 2px --db-accent</span></div>
-              <div class="u-row"><b>当前单元格</b><code>td.is-cell</code><span class="gap">2px 内描边 --db-accent · 不填充</span></div>
+              <div class="u-row"><b>当前单元格</b><code>td.is-cell</code><span class="gap">实心 --db-accent 底 · 文字 --db-on-accent 反白 · 1px 内描边兜底</span></div>
+              <div class="u-row"><b>区域矩形</b><code>—</code><span class="gap">第三态 · 未建样式（navicat 有 / 我方未开发 → S 卡）</span></div>
               <div class="u-row"><b>命中</b><code>td.hit</code><span class="gap">底 --db-warn-tint · 1px --db-warn</span></div>
               <div class="u-row"><b>当前命中</b><code>td.hit.cur</code><span class="gap">底 --db-warn-tint · 2px --db-warn</span></div>
               <div class="u-row"><b>悬停</b><code>tr:hover</code><span class="gap">底 --db-hover</span></div>
@@ -1524,24 +1596,25 @@
             <p class="h-cap">交互（现状）：单击格 = 焦点；单击行号 = 整行。区域矩形选中（拖拽 / Shift+单击）未开发，已登记待办，见 S 卡。</p>
           </div>
         </div>
-        <p class="state-note">分类：我方有、navicat 无对应形态（navicat 的整行选中只有行号格变色，没有整行淡底；焦点框为当前单元格描边）。按「保功能、仿样式」处理：整行淡底 + 2px 条沿用 22.2 冻结的既有约定，不改为 navicat 的行号格变色；焦点框从 1px 加到 2px，向 navicat 的单元格描边强度靠。navicat 截图中整行选中仅见行号列 #D9EBF9 取样，无整行底色，故不做像素级对齐。区域矩形选中（navicat 选中块 #4DA0E3 底 + 白字 + 块内 #F0F0F0 线）属「navicat 有、我方未开发」，本轮不展开设计项，仅在 S 卡登记。</p>
+        <p class="state-note">分类：我方有 · 仿 navicat（整行选中与焦点框都有，功能不删，只改样式承载）。三态定义分开写：① 整行选中 <code>tr.is-sel</code>（淡底 + 行号列 2px 条，沿用 22.2 冻结约定）；② 当前单元格 <code>td.is-cell</code>（实心 --db-accent + --db-on-accent 反白）；③ 区域矩形选中（navicat 跨行跨列整块 #4DA0E3 底 + 白字 + 块内 #F0F0F0 线）本轮无产品实现，按第③类只登记 S 卡，不建样式。改判依据：navicat 截图的单元格选中块为实心蓝 + 白字（取样 #4DA0E3），此前 2px 描边、不填充的写法与截图差距最大，故本轮改为实心；1px 内描边仅作高 DPI 抗锯齿兜底，不单独充当选中态。DESIGN-GAP：navicat 的实心选中只出现在区域块上，单格实心选中无直接取样，按「同色系、降饱和度」推断，采用本稿 --db-accent 而非 navicat 蓝。</p>
       </div>
     </div>
 
     <div class="state-card span2">
-      <div class="state-head"><b>Q · 列宽补充：预算不足压缩 / 溢出改横向滚动</b><span class="ev-tag">共同项</span><span>默认自适应且不撑满；拖拽后不再压缩</span></div>
+      <div class="state-head"><b>Q · 列宽补充：下限取列名宽、预算不足压缩、溢出横向滚动</b><span class="ev-tag">共同项</span><span>默认自适应且不撑满；下限 = max(88, 列名实测宽 + 16)</span></div>
       <div class="state-body">
         <div class="h-demo">
           <div class="h-col" style="flex:1">
-            <p class="h-cap">① 规则（N 卡的补充，不改 N 已定参数）</p>
+            <p class="h-cap">① 规则（N 卡的补充，不改 N 已定的 320 / 88 / 前 50 行采样）</p>
             <div class="u-table">
-              <div class="u-row"><b>自适应</b><span class="gap">表头 + 前 50 行实测 → 夹 [88, 320]</span></div>
-              <div class="u-row"><b>不撑满</b><span class="gap">表宽 = 36 + Σ列宽，余量不分配，右端留白</span></div>
-              <div class="u-row"><b>预算不足</b><span class="gap">Σ &gt; 可用宽 → 按比例压缩，先保 88 下限</span></div>
+              <div class="u-row"><b>列宽下限</b><span class="gap">max(88, 列名实测宽 + 16) — 下限由「固定 88」升级为「保列名不省略」</span></div>
+              <div class="u-row"><b>自适应</b><span class="gap">表头 + 前 50 行实测 → 夹 [下限, 320]</span></div>
+              <div class="u-row"><b>不撑满</b><span class="gap">表宽 = 36 + Σ列宽；余量不分配，右端留白（本稿 904 / 容器 926 / 留 22）</span></div>
+              <div class="u-row"><b>预算不足</b><span class="gap">Σ &gt; 可用宽 → 按比例压缩，先保下限</span></div>
               <div class="u-row"><b>极窄档</b><span class="gap">575px 右栏允许低于 88，优于出横向滚动</span></div>
               <div class="u-row"><b>拖拽后</b><span class="gap">不再压缩，溢出交给网格横向滚动</span></div>
             </div>
-            <p class="h-cap">上限 320 与下限 88 为既有参数；压缩分配与「拖拽后转横向滚动」为既有行为，本轮只补成文规则，不改参数。</p>
+            <p class="h-cap">上限 320 与 88 为既有参数；本轮只新增「列名 ≠ 被省略」这一条下限修正，并把 customer_name 108 → 136、remark 274 → 244（总宽仍 904）。实测 8 个表头 scrollWidth ≤ clientWidth，无省略号。</p>
           </div>
           <div class="h-col" style="flex:1">
             <p class="h-cap">② 溢出：容器 268，表宽 396 → 横向滚动，表头随动</p>
@@ -1557,7 +1630,7 @@
             <p class="h-cap">横向滚动只发生在「用户拖宽之后」或「极窄且已破 88」；默认自适应走压缩，不出滚动条。</p>
           </div>
         </div>
-        <p class="state-note">分类：共同项（两方都是内容自适应、都不铺满）。依据：src/client/workspace/parts/layout/db-table.ts L54–73 fitColumnWidths（按比例压缩并保底）、data-grid.tsx L111–127（仅当实测总宽 &gt; 可用宽时压缩，容器更宽不拉伸）、L129（tableWidth = 36 + Σ）、L282–309（canvas 实测表头 + 前 50 行）、use-column-resize.ts L6（拖拽上限 1200）。navicat 截图同样在 timezone 列之后留白、不铺满，与 22.1 的 904/924/20 实测一致。DESIGN-GAP：极窄档破 88 的具体分配顺序（按列序优先还是按内容长度）产品无对应实现，按「宽度降序先让」推断，落地前需确认。</p>
+        <p class="state-note">分类：共同项（两方都是内容自适应、都不铺满）。依据：src/client/workspace/parts/layout/db-table.ts L54–73 fitColumnWidths（按比例压缩并保底）、data-grid.tsx L111–127（仅当实测总宽 &gt; 可用宽时压缩，容器更宽不拉伸）、L129（tableWidth = 36 + Σ）、L282–309（canvas 实测表头 + 前 50 行）、use-column-resize.ts L6（拖拽上限 1200）。navicat 截图同样在 timezone 列之后留白、不铺满，与本稿 904 / 926 / 22 实测一致。本轮修正：产品下限是固定 88，导致 13 字符的 customer_name 只剩 92 内容宽而被省略；新下限改为 max(88, 列名实测宽 + 16)，与「默认按内容自适应」同源。DESIGN-GAP：① 极窄档破 88 的具体分配顺序（按列序优先还是按内容长度）产品无对应实现，按「宽度降序先让」推断；② 「列名实测宽 + 16」中的 16 是 th 左右内边距（8 + 8），未计 letter-spacing .3px，落地时建议以实测 scrollWidth 为准。</p>
       </div>
     </div>
 
@@ -1566,23 +1639,23 @@
       <div class="state-body">
         <div class="h-demo">
           <div class="h-col" style="flex:0 0 300px">
-            <p class="h-cap">① 入口：结果头动作组首位，23×23（沿用 <code>.res-actions .icon-btn</code>），无选中单元格时禁用</p>
+            <p class="h-cap">① 入口：结果头动作组首位，24×24（<code>.res-actions .icon-btn</code> 与命令条控件同族，差 1px 见 T 卡），无选中单元格时禁用</p>
             <div style="border:1px solid var(--db-line);background:var(--db-panel)">
               <div class="res-head" style="height:25px;border-bottom:0">
                 <div class="rtabs"><div class="rtab active" aria-selected="true">结果</div></div>
                 <div class="res-actions">
-                  <button class="icon-btn" aria-label="单元格编辑器" title="单元格编辑器（F2 / 双击单元格）"><svg class="ic s12"><use href="#i-edit"/></svg></button>
+                  <button class="icon-btn" aria-label="单元格编辑器" title="单元格编辑器（双击单元格）"><svg class="ic s12"><use href="#i-edit"/></svg></button>
                   <button class="icon-btn" aria-label="收起结果区"><svg class="ic s12" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
                   <button class="icon-btn" aria-label="复制结果"><svg class="ic s12"><use href="#i-copy"/></svg></button>
                   <button class="icon-btn" aria-label="导出 CSV"><svg class="ic s12"><use href="#i-down"/></svg></button>
                 </div>
               </div>
             </div>
-            <p class="h-cap">入口固定在动作组最左（navicat 同位置：结果区右上「单元格编辑器」）；双击单元格为等价入口。</p>
+            <p class="h-cap">入口固定在动作组最左（navicat 同位置：结果区右上「单元格编辑器」）；双击单元格为等价入口，且<b>双击长文本也进浮层</b>（预填全文），不再跳底部字段详情——避免同一手势分叉两个落点（D9）。</p>
             <p class="h-cap">无选中：opacity .45 + 不响应；只读单元格：按钮可用，浮层内写入口禁用并显示原因条。</p>
           </div>
           <div class="h-col" style="flex:0 0 440px">
-            <p class="h-cap">② 浮层 420×300：头 25 / 正文 / 脚 24</p>
+            <p class="h-cap">② 浮层 420×300（推断值 · 未取证）：头 25 / 正文 / 脚 24</p>
             <div style="position:relative;height:318px;border:1px solid var(--db-line);background:var(--db-surface);overflow:hidden">
               <div class="cell-editor" style="top:8px;right:8px">
                 <div class="ce-head">
@@ -1602,20 +1675,19 @@
             </div>
           </div>
         </div>
-        <p class="state-note">分类：我方有该功能（双击单元格 → 底部字段详情 → 应用到单元格），navicat 无此承载形态但有等效编辑器。按「保功能、仿样式」处理：只把 navicat 的右上入口 + 浮层承载方式仿过来，编辑能力、只读判定、应用到单元格的原逻辑不动。依据：navicat 截图右上角存在「单元格编辑器」入口按钮（结果区动作组）。结构与参数全部复用既有字段详情（.ce-head 25 / .ce-body / .ce-foot 24 / 正文 12/18 / 白底 / 1px --db-line 分隔），不新造组件。尺寸 420×300（窄栏 360×260）为设计值：420 约网格右侧 1/3，不遮挡行号列；300 高约 13 行正文。锚点 = 入口按钮右下 4px、右对齐，Esc 关闭并归还焦点到单元格。互斥规则：浮层打开时底部字段详情收起为 24 预览条，同一时刻只允许一个可写编辑面，避免双写冲突。DESIGN-GAP：navicat 的编辑器浮层尺寸与拖拽调整能力在截图中被红框覆盖，无法取值，按「不遮挡行号列 + 保留 13 行可见」推断，不做拖拽缩放。</p>
+        <p class="state-note">分类：我方有该功能（双击单元格 → 底部字段详情 → 应用到单元格），navicat 无此承载形态但有等效编辑器。按「保功能、仿样式」处理：只把 navicat 的右上入口 + 浮层承载方式仿过来，编辑能力、只读判定、应用到单元格的原逻辑不动。依据：navicat 截图右上角存在「单元格编辑器」入口按钮（结果区动作组）。结构与参数全部复用既有字段详情（.ce-head 25 / .ce-body / .ce-foot 24 / 正文 12/18 / 白底 / 1px --db-line 分隔），不新造组件。双击口径（D9）：浮层打开即可写，所有双击一律进浮层并预填全文；底部字段详情改为单击 / 选中触发的只读查看，二者互斥。锚点 = 入口按钮右下 4px、右对齐，Esc 关闭并归还焦点到单元格。互斥规则：浮层打开时底部字段详情收起为 24 预览条，同一时刻只允许一个可写编辑面，避免双写冲突。尺寸 420×300（窄栏 360×260）为<b>推断值（未取证）</b>，验收改为可观测判据：不遮挡行号列、正文可见 ≥ 8 行（300 - 25 - 24 = 251 ÷ 18 ≈ 13 行，扣边框与内边距后 ≥ 8）、不与结果查找条重叠；不做拖拽缩放。DESIGN-GAP：navicat 的编辑器浮层尺寸与拖拽调整能力被红框覆盖，无法取值。</p>
       </div>
     </div>
 
     <div class="state-card span2">
-      <div class="state-head"><b>S · 待办登记：navicat 有、我方未开发</b><span class="ev-tag">仅登记 · 不展开</span><span>不作设计项，也不进入本轮样式对齐范围</span></div>
+      <div class="state-head"><b>S · 待办登记：navicat 有、我方未开发（本轮不做）</b><span class="ev-tag">仅登记 · 不展开</span><span>区域矩形选中 / 列级筛选行留在待办；结果页签关闭与查找条件已转做，见 U 卡</span></div>
       <div class="state-body">
         <div class="u-table">
-          <div class="u-row"><b>区域矩形选中</b><span class="gap">navicat 跨行跨列整块选中，取样 #4DA0E3 底 + 白字、块内保留 #F0F0F0 线；我方 data-grid 只有单格 selected，拖拽 / Shift+单击 / Ctrl 追加块均为新交互</span></div>
-          <div class="u-row"><b>结果页签关闭</b><span class="gap">navicat 结果页签带 ×；我方 query-result-frame 的结果页签为纯 button、无关闭入口</span></div>
-          <div class="u-row"><b>查找条件五项</b><span class="gap">navicat 左下「查找数据」下拉：查找数据 / 查找字段 / 全部高亮显示 / 递进搜索 / 大小写符合；我方 grid-search 只有输入框 + 上一/下一个 + Esc</span></div>
-          <div class="u-row"><b>列级筛选行</b><span class="gap">navicat 结果网格底部有逐列筛选行与 ✓ / ✗ 应用取消；我方无筛选行</span></div>
+          <div class="u-row"><b>区域矩形选中</b><span class="gap">navicat 跨行跨列整块选中，取样 #4DA0E3 底 + 白字、块内保留 #F0F0F0 线；我方 data-grid 只有单格 selected，拖拽 / Shift+单击 / Ctrl 追加块均为新交互。<b>F2 色号口径</b>：落地时<b>不搬</b> navicat 蓝，直接用 <code>--db-accent</code>（#496C5D / 深 #94B6A2）+ <code>--db-on-accent</code>，与参数表 C-06 对齐，不新造「选中蓝」token</span></div>
+          <div class="u-row"><b>表头选中列</b><span class="gap">navicat 被选中列的表头中间档 #D9EBF9；随区域矩形选中一并待办，单格焦点列仍用 --db-tree-sel</span></div>
+          <div class="u-row"><b>列级筛选行</b><span class="gap">navicat 结果网格底部逐列筛选 + ✓ / ✗ 应用取消；我方无筛选行</span></div>
         </div>
-        <p class="state-note">口径：按补充口径，navicat 有、我方未开发的功能只登记待办，本轮不展开成设计项与实现项，也不进样式对齐范围；后续单独排期时再按 main-v2 既有刻度重新设计。本表只记「出处位置 + 一句形态」，不含尺寸、色值映射与交互细则。已从本轮撤回的内容：P 卡的区域选中示例与 .rng 样式、结果页签 ×（.rtab-close）、查找条件按钮与菜单（.fb-scope / .fb-menu），样式表内均未保留。区域选中的表头「选中列」中间档（navicat #D9EBF9）随此项一并待办。</p>
+        <p class="state-note">口径：按补充口径，navicat 有、我方未开发的功能只登记待办，本轮不展开成设计项与实现项，也不进样式对齐范围。本轮不做这两项的原因不是样式复杂，而是都要新增状态模型与写回路径：区域矩形选中需要多格选区的数据结构（现为单一 <code>selected: CellPos</code>），列级筛选行需要把筛选条件写回查询（涉及 SQL 重建），二者都超出「样式补齐」范围。D8 裁决后已转做的两项（结果页签关闭、查找条件五项）见 U 卡：它们属于用户明确要求、且能力边界只涉及既有结果集与既有查找条，可在不新增数据模型的前提下先出样式与命中区规格。本表只记「出处位置 + 一句形态」，不含尺寸、色值映射与交互细则。</p>
       </div>
     </div>
 
@@ -1632,7 +1704,13 @@
               <div class="u-row"><b>分隔</b><span class="gap">编辑器↔结果 4px 拖拽条（热区 14 不变）</span></div>
               <div class="u-row"><b>内边距</b><span class="gap">网格 0 8 · 代码 6 10 · 编辑面 6 8 · gutter 38</span></div>
               <div class="u-row"><b>高亮</b><span class="gap">--db-warn-tint 底 + 1px --db-warn（当前 2px）</span></div>
-              <div class="u-row"><b>选中</b><span class="gap">--db-accent / 反白 --db-on-accent</span></div>
+              <div class="u-row"><b>选中</b><span class="gap">单格 --db-accent 实心底 + --db-on-accent 反白 · 整行 --db-row-sel 淡底</span></div>
+              <div class="u-row"><b>查找件</b><span class="gap">两区同构：编辑器查找条与结果查找条同为 26 高、同一组 .fb-field / .fb-btn / .fb-hint</span></div>
+              <div class="u-row"><b>动作组</b><span class="gap">二档：主控件 25 / 结果动作组 24；不设 26 档（26 在 25 高结果头内会溢出）</span></div>
+              <div class="u-row"><b>页签分级</b><span class="gap">任务页签 26 / 结果子页签 25，差 1 为有意分级，不强行拉平</span></div>
+              <div class="u-row"><b>刻度分档 ①</b><span class="gap">密排网格档 行 23 / 表头 27 —— 只作用 <code>.db-grid.db-data-grid</code>（稿内 <code>table.grid</code>），唯一带四向 --db-grid-line + 行号列 + 横滚的档</span></div>
+              <div class="u-row"><b>刻度分档 ②</b><span class="gap">常规表档 行 28 / 表头 24 —— <code>.db-object-table</code>（对象页与其他普通表）。表头比表行矮，是这一档的自检特征</span></div>
+              <div class="u-row"><b>刻度分档 禁</b><span class="gap">不得把 23 写进 :root 的 --db-row-height；--row-grid 只在 .grid 作用域内生效，常规档用独立 --row-base:28 / --h-rhead-base:24</span></div>
               <div class="u-row"><b>滚动条</b><span class="gap">15（两区同一宽度，不出现一粗一细）</span></div>
             </div>
           </div>
@@ -1642,7 +1720,73 @@
             <p class="h-cap">③ 本轮修正：.ce-body textarea 11 → 12；表头底 --db-panel → --db-nav；实现层 style.css L515 内联编辑框 line-height 26 与行高 23 不匹配，联动时改为 22（23 减 1px 下边线）。</p>
           </div>
         </div>
-        <p class="state-note">分类：共同项（编辑器区与结果区都在，只做刻度对账）。依据：main-v2 既有取值（编辑器行高 20 / gutter 38 / 网格行 23 / 表头 27 / 结果头 25 / 页脚 24）与 style.css 现有 token；本卡只做对账与三处修正，不新增颜色与字号档位。行高不复用同一数值是有意的：代码行 20 与网格行 23 同属 4/8 节奏，强行拉平会牺牲代码可读性或数据密度。三处修正均为「同一套面」的收口：编辑面正文由 11 提到 12（与网格同档）、表头由近白抬到浅底带（与页签条同档）、内联编辑框行高由 26 回调到 22（与行高 23 对齐）。</p>
+        <p class="state-note">分类：共同项（编辑器区与结果区都在，只做刻度对账）。依据：main-v2 既有取值（编辑器行高 20 / gutter 38 / 网格行 23 / 表头 27 / 结果头 25 / 页脚 24）与 style.css 现有 token；本卡只做对账与三处修正，不新增颜色与字号档位。D6 三项补丁：① 查找件两区同构（结构、高度、字号一致，不再是一边浮层一边条）；② 动作组尺寸族收到二档（25 / 24），此前结果头 23 与主控 25 并存属「第三档」；③ 页签 26 与结果子页签 25 的 1px 差写明为有意分级，不作为不一致缺陷。行高不复用同一数值也是有意：代码行 20 与网格行 23 同属 4/8 节奏，强行拉平会牺牲代码可读性或数据密度。三处既有修正均为「同一套面」的收口：编辑面正文由 11 提到 12（与网格同档）、表头由近白抬到浅底带（与页签条同档）、内联编辑框行高由 26 回调到 22（与行高 23 对齐）。</p>
+      </div>
+    </div>
+
+    <div class="state-card span2">
+      <div class="state-head"><b>U · 结果页签关闭 + 查找条件五项（D8 转做）</b><span class="ev-tag">新增需求 · 需开发</span><span>× 命中区 16×16、字形 9；条件前二单选、后三多选；Ctrl+W 不绑</span></div>
+      <div class="state-body">
+        <div class="h-demo">
+          <div class="h-col" style="flex:1">
+            <p class="h-cap">① 结果页签：激活常显 ×，非激活 hover 才显，执行中常显（防误关正在跑的结果）</p>
+            <div style="border:1px solid var(--db-line);background:var(--db-panel)">
+              <div class="res-head" style="height:25px;border-bottom:0">
+                <div class="rtabs">
+                  <div class="rtab active" role="tab" aria-selected="true"><span class="rtab-label">结果 1</span><button class="rtab-close" aria-label="关闭结果页签 1"><svg class="ic"><use href="#i-close"/></svg></button></div>
+                  <div class="rtab" role="tab"><span class="rtab-label">结果 2</span><button class="rtab-close" aria-label="关闭结果页签 2"><svg class="ic"><use href="#i-close"/></svg></button></div>
+                  <div class="rtab" role="tab"><span class="rtab-label">消息</span><button class="rtab-close" aria-label="关闭消息页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+                </div>
+              </div>
+            </div>
+            <div class="u-table" style="margin-top:8px">
+              <div class="u-row"><b>× 尺寸</b><span class="gap">字形 9 · 命中区 16×16 · 圆角 2 · 距标签 3</span></div>
+              <div class="u-row"><b>显示三级</b><span class="gap">激活常显 · 非激活默认 opacity:0 仅 hover 显 · .tab-running 常显</span></div>
+              <div class="u-row"><b>最后一项</b><span class="gap">结果区不可全部关闭 → 剩一个时 × 置灰（只清结果，不关任务页签）</span></div>
+              <div class="u-row"><b>快捷键</b><span class="gap">Ctrl+W 不绑（全局与区级都不绑）；title / aria-label 均不写键位，避免提示失效</span></div>
+              <div class="u-row"><b>与任务页签</b><span class="gap">.tab-close 视觉 14×14 属顶部任务页签；.rtab-close 16×16 属结果页签，两套不混用</span></div>
+            </div>
+          </div>
+          <div class="h-col" style="flex:1">
+            <p class="h-cap">② 查找条件：按钮展开锚定下拉，五项文案照 navicat「查找数据」</p>
+            <div style="position:relative;height:206px;border:1px solid var(--db-line);display:flex;flex-direction:column;justify-content:flex-end;background:var(--db-surface)">
+              <div class="findbar" style="border-bottom:0">
+                <span class="fb-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="待支付" aria-label="在结果中查找"><span class="fb-count">1 / 3</span></span>
+                <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
+                <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+                <button class="fb-scope" aria-haspopup="menu" aria-expanded="true">查找数据<svg class="ic s11"><use href="#i-chev"/></svg></button>
+                <div class="fb-menu" role="menu" aria-label="查找条件">
+                  <div class="fb-grp">查找范围 · 单选</div>
+                  <label class="fb-mi"><input type="radio" name="fbScopeU" checked>查找数据</label>
+                  <label class="fb-mi"><input type="radio" name="fbScopeU">查找字段</label>
+                  <div class="fb-sep"></div>
+                  <div class="fb-grp">选项 · 多选</div>
+                  <label class="fb-mi"><input type="checkbox" checked>全部高亮显示</label>
+                  <label class="fb-mi"><input type="checkbox">递进搜索</label>
+                  <label class="fb-mi"><input type="checkbox">大小写符合</label>
+                </div>
+              </div>
+            </div>
+            <p class="h-cap">下拉向上展开（bottom: 28），宽 186；组标题 9.5/700，条目 22 高、12px；单选用 radio、多选用 checkbox，accent-color = --db-accent。</p>
+          </div>
+        </div>
+        <p class="state-note">分类：② 我方有 · 仿 navicat（结果页签、查找条都已存在，补的是 navicat 的承载形态）+ <b>新增需求 · 需开发</b>（关闭结果页签、条件项写回的能力产品尚无）。D8 推翻了原 S 表的「不做」登记：这四项是用户明确要求，不能以「navicat 有、我方未开发」为由裁掉；本轮按 navicat 语义最近的组件（任务页签关闭、结果查找条）仿样式，并把命中区写清。依据：navicat 截图结果页签右侧 ×、左下「查找数据」下拉五项；我方 query-result-frame.tsx L70–76 / L91–110（结果头动作组与纯 button 页签）、grid-search/bar.tsx（仅输入框 + 上/下 + Esc）。Ctrl+W 处理：<b>明确不绑</b>（全局与区级都不绑，title / aria-label 也不写键位，避免写了不生效），关闭只走 × 与右键菜单，与顶部任务页签的 Ctrl+W 不冲突。DESIGN-GAP：非激活页签的 × 在截图里被红框遮挡，按「hover 显、与任务页签同规则」推断；条件的搜索语义（查找字段是否含注释、递进搜索起点）未取证，只定文案与控件形态，不改搜索算法。</p>
+      </div>
+    </div>
+
+    <div class="state-card span2">
+      <div class="state-head"><b>V · 变更记录 v4.2（D1–D11 + E1–E4）</b><span class="ev-tag">可追溯</span><span>作废项一律给替代项；行号会漂，改后定位以 <code>ui-verification/stage-c/final-lines.md</code> 为准（同版本 sha256 校验）</span></div>
+      <div class="state-body">
+        <div class="u-table">
+          <div class="u-row"><b>编辑器查找</b><span class="gap">作废：右上浮层 <code>.cm-find</code> / <code>.cmf-row</code> / <code>.cmf-field</code> / <code>.cmf-act</code> / <code>.cmf-key</code> / <code>.cmf-foot</code>（历史行号 L446–458）→ 替代：<code>.findbar.cm-findbar</code> 整行 26（定位见 final-lines.md，按类名 + 片段查，不按行号）</span></div>
+          <div class="u-row"><b>单元格选中</b><span class="gap">作废：<code>td.is-cell</code> 2px 内描边、不填充（历史行号 L256）→ 替代：实心 <code>--db-accent</code> + 反白 + 1px 兜底（选择器 <code>.grid tbody tr td.is-cell</code>）</span></div>
+          <div class="u-row"><b>网格线与外框</b><span class="gap">新增 <code>--db-grid-line</code>（浅 <code>#D2DCD6</code> / 深 <code>#3E4C43</code>，比值写在 token 注释里）；<code>table.grid</code> 由 box-shadow 改真实 <code>border 1px --db-line-strong</code>；数据格线换 <code>--db-grid-line</code>；末行末列 <code>border</code> 归零让位外框</span></div>
+          <div class="u-row"><b>列宽</b><span class="gap">customer_name 108 → 136、remark 274 → 244，总宽 904 不变（<code>904 = 2 + 902</code>，容器 926，右留白 22）</span></div>
+          <div class="u-row"><b>结果页签</b><span class="gap">新增 <code>.rtab-close</code> 16×16（激活常显 / 非激活 hover / <code>.tab-running</code> 常显三级）；与顶部任务页签 <code>.tab-close</code> 14×14 分属两套，不混用</span></div>
+          <div class="u-row"><b>查找条件</b><span class="gap">新增 <code>.fb-scope</code>（19 高）+ <code>.fb-menu</code>（宽 186，<code>bottom:28</code> 向上展开），五项照 navicat</span></div>
+          <div class="u-row"><b>编辑器高度</b><span class="gap">旧值 252 / 186 <b>不含</b>查找条。新等式：252（6 + 12×20 + 6）+ 26 = <b>278</b>；窄屏 186（172 正文 + 14 余量）+ 26 = <b>212</b>。结果区因此 −26，860 画板下仍 ≥ 14 行可见（见 spec 17.5）</span></div>
+        </div>
+        <p class="state-note">用途：模块文档回填按本表定位，不要按行号猜结构。规则：作废项在 spec-v2 / narrow-v2 内同步删除并就地留一行「已作废 → 见 X」，不保留可用样式；新结构一律以类名锚定，行号只作辅助。D8 覆盖原 S 表的「不做」登记，S 卡只剩三项待办，结果页签关闭与查找条件转 U 卡。E2 的三级显隐、Ctrl+W 不绑（title / aria-label 不写键位）、<code>.tab-close</code> 与 <code>.rtab-close</code> 不混，已写入 U 卡与 spec 16.1 / 28 节。</p>
       </div>
     </div>
 
@@ -1666,5 +1810,50 @@
     tab.classList.add('active')
   }))
 </script>
+
+<!-- ===== v4.3 回写层（纯追加，不改上方任何既有行号）=====
+     本块只放「文档已裁决、稿内未落地」的六项。追加在文档末尾的理由：
+     ① 不移动既有行 → 下游按「选择器 + 片段」回填，行号只在 final-lines.md 里带版本标注；
+     ② 位置在文档最末 → 同特异性覆盖天然生效，不需要 !important，也不许为此加高特异性。 -->
+<style id="v43-writeback">
+  /* ── m06① 结果头动作键两档：高度恒 24，只换横向形态 ──
+     宽档 = 图标 12 + 间隙 4 + 文字 12/400 + 内距 0 6；≤1024 收成纯图标 24×24（关 .lbl）。
+     键位数与顺序不变，窄档语义靠 title / aria-label 兜底，不靠可见文字。 */
+  .res-actions .icon-btn.wide{width:auto;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 6px;font-size:12px}
+  .res-actions .icon-btn.wide .lbl{font-weight:400}
+
+  /* ── m06② 结果页签：左内距 10 / 右内距 6 / 内部 gap 3 ──
+     chip 高不写死，由 align-self:stretch 撑到与页签条等高；stretch 是设计意图，不是实现巧合。 */
+  .rtab{align-self:stretch}
+
+  /* ── m07③ 行号列右边线分档（意图登记，值未改）──
+     数据段 = --db-grid-line（与数据格同档）；表头段 = --db-line-strong（强一档）。
+     实现分别在 .grid td.rownum 与 .grid th.rownum 两条规则里；「同档 vs 强一档」是设计意图，勿统一成同色。 */
+
+  /* ── m05⑤ 编辑器查找条窄档按「容器」收（900），不按视口 ──
+     容器取 .center（编辑器 + 结果所在的整列，宽度 = 编辑器宽），不是 .editor——查找条是 .editor 的兄弟而非子节点；
+     同一视口下把编辑列拉窄也会触发。只隐藏替换区与提示，
+     Aa / .* / W 三个开关保留（开关判据 = 带 aria-pressed 的 .fb-act）。 */
+  .center{container-type:inline-size;container-name:db-find}
+  @container db-find (max-width:900px){
+    .cm-findbar .fb-field.rep,
+    .cm-findbar .fb-act:not([aria-pressed]),
+    .cm-findbar .fb-rule,
+    .cm-findbar .fb-hint{display:none}
+  }
+
+  /* ── m14⑥ 全局焦点环 = 默认层：:where() 把特异性压到 (0,1,0) ──
+     任何具名组件规则（≥0,1,1）都能直接覆盖，不需要 !important 或加码；
+     组件要改颜色 / 偏移，在自己的规则里写，不许回头把默认层调高。 */
+  :where(.board) :where(button,input,select,textarea):focus-visible{outline:2px solid var(--db-accent);outline-offset:2px}
+
+  /* ── m09④ ≤1024 收窄档（D41）：动作键回纯图标 24×24；「＋新建任务」26×26 纯图标 ── */
+  @media (max-width:1024px){
+    .res-actions .icon-btn.wide{width:24px;gap:0;padding:0}
+    .res-actions .icon-btn.wide .lbl{display:none}
+    .task-new{width:26px;height:26px;padding:0;justify-content:center;gap:0}
+    .task-new .tn-label{display:none}
+  }
+</style>
 </body>
 </html>

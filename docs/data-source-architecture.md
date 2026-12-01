@@ -54,7 +54,7 @@ database_import_connections 登记四源配置，Kafka 包括 brokers、tls、sa
 | Oracle | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | Service/SID、SQL、目录、时间类型、维护与恢复 |
 | Redis | standard | standard-text（命令）；专属结构化入口（SCAN／Key） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
 | Kafka | standard | standard-text | Topic/组搜索分页、成员与 Lag、有界 PEEK、消息 JSON/预览导出 |
-| Nacos | standard pages | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写与 SIT AI 局部写 |
+| Nacos | standard pages | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写、SIT AI 局部写、实例上下线（nacos-instance-write） |
 
 standard 复用公共导航、页面容器、状态栏、执行窗口、AI 历史外框和经验列表布局。SQL 保留多查询／对象页签，Redis／Kafka 保持单查询页；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源采用 standard；文本执行按实际能力声明，资源页可不使用 standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
 
@@ -92,7 +92,7 @@ request 的 Host 内部 beforeDispatch 在原配额等待结束后同步复核�
 
 ## 本地 AI 工具生命周期（2026-10-02）
 
-`database_import_connections`、`database_templates` 的 search/get/save，以及 `database_read_collab` 经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
+`database_import_connections`、`database_templates` 的只读 search/get/libraries/cluster，以及 `database_execute_sql` 的 `action=read scope=tabs`，经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
 
 公共运行层唯一负责创建／结束记录、取消转发、终态保护、控制器与监听器释放。本地上下文仅提供 executionId、markChecked、markRunning 和 sql/draft 的受限 annotate，不提供 markDispatched。五个分支保留原标题、原因、结论、SQL/草稿、callId/rootCallId、type=tool、historyVisible=false 与 JSON 返回字段；运行状态不会因本地业务开始而伪造数据库派发事件。
 

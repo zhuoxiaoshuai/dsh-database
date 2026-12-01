@@ -88,7 +88,7 @@
 | 底色 | `#FFFFFF` | 同 | `--db-panel` #FBFCFB | 白 1 级 |
 | 字体 | UI 字体 12px | 同 | **等宽 12px**（L383 `--f-mono`） | 字族不符 |
 
-代码定位：[search-select.tsx](file:///g:/ai/DSH/dsh-database/src/client/workspace/parts/controls/search-select.tsx#L78) 固定传 `width:280`；查询（模板）选择器传 320。CSS [style.css L388](file:///g:/ai/DSH/dsh-database/src/client/style.css#L388) 行高 32 / padding 6 8。
+代码定位：[search-select.tsx](file:///g:/ai/DSH/dsh-database/src/client/workspace/parts/controls/search-select.tsx#L78) 固定传 `width:280`；查询（模板）选择器传 320。CSS [m04-04.css L5](file:///g:/ai/DSH/dsh-database/src/client/styles/m04-04.css#L5) `.db-search-select-menu>button` 行高 `min-height:32px` / padding 6 8。
 
 ### 2.3 「数据库框是空的 / 表结构是占位符」
 
@@ -110,9 +110,9 @@
 | depth 1（文件夹内连接） | 127.0.0.1:1521、Kafka · 127.0.0.1:9092、nacos | **22px** | 302.7 / 14 | 344.7 | 20 |
 | depth 2（schema） | app、hippo4j_manager、sys | **36px** | 316.7 / 14 | 358.7 | 20 |
 
-- 缩进步长 14px，与设计一致（[main-v2 L124-L125](file:///g:/ai/DSH/dsh-database/.trae/documents/ui-redesign-main-v2.html#L124-L125)：`padding-left = 8 + depth*14`，箭头列 14）。
+- 缩进步长 14px，与设计一致（[main-v2 L128](file:///g:/ai/DSH/dsh-database/.trae/documents/ui-redesign-main-v2.html#L128)：`padding-left = 8 + depth*14`，箭头列 14）。
 - **连接线数量 = 0**：所有 `.db-tree-row`、`.db-tree-folder-row` 的 `::before` / `::after` 计算值均为 `content:none`、`background-image:none`、`border-left:0`；CSS 里也没有任何阶层线规则。
-- 结构：`.db-tree-folder-row`(position:relative) > `.db-tree-branch.is-open` > `.db-tree-row` + `.db-tree-kids{margin-left:14px}`（[style.css L532](file:///g:/ai/DSH/dsh-database/src/client/style.css#L532)、[style.css L597](file:///g:/ai/DSH/dsh-database/src/client/style.css#L597)）。文件夹行本身是**块级容器**，rect 高度包含全部子行（kafka 80、redis 60、aaa 160）。
+- 结构：`.db-tree-folder-row`(position:relative) > `.db-tree-branch.is-open` > `.db-tree-row` + `.db-tree-kids{margin-left:var(--db-tree-indent)`（原 14px，已改为变量）（[m02-07.css L6](file:///g:/ai/DSH/dsh-database/src/client/styles/m02-07.css#L6)）。文件夹行本身是**块级容器**，rect 高度包含全部子行（kafka 80、redis 60、aaa 160）。
 - 行宽全部 186.7（同宽），背景/悬浮区按行铺满整宽。
 
 ### 3.2 为什么「文件夹下一级」与「文件夹同级」看起来一样
@@ -148,7 +148,7 @@
 | 滚动容器 | 497.3 × 331.7；clientW 493 / scrollW 1510；clientH 327 / scrollH 1407；横条 5px、竖条 4px | 设计未定义滚动条 | 双向滚动，横向溢出显著 |
 | 页签与表格对齐 | 页签 x=486.7 = th x=486.7 = table x=486.7 | — | **左缘对齐** |
 | 查找条 | (494.7, 743.7) **481.3 × 26**，位于表格下方、页脚上方 | L409 高 26 | 一致；与页脚顶边重叠 0.4px |
-| 页脚 | 497.3 × **25**；摘要 77.9×18 @494.7；右侧动作组 395.5×24 @580.5；`scrollWidth 497 = clientWidth 497` | L251 `.res-foot{height:24px}`；style.css L1509-1510 明示改为 25 | 高 +1（已记录的有意偏差）；无溢出 |
+| 页脚 | 497.3 × **25**；摘要 77.9×18 @494.7；右侧动作组 395.5×24 @580.5；`scrollWidth 497 = clientWidth 497` | L251 `.res-foot{height:24px}`；m08-10.css L2 `.db-sql-result-foot{height:25px` | 高 +1（已记录的有意偏差）；无溢出 |
 | 页脚文案 | `共 60 行 · 6 ms` + `人工 SQL · 按数据库账号权限执行` + 开启维护/保存修改（1024 档「新增」隐藏） | L859 `共 <b>17</b> 行 · 0.5141s` + 维护开关 + 已选/共 N 条 | 多出「人工 SQL · 按数据库账号权限执行」非设计项；缺「已选/共 N 条」 |
 | 状态行 | `.db-shell-status` 497.3×28，`SIT · 未连接` | L322 21 高 | 本页签连接未连接（数据来自另一连接），状态文案与结果不一致 |
 
@@ -165,12 +165,12 @@
 
 | 问题 | 位置 |
 | --- | --- |
-| Ctrl+F 未绑定（仅 Ctrl+Alt+F） | [editor.tsx L26-L35](file:///g:/ai/DSH/dsh-database/src/client/editor.tsx#L26-L35) |
-| 选择框随内容收缩 | [style.css L1486-L1496](file:///g:/ai/DSH/dsh-database/src/client/style.css#L1486-L1496)（`field-sizing:content; max-width:96px`） |
-| 下拉弹层 280/320 宽、32px 行 | [search-select.tsx L78](file:///g:/ai/DSH/dsh-database/src/client/workspace/parts/controls/search-select.tsx#L78)、[style.css L388](file:///g:/ai/DSH/dsh-database/src/client/style.css#L388) |
-| 表结构占位符 | [sql-toolbar-schema-table.tsx L65-L88](file:///g:/ai/DSH/dsh-database/src/client/sql-toolbar-schema-table.tsx#L65-L88) |
-| 左树无连接线、folder-row 块容器 | [style.css L532](file:///g:/ai/DSH/dsh-database/src/client/style.css#L532)、[style.css L597](file:///g:/ai/DSH/dsh-database/src/client/style.css#L597)、[connection-tree-list.tsx L144](file:///g:/ai/DSH/dsh-database/src/client/workspace/shell/connection-tree-list.tsx#L144) |
-| 结果头/页签/页脚 | [style.css L1497-L1510](file:///g:/ai/DSH/dsh-database/src/client/style.css#L1497-L1510)、[style.css L155](file:///g:/ai/DSH/dsh-database/src/client/style.css#L155) |
+| Ctrl+F 未绑定（仅 Ctrl+Alt+F） | [editor.tsx L26-L35](file:///g:/ai/DSH/dsh-database/src/client/editor.tsx#L26-L35) `searchPhrases` |
+| 选择框随内容收缩 | [m04-07.css L23](file:///g:/ai/DSH/dsh-database/src/client/styles/m04-07.css#L23)（`field-sizing:fixed; width:117px`） |
+| 下拉弹层 280/320 宽、32px 行 | [search-select.tsx L78](file:///g:/ai/DSH/dsh-database/src/client/workspace/parts/controls/search-select.tsx#L78) `const close = (restore = false)`、[m04-04.css L5](file:///g:/ai/DSH/dsh-database/src/client/styles/m04-04.css#L5) `.db-search-select-menu>button` |
+| 表结构占位符 | [sql-toolbar-schema-table.tsx L65-L88](file:///g:/ai/DSH/dsh-database/src/client/sql-toolbar-schema-table.tsx#L65-L88) `<SearchSelect` |
+| 左树无连接线、folder-row 块容器 | [m02-11.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m02-11.css#L2) `.db-tree-folder-row{position:relative;display:block`、[connection-tree-list.tsx L146](file:///g:/ai/DSH/dsh-database/src/client/workspace/shell/connection-tree-list.tsx#L146) `folder:${folder.id}` |
+| 结果头/页签/页脚 | [m06-03.css L8](file:///g:/ai/DSH/dsh-database/src/client/styles/m06-03.css#L8) `.db-query-result-tabs{align-self:stretch;display:flex`、[m08-03.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m08-03.css#L2) `.db-query-result-foot{grid-row:4;min-height:24px`、[m08-10.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m08-10.css#L2) `.db-sql-result-foot{height:25px` |
 
 ## 6. 本轮未覆盖
 

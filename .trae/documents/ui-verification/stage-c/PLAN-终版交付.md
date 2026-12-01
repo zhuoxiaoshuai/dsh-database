@@ -412,6 +412,8 @@ CI 现有顺序 `style:freshness → style:owner → style:build → git diff --
 
 **T3 删除流程**：先登记 D 号 → 独立评审确认三证 → 删除 → 跑全量门禁 → 在 `deviations.md` 记录「删了什么、替代路径是什么」。删功能不是「对齐设计」。
 
+**删除与新增同账（2026-11-15 增补，Leader 定）**：凡删除脚本/测试类文件，提交信息必须三问齐备——① 删什么（完整路径与数量）；② 为什么（审计依据或替代路径）；③ 还有谁引用（`package.json`、CI、`modules.json`、docs 的核查结果）。禁止把删除留在工作区等下一次检查点顺手带走；检查点若记录到未申报的删除，按 §9 停机规则暂停并回退。参考案例：10 个 `knowledge-*-acceptance.mjs` 与 `dsh-database-exe.cs` 被无 commit 删除，`git log --diff-filter=D` 只能追到检查点 `ddd5849`，后于 `df0bf5d` 恢复。
+
 ---
 
 ## 9. 风险与止损点（什么时候停下来重做）

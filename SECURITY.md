@@ -6,7 +6,7 @@ Please report vulnerabilities privately. Do not open a public issue with credent
 
 Once installed, it talks to the databases and brokers you add: MySQL, Oracle, Redis, Kafka, and Nacos. Treat every saved connection as equivalent to giving the host process that account.
 
-- Passwords are not stored unless you check **记住密码**. On Windows they are encrypted with the current user DPAPI. Unchecked passwords stay in memory for the session only.
+- Passwords are not stored unless you check **记住密码**. On Windows they are encrypted with the current user DPAPI. Unchecked passwords stay in memory for the session only. Saved credentials are decrypted once per Host process and cached in memory; the ciphertext on disk is unchanged and reusing a saved login does not re-encrypt it.
 - Passwords and custom CA material are omitted from connection snapshots. Saved connections do not store those secrets in plaintext.
 - Driver and broker errors are returned as the server sent them, to the UI, HTTP, execution message, and model. They are not rewritten, truncated, or redacted. A server error can therefore contain whatever text the server included.
 - Connection files live under `$DSH_HOME/database/`. Do not commit that directory.

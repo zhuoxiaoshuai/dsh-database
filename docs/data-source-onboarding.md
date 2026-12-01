@@ -70,7 +70,7 @@ Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂�
 | `scripts/build.mjs` | 新 Worker 复制；源目录 mjs 已递归复制，检查所有外部相对导入 |
 | `package.json` 与锁文件 | 精确驱动版本、Worker 文件清单、专属验收命令；不要静默改变旧命令含义 |
 
-另核对 `src/host/data-sources/registry.mjs` 的底层 Provider 语义：它承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
+另核对 `src/host/data-sources/provider-registry.mjs`（Provider 工厂与形状校验）及其两张注册表 `sql-registry.mjs`／`redis-registry.mjs` 的底层 Provider 语义：它们承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
 
 不保证“只改两个文件”。允许修改共享类型和根部静态绑定；不允许新增源时在公共查询、AI、经验或工作台流程加入产品 ID 特判。
 
@@ -86,7 +86,7 @@ AI：真实工具身份／callId → 源参数转换为实际文本 → 发布�
 
 参考 `src/host/data-sources/kafka/` 和 `src/client/data-sources/kafka.tsx`。Kafka 仅有现有读取能力，PLAIN 可不启用 TLS，启用 TLS 必须验证证书。Redis 保持命令 ACL、默认空黑名单和环境权限；SQL 保持批量、维护确认、网格、事务及恢复。
 
-Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI 参数格式化和经验校验；`result.mjs` 限制最终结果与列表分页；`completion.ts`/`name-cache.ts` 只提供中文输入辅助和当前连接已读名称。AI 工具经标准执行链和模块 `projectLiveResult` 发布一次结果，不能再手工发布第二个完成事件。只读元数据操作使用 Kafka 专属 scope，不关闭共享 Admin；PEEK 独立 Consumer 不提交 offset。新源可参考这些边界，不应复制整套页面。
+Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI 参数格式化和经验校验；`result.mjs` 限制最终结果与列表分页；`completion.ts`/`name-cache.ts`（均位于 `src/client/kafka/`）只提供中文输入辅助和当前连接已读名称。AI 工具经标准执行链和模块 `projectLiveResult` 发布一次结果，不能再手工发布第二个完成事件。只读元数据操作使用 Kafka 专属 scope，不关闭共享 Admin；PEEK 独立 Consumer 不提交 offset。新源可参考这些边界，不应复制整套页面。
 
 ## 5. 可运行的接入验收
 

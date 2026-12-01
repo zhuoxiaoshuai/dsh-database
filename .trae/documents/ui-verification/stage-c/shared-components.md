@@ -17,11 +17,11 @@
 
 | # | 类别 | 唯一实现（路径） | 关键导出 | owner | 允许用法 | 反例指纹（评审线索） |
 |---|---|---|---|---|---|---|
-| SC-01 | tooltip / title 委托 | `src/client/workspace/parts/overlay/tooltip.tsx` | `WorkbenchTooltips` | m14 | 只在工作台根挂一次，靠 `title` 属性委托成自定义气泡 | 组件内自建 `<div role="tooltip">`、自写 hover 计时器 |
+| SC-01 | tooltip / title 委托 | `src/client/workspace/parts/overlay/tooltip.tsx` | `WorkbenchTooltips` | m14（契约）/ m09（节点，rev6） | 只在工作台根挂一次，靠 `title` 属性委托成自定义气泡 | 组件内自建 `<div role="tooltip">`、自写 hover 计时器 |
 | SC-02 | 二次确认 | `src/client/workspace/parts/overlay/confirm.tsx` | `useWorkbenchConfirm`、`ConfirmationHost`、`ConfirmOptions` | m14 | 破坏性动作一律 `await confirm({title,body,danger})` | 新写 `window.confirm(`；新写第二套 `<DialogFrame footer={取消/确认}>` 组合 |
 | SC-03 | DML 写保护确认 | `src/client/confirm-write-dialog.tsx` | `ConfirmWriteDialog` | m03 | 仅供「执行写语句前」用；已复用 `DialogFrame` | 派生第三个「写保护」变体 |
-| SC-04 | 对话框外壳 | `src/client/workspace/parts/overlay/dialog-frame.tsx` | `DialogFrame` | m14 | 所有模态 | 新增自建 `role="dialog"` 容器（现存唯一例外见 `overlay/action-menu.tsx` 的帮助浮层，属 popover 不是模态） |
-| SC-05 | 下拉/菜单浮层 | `src/client/workspace/parts/overlay/menu.tsx` + `action-menu.tsx`（底层 `floating-surface.tsx`） | `MenuSurface`、`ActionMenu`、`useFloatingSurface` | m04 | 右键菜单、更多操作、picker 浮层都用这一层定位 | 新写 `role="menu"` 容器；新写 absolute 定位 + 手动 flip |
+| SC-04 | 对话框外壳 | `src/client/workspace/parts/overlay/dialog-frame.tsx` | `DialogFrame` | m14（契约）/ m09（节点，rev6） | 所有模态 | 新增自建 `role="dialog"` 容器（现存唯一例外见 `overlay/action-menu.tsx` 的帮助浮层，属 popover 不是模态） |
+| SC-05 | 下拉/菜单浮层 | `src/client/workspace/parts/overlay/menu.tsx` + `action-menu.tsx`（底层 `floating-surface.tsx`） | `MenuSurface`、`ActionMenu`、`useFloatingSurface` | m04（契约）/ m09（节点，rev6） | 右键菜单、更多操作、picker 浮层都用这一层定位 | 新写 `role="menu"` 容器；新写 absolute 定位 + 手动 flip |
 | SC-06 | toast | `src/client/workspace/shell/database-workspace.tsx` 的 `.db-workspace-toast` | `setToast({text,kind})` | m09 | 全工作台唯一提示出口 | 新增 `.db-toast` 外观实现或第二个 `db-toast-close` 按钮 |
 | SC-07 | 网格查找条 | `src/client/grid-search/bar.tsx` + `match.ts` | `GridSearchBar`、`matchRows` | m08 | 结果区查找条唯一实现 | 结果区自写搜索输入 |
 | SC-08 | 实体树 | `src/client/workspace/tree/*`（`tree-branch.tsx`、`tree-menu.tsx`、`tree-capabilities.tsx`、`highlight-text.tsx`、`search-tree.tsx`） | 树行渲染与右键菜单 | m02 | 树的 DOM/交互只走这套 | 新写树行渲染器（`schema-tree-node.tsx`、`connection-tree-branch.tsx` 属历史分叉，见表 3） |
@@ -57,10 +57,10 @@
 
 | # | 类别 | 现有实现 | 证据 | 归属 | 统一方向 | 时机 |
 |---|---|---|---|---|---|---|
-| DUP-01 | 搜索输入 | ① `controls/search-field.tsx`（`Search size={15}` + `X size={12}`）② `shell/visible-catalog-dialog.tsx` 自建 `.db-catalog-search` + `Search size={15}` ③ `sql/queries-page.tsx` 自建 `Search size={13}` ④ `grid-search/bar.tsx`（`Search size={11}`，独立 DOM）⑤ 控件内联输入 `search-select.tsx`、`sql-toolbar-template-picker.tsx` | search-field.tsx:5；visible-catalog-dialog.tsx:31-32；queries-page.tsx:194；grid-search/bar.tsx:63 | ②③ → m01/m11 删除改调 SC-09；④ 保留（属 SC-07 内部）；⑤ 保留（控件内部输入） | m01、m11 开工前 |
-| DUP-02 | 网格查找条样式 | 同一组件两套宽度：`width:11em` 与 `width:150px/height:20px` | style.css:371、484、1560-1570 | m08 | 只保留结果区一套（150×20），`11em` 一套删除 | m08 开工前 |
+| DUP-01 | 搜索输入 | ① `controls/search-field.tsx`（`Search size={15}` + `X size={12}`）② `shell/visible-catalog-dialog.tsx` 自建 `.db-catalog-search` + `Search size={15}` ③ `sql/queries-page.tsx` 自建 `Search size={13}` ④ `grid-search/bar.tsx`（`Search size={11}`，独立 DOM）⑤ 控件内联输入 `search-select.tsx`、`sql-toolbar-template-picker.tsx` | search-field.tsx:5；visible-catalog-dialog.tsx:31-32；grid-search/bar.tsx:63 | ②③ → m01/m11 删除改调 SC-09；④ 保留（属 SC-07 内部）；⑤ 保留（控件内部输入） | m01、m11 开工前 |
+| DUP-02 | 网格查找条样式 | 同一组件两套宽度写法：`width:11em` 与 `.db-grid-search-count{min-width:3.2em;font-size:12px;color:var(--db-muted);text-align:center;font-variant-numeric:tabular-nums}`（原记 width:172px/height:20px，该字面值已不存在） | style.css:402、548、1569-1573 | m08 | 只保留结果区一套（150×20），`11em` 一套删除 | m08 开工前 |
 | DUP-03 | 破坏性确认 | ① `useWorkbenchConfirm`（8 个消费方）② `ConfirmWriteDialog`（2 个消费方）③ 行内两段式（`redis/key-table.tsx:132` pendingDelete 再点一次） | confirm.tsx:12；confirm-write-dialog.tsx:6；redis/key-table.tsx:132 | m03 / m13 | ①② 保留（语义不同：通用确认 vs 写保护）；③ 只允许表格行内快捷操作，且必须在 m13 任务卡登记，不得推广 | m13 开工前 |
-| DUP-04 | toast | ① `database-workspace.tsx` `.db-workspace-toast` ② `ai-executions.tsx:376` 自带 `db-toast-close` 内联提示 | database-workspace.tsx:76、300、305；ai-executions.tsx:376 | m09 / m11 | 统一到 SC-06；`ai-executions` 的内联提示改为 `setToast` | m11 开工前 |
+| DUP-04 | toast | ① `database-workspace.tsx` `.db-workspace-toast` ② ai-executions.tsx 第 376 行（原记「自带 `db-toast-close` 内联提示」已作废：该串全仓 0 命中；现为对等查询横幅关闭按钮） | database-workspace.tsx:76、300、305；style.css:135 | m09 / m11 | 统一到 SC-06；`ai-executions` 的内联提示改为 `setToast` | m11 开工前 |
 | DUP-05 | 下拉菜单 | 标准件 2 个（`MenuSurface`、`ActionMenu`）+ 手写 `role="menu"` 容器 9 个文件（共 51 处 `role="menu"/"menuitem"`） | 51 处 / 11 文件：`grid-copy/menu.tsx` 11、`connection-tree-branch.tsx` 10、`sql/connection-tree.tsx` 8、`sql/queries-page.tsx` 6、`sql/workspace-bindings.tsx` 6、`connection-tree-list.tsx` 3、`workspace-tabs.tsx` 2、`results.tsx` 2、`object-workspace.tsx` 1、`schema-tree-node.tsx` 1、`overlay/menu.tsx` 1（标准件本身） | m04 统一，m02/m03/m11/m09 各自收敛 | 手写容器按 owner 逐个迁到 `MenuSurface`；`grid-copy/menu.tsx` 是第二套剪贴板菜单，优先并入 | m02/m03/m04/m09/m11 各自开工前 |
 | DUP-06 | tooltip | ① `WorkbenchTooltips`（4 文件引用）② 原生 `title=` 散落 105 处 / 40 文件 | tooltip.tsx；`title={` 命中 105/40 | m14 | 保留 ① 作唯一机制，原生 `title` 允许（由 ① 接管），禁止自建第二套气泡 | m14 开工即查 |
 | DUP-07 | 图标尺寸 | 设计侧 `.ic` 三档（13 / `s11`=11 / `s12`=12 / `s16`=16）；代码侧 lucide 裸 `size` 出现 11/12/13/14/15 五个值 | `.ic` 定义见 main-v2 L51-53；`size={11..15}` 见 grep 50+ 处 | m14 定档，各模块替换 | 12/13/15 三值先收敛到 `.ic` 语义档；禁止再新增裸 `size` 字面量 | m01/m02/m03 先行 |

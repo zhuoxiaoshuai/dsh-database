@@ -29,7 +29,7 @@
 | 7 | 结果体 `.db-sql-result-body` | 0,287 1440×613 | 0,219 1024×581 | 0,219 575×581 | `flex:1 1 0` | 0 | `overflow:hidden` | 无 | 同 6 |
 | 8 | 结果框 `.db-query-result-frame` | 0,287 1440×613 | 0,219 1024×581 | 0,219 575×581 | `display:grid`，行 `auto auto minmax(0,1fr) auto`（C#L322） | 0 | `overflow:hidden` | 无（`container-name:db-result`，C#L1633） | 网格容器 |
 | 9 | **结果头** `.db-query-result-head` | 0,287 1440×25 | 0,219 1024×25 | 0,219 575×25 | `grid-row:1`；`min-height:24+1`（C#L324） | 25 | `overflow:hidden` | 无 | 头部，`display:flex` |
-| 10 | **页签条** `.db-query-result-tabs` | 0,287 132×24 | 0,219 132×24 | 0,219 132×24 | `flex:0 0 auto`，`align-self:stretch` | 0 | `overflow:auto`（C#L325） | 自身横向滚动 | 头内，DOM 顺序第 2 |
+| 10 | **页签条** `.db-query-result-tabs` | 0,287 132×24 | 0,219 132×24 | 0,219 132×24 | `flex:0 0 auto`，`align-self:stretch` | 0 | `overflow:auto`（C#L325） | 自身横向滚动 | 头内，DOM 顺序第 2；**h=24 为断言锁定值**（C-11 已裁决维持 24，注释标「设计定稿后复核」） |
 | 11 | 状态 chip `.db-query-result-status` | 132,290 51×18 | 132,222 51×18 | 132,222 51×18 | `flex:0 0 auto` | — | `nowrap` | 无 | 头内，DOM 顺序第 3 |
 | 12 | 头动作组 `.db-query-result-head-actions` | 1311,287.5 129×23 | 895,219.5 129×23 | 446,219.5 129×23 | `flex:0 0 auto; margin-left:auto; order:3`（C#L337） | 129 | 不换行不改宽 | 无 | 视觉最右，DOM 顺序第 1 |
 | 13 | **结果体** `.db-query-result-body` | 0,312 1440×563 | 0,244 1024×531 | 0,244 575×531 | `grid-row:3`；`flex:1 1 0`；`display:flex;column`（C#L367） | 0 | `overflow:hidden` | 无 | 网格第 3 行 |
@@ -71,7 +71,7 @@
 | 结果区（三档） | — | 头 25 + 体（537/505 + 26）+ 脚 25 | **0** |
 
 > 1px 差额的来源已查清：`.db-sql-split` 是 grid 容器，内联 `grid-template-rows: 252px 5px minmax(0,1fr)`；分隔条元素实测高 4、下边框 1，**占位是 5 不是 4**。此前按 4 相加得到的「1px 未归属」是口径错误，已作废。
-> 断言写法：`编辑器行 + 5 + 结果区 === split.offsetHeight`，且 `结果头 + 结果体 + 页脚 === 结果区.offsetHeight`，两条都要 `=== 0` 差额。
+> 断言写法（把 5 展开写死，避免再退回 4）：`编辑器行 + (分隔条元素高 4 + 其下边框 1) + 结果区 === split.offsetHeight`，且 `结果头 + 结果体 + 页脚 === 结果区.offsetHeight`，两条的差额都必须 `=== 0`。
 
 ## 2 断点与容器查询（改坐标前必须知道哪条在生效）
 

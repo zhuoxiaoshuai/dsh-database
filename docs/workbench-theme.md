@@ -1,6 +1,6 @@
 # 工作区主题
 
-MySQL、Oracle、Kafka、Redis、Nacos、连接窗口、AI、经验库及公共弹层使用同一组 `--db-*` 语义变量。默认主题为雾灰青绿，默认模式跟随宿主。布局密度不随浅深色变化。
+MySQL、Oracle、Kafka、Redis、Nacos、连接窗口、AI、经验库及公共弹层使用同一组 `--db-*` 语义变量。默认主题为中性蓝灰（与 remote-exec 对齐；键名 `mist-green` 保留用于兼容已保存偏好），默认模式跟随宿主。布局密度不随浅深色变化。
 
 ## 添加主题
 

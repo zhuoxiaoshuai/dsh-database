@@ -122,7 +122,7 @@ m00 声明的 5 条判据：哈希一致、DOM 签名一致、`npm run check`、
 ### 2.4 建议
 
 1. seam 边界改为**符号定位**（函数名 + JSX 片段首尾标识），删掉行号；行号在 852 行文件里已经在漂。
-2. S4 重新定义为「把 `sql-run-workspace.tsx:164-189` 的按钮组抽成 `sql-cmdbar.tsx`，由 `SqlRunWorkspace` 内部渲染」，不动 `sql-workspace-tab.tsx` 的 hook。
+2. S4 重新定义为「把 `sql-run-workspace.tsx:164-189`（`<SqlCmdBar`）的按钮组抽成 `sql-cmdbar.tsx`，由 `SqlRunWorkspace` 内部渲染」，不动 `sql-workspace-tab.tsx` 的 hook。
 3. S6 单独作为「高风险 seam」：先落 hook + 三条行为断言（焦点在网格 / 焦点在编辑器 / 无焦点按 Ctrl+F），断言必须是真键盘事件，且要求「双跑稳定」而非「一次通过」。
 4. 像素差判据要么删，要么先补工具与基线快照，并把路由数改为 31。
 
@@ -144,7 +144,7 @@ R3 判定为「同一规范化选择器出现在两个不同 owner 的文件中�
 .db-workbench .db-grid td{color:var(--db-muted)}
 ```
 
-两条规则命中同一批 `td`，后者靠特异性胜出，R3 完全看不见。**这个绕过不是假设，仓库里己经在用**：`style.css` L1252 注释原文「压过下方 `.db-workbench .db-grid td` 的正文色」——现有代码就是靠跨段特异性对决工作的。
+两条规则命中同一批 `td`，后者靠特异性胜出，R3 完全看不见。**这个绕过不是假设，仓库里己经在用**：`style.css` L1361-1362 注释写「压过下方 .db-workbench .db-grid td 的正文色」，下一行就是 `.db-workbench .db-grid .db-row-number{color:var(--db-placeholder)}`——现有代码就是靠跨段特异性对决工作的。
 
 同型反例（跨批次越界）：
 
@@ -163,8 +163,8 @@ R3 判定为「同一规范化选择器出现在两个不同 owner 的文件中�
 
 | prefix | 声明 owner | 实际还会命中 |
 |---|---|---|
-| `\.db-sidebar-toolbar` | m01 | `redis/overview.tsx`、`workspace/tree/search-tree.tsx`（Kafka/Redis/Nacos 导航条）；`style.css` L521-522、L828、L1685-1687 |
-| `\.db-tree-` | m02 | m12/m13 的 search-tree 行；`style.css` L839、L1280、L1338、L1355（含 `.db-kafka-members` 这种 Kafka 专属规则） |
+| `.db-sidebar-toolbar` | m01 | `redis/overview.tsx`、`workspace/tree/search-tree.tsx`（Kafka/Redis/Nacos 导航条）；`style.css` L586、L891、L1857-1859 |
+| `\.db-tree-` | m02 | m12/m13 的 search-tree 行；`style.css` L1235 `.db-workbench small.db-kafka-members{font-size:12px`、L1458、L597 |
 | `\.db-muted` | m14 | 全站所有模块的次要文字 |
 | `:root` | m14 | `style.css` 中 **0 次**（token 在 `theme.css`，由 `theme-tokens.ts` 生成）——这条 prefix 是空转 |
 
@@ -234,7 +234,7 @@ L237 [m14+m09] .db-workbench .db-ai-list .db-pane-gutter-x
 
 ### 4.3 断言取值是否来自设计稿
 
-- **行号级引用抽样全部正确**（这是本方案质量最高的部分）：`main-v2` L110 `.side-head{height:26px}`、L115 `.side-search{height:24px;gap:5px}`、L119 图标 12×12、L24 `--h-rsub:25px` / `--h-ctl:25px`、L25 `--row-grid:23px` / `--row-tree:20px`、L139 `.tree-gap{height:6px}`、L223 `.res-head{height:var(--h-rsub)}`、L231 动作按钮 23×23、L382 浮层 186、L383 行高 23、L385 激活 600、L386 键位页脚 20、L412 输入 172×20、L421 `9.5px` 提示。19/19 对得上。
+- **行号级引用抽样全部正确**（这是本方案质量最高的部分）：`main-v2` L114 `.side-head{height:26px`、L119 `.side-search{margin:0 7px 5px;display:flex;align-items:center;gap:5px;height:24px`、L26 图标 12×12、L26 `--h-rsub:25px` / `--h-ctl:25px`、L27 `--row-grid:23px` / `--row-tree:20px`、L143 `.tree-gap{height:6px}`、L223 `.res-head{height:var(--h-rsub)}`、L231 动作按钮 23×23、L382 浮层 186、L341 行高 23、L341 激活 600、L341 键位页脚 20、L341 输入 172×20、L341 `9.5px` 提示。19/19 对得上。
 - **区域 ID 层面 21/63 查无实据**：`regions.json` 共 83 条，最大编号 `R-M58`、`R-B10`。modules.json 声明的 63 个区域中，以下 21 个在 `regions.json` 中不存在，且除 GA 系列外只在本次 stage-c 文档里出现过（自引用）：
 
 ```
@@ -278,8 +278,8 @@ batch 2：m04>m10  m10>m04  m10>m06  m12>m06  m12>m04
 
 | 对象 | 归属 | 争用 |
 |---|---|---|
-| `src/client/style.css`（生成物） | m00 | 12 个文件直读它：`build.mjs:14`、`gen-database-css.cjs:11`、`scripts/lib/index.mjs:56/67/33`、`completion-ui-acceptance.mjs:54`、`editor-performance-ui-acceptance.mjs:83`，另有 6 处 `import './src/client/style.css'` |
-| `src/client/style-css.ts` | m00 | 断言读生成物；改 `styles/*.css` 后忘记跑生成 → 全员在旧值上判绿 |
+| `src/client/style.css`（生成物） | m00 | 12 个文件直读它：`build.mjs:14`、`gen-database-css.cjs:11`、`scripts/lib/index.mjs:56/67/33`、`completion-ui-acceptance.mjs:54`、`editor-performance-ui-acceptance.mjs:83`，另有 6 处直接 readFile('src/client/style.css')（旧稿写成 import，仓库内 0 命中，已勘误） |
+| `src/client/style-css.ts` | m00 | 断言读生成物；改 styles/*.css 后忘记跑生成 → 全员在旧值上判绿 |
 | `package.json` scripts 段 | m00 | 每个模块的 `verify:<id>` 都要加在这里 |
 | `.github/workflows/ci.yml` | **无 owner** | B 文档 §4 承诺在 `ui` job 加 `style:build` + `style-ownership --check`，但该文件不在任何写集，m00 也改不了 → 承诺无法落地 |
 | `scripts/lib/{acceptance-shared,browser,fixture-server}.mjs` | **无 owner** | m00 的 `_runner.mjs`「启动一次宿主、注入夹具」若做成共享 fixture，14 个模块争用同一文件 |
@@ -287,7 +287,7 @@ batch 2：m04>m10  m10>m04  m10>m06  m12>m06  m12>m04
 
 ### 5.3 最危险的一条：本地验证会跑在旧 CSS 上
 
-流程现状：`gen-database-css.cjs` **只读** `style.css` 写 `style-css.ts`/`theme.css`；`build.mjs:14` 也直接读 `style.css`。B 文档计划让 `style.css` 变成由 `styles/*.css` 生成的产物，但**生成步骤只出现在文档假设的 CI `ui` job 里**（且该文件不可改），`npm run check`（= type-only-deps + typecheck + test + build）与 `npm run build` 都不会先跑 `style:build`。
+流程现状：`gen-database-css.cjs` **只读** `style.css` 写 `style-css.ts`/`theme.css`；`build.mjs:14` 也直接读 `style.css`。B 文档计划让 `style.css` 变成由 styles/*.css 生成的产物，但**生成步骤只出现在文档假设的 CI `ui` job 里**（且该文件不可改），`npm run check`（= type-only-deps + typecheck + test + build）与 `npm run build` 都不会先跑 `style:build`。
 
 后果：模块改完 `styles/sidebar-head.css` 直接 `npm run check` → 构建与全部 30+ 验收脚本都用**旧的 `style.css`**，必然假绿。CI 现有兜底是 `node scripts/gen-database-css.cjs` + `git diff --exit-code -- src/client/style-css.ts src/client/theme.css`，但在新结构下它比对的是「旧 style.css → style-css.ts」，同样发现不了 `styles/*.css` 未同步。
 

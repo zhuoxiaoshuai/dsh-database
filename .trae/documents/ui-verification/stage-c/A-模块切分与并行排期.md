@@ -45,7 +45,7 @@
 6. `node scripts/style-ownership.mjs --batch 0` 退出码 0（F1 所有权范围 = `files ∪ writeSetCss ∪ createsCss`，含 batch0 新建的 17 个分片；F5 按文件 + selector 的 `!important` 基线只减不增）。
 7. **S4 动作数据源归一**：`ResourceActions` 的 `items` 描述符（7 个 id：`run`/`format`/`explain`/`all`/`save`/`clear`/`apply`，含 `priority`/`visible`/`disabled`/`disabledReason`/`busy`）为唯一来源；删除 `iconToolbar` 字面量，图标行改由同一描述符以「内联呈现」渲染（不折叠），溢出菜单保持现呈现。断言：两种呈现下 7 个动作 id 的 `{label, disabled, visible}` 逐项一致，且 `disabledReason`/`busy` 在图标行同样生效（`ResourceActions` 原有能力不得退化）。**不做 rail 断言**：`railRun` 传入 `rail` 但 `ExecutionWorkbench` 从不渲染，属死代码，另记 bug（D18）。
 
-> 文案以设计稿为准（两处不一致各留一个）：可见文案「格式化」「运行全部」——`main-v2` L726、`spec-v2` L315 / L510 / L994 清单、L496（「更多」承载运行全部）；`aria-label` 用「格式化选中 / 格式化全文」「运行全部语句」。源码里 `iconToolbar` 的「运行全部语句」「格式化选中/格式化全文」只保留为 `aria-label`，不再作为可见文案。
+> 文案以设计稿为准（两处不一致各留一个）：可见文案「格式化」「运行全部」——main-v2 第 726 行、spec-v2 第 315 / 510 / 994 行清单、第 496 行（「更多」承载运行全部）；`aria-label` 用「格式化选中 / 格式化全文」「运行全部语句」。源码里 iconToolbar 的「运行全部语句」「格式化选中/格式化全文」只保留为 `aria-label`，不再作为可见文案。
 
 > 判据 2 用计算样式快照而不是像素差：仓库无任何图像比对依赖、无基线 PNG，像素判据跑不了。快照基线由本批次冻结到 `.trae/documents/ui-verification/stage-c/baseline/computed-style.json`（不落 `src/client/styles/`，避免与 CSS 生成链产物混放），由 `scripts/verify-modules/m00-baseline.mjs` 产出（不再单开 `style-snapshot.mjs`）。m00 只读核对时临时产出的 `stage-c/m00-baseline.json` 不是交付基线，**以本条路径为准**。
 

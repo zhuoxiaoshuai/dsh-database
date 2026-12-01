@@ -47,8 +47,8 @@
 **对我方的含义**：
 - 行高 32 → **23**（设计）与 Navicat 22 只差 1，方向一致；
 - 宽 280 → **186**（设计）。Navicat 之所以 210，是因为它多出 16px 图标列与右侧快捷键列；我们的 picker 只有文字列，186 合理，不需要照抄 210；
-- 圆角：设计 `main-v2` L27 定义 `--r-float:2px`（浮层档），当前 `--db-radius-overlay` 也是 2px → **与设计一致**；Navicat 为直角，属参考差异，不据此改（原「设计稿没有圆角」的说法作废，见 `E §15` V3 修正）；
-- 激活项：设计只改底色 + 字重（`main-v2:385`），当前改成 accent 字色（`style.css:390`）→ 与设计不符。
+- 圆角：设计 `main-v2` L29 定义 `--r-float:2px`（浮层档），当前 `--db-radius-overlay` 也是 2px → **与设计一致**；Navicat 为直角，属参考差异，不据此改（原「设计稿没有圆角」的说法作废，见 `E §15` V3 修正）；
+- 激活项：设计只改底色 + 字重（`main-v2` L416 `.pm-item.is-active{background:var(--db-row-sel);font-weight:600}`；原记 `main-v2:385` 实为 `.rec-tree` 宽度规则，已勘误），当前改成 accent 字色（`style.css` L419 `.db-search-select-menu>button.is-active{background:var(--db-tint); color:var(--db-accent)`；原记 `style.css:390` 已漂移，现为 `.db-object-result-foot .db-result-tools`）→ 与设计不符。
 **依据强度**：A-/B（Navicat）+ 设计稿（目标值）。
 
 ### 1.3 问题 7：左侧搜索框布局乱
@@ -61,7 +61,7 @@
 | 树行内图标 | 16×16，图标→文字 **6~7**，文字左起 x=40（depth1） | B |
 
 **结论**：Navicat 把「搜索」当成**独立一行控件**，有边框、有内距、内嵌图标，且与树的层级区物理分离；不会把搜索框和 3 个工具按钮挤在同一行。
-**对我方的含义**：设计稿选择「搜索放顶部」（`main-v2:115`），与 Navicat 的「放底部」位置不同，**这一点不照抄 Navicat**；但「独占一行 + 1px 边框 + 0 6 内距 + 12 图标 + 20/13 工具按钮」这套形态有双份依据（设计稿 + Navicat 硬参数）。当前实现把边框和 padding 归零（`style.css:522`），两条依据都不满足。
+**对我方的含义**：设计稿选择「搜索放顶部」（`main-v2:119` `.side-search{margin:0 7px 5px;display:flex;align-items:center;gap:5px;height:24px;padding:0 6px;`；标题行 `.side-head{height:26px;flex:none` 在同段），与 Navicat 的「放底部」位置不同，**这一点不照抄 Navicat**；但「独占一行 + 1px 边框 + 0 6 内距 + 12 图标 + 20/13 工具按钮」这套形态有双份依据（设计稿 + Navicat 硬参数）。当前实现把边框和 padding 归零（`style.css` L587 `.db-sidebar-toolbar .db-catalog-search{flex:1;padding:0;border:0;min-width:0}`，**实现侧当前值、无设计依据**），两条依据都不满足。
 **依据强度**：A（Navicat）/ 设计稿（位置与数值）。
 
 ### 1.4 问题 8：文件夹的下一级与同级分不开
@@ -79,7 +79,7 @@
 **结论**：Navicat 的深度**不封顶**，14px 步长逐级恒等（实测到第 5 级仍成立）；层级同时靠缩进和图标两种通道表达。这直接解释了为什么「文件夹下一级」与「文件夹同级」看起来一样——只要某一级丢了缩进，或者图标同形，两个通道就同时失效。
 **对我方的含义**：
 - 缩进改用单一 `calc(8px + depth×14)`（设计与 Navicat 都是 14）；
-- 删除写死 5 级的 6 条规则（`style.css:1668-1677`）——这正是“深一层就回到根层”的根因；
+- 删除写死 5 级的 6 条规则（原记 `style.css:1668-1677`，**已执行、锚点已失效**：该区间现为 `@container db-result` 与 `.db-grid-empty` 等无关规则；替代实现见 L619-620 / L639 / L650 的行内 `padding-left` 与 L1796 注释「8 + depth×14」）——这正是“深一层就回到根层”的根因；
 - 含连接的文件夹给专属图标（设计 `#i-folder-conn`），补上第二通道。
 **依据强度**：B（Navicat）/ 设计稿（目标值）。
 **不照抄**：Navicat 根节点 30px 高、直角蓝选中条、树背景纯白——这三项与项目 sage-green 主题及已裁决的行高冲突，明确不采纳。
@@ -96,7 +96,7 @@
 | 结果区查找条 | **无**（Navicat 结果区没有内置搜索） | A（控件枚举无搜索框） |
 
 **结论**：Navicat 结果区底部是「一个功能一条带」，高度 26/22，互不挤压；不存在把搜索控件塞进状态栏的做法。
-**对我方的含义**：设计稿的「网格 → 查找条 26 → 分隔条 4 → 详情 150/24 → 页脚 24」（`spec-v2:861`）就是同一原则；当前把查找条塞进页脚（`style.css:366/370`）违反了它。Navicat 的 26 也支持查找条用 26。
+**对我方的含义**：设计稿的「网格 → 查找条 26 → 分隔条 4 → 详情 150/24 → 页脚 24」（spec-v2 第 338 行「查找条 26 / 26」表行；第 861 行实为单元格编辑器条目，已勘误）就是同一原则；当前把查找条塞进页脚（`style.css` L389 `.db-object-result-foot .db-query-result-search-slot`、`style.css` L396 `.db-query-result-foot .db-query-result-search-slot`、`style.css` L539 `.db-query-result-grid>.db-query-result-search-slot`；原记 366/370 已漂移，现为导出动作与维护开关）违反了它。Navicat 的 26 也支持查找条用 26。
 **依据强度**：B（Navicat）/ 设计稿（目标值）。
 **不照抄**：表头 26（设计 27）、数据行 23（设计 23 ✓）、竖网格线（设计无竖线，采纳设计）。
 
@@ -121,7 +121,7 @@
 **结论**：Navicat 的「查询」只有树这一条入口，且名称是用户命名。我们的命令条第三个 picker 是**本地发明**，Navicat 无对应物。
 **对我方的含义**：
 - 取值必须与左树「查询」分组同源同名（`C` 文档的要求）；
-- 自动命名 `SQL-12` 既不似设计稿（`main-v2:672-675` 是「名称 + v7」），也无 Navicat 先例；
+- 自动命名 `SQL-12` 既不似设计稿（`main-v2` L679 · `.tab .ver` · `<span class="ver">v7</span>` 是「名称 + v7」，**作用域为绑定页签**），也无 Navicat 先例；
 - `DEV-N2`（保留 / 移除该 picker）由 Leader 裁决，Navicat 只能提供“要么收进树、要么明确是插入动作”的方向性依据，不能提供尺寸。
 **依据强度**：B（结构）/ C（尺寸，无对应控件）。
 

@@ -10,7 +10,7 @@
     --db-bg:#F4F6F5; --db-panel:#FBFCFB; --db-surface:#FFFFFF; --db-nav:#EEF2F0;
     --db-hover:#E8EEEB; --db-tree-sel:#DFEAE5; --db-row-sel:#CCDED4;
     --db-text:#26352F; --db-muted:#596A61; --db-placeholder:#6E7F75;
-    --db-line:#DCE4DF; --db-line-strong:#C3CFC8;
+    --db-line:#DCE4DF; --db-line-strong:#C3CFC8; --db-grid-line:#D2DCD6; /* 网格线：比 line 深一档，1.41:1 */
     --db-accent:#496C5D; --db-accent-hover:#3F5F51; --db-on-accent:#FFFFFF; --db-tint:#E8EFEB;
     --db-ok:#3E7056; --db-ok-tint:#E4EFE8;
     --db-warn:#866329; --db-warn-tint:#F4EDDD;
@@ -30,7 +30,7 @@
     --db-bg:#181E1B; --db-panel:#202823; --db-surface:#27312B; --db-nav:#242E28;
     --db-hover:#2E3A32; --db-tree-sel:#34483D; --db-row-sel:#405D4C;
     --db-text:#E0E8E2; --db-muted:#A7B6AC; --db-placeholder:#92A399;
-    --db-line:#354239; --db-line-strong:#47594D;
+    --db-line:#354239; --db-line-strong:#47594D; --db-grid-line:#3E4C43; /* 深色配对：1.49:1，高于 line 的 1.28:1 */
     --db-accent:#94B6A2; --db-accent-hover:#A3C2B0; --db-on-accent:#18251D; --db-tint:#2C3B31;
     --db-ok:#9BBAA4; --db-ok-tint:#26382D;
     --db-warn:#CDB687; --db-warn-tint:#3A3323;
@@ -177,29 +177,46 @@
   .results{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--db-surface)}
   .res-head{height:var(--h-rsub);flex:none;display:flex;align-items:stretch;border-bottom:1px solid var(--db-line);background:var(--db-panel)}
   .rtabs{display:flex;align-items:stretch;min-width:0}
-  .rtab{display:flex;align-items:center;gap:4px;padding:0 10px;font-size:12px;color:var(--db-muted);position:relative;white-space:nowrap}
+  .rtab{display:flex;align-items:center;gap:3px;padding:0 6px 0 10px;font-size:12px;color:var(--db-muted);position:relative;white-space:nowrap}
   .rtab:hover{background:var(--db-hover);color:var(--db-text)}
   .rtab.active{color:var(--db-text);font-weight:600;background:var(--db-surface)}
   .rtab.active::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--db-accent)}
   .rtab .cnt{font-family:var(--f-mono);font-size:10px;color:var(--db-muted);font-weight:500}
+  /* 结果页签关闭位（D8）：字形 9 / 命中区 16，激活常显、非激活 hover 显、执行中常显 */
+  .rtab-close{width:16px;height:16px;flex:none;display:grid;place-items:center;border-radius:2px;
+    color:var(--db-muted);opacity:0}
+  .rtab:hover .rtab-close,.rtab.active .rtab-close,.rtab.tab-running .rtab-close{opacity:1}
+  .rtab-close:hover{background:var(--db-line-strong);color:var(--db-text)}
+  .rtab-close .ic{width:9px;height:9px}
   .res-actions{margin-left:auto;display:flex;align-items:center;gap:1px;padding:0 5px}
-  .res-actions .icon-btn{width:23px;height:23px}
+  .res-actions .icon-btn{width:24px;height:24px}
   .stat-chip{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--db-ok);padding:0 6px}
   .grid-wrap{flex:1;min-height:0;overflow:auto;position:relative;background:var(--db-surface)}
-  table.grid{width:auto;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px;box-shadow:1px 0 0 var(--db-line-strong)}
+  table.grid{width:auto;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px;
+    border:1px solid var(--db-line-strong)}
   .grid th{position:relative;height:var(--h-rhead);padding:0 8px;text-align:left;font-size:12px;font-weight:600;letter-spacing:.3px;
     color:var(--db-muted);background:var(--db-nav);border-bottom:1px solid var(--db-line-strong);border-right:1px solid var(--db-line-strong);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .grid th.col-current{background:var(--db-tree-sel);color:var(--db-text)}
   .grid th.num,.grid td.num{text-align:right;font-variant-numeric:tabular-nums}
-  .grid td{height:calc(var(--row-grid) - 1px);padding:0 8px;border-bottom:1px solid var(--db-line);border-right:1px solid var(--db-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:calc(var(--row-grid) - 1px)}
-  .grid td.rownum,.grid th.rownum{text-align:right;padding:0 6px 0 0;color:var(--db-placeholder);font-family:var(--f-mono);font-size:12px;border-right:1px solid var(--db-line-strong);background:var(--db-panel)}
+  .grid td{height:calc(var(--row-grid) - 1px);padding:0 8px;border-bottom:1px solid var(--db-grid-line);border-right:1px solid var(--db-grid-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:calc(var(--row-grid) - 1px)}
+  .grid td.rownum,.grid th.rownum{text-align:right;padding:0 6px 0 0;color:var(--db-placeholder);font-family:var(--f-mono);font-size:12px;border-right:1px solid var(--db-grid-line);background:var(--db-panel)}
+  .grid th.rownum{border-right-color:var(--db-line-strong)}
+  /* 末行末列让位表格外框，避免与外框叠成 2px */
   .grid th:last-child,.grid td:last-child{border-right:0}
+  .grid tbody tr:last-child td{border-bottom:0}
   .grid tbody tr:hover td{background:var(--db-hover)}
   .grid tbody tr.is-sel td{background:var(--db-row-sel)}
   .grid tbody tr.is-sel:hover td{background:var(--db-row-sel)}
   .grid tbody tr.is-sel td.rownum{box-shadow:inset 2px 0 0 var(--db-accent);color:var(--db-text)}
-  .grid td.is-cell{box-shadow:inset 0 0 0 2px var(--db-accent)}
+  /* 三态分离：当前单元格 = 实心主色 + 反白（与整行淡底、区域块分开，不得混用） */
+  .grid tbody tr td.is-cell,
+  .grid tbody tr td.is-cell.dim,
+  .grid tbody tr td.is-cell.mono,
+  .grid tbody tr.is-sel:hover td.is-cell{
+    background:var(--db-accent);color:var(--db-on-accent);
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--db-on-accent) 42%,transparent)}
+  .grid tbody tr td.is-cell .badge{background:transparent;border-color:currentColor;color:inherit}
   .grid td.mono{font-family:var(--f-mono);font-size:11px}
   .grid td.dim{color:var(--db-muted)}
   .badge{display:inline-flex;align-items:center;height:15px;padding:0 4px;font-size:9.5px;font-weight:600;line-height:1;border:1px solid transparent}
@@ -259,23 +276,38 @@
   .fb-check input{width:10px;height:10px;margin:0;accent-color:var(--db-accent)}
   .fb-hint{margin-left:auto;font-size:9.5px;color:var(--db-placeholder);white-space:nowrap}
   .fb-hint .kbd{font-size:9px}
+  /* 查找条件（D8）：按钮 + 锚定下拉，五项文案与 navicat 左下「查找数据」一致 */
+  .fb-scope{display:flex;align-items:center;gap:3px;height:19px;padding:0 5px;border:1px solid var(--db-line);
+    background:var(--db-surface);font-size:11px;color:var(--db-text);white-space:nowrap;flex:none}
+  .fb-scope:hover{background:var(--db-hover)}
+  .fb-scope[aria-expanded="true"]{background:var(--db-tint);border-color:var(--db-line-strong);color:var(--db-accent);font-weight:600}
+  .fb-scope .ic{color:var(--db-muted);transform:rotate(90deg)}
+  .fb-menu{position:absolute;bottom:28px;left:8px;z-index:8;width:186px;padding:2px 0;
+    border:1px solid var(--db-line-strong);background:var(--db-panel);box-shadow:var(--db-shadow)}
+  .fb-grp{padding:3px 9px 2px;font-size:9.5px;font-weight:700;letter-spacing:.5px;color:var(--db-muted)}
+  .fb-mi{display:flex;align-items:center;gap:6px;height:22px;padding:0 9px;font-size:12px;color:var(--db-text);white-space:nowrap}
+  .fb-mi:hover{background:var(--db-hover)}
+  .fb-mi input{width:10px;height:10px;margin:0;accent-color:var(--db-accent);flex:none}
+  .fb-mi .kbd{margin-left:auto}
+  .fb-sep{height:1px;background:var(--db-line);margin:2px 0}
   .grid tbody tr td.hit{background:var(--db-warn-tint)}
   .grid tbody tr td.hit.cur{background:var(--db-warn-tint);box-shadow:inset 0 0 0 2px var(--db-warn)}
   .code mark{background:var(--db-warn-tint);color:inherit;box-shadow:inset 0 0 0 1px var(--db-warn)}
   .code mark.cur{box-shadow:inset 0 0 0 2px var(--db-warn)}
 
-  /* ===== SQL 编辑区查找 / 替换浮层（右上，28×2 + 18） ===== */
-  .cm-find{position:absolute;top:6px;right:10px;width:326px;z-index:5;
-    border:1px solid var(--db-line-strong);background:var(--db-panel);box-shadow:0 6px 18px rgba(38,53,47,.16)}
-  html[data-theme="dark"] .cm-find{box-shadow:0 6px 18px rgba(0,0,0,.42)}
-  .cmf-row{display:flex;align-items:center;gap:4px;height:28px;padding:0 5px;border-bottom:1px solid var(--db-line)}
-  .cmf-field{flex:1;min-width:0;display:flex;align-items:center;gap:4px;height:20px;padding:0 5px;
-    border:1px solid var(--db-line);background:var(--db-surface)}
-  .cmf-field input{flex:1;min-width:0;border:0;outline:0;background:none;font-size:11px;color:var(--db-text)}
-  .cmf-act{height:19px;padding:0 6px;border:1px solid var(--db-line);background:var(--db-surface);font-size:10px;color:var(--db-text);white-space:nowrap}
-  .cmf-act:hover{background:var(--db-hover)}
-  .cmf-key{font-family:var(--f-mono);font-size:9px;color:var(--db-placeholder);white-space:nowrap}
-  .cmf-foot{height:18px;display:flex;align-items:center;gap:6px;padding:0 6px;border-top:1px solid var(--db-line);background:var(--db-nav);font-size:9px;color:var(--db-muted)}
+  /* ===== SQL 编辑区查找条（D4/E1：旧 .cm-find / .cmf-* 右上浮层已作废，改为编辑器底 26 整行条） ===== */
+  /* 旧结构作废对照：.cm-find / .cmf-row / .cmf-field / .cmf-act / .cmf-key / .cmf-foot（原 L298–309）→ 见 main-v2 .cm-findbar（L474–479） */
+  .cm-findbar{flex:none}
+  .cm-findbar .fb-field{width:190px}
+  .cm-findbar .fb-field.rep{width:170px}
+  .fb-act{height:19px;padding:0 6px;border:1px solid var(--db-line);background:var(--db-surface);font-size:11px;color:var(--db-text);white-space:nowrap;flex:none}
+  .fb-act:hover{background:var(--db-hover)}
+  .fb-rule{width:1px;height:14px;background:var(--db-line);flex:none}
+  .fb-x{margin-left:auto;width:18px;height:18px;display:grid;place-items:center;color:var(--db-muted);flex:none}
+  .fb-x:hover{background:var(--db-hover);color:var(--db-text)}
+  @media (max-width:900px){
+  /* 编辑器查找条窄档已改由容器查询驱动（900），见文末 v4.3 回写层；此处不再按视口重复，避免两套断点互相打脸 */
+  }
 
   /* ===== 单元格编辑面板：默认高度 150（头部 25 单行工具条 + 正文可编辑） ===== */
   .cell-edit{height:150px;flex:none;display:flex;flex-direction:column;background:var(--db-panel);overflow:hidden}
@@ -362,7 +394,7 @@
 
   <!-- 二层 26 -->
   <div class="taskstrip">
-    <button class="task-new"><svg class="ic s12"><use href="#i-plus"/></svg>新建任务</button>
+    <button class="task-new" aria-label="新建任务" title="新建任务"><svg class="ic s12"><use href="#i-plus"/></svg><span class="tn-label">新建任务</span></button>
     <div class="tabs" role="tablist">
       <div class="tab" role="tab"><svg class="ic s12"><use href="#i-table"/></svg><span class="tab-label">orders</span><span class="tab-close"><svg class="ic s11"><use href="#i-close"/></svg></span></div>
       <div class="tab active" role="tab" aria-selected="true"><svg class="ic s12"><use href="#i-fn"/></svg><span class="tab-label">SQL-1</span><span class="tab-close" role="button" aria-label="关闭 SQL-1 页签"><svg class="ic s11"><use href="#i-close"/></svg></span></div>
@@ -526,22 +558,19 @@
 <span class="kw">WHERE</span> o.status = <span class="str">'已支付'</span>
 <span class="kw">GROUP BY</span> o.<mark>customer_name</mark>
 <span class="kw">LIMIT</span> <span class="num">100</span>;</div>
-        <!-- 查找 / 替换浮层：宿主可能占用 Ctrl+F、Ctrl+R，故用 Ctrl+Alt+F / Ctrl+Alt+R -->
-        <div class="cm-find" role="search" aria-label="编辑器查找与替换">
-          <div class="cmf-row">
-            <span class="cmf-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="customer_name" aria-label="查找"><span class="fb-count">1 / 2</span></span>
-            <button class="fb-btn" aria-label="上一个"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
-            <button class="fb-btn" aria-label="下一个"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
-            <button class="cmf-act" aria-pressed="false">Aa</button>
-            <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
-          </div>
-          <div class="cmf-row">
-            <span class="cmf-field"><input value="customer_name AS 客户" aria-label="替换为"></span>
-            <button class="cmf-act">替换</button>
-            <button class="cmf-act">全部替换</button>
-          </div>
-          <div class="cmf-foot"><span>Ctrl+Alt+F 查找</span><span>Enter 下一个</span><span>Esc 关闭</span><span style="margin-left:auto">支持正则 / 区分大小写</span></div>
-        </div>
+      </div>
+
+      <!-- 查找 / 替换条：整行 26，与结果查找条同构，贴编辑器底部，不遮挡任何一行（D4 / E1 替代旧右上浮层） -->
+      <div class="findbar cm-findbar" role="search" aria-label="编辑器查找与替换">
+        <span class="fb-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="customer_name" aria-label="查找"><span class="fb-count">1 / 2</span></span>
+        <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
+        <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+        <button class="fb-act" aria-pressed="true" aria-label="区分大小写">Aa</button><button class="fb-act" aria-pressed="false" aria-label="使用正则表达式">.*</button><button class="fb-act" aria-pressed="false" aria-label="全词匹配">W</button>
+        <span class="fb-rule"></span>
+        <span class="fb-field rep"><input value="customer_name AS 客户" aria-label="替换为"></span>
+        <button class="fb-act">替换</button>
+        <button class="fb-act">全部替换</button>
+        <button class="fb-btn fb-x" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
       </div>
 
       <div class="split" role="separator" aria-label="调整编辑器高度"></div>
@@ -549,13 +578,14 @@
       <section class="results">
         <div class="res-head">
           <div class="rtabs" role="tablist">
-            <div class="rtab" role="tab">消息</div>
-            <div class="rtab new-dot" role="tab" title="摘要（新增需求 · 需开发）">摘要</div>
-            <div class="rtab active" role="tab" aria-selected="true">结果</div>
+            <div class="rtab" role="tab"><span class="rtab-label">消息</span><button class="rtab-close" aria-label="关闭消息页签" title="关闭消息页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="rtab new-dot" role="tab" title="摘要（新增需求 · 需开发）"><span class="rtab-label">摘要</span><button class="rtab-close" aria-label="关闭摘要页签" title="关闭摘要页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="rtab active" role="tab" aria-selected="true"><span class="rtab-label">结果 1</span><button class="rtab-close" aria-label="关闭结果页签 1" title="关闭结果页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
+            <div class="rtab" role="tab"><span class="rtab-label">结果 2</span><button class="rtab-close" aria-label="关闭结果页签 2" title="关闭结果页签"><svg class="ic"><use href="#i-close"/></svg></button></div>
           </div>
           <div class="stat-chip"><svg class="ic s11"><use href="#i-check"/></svg>成功</div>
           <div class="res-actions">
-            <button class="icon-btn" aria-label="单元格编辑器" title="单元格编辑器（F2 / 双击单元格）"><svg class="ic s12"><use href="#i-edit"/></svg></button>
+            <button class="icon-btn" aria-label="单元格编辑器" title="单元格编辑器（双击单元格）"><svg class="ic s12"><use href="#i-edit"/></svg></button>
             <button class="icon-btn" aria-label="收起结果区" title="收起结果区（Ctrl+J · 设计建议）"><svg class="ic s12" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
             <button class="icon-btn" aria-label="复制结果（Ctrl+C）" title="复制结果（Ctrl+C）"><svg class="ic s12"><use href="#i-copy"/></svg></button>
             <button class="icon-btn" aria-label="导出 CSV" title="导出 CSV"><svg class="ic s12"><use href="#i-down"/></svg></button>
@@ -564,11 +594,11 @@
         </div>
 
         <div class="grid-wrap">
-          <!-- 窄档 W8：表宽 784 = 36 + Σ列宽，容器 808，右端留 24 不铺满 -->
-          <table class="grid" style="width:784px">
+          <!-- 窄档 W8：表宽 794 = 外框 2 + Σ列宽 792；容器实测 804，右端留 10 不铺满（列宽下限 max(88, 列名宽+16)） -->
+          <table class="grid" style="width:794px">
             <colgroup>
-              <col style="width:36px"><col style="width:112px"><col style="width:134px"><col style="width:84px">
-              <col style="width:76px"><col style="width:90px"><col style="width:90px"><col style="width:162px">
+              <col style="width:36px"><col style="width:112px"><col style="width:134px"><col style="width:88px">
+              <col style="width:88px"><col style="width:90px"><col style="width:90px"><col style="width:154px">
             </colgroup>
             <thead>
               <tr>
@@ -597,7 +627,20 @@
           <span class="fb-field"><svg class="ic s11"><use href="#i-search"/></svg><input value="待支付" aria-label="在结果中查找"><span class="fb-count">1 / 3</span></span>
           <button class="fb-btn" aria-label="上一个命中"><svg class="ic s11" style="transform:rotate(-90deg)"><use href="#i-chev"/></svg></button>
           <button class="fb-btn" aria-label="下一个命中"><svg class="ic s11" style="transform:rotate(90deg)"><use href="#i-chev"/></svg></button>
+          <button class="fb-scope" aria-haspopup="menu" aria-expanded="true">查找数据<svg class="ic s11"><use href="#i-chev"/></svg></button>
           <span class="fb-hint"><span class="kbd">Esc</span> 清除</span>
+          <button class="fb-btn" aria-label="关闭查找"><svg class="ic s11"><use href="#i-close"/></svg></button>
+          <!-- 条件下拉：五项文案与 navicat 左下「查找数据」一致；前二单选、后三多选 -->
+          <div class="fb-menu" role="menu" aria-label="查找条件">
+            <div class="fb-grp">查找范围 · 单选</div>
+            <label class="fb-mi"><input type="radio" name="fbScope" checked>查找数据</label>
+            <label class="fb-mi"><input type="radio" name="fbScope">查找字段</label>
+            <div class="fb-sep"></div>
+            <div class="fb-grp">选项 · 多选</div>
+            <label class="fb-mi"><input type="checkbox" checked>全部高亮显示</label>
+            <label class="fb-mi"><input type="checkbox">递进搜索</label>
+            <label class="fb-mi"><input type="checkbox">大小写符合</label>
+          </div>
         </div>
 
         <div class="split" role="separator" aria-label="调整单元格编辑面板高度"></div>
@@ -674,5 +717,39 @@
     tab.classList.add('active')
   }))
 </script>
+
+<!-- ===== v4.3 回写层（纯追加，不改上方任何既有行号）：六项已裁决但稿内未落地 =====
+     追加理由同主稿：不移动既有行，下游按「选择器 + 片段」回填；位置在末尾 → 同特异性覆盖天然生效。 -->
+<style id="v43-writeback">
+  /* ── m06② 结果页签：左内距 10 / 右内距 6 / 内部 gap 3 ──
+     chip 高不写死，由 align-self:stretch 撑到与页签条等高；stretch 是设计意图。 */
+  .rtab{align-self:stretch}
+
+  /* ── m07③ 行号列右边线分档（意图登记，值未改）──
+     数据段 = --db-grid-line（与数据格同档）；表头段 = --db-line-strong（强一档）。
+     实现在 .grid td.rownum / .grid th.rownum；「同档 vs 强一档」是设计意图，勿统一成同色。 */
+
+  /* ── m09④ 窄档「＋新建任务」26×26 纯图标（D41）──
+     本稿本身就是窄档默认态，故不加视口条件；文字收进 .tn-label 隐藏，语义交给 title / aria-label。 */
+  .task-new{width:26px;height:26px;padding:0;justify-content:center;gap:0}
+  .task-new .tn-label{display:none}
+
+  /* ── m05⑤ 编辑器查找条窄档按「容器」收（900），不按视口 ──
+     容器取 .center（编辑器 + 结果整列，宽度 = 编辑器宽）；只隐藏替换区与提示，
+     Aa / .* / W 三个开关保留（开关判据 = 带 aria-pressed 的 .fb-act）。 */
+  .center{container-type:inline-size;container-name:db-find}
+  @container db-find (max-width:900px){
+    .cm-findbar .fb-field.rep,
+    .cm-findbar .fb-act:not([aria-pressed]),
+    .cm-findbar .fb-rule,
+    .cm-findbar .fb-hint{display:none}
+  }
+
+  /* ── m14⑥ 全局焦点环 = 默认层：:where() 把特异性压到 (0,1,0) ──
+     任何具名组件规则（≥0,1,1）都能直接覆盖，不需要 !important 或加码。 */
+  :where(.board) :where(button,input,select,textarea):focus-visible{outline:2px solid var(--db-accent);outline-offset:2px}
+
+  /* ── m06① 动作键：本稿为窄档，动作键恒为纯图标 24×24，不设宽档文字形态 ── */
+</style>
 </body>
 </html>

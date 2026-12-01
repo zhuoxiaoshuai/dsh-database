@@ -15,7 +15,7 @@
 ../plugin-installer/scripts/pack.ps1 -List -Json
 ```
 
-默认只打包。`-Install` 才安装；单插件默认只输出 EXE，多插件额外输出 ZIP。`-ZipMode Auto|Always|Never` 控制 ZIP；`-NoExe` 仅 TGZ。版本每个任务递增一次，检查依赖与有效锁后才递增。直接 `npm pack`／`npm run pack:tgz` 自动准备一次，不递增版本。
+默认只打包。`-Install` 才安装；单插件默认只输出 EXE，多插件额外输出 ZIP。`-ZipMode Auto|Always|Never` 控制 ZIP；`-NoExe` 仅 TGZ。版本每个任务递增一次，检查依赖与有效锁后才递增。直接 `npm pack`／`npm run pack:tgz` 自动准备一次，不递增版本。需要停止正在运行的任务时执行 `../plugin-installer/cancel.cmd`；安装阶段默认拒绝，确需停止安装才用 `--force`，完成后任务标为 `cancelled`，已发布产物不回滚；进程已退出但状态未清理时，同一命令会清理残留锁。
 
 `npm run install:desktop` 委托同一公共流程，明确执行打包与安装；`scripts/build-win-exe.ps1` 委托公共打包入口。数据库独立运行：
 
@@ -101,3 +101,71 @@ node scripts/standalone-package-acceptance.mjs
 打包器的 `out` 仅保留最新交付物，各插件上一成功版在 `.pack/previous`。数据库运行依赖不再按打包任务复制到 out；项目的 `artifacts/standalone-runtime` 按有效指纹保留最近两份，临时嵌入副本随任务清理。`scripts/organize.ps1 -DryRun` 可预览旧目录整理，实际整理保留未知文件到 `.pack/review`。此前版本与任务数据是历史验收证据，其旧输出路径不保证仍存在。
 
 本次目录整理与回归结果见 [打包目录验收](packaging-directory-acceptance.md)。
+
+
+## 开发依赖与共享运行时
+
+仓库开发统一使用 `npm ci` 和 `package-lock.json`，不维护根目录 pnpm 锁文件。DSH profile 内的 pnpm 配置属于宿主，由宿主验收脚本管理。
+
+插件和独立工作台继续由同一个包分发。Host 与 serve 入口共享 `lib/runtime-*.js`，这些文件必须与入口一起交付，不能只复制入口文件。共享文件位于 lib 根目录，以保持 Worker 的相对地址。独立入口的依赖闭包不包含 DSH 工具 SDK；工具定义工厂由插件注册入口传入。
+
+## 装包验收三件套（2026-11-15）
+
+报「装好了」必须附 `npm run verify:install` 的三行输出。版本号只认**安装目录内** `package.json` 的实测值，不认构建日志或终端里的字符串。
+
+```powershell
+npm run verify:install                                  # 默认安装目录 + 工作区 lib/client.js mtime 作为构建起点
+npm run verify:install -- --since 2026-11-15T03:00:00    # 显式指定本次构建开始时间（ISO 或文件路径）
+npm run verify:install -- --dir <安装目录>               # 校对别的安装目录
+```
+
+三项同时成立才 exit 0，任一项不成立 exit 1 并打印 `不满足: <项名>`：
+
+1. 安装目录 `package.json` 的 `version` 等于工作区 `package.json`；
+2. 安装目录 `lib/client.js` 的 sha256 等于工作区 `lib/client.js`；
+3. 安装目录 `package.json` 与 `lib/client.js` 的 mtime 都**严格晚于**构建开始时间（默认取工作区 `lib/client.js` 的 mtime 作为下界，两者相等也算未重新落盘）。
+
+实现见 `scripts/verify-install.mjs`。2026-11-15 02:18 那版实测输出：
+
+```
+[1/3] version installed=0.1.0-alpha.12.198  workspace=0.1.0-alpha.12.198  PASS
+[2/3] sha256  installed=f15339a7…f63cf9  workspace=f15339a7…f63cf9  PASS
+[3/3] mtime   installed=2026-11-15 02:18:47 / 2026-11-15 02:18:47  buildStart=2026-11-15 02:18:40 (工作区 lib/client.js mtime)  PASS
+RESULT: PASS (3/3)
+```
+
+### install:desktop 实际做了什么
+
+`npm run install:desktop` 只有一行转发（`scripts/install-desktop.mjs:6`）：
+
+```
+node <repo>/../plugin-installer/scripts/pack-core.mjs database --no-exe --install
+```
+
+后续全部由公共 `plugin-installer` 完成，插件侧没有任何文件复制逻辑：
+
+1. `pack-core.mjs`：递增 package.json 版本 → `npm run pack:prepare`（即 `npm run build`）→ `npm pack` → 校验 tgz → 发布到 `plugin-installer/out/` → 写 `.pack/logs/<task>/manifest.json` → 调 `install-packages.ps1 -Manifest`。
+2. `install-packages.ps1:141-149` 解析目标 profile：优先 `%DSH_HOME%\profiles\desktop`，否则 `%USERPROFILE%\.dsh\profiles\desktop`（要求该目录已有 `package.json`，否则视为未安装宿主）。`:96-105` 把 tgz 与安装支持文件复制到 `%TEMP%\dsh-local-install-<8位随机>`，在该临时目录执行 `cmd /c install.cmd`，结束后删除临时目录。
+3. `install.cmd:422-425` 把 tgz 再复制进 `%USERPROFILE%\.dsh\plugin-inbox\dsh-database-<版本>-<tgz哈希前12位>\dsh-database-<版本>.tgz`，随后 `:271-282` 用宿主自带 pnpm 执行 `pnpm add <该 tgz>`；`:635-655` 读安装目录 `package.json` 校验版本。
+4. 因此安装结果只有两处落盘：`profiles\desktop\node_modules\dsh-database`（pnpm 解包，实际被加载的代码）和 `plugin-inbox` 里的 tgz 副本（供 pnpm 以内容唯一路径建链）。没有别的拷贝动作，也没有写注册表/系统目录。
+
+`--no-exe` 使流程跳过 EXE/ZIP 打包，所以一次 install 既不会生成安装器，也不会生成 `win-unpacked`。本机实测：`G:\ai\DSH\dist\win-unpacked`、`G:\ai\DSH\plugin-installer\dist\win-unpacked`、`G:\ai\DSH\dsh-database\dist\win-unpacked`、`D:\install\deepseek herness\win-unpacked` 四处均不存在；两个仓库的 `.ps1/.mjs/.json/.md` 里也没有 `win-unpacked` 字样。`G:\ai\DSH\dist` 现存的是 9 月的旧安装器产物（`DSH-Plugins-Setup*.exe`、`dsh-remote-exec`、`dsh-better-sidebar`），与本次数据库安装无关。
+
+本次 02:18 运行的实际片段（`.pack/logs/2cfcf37c-…/build.log`）：
+
+```
+[database:prepare] > dsh-database@0.1.0-alpha.12.198 build
+[gen-database-css] embedded 205467 bytes from 267 slices
+[INSTALL-TARGET] DeepSeek Harness (desktop)
+[INSTALL-PROFILE] C:\Users\Administrator\.dsh\profiles\desktop
+[VERIFY-OK] installed version 0.1.0-alpha.12.198 as dsh-database
+[INSTALL-OK] dsh-database 0.1.0-alpha.12.198 installed
+```
+
+### 为什么包里没有 style.css
+
+`package.json` 的 `files` 没有直接列出客户端 `.css`；样式由 `src/client/style-css.ts`（由 `scripts/gen-database-css.cjs` 生成）以字符串形式编进 `lib/client.js`，由客户端注入 `<style>`。判断某条 CSS 修复是否在包里，正确做法是检索 `lib/client.js` 里的内嵌 CSS，而不是去包里找客户端 `style.css`——找不到是正常的，不代表包坏了。
+
+但 `files` 包含 `lib/preview` 目录，构建生成的 `lib/preview/preview.css` 会随目录进入发布包，并由 `src/serve.ts` 和 standalone 路由实际提供。它是独立发布资源，排障时应检查该路径，不能与内嵌的客户端样式混为一谈。
+
+注意产物里的字面量经过 esbuild 的 ASCII 转义（中文与 `\uXXXX` 序列），直接量字节数会偏大：198 版字面量 227486 字节，而构建日志同一份 CSS 的生成值为 205467 字节 / 267 slices。核对修复项时按选择器原文检索即可（ASCII 选择器不受转义影响）；需要比对字节数与哈希时，先把 `\uXXXX` 反转义成真实字符再计算。

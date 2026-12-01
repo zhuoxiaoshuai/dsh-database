@@ -122,3 +122,14 @@ STOP-LOSS 触发：SL-x
 | `modules[].status` | `planned` / `in-progress` / `verifying` / `reviewing` / `done` / `blocked`（`blocked` 只能用于 SL 触发，不是设计缺口） |
 | `modules[].review` | `{reviewer, round, items:{RV-1:…}, verdict}`，评审未填 = 未完成 |
 | `modules[].landed` | 已落地的既成事实（如 m05 的 Ctrl+F） |
+
+## 7. 已知红（非回归，2026-11-15 立）
+
+本清单只收两类：**目标值尚未落地**、**归属未收口**。它**不是豁免清单**——条目照样算红、照样挡闸门，只是让下一个人看见红先查这里，别误判成「新坏」。每条必须带：日期 / 闸门 / 实测值 / 阈值 / 归属模块 / 性质。目标值落地或归属收口后即从本表删除，不留历史豁免。
+
+| 日期 | 闸门 | 实测 | 归属 | 性质 |
+|---|---|---|---|---|
+| 2026-11-15 | `npm run test:style-gate` | `FAIL`，`violations=1`：`grid-detail@720 dark` 的 `span.db-cell-text "1"` 对比度 1.77（阈值 ≥4.5） | m07 结果网格（暗色单元格文字色） | 归属未收口：**不是回归**，与本轮 m05 查找条字号改动无关；等 m07 定「改字色还是改底色」 |
+| 2026-11-15（同日已归零） | `npm run test:style-gate` | 曾 `violations=30`：m05 查找条 `count 10 / foot 9.5 / replace 11 / close 0` 与 CM 原生按钮字号 | m05 编辑器查找面板 | 目标值未落地，**不是回归**；已随 `m05-03.css` 统一 ≥12px 归零，未建任何豁免 |
+
+判定口径：闸门红 → 先查本表命中与否；命中即按表内归属推进，**不得**改判据、不得批量豁免；未命中才按新回归处理。
