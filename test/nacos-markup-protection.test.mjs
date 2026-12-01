@@ -65,17 +65,17 @@ test('Host XML/HTML SIT preview and write redact secrets and preserve originals;
       assert.equal(input.content,content.replace('80','81'));content=input.content;writes++;return {saved:true}
     }
     const change={namespaceId:'',group:'G',dataId:'app.'+type,kind:'update',type,expectedMd5:'m',edits:[{oldText:'80',newText:'81'}]}
-    const preview=await service.request('owner',connection,'nacos-preview',change,'ai',send,()=>{})
+    const preview=await service.request({ owner: 'owner', connection, action: 'nacos-preview', input: change, actor: 'ai' }, send, ()=>{})
     assert.equal(JSON.stringify(preview).includes('keep-private'),false)
-    await service.request('owner',connection,'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{})
+    await service.request({ owner: 'owner', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{})
     assert.equal(writes,1);assert.ok(content.includes('keep-private'))
-    for(const environment of ['uat','pvt'])await assert.rejects(service.request('owner',{...connection,environment},'nacos-preview',change,'ai',send,()=>{}),/SIT/)
+    for(const environment of ['uat','pvt'])await assert.rejects(service.request({ owner: 'owner', connection: {...connection,environment}, action: 'nacos-preview', input: change, actor: 'ai' }, send, ()=>{}),/SIT/)
     const absent=async()=>{throw Object.assign(new Error('missing'),{category:'not-found'})}
     const creation={...change,kind:'create',content}
-    await assert.rejects(service.request('owner',connection,'nacos-preview',creation,'ai',absent,()=>{}),/敏感凭据/)
-    if(type==='html')await assert.rejects(service.request('owner',connection,'nacos-preview',{...creation,content:'<script>ordinary code</script>'},'ai',absent,()=>{}),/敏感凭据/)
+    await assert.rejects(service.request({ owner: 'owner', connection, action: 'nacos-preview', input: creation, actor: 'ai' }, absent, ()=>{}),/敏感凭据/)
+    if(type==='html')await assert.rejects(service.request({ owner: 'owner', connection, action: 'nacos-preview', input: {...creation,content:'<script>ordinary code</script>'}, actor: 'ai' }, absent, ()=>{}),/敏感凭据/)
     const safeCreate={...creation,content:type==='xml'?'<root port="80"/>':'<p>80</p>'}
-    assert.ok((await service.request('owner',connection,'nacos-preview',safeCreate,'ai',absent,()=>{})).previewToken)
+    assert.ok((await service.request({ owner: 'owner', connection, action: 'nacos-preview', input: safeCreate, actor: 'ai' }, absent, ()=>{})).previewToken)
   }
 })
 

@@ -1,7 +1,10 @@
+import { getSqlDialect } from '../src/host/dialects/registry.mjs'
+const MYSQL_TABLE_TYPE_SQL = getSqlDialect('mysql').writableObjectStatement('', '').sql
+const ORACLE_OBJECT_TYPE_SQL = getSqlDialect('oracle').writableObjectStatement('', '').sql
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { authorizeSelect, authorizeStatement } from '../src/host/query-policy.mjs'
-import { assertWritableTargets, blockedWriteObjectMessage, MYSQL_TABLE_TYPE_SQL, ORACLE_OBJECT_TYPE_SQL } from '../src/host/query.mjs'
+import { assertWritableTargets, blockedWriteObjectMessage } from '../src/host/query.mjs'
 
 test('catalog SELECT against a view remains authorized', async () => {
   const mysql = await authorizeSelect('mysql', 'SELECT * FROM v_orders LIMIT 100', 'business')

@@ -14,6 +14,7 @@ const RUNTIME_FIELDS = ['id', 'workerEntry', 'requiresPassword', 'actions', 'doc
 const sources = [
   ['mysql', () => getSqlDataSource('mysql')],
   ['oracle', () => getSqlDataSource('oracle')],
+  ['oceanbase-oracle', () => getSqlDataSource('oceanbase-oracle')],
   ['redis', () => getRedisDataSource('redis')],
 ]
 
@@ -34,7 +35,7 @@ test('两套注册层的注册 id 集合一致', () => {
   const providerIds = [...registeredSqlDataSources(), 'redis']
   const moduleProviderIds = hostModules.ids().filter(id => ['sql', 'redis'].includes(hostModules.get(id).family))
   assert.deepEqual(new Set(providerIds), new Set(moduleProviderIds), 'Provider 注册表与 hostModules 的 SQL/Redis 注册集合不一致')
-  assert.deepEqual([...registeredSqlDataSources()], ['mysql', 'oracle'], 'SQL Provider 注册表应恰好是 mysql/oracle')
+  assert.deepEqual([...registeredSqlDataSources()], ['mysql', 'oracle', 'oceanbase-oracle'], 'SQL Provider 注册表应包含三个 SQL 来源')
   assert.deepEqual(hostModules.ids().filter(id => !providerIds.includes(id)), ['kafka', 'nacos'], '没有 .mjs Provider 的来源应恰好是 kafka/nacos')
   for (const id of ['kafka', 'nacos']) assert.throws(() => getSqlDataSource(id), /不是 SQL 数据源/, `${id} 不应进入 SQL 注册表`)
 })

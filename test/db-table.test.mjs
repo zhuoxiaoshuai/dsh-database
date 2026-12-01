@@ -37,7 +37,7 @@ test('active row class is only the grid selection marker', () => {
   assert.equal(dbRowClass(false), '')
 })
 
-test('search tree uses the connection branch, and the query grid and Redis toolbar stay specialized', () => {
+test('search tree uses the connection branch, and the query grid keeps editing and resource headings share actions', () => {
   const tree = read('../src/client/workspace/tree/search-tree.tsx')
   const grid = read('../src/client/data-grid.tsx')
   const toolbar = read('../src/client/redis/key-toolbar.tsx')
@@ -47,16 +47,20 @@ test('search tree uses the connection branch, and the query grid and Redis toolb
   const css = read('../src/client/style.css')
   const results = read('../src/client/kafka/results.tsx')
   assert.match(tree, /TreeBranch/)
-  assert.match(tree, /db-object-head/)
+  assert.doesNotMatch(tree, /db-object-head/)
+  assert.match(tree, /db-object-list-toggle/)
   assert.match(tree, /button type="button" className="db-tree-label"/)
   assert.match(tree, /db-search-tree-body db-conn-tree/)
   assert.match(grid, /onEditStart/)
   assert.match(grid, /onEditCommit/)
   assert.match(toolbar, /TTL/)
   assert.match(toolbar, /设置 TTL/)
-  assert.match(overview, /ResourceHeading title=\{headingTitle/)
+  assert.match(overview, /title=\{headingTitle/)
   assert.match(overview, /const headingTitle: React\.ReactNode = groupTopicDetail/)
-  assert.match(overview, /ActionMenu label="更多 Kafka 操作"/)
+  // 列表态不挂操作菜单，只有选中对象时才提供「更多 Kafka 操作」
+  assert.match(overview, /actionLabel=\{selected \? '更多 Kafka 操作' : undefined\}/)
+  assert.match(overview, /actionItems=/)
+  assert.match(toolbar, /ResourceHeading/)
   assert.doesNotMatch(overview, /db-sql-toolbar-btn/)
   assert.match(describe, /DbTable/)
   assert.match(describe, /heading = true/)

@@ -2,6 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { connectionBridge } from '../src/client/connection-bridge.ts'
 
+test('connection bridge separates required host, delegated window, and standalone preview endpoints', async () => {
+  const previousFetch = globalThis.fetch
+  const urls = []
+  globalThis.fetch = async url => { urls.push(String(url)); return { ok: true, json: async () => ({ connections: [] }) } }
+  try {
+    const base = { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) }
+    await connectionBridge('conversation 1', base).listWorkspace()
+    await connectionBridge('conversation 1', base, false, true).listWorkspace()
+    await connectionBridge('local-preview', base, true).listWorkspace()
+    assert.deepEqual(urls, [
+      '/plugins/database/connections?conversationId=conversation%201',
+      '/plugins/database/window/connections?conversationId=conversation%201',
+      '/api/database/connections?conversationId=local-preview',
+    ])
+  } finally { globalThis.fetch = previousFetch }
+})
+
 test('source request bridge binds action to saved connection identity and generation', async () => {
   const calls = []
   const previousFetch = globalThis.fetch

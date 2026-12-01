@@ -115,6 +115,28 @@ test('failed topic metrics produce an explicitly incomplete group summary', asyn
   assert.equal(result.totalLag, null); assert.equal(result.knownLag, '30'); assert.equal(result.complete, false)
 })
 
+test('any unknown partition Lag makes group-topic detail incomplete while retaining known Lag', async () => {
+  for (const status of ['uncommitted', 'before-earliest', 'beyond-end', 'unreadable']) {
+    const runtime = fixture()
+    runtime.commits.active.orders = status === 'uncommitted' ? ['10', '-1']
+      : status === 'before-earliest' ? ['10', '-1'] : status === 'beyond-end' ? ['10', '120'] : ['10', '80']
+    if (status === 'unreadable') {
+      const original = runtime.admin.fetchOffsets
+      runtime.admin.fetchOffsets = input => input.groupId === 'active'
+        ? original(input).then(rows => rows.map(row => row.topic === 'orders'
+          ? { ...row, partitions: row.partitions.map((part, index) => index === 1 ? { ...part, errorCode: 2 } : part) } : row))
+        : original(input)
+    }
+    const originalEnds = runtime.admin.fetchTopicOffsets
+    runtime.admin.fetchTopicOffsets = topic => originalEnds(topic).then(rows => rows.map(row => row.partition === 1 && status === 'before-earliest'
+      ? { ...row, low: '20' } : row))
+    const detail = await describeKafkaGroupTopic(runtime, 'active', 'orders')
+    assert.deepEqual(detail.partitions.map(row => row.lag), ['90', null], status)
+    assert.equal(detail.complete, false, status)
+    assert.equal(detail.cleanupWarning, undefined)
+  }
+})
+
 test('partial Offset ACL does not hide known assignments, hosts or historical associations', async () => {
   const runtime = fixture(), original = runtime.admin.fetchOffsets
   runtime.admin.fetchOffsets = input => input.groupId === 'active' ? Promise.reject(new Error('Offset ACL')) : original(input)
@@ -145,6 +167,24 @@ test('topic detail and list carry ISR health while list never queries consumptio
   assert.equal(partial.complete, false); assert.equal(partial.partitions[0].health, '副本未同步'); assert.equal(partial.partitions[0].high, '')
   runtime.admin.fetchTopicOffsets = async () => { throw Object.assign(new Error('offline'), { name:'KafkaJSConnectionError' }) }
   await assert.rejects(describeKafkaTopic(runtime, 'orders'), /offline/)
+})
+
+test('Kafka catalog metadata preserves prototype-like Topic and Group names as own properties', async () => {
+  const names = ['__proto__', 'constructor', 'toString', 'ordinary']
+  for (const kind of ['topics', 'groups']) {
+    const runtime = fixture()
+    runtime.admin.listTopics = async () => names
+    runtime.admin.listGroups = async () => ({ groups: names.map(groupId => ({ groupId })) })
+    runtime.admin.describeGroups = async ids => ({ groups: ids.map(groupId => ({ groupId, state: 'Stable', members: [] })) })
+    const result = await describeKafkaCatalog(runtime, kind, {})
+    assert.deepEqual(Object.keys(result.metadata), names)
+    assert.deepEqual(Object.hasOwn(result.metadata, '__proto__'), true)
+    for (const name of names) {
+      assert.equal(Object.hasOwn(result.metadata, name), true)
+      assert.equal(typeof result.metadata[name], 'object')
+    }
+    assert.deepEqual(Object.entries(JSON.parse(JSON.stringify(result.metadata))), Object.entries(result.metadata))
+  }
 })
 
 test('inspection cache isolates runtimes, honors refresh, expires and does not cache incomplete or failed results', async () => {

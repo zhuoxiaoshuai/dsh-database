@@ -14,6 +14,16 @@ test('live result requires complete captured identity and source payload', () =>
     assert.equal(documentResult({ ...envelope, ...patch }), undefined)
   assert.equal(documentResult({ ...envelope, identity: { ...identity, context: { schema: 4 } } }), undefined)
 })
+test('user execution envelopes do not require an AI conversation owner', () => {
+  const { conversationId: _conversationId, ...userIdentity } = identity
+  const envelope = { identity: userIdentity, executionId: 'user-execution', result }
+  assert.equal(documentResult(envelope), envelope)
+  assert.equal(ownsDocumentResult(userIdentity, owner), true)
+  assert.equal(sameDocumentResultTarget(userIdentity, owner), true)
+  assert.equal(documentResult({ ...envelope, identity: { ...userIdentity, initiator: 'ai' } }), undefined)
+  for (const patch of [{ connectionId: 'other' }, { generation: 'other' }, { context: { schema: 'other' } }, { queryRevision: 4 }, { documentText: 'SELECT 2' }])
+    assert.equal(ownsDocumentResult({ ...userIdentity, ...patch }, owner), false)
+})
 test('selection belongs to full document; target/revision/controller/source/session/generation all constrain current result', () => {
   assert.equal(ownsDocumentResult(identity, owner), true)
   for (const patch of [{ conversationId: 'other' }, { generation: 'g2' }, { connectionId: 'd' }, { unsaved: true }])

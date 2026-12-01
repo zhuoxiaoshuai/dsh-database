@@ -43,3 +43,16 @@ test('Redis knowledge is connection-bound, versioned and rejects known credentia
   store.archiveKnowledge('redis', first.id, 'a', store.getKnowledge('redis', first.id, 'a').archiveGuard)
   assert.equal(store.searchKnowledge('redis', 'a').length, 0)
 })
+
+test('command titles are deduped across connections and data sources without renaming the saved entry', t => {
+  const store = new SqlTemplateStore(temporaryDirectory(t, 'knowledge-titles-'))
+  const first = store.publishKnowledge({ sourceId: 'redis', connectionId: 'a', text: 'GET a', title: '查看订单' })
+  const second = store.publishKnowledge({ sourceId: 'redis', connectionId: 'a', text: 'GET b', title: '查看订单' })
+  const third = store.publishKnowledge({ sourceId: 'kafka', connectionId: 'b', text: 'TOPICS', title: '查看订单' })
+  assert.deepEqual([first.title, second.title, third.title], ['查看订单', '查看订单 2', '查看订单 3'])
+  // 同一条原地更新两次：排除自身，不能把自己改成「查看订单 2」。
+  assert.equal(store.publishKnowledge({ sourceId: 'redis', connectionId: 'a', id: first.id, expectedVersion: 1, text: 'GET a', title: '查看订单' }).title, '查看订单')
+  assert.equal(store.publishKnowledge({ sourceId: 'redis', connectionId: 'a', id: second.id, expectedVersion: 1, text: 'GET b', title: '查看订单 2' }).title, '查看订单 2')
+  const visible = store.searchKnowledge('redis', 'a').map(item => item.title)
+  assert.deepEqual(visible.sort(), ['查看订单', '查看订单 2'])
+})

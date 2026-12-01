@@ -91,6 +91,7 @@ test('standalone page is loopback-only and stores connections outside DSH', asyn
   })
   const wrongHost = await request(started.port, { host: 'evil.example' })
   assert.equal(wrongHost.status, 403)
+  assert.equal((await request(started.port, { path: '//[' })).status, 400)
   const page = await request(started.port)
   assert.equal(page.status, 200)
   assert.match(page.body, /数据库工作台/)
@@ -113,6 +114,22 @@ test('standalone page is loopback-only and stores connections outside DSH', asyn
   assert.equal(existsSync(join(root, 'database-workspace.json')), true)
   assert.equal(existsSync(join(dshHome, 'database')), false)
   assert.equal(existsSync(join(dshHome, 'database', 'database-workspace.json')), false)
+
+  const accepted = new Promise(resolve => started.server.once('request', resolve))
+  const stalled = httpRequest(origin + '/api/database/connections', {
+    method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', 'Content-Length': '20' },
+  })
+  stalled.on('error', () => {}) // Closing the workbench closes this incomplete request.
+  stalled.write('{')
+  await accepted
+  try {
+    let timeout
+    try {
+      await Promise.race([started.close(), new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Standalone shutdown waited for the active request')), 3000)
+      })])
+    } finally { clearTimeout(timeout) }
+  } finally { stalled.destroy() }
 })
 
 test('launch arguments reject unknown flags', () => {

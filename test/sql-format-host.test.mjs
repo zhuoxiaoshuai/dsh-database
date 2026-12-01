@@ -12,10 +12,10 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect}: canonical Host rang
   const executions = new ExecutionStore(directory)
   const service = new ConnectionService(() => true, directory, pathToFileURL(join(process.cwd(), 'test/fixtures/database-worker.mjs')), undefined, executions)
   t.after(() => service.dispose())
-  const connection = await service.open('owner', connectionInput({ dialect }), false)
+  const connection = await service.open(connectionInput({ dialect }), false)
   const id = connection.id
-  const get = () => service.getExecutionDocument('owner', id)
-  const set = text => service.updateExecutionDocument('owner', id, text, 'ai', get().revision, undefined, { schema: 'app' })
+  const get = () => service.getExecutionDocument(id)
+  const set = text => service.updateExecutionDocument(id, text, 'ai', get().revision, undefined, { schema: 'app' })
   const sql = 'SELECT * FROM t WHERE code IN (A001 A002); SELECT 9;'
   set(sql)
   const before = get()
@@ -34,30 +34,30 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect}: canonical Host rang
     { ...request, source: 'user' },
     { ...request, source: 'system' },
   ]) {
-    assert.throws(() => service.updateExecutionDocumentFromBrowser('owner', id, bad))
+    assert.throws(() => service.updateExecutionDocumentFromBrowser(id, bad))
     assert.deepEqual(get(), before)
   }
-  const converted = service.updateExecutionDocumentFromBrowser('owner', id, request)
+  const converted = service.updateExecutionDocumentFromBrowser(id, request)
   assert.equal(converted.text, result.text)
   assert.equal(converted.controller, 'user')
   assert.equal(converted.controllerReason, 'user-edit')
   assert.equal(converted.revision, before.revision + 1)
   assert.deepEqual(converted.context, before.context)
   assert.equal(executions.list('owner').length, 0, 'formatting creates no SQL execution')
-  service.controlExecutionDocument('owner', id, 'ai', undefined, undefined, get().revision)
+  service.controlExecutionDocument(id, 'ai', undefined, undefined, get().revision)
   const original = 'select id from records; SELECT 9;'
   set(original)
   const doc = get()
   const range = { from: 0, to: original.indexOf(';') + 1 }
   const formatted = prepareSqlFormat(original, dialect, range)
-  const saved = service.updateExecutionDocumentFromBrowser('owner', id, { text: formatted.text, source: 'format', formatRange: range,
+  const saved = service.updateExecutionDocumentFromBrowser(id, { text: formatted.text, source: 'format', formatRange: range,
     revision: doc.revision, generation: connection.generation, context: doc.context })
   assert.equal(saved.controller, 'ai', 'SQL whitespace formatting retains AI control')
   assert.equal(saved.text.slice(-10), original.slice(-10))
   // The old projection adapter uses the same validator and cannot bypass control classification.
   const raw = '(001 002)'
   set(raw)
-  const legacy = service.updateSharedQueryFromBrowser('owner', id, { source: 'format', revision: get().revision, generation: connection.generation,
+  const legacy = service.updateSharedQueryFromBrowser(id, { source: 'format', revision: get().revision, generation: connection.generation,
     formatRange: { from: 0, to: raw.length }, patch: { sql: "('001', '002')" } })
   assert.equal(legacy.controller, 'user')
 })

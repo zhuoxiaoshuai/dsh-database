@@ -1,3 +1,4 @@
+import {KnowledgeService} from '../src/host/knowledge-service.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
@@ -31,7 +32,7 @@ test('propose stores a pending batch and leaves published SQL unchanged', async 
   assert.equal(changed.changes.length, 1)
   assert.equal(changed.changes[0].risk, 'executable-changed')
   assert.equal(store.getTidy(CONN)?.changes[0].risk, 'executable-changed')
-  const listed = await store.dispatch({ action: 'template-tidy-get', connectionId: CONN })
+  const listed = await new KnowledgeService(store).dispatch('mysql', CONN, { action: 'template-tidy-get', connectionId: CONN })
   assert.equal(listed.tidy.changes[0].after.text.includes('id = 2'), true)
   await store.rejectTidy(CONN, store.getTidy(CONN).id)
   assert.equal(store.getTidy(CONN), undefined)
@@ -120,8 +121,8 @@ test('stale or missing approval identity cannot apply or reject a replacement pr
     if (action.endsWith('apply')) await assert.rejects(provider.dispatch(store, CONN, { action, batchId: viewed.id }), /提案已变化/)
     else assert.throws(() => provider.dispatch(store, CONN, { action, batchId: viewed.id }), /提案已变化/)
   }
-  await assert.rejects(store.dispatch({ action: 'template-tidy-apply', connectionId: CONN, batchId: viewed.id }), /提案已变化/)
-  await assert.rejects(store.dispatch({ action: 'template-tidy-apply', connectionId: CONN }), /提案已变化/)
+  await assert.rejects(new KnowledgeService(store).dispatch('mysql', CONN, { action: 'template-tidy-apply', connectionId: CONN, batchId: viewed.id }), /提案已变化/)
+  await assert.rejects(new KnowledgeService(store).dispatch('mysql', CONN, { action: 'template-tidy-apply', connectionId: CONN }), /提案已变化/)
   assert.equal(store.getKnowledge('redis', item.id, CONN).text, 'GET customer:1')
   assert.equal(store.getTidy(CONN).id, replacement.id)
 })
@@ -219,4 +220,41 @@ test('legacy pending proposals are discarded without losing published experience
   const reopened = new SqlTemplateStore(dirname(store.path))
   assert.equal(reopened.getTidy(CONN), undefined)
   assert.equal(reopened.getKnowledge('redis', item.id, CONN).title, 'A')
+})
+
+test('SQL tidy retitles dedupe across connections and never rename the same entry twice', async t => {
+  const store = open(t)
+  const first = await store.publish({ sql: SQL, dialect: 'mysql', connectionId: CONN, title: '甲', action: 'create' })
+  const second = await store.publish({ sql: 'SELECT id FROM customers WHERE id = 1', dialect: 'mysql', connectionId: OTHER, title: '乙', action: 'create' })
+  await store.whenIdle()
+  // 跨连接同名：先写入的保留原名，后写入的追加序号。
+  store.proposeTidy({ connectionId: CONN, sourceId: 'mysql', changes: [{ id: first.id, kind: 'update', title: '同名', sql: 'SELECT id FROM orders WHERE id = 2' }] })
+  await store.applyTidy(CONN, store.getTidy(CONN).id)
+  store.proposeTidy({ connectionId: OTHER, sourceId: 'mysql', changes: [{ id: second.id, kind: 'update', title: '同名', sql: 'SELECT id FROM customers WHERE id = 2' }] })
+  await store.applyTidy(OTHER, store.getTidy(OTHER).id)
+  assert.equal(store.search('', 'mysql', CONN)[0].title, '同名')
+  assert.equal(store.search('', 'mysql', OTHER)[0].title, '同名 2')
+  // 同一条再次整理（正文变化）：排除自身，不能变成「同名 3」。
+  const head = store.search('', 'mysql', CONN)[0]
+  store.proposeTidy({ connectionId: CONN, sourceId: 'mysql', changes: [{ id: head.id, kind: 'update', title: '同名', sql: 'SELECT id FROM orders WHERE id = 3' }] })
+  await store.applyTidy(CONN, store.getTidy(CONN).id)
+  const updated = store.search('', 'mysql', CONN)[0]
+  assert.equal(updated.version, 3)
+  assert.equal(updated.title, '同名')
+})
+
+test('command tidy retitles use the same dedupe and keep the rewritten entry stable', async t => {
+  const store = open(t)
+  const first = store.publishKnowledge({ sourceId: 'redis', connectionId: CONN, text: 'GET a', title: '甲' })
+  const second = store.publishKnowledge({ sourceId: 'redis', connectionId: OTHER, text: 'GET b', title: '乙' })
+  store.proposeTidy({ connectionId: CONN, sourceId: 'redis', changes: [{ id: first.id, kind: 'update', title: '同名命令' }] })
+  await store.applyTidy(CONN, store.getTidy(CONN).id)
+  store.proposeTidy({ connectionId: OTHER, sourceId: 'redis', changes: [{ id: second.id, kind: 'update', title: '同名命令' }] })
+  await store.applyTidy(OTHER, store.getTidy(OTHER).id)
+  assert.equal(store.getKnowledge('redis', first.id, CONN).title, '同名命令')
+  assert.equal(store.getKnowledge('redis', second.id, OTHER).title, '同名命令 2')
+  // 同一命令再次整理：排除自身，保持原名。
+  store.proposeTidy({ connectionId: CONN, sourceId: 'redis', changes: [{ id: first.id, kind: 'update', title: '同名命令' }] })
+  await store.applyTidy(CONN, store.getTidy(CONN).id)
+  assert.equal(store.getKnowledge('redis', first.id, CONN).title, '同名命令')
 })

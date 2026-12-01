@@ -1,8 +1,8 @@
+import { emptySharedQuery } from './helpers/shared-query.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { format } from 'sql-formatter'
 import { parseBrowserQueryUpdate, parseBrowserQueryInitiator, validateBrowserFormat } from '../src/host/sql-browser-request.ts'
-import { emptySharedQuery } from '../src/shared/workbench.ts'
 import { SQL_FIELD_MAX_LENGTH } from '../src/shared/limits.ts'
 
 test('browser SQL execution cannot claim trusted AI identity', () => {

@@ -1,4 +1,4 @@
-import React from 'react'
+
 export const mockClientModule = {
   id: 'mock-source', descriptor: { id: 'mock-source', displayName: '模拟源', family: 'kafka', showsSchemaTree: false },
   logo: { viewBox: '0 0 1 1', artwork: null },

@@ -11,6 +11,32 @@ const target = {namespaceId:'',group:'G',dataId:'app.yaml'}
 const input = {host:'127.0.0.1',port:8848,username:'admin',password:'secret'}
 const reply = value => new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}})
 
+test('preview distinguishes CAS updates from best-effort create and delete without changing approval binding', async () => {
+  const service = new NacosService()
+  const current = {content:'port: 80\n',type:'yaml',md5:'baseline'}
+  for (const kind of ['create','update','delete']) {
+    let writes = 0
+    const send = async (action, _input, _signal, dispatched) => {
+      if (action === 'nacos-config') {
+        if (kind === 'create') throw Object.assign(Error('missing'), {category:'not-found'})
+        return current
+      }
+      dispatched?.(); writes++; return {saved:true}
+    }
+    const change = {...target,kind,type:'yaml',content:'port: 81\n',...(kind === 'create' ? {} : {expectedMd5:'baseline'})}
+    const preview = await service.request({ owner: 's', connection, action: 'nacos-preview', input: change, actor: 'user' }, send, ()=>{})
+    assert.equal(preview.concurrencyProtection,kind === 'update' ? 'cas' : 'best-effort')
+    if (kind !== 'update') assert.match(preview.warning,/不具备原子条件保护/)
+    assert.equal(writes,0)
+    const result = await service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{})
+    assert.equal(result.executionStatus,'succeeded')
+    assert.equal(result.concurrencyProtection,preview.concurrencyProtection)
+    assert.equal(writes,1)
+    await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{}))
+    assert.equal(writes,1)
+  }
+})
+
 test('latest request cancels only its lane; identity invalidates all lanes', () => {
   const scope=createRequestScope('a'),first=scope.latest('detail'),child=scope.latest('child'),next=scope.latest('detail')
   assert.equal(first.signal.aborted,true); assert.equal(scope.isCurrent(child),true); assert.equal(scope.isCurrent(next),true)
@@ -30,24 +56,24 @@ test('format-aware public edits preserve secret bytes and reject field deletion,
 })
 test('same service enforces SIT, signed preview, version and exact changes before write', async () => {
   const service=new NacosService();let text='password: abc\nport: 80\n',writes=0
-  const send=async(action,request,signal,dispatched)=>{if(action==='nacos-config')return {content:text,md5:hash(text),type:'yaml'};dispatched?.();writes++;text=request.content;return {saved:true}}
+  const send=async(action,request,_signal,dispatched)=>{if(action==='nacos-config')return {content:text,md5:hash(text),type:'yaml'};dispatched?.();writes++;text=request.content;return {saved:true}}
   const change={...target,kind:'update',type:'yaml',expectedMd5:hash(text),edits:[{oldText:'80',newText:'81'}]}
-  const preview=await service.request('s',connection,'nacos-preview',change,'ai',send,()=>{})
+  const preview=await service.request({ owner: 's', connection, action: 'nacos-preview', input: change, actor: 'ai' }, send, ()=>{})
   assert.doesNotMatch(preview.before,/abc/);assert.doesNotMatch(preview.after,/abc/)
-  await assert.rejects(service.request('s',{...connection,environment:'uat'},'nacos-preview',change,'ai',send,()=>{}),/SIT/)
-  await assert.rejects(service.request('other',connection,'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{}),/变化/)
-  await assert.rejects(service.request('s',connection,'nacos-write',{...change,edits:[{oldText:'80',newText:'82'}],previewToken:preview.previewToken},'ai',send,()=>{}),/变化/)
+  await assert.rejects(service.request({ owner: 's', connection: {...connection,environment:'uat'}, action: 'nacos-preview', input: change, actor: 'ai' }, send, ()=>{}),/SIT/)
+  await assert.rejects(service.request({ owner: 'other', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{}),/变化/)
+  await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,edits:[{oldText:'80',newText:'82'}],previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{}),/变化/)
   assert.equal(writes,0)
-  await service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{})
+  await service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{})
   assert.equal(text,'password: abc\nport: 81\n');assert.equal(writes,1)
-  await assert.rejects(service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{}),/版本冲突/)
+  await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{}),/版本冲突/)
 })
 test('human UAT writes are allowed and post-dispatch missing acknowledgement is unknown without replay', async () => {
   const service=new NacosService(),current='a=1',change={...target,kind:'update',type:'properties',expectedMd5:hash(current),content:'a=2'}
   let sends=0
-  const send=async(action,request,signal,dispatched)=>{if(action==='nacos-config')return {content:current,md5:hash(current),type:'properties'};sends++;dispatched();throw new Error('lost receipt')}
-  const preview=await service.request('s',{...connection,environment:'uat'},'nacos-preview',change,'user',send,()=>{})
-  await assert.rejects(service.request('s',{...connection,environment:'uat'},'nacos-write',{...change,previewToken:preview.previewToken},'user',send,()=>{}),e=>e.executionStatus==='unknown')
+  const send=async(action,_request,_signal,dispatched)=>{if(action==='nacos-config')return {content:current,md5:hash(current),type:'properties'};sends++;dispatched();throw new Error('lost receipt')}
+  const preview=await service.request({ owner: 's', connection: {...connection,environment:'uat'}, action: 'nacos-preview', input: change, actor: 'user' }, send, ()=>{})
+  await assert.rejects(service.request({ owner: 's', connection: {...connection,environment:'uat'}, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{}),e=>e.executionStatus==='unknown')
   assert.equal(sends,1)
 })
 test('HTTP refresh is coalesced, reads retry once, writes and forbidden reads never retry', async () => {
@@ -66,24 +92,29 @@ test('HTTP refresh is coalesced, reads retry once, writes and forbidden reads ne
 test('HTTP client rejects redirect, oversized body and timeout without exposing raw error content', async () => {
   await assert.rejects(new NacosHttpClient(input,{fetch:async()=>new Response('',{status:302})}).request('/v2/cs/config'),e=>e.code==='redirect')
   await assert.rejects(new NacosHttpClient(input,{fetch:async()=>new Response('x'.repeat(2*1024*1024+1))}).request('/v2/cs/config',{text:true}),e=>e.code==='too-large')
-  await assert.rejects(new NacosHttpClient(input,{timeoutMs:10,fetch:(_url,init)=>new Promise((_r,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason)))}).request('/v2/cs/config'),e=>e.code==='timeout')
+  // AbortSignal.timeout 的定时器是 unref 的：事件循环为空时会被直接丢弃，请求 promise 永不结算，
+  // 本文件后续用例全部 cancelledByParent。用一个 ref 定时器保活到超时触发。
+  const keepAlive = setTimeout(() => {}, 1000)
+  try {
+    await assert.rejects(new NacosHttpClient(input,{timeoutMs:10,fetch:(_url,init)=>new Promise((_r,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason)))}).request('/v2/cs/config'),e=>e.code==='timeout')
+  } finally { clearTimeout(keepAlive) }
 })
 
 test('real 2.4.3 CAS code, empty show-all, expired 403 and unsupported errors are bounded and safe',async()=>{
  await assert.rejects(new NacosHttpClient(input,{fetch:async()=>new Response(JSON.stringify({code:20005,message:'secret'}),{status:500})}).request('/v2/cs/config',{method:'POST',body:{content:'x'}}),e=>e.code==='conflict'&&!e.message.includes('secret'))
  assert.equal(await new NacosHttpClient(input,{fetch:async()=>new Response('')}).request('/v1/cs/configs',{allowMissing:true}),null)
- let logins=0,reads=0;const client=new NacosHttpClient(input,{fetch:async(url,init)=>{if(init.method==='POST'){logins++;return reply({accessToken:'new'})}reads++;return reads===1?new Response('token expired!',{status:403}):reply({ok:true})}})
+ let logins=0,reads=0;const client=new NacosHttpClient(input,{fetch:async(_url,init)=>{if(init.method==='POST'){logins++;return reply({accessToken:'new'})}reads++;return reads===1?new Response('token expired!',{status:403}):reply({ok:true})}})
  assert.deepEqual(await client.request('/v2/cs/config'),{ok:true});assert.equal(reads,2);assert.equal(logins,1)
  assert.equal(protectedConfig('{"port":1,"port":2}','json').safe,false)
 })
 test('signed preview expires, binds actor and generation; encrypted deletion stays an authorized operation',async()=>{
  const service=new NacosService(),before={content:'password: s',type:'yaml',md5:'m',encrypted:true},change={...target,kind:'delete',expectedMd5:'m'}
  const send=async(action,_input,_signal,dispatched)=>{if(action==='nacos-config')return before;dispatched?.();return {saved:true}}
- const preview=await service.request('s',connection,'nacos-preview',change,'ai',send,()=>{})
- await assert.rejects(service.request('s',{...connection,generation:'next'},'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{}),/变化/)
- await assert.rejects(service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'user',send,()=>{}),/变化/)
- const clock=Date.now;Date.now=()=>clock()+300001;try{await assert.rejects(service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{}),/过期/)}finally{Date.now=clock}
- assert.equal((await service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'ai',send,()=>{})).executionStatus,'succeeded')
+ const preview=await service.request({ owner: 's', connection, action: 'nacos-preview', input: change, actor: 'ai' }, send, ()=>{})
+ await assert.rejects(service.request({ owner: 's', connection: {...connection,generation:'next'}, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{}),/变化/)
+ await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{}),/变化/)
+ const clock=Date.now;Date.now=()=>clock()+300001;try{await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{}),/过期/)}finally{Date.now=clock}
+ assert.equal((await service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'ai' }, send, ()=>{})).executionStatus,'succeeded')
 })
 
 
@@ -101,9 +132,9 @@ test('unknown write consumes its preview in the existing execution ledger withou
  const directory=await mkdtemp(join(tmpdir(),'nacos-replay-')),store=new ExecutionStore(directory),service=new NacosService(store)
  const change={...target,kind:'update',content:'a=2',type:'properties',expectedMd5:hash('a=1')};let sends=0
  const send=async(action,_input,_signal,dispatched)=>{if(action==='nacos-config')return {content:'a=1',type:'properties',md5:hash('a=1')};sends++;dispatched();throw Error('lost receipt')}
- try{const preview=await service.request('s',connection,'nacos-preview',change,'user',send,()=>{})
- await assert.rejects(service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'user',send,()=>{}),e=>e.executionStatus==='unknown')
- await assert.rejects(service.request('s',connection,'nacos-write',{...change,previewToken:preview.previewToken},'user',send,()=>{}),/已执行/)
+ try{const preview=await service.request({ owner: 's', connection, action: 'nacos-preview', input: change, actor: 'user' }, send, ()=>{})
+ await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{}),e=>e.executionStatus==='unknown')
+ await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{}),/已执行/)
  assert.equal(sends,1);assert.equal(store.list('s')[0].status,'unknown')
  }finally{await store.dispose();await rm(directory,{recursive:true,force:true})}
 })
@@ -111,7 +142,7 @@ test('unknown write consumes its preview in the existing execution ledger withou
 
 test('serialized UTF-8 size guard refuses large changes before reads or writes',async()=>{
  const service=new NacosService();let sends=0;const send=async()=>{sends++;return {}}
- await assert.rejects(service.request('s',connection,'nacos-preview',{...target,kind:'create',type:'yaml',content:'汉'.repeat(180000)},'user',send,()=>{}),/512 KiB/)
+ await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-preview', input: {...target,kind:'create',type:'yaml',content:'汉'.repeat(180000)}, actor: 'user' }, send, ()=>{}),/512 KiB/)
  assert.equal(sends,0)
  const {nacosModule}=await import('../src/host/data-sources/nacos/module.ts')
  await assert.rejects(async()=>nacosModule.connection.validate({name:'n',dialect:'nacos',host:'localhost',port:8848,database:'',username:'',password:'',protocol:'ftp'}),/协议/)
@@ -121,7 +152,7 @@ test('serialized UTF-8 size guard refuses large changes before reads or writes',
 test('pre-dispatch version conflicts supply a definite no-write HTTP receipt',async()=>{
  const service=new NacosService();let writes=0
  const send=async(action)=>{if(action==='nacos-config')return {content:'a=1',md5:'new',type:'properties'};writes++}
- await assert.rejects(service.request('s',connection,'nacos-write',{...target,kind:'update',type:'properties',content:'a=2',expectedMd5:'old',previewToken:'invalid'},'user',send,()=>{}),e=>e.effect==='none'&&e.phase==='check')
+ await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...target,kind:'update',type:'properties',content:'a=2',expectedMd5:'old',previewToken:'invalid'}, actor: 'user' }, send, ()=>{}),e=>e.effect==='none'&&e.phase==='check')
  assert.equal(writes,0)
  const {connectionBridge}=await import('../src/client/connection-bridge.ts')
  const original=globalThis.fetch;globalThis.fetch=async()=>new Response(JSON.stringify({error:'配置版本冲突',effect:'none',phase:'check'}),{status:400})
@@ -147,17 +178,17 @@ test('publish checks JSON, YAML and Properties before preview or write and skips
   for (const [type, content] of samples) {
     for (const actor of ['user', 'ai']) {
       const change = {...target, kind: 'create', type, content}
-      await assert.rejects(service.request('s', connection, 'nacos-preview', change, actor, missing, () => {}), error => /格式错误/.test(error.message) && !error.message.includes('secret'))
-      await assert.rejects(service.request('s', connection, 'nacos-write', {...change, previewToken: 'bad'}, actor, missing, () => {}), /格式错误/)
+      await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-preview', input: change, actor }, missing, () => {}), error => /格式错误/.test(error.message) && !error.message.includes('secret'))
+      await assert.rejects(service.request({ owner: 's', connection, action: 'nacos-write', input: {...change, previewToken: 'bad'}, actor }, missing, () => {}), /格式错误/)
     }
   }
   assert.equal(writes, 0)
-  const text = await service.request('s', connection, 'nacos-preview', {...target, kind: 'create', type: 'text', content: '{'}, 'user', missing, () => {})
+  const text = await service.request({ owner: 's', connection, action: 'nacos-preview', input: {...target, kind: 'create', type: 'text', content: '{'}, actor: 'user' }, missing, () => {})
   assert.ok(text.previewToken)
   const current = 'not json {'
   const existing = async action => { if (action === 'nacos-config') return {content: current, md5: hash(current), type: 'json'}; writes++; return {saved: true} }
   const deletion = {...target, kind: 'delete', type: 'json', content: '{', expectedMd5: hash(current)}
-  const preview = await service.request('s', connection, 'nacos-preview', deletion, 'user', existing, () => {})
+  const preview = await service.request({ owner: 's', connection, action: 'nacos-preview', input: deletion, actor: 'user' }, existing, () => {})
   assert.ok(preview.previewToken)
   assert.equal(writes, 0)
 })

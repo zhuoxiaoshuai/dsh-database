@@ -1,26 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { Readable } from 'node:stream'
 import { EventEmitter } from 'node:events'
+import { join } from 'node:path'
+import { temporaryDirectory } from './helpers.mjs'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { connectionApi } from '../src/host/connection-api.ts'
-import { memoryPasswordProtector } from '../src/password-protector.ts'
+import { memoryPasswordProtector } from './helpers/memory-password-protector.ts'
 import { matchesResultOwner } from '../src/shared/query-sync.ts'
 
 async function fixture(t, dialect) {
-  const directory = mkdtempSync(join(tmpdir(), 'dsh-fact-adoption-'))
+  const { directory, cleanup } = temporaryDirectory('dsh-fact-adoption-')
   const executions = new ExecutionStore(directory)
   const service = new ConnectionService(() => true, directory, undefined, memoryPasswordProtector, executions, undefined,
     () => new Worker(new URL('../test/fixtures/' + (dialect === 'redis' ? 'redis-queue-worker.mjs' : 'sql-operation-worker.mjs'), import.meta.url), { workerData: { marker: join(directory, 'dispatch.jsonl') } }))
-  t.after(async () => { await service.dispose(); await executions.dispose(); rmSync(directory, { recursive: true, force: true }) })
+  t.after(async () => { await service.dispose(); await executions.dispose(); cleanup() })
   const input = { name: dialect, dialect, host: 'fixture.test', port: dialect === 'redis' ? 6379 : 3306,
     database: dialect === 'redis' ? '0' : 'app', oracleMode: 'service', redisMode: 'standalone', username: 'reader', password: 'fixture', environment: 'uat' }
-  const connection = await service.open('owner', input, false)
+  const connection = await service.open(input, false)
   return { service, executions, input, connection }
 }
 async function api(f, body) {
@@ -34,14 +33,14 @@ for (const dialect of ['mysql', 'oracle']) {
   test(dialect + ' canonical and legacy HTTP enforce the same control, revision and generation', async t => {
     const f = await fixture(t, dialect)
     const { id, generation } = f.connection
-    const document = f.service.updateExecutionDocument('owner', id, 'SELECT 1', 'ai', f.service.getExecutionDocument('owner', id).revision, generation, { schema: 'app' })
+    const document = f.service.updateExecutionDocument(id, 'SELECT 1', 'ai', f.service.getExecutionDocument(id).revision, generation, { schema: 'app' })
     const base = { id, generation, revision: document.revision }
     for (const action of ['execution-document-run', 'shared-query-run']) {
       const response = await api(f, { action, ...base, sql: 'SELECT 1', schema: 'app' })
       assert.equal(response.status, 400); assert.match(response.body.error, /接管/)
     }
     assert.equal(f.executions.list('owner').length, 0)
-    const reconnected = await f.service.open('owner', f.input, false, id)
+    const reconnected = await f.service.open(f.input, false, id)
     assert.equal(reconnected.id, id); assert.notEqual(reconnected.generation, generation)
     for (const action of ['execution-document-update', 'shared-query-update', 'execution-document-control', 'shared-query-control']) {
       for (const identity of [{ generation }, { generation: undefined }, { generation: reconnected.generation, revision: undefined }]) {
@@ -49,13 +48,13 @@ for (const dialect of ['mysql', 'oracle']) {
         assert.equal(response.status, 400, action + JSON.stringify(identity))
       }
     }
-    assert.equal(f.service.getExecutionDocument('owner', id).text, 'SELECT 1')
+    assert.equal(f.service.getExecutionDocument(id).text, 'SELECT 1')
     const edited = await api(f, { action: 'shared-query-update', id, generation: reconnected.generation, revision: document.revision,
       patch: { sql: 'SELECT 2', schema: 'other' } })
     assert.equal(edited.status, 200); assert.equal(edited.body.sharedQuery.controller, 'user')
-    const current = f.service.getExecutionDocument('owner', id)
+    const current = f.service.getExecutionDocument(id)
     assert.equal(current.text, 'SELECT 2'); assert.equal(current.context.schema, 'other'); assert.equal(current.revision, document.revision + 1)
-    await f.service.disconnect('owner', id)
+    await f.service.disconnect(id)
     const offline = await api(f, { action: 'execution-document-update', id, revision: current.revision, text: 'SELECT offline', context: { schema: 'other' } })
     assert.equal(offline.status, 200)
     assert.equal((await api(f, { action: 'execution-document-run', id, revision: offline.body.document.revision })).status, 400)
@@ -64,7 +63,7 @@ for (const dialect of ['mysql', 'oracle']) {
     const f = await fixture(t, dialect)
     const { id, generation } = f.connection
     for (const text of ['SELECT 1', 'SELECT FIXTURE_ERROR']) {
-      const document = f.service.updateExecutionDocument('owner', id, text, 'user', f.service.getExecutionDocument('owner', id).revision, generation, { schema: 'app' })
+      const document = f.service.updateExecutionDocument(id, text, 'user', f.service.getExecutionDocument(id).revision, generation, { schema: 'app' })
       const response = await api(f, { action: 'execution-document-run', id, generation, revision: document.revision })
       assert.equal(response.status, text.includes('ERROR') ? 400 : 200)
       const owner = { connectionId: id, generation, context: { schema: 'app' }, sql: text, queryRevision: document.revision, controller: 'user' }
@@ -81,7 +80,7 @@ for (const dialect of ['mysql', 'oracle']) {
 test('UAT Redis document button is human execution with complete document identity', async t => {
   const f = await fixture(t, 'redis')
   const { id, generation } = f.connection
-  const document = f.service.updateExecutionDocument('owner', id, 'PING', 'user', f.service.getExecutionDocument('owner', id).revision, generation, { database: '0' })
+  const document = f.service.updateExecutionDocument(id, 'PING', 'user', f.service.getExecutionDocument(id).revision, generation, { database: '0' })
   const response = await api(f, { action: 'execution-document-run', id, generation, revision: document.revision })
   assert.equal(response.status, 200)
   assert.equal(matchesResultOwner(response.body, { connectionId: id, generation, context: { database: '0' }, sql: 'PING', queryRevision: document.revision, controller: 'user' }), true)

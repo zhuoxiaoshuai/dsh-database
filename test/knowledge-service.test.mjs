@@ -1,23 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createKnowledgeRegistry } from './helpers/source-registries.ts'
+import { temporaryDirectory } from './helpers.mjs'
+import { createHostModuleRegistry } from '../src/host/data-sources/modules.ts'
+import { mockHostModule } from './fixtures/source-module-host.ts'
 import { KnowledgeService } from '../src/host/knowledge-service.ts'
 import { SqlTemplateStore } from '../src/host/sql-template-store.ts'
 
 test('a test-only knowledge source registers without changing common dispatch', () => {
   const mock = { id: 'mock-source', dispatch: (_store, connectionId, body) => ({ connectionId, action: body.action }) }
-  const registry = createKnowledgeRegistry([mock], ['mock-source'])
-  assert.deepEqual(registry.get('mock-source').dispatch({}, 'c1', { action: 'knowledge-search' }), { connectionId: 'c1', action: 'knowledge-search' })
+  const registry = createHostModuleRegistry([{...mockHostModule,knowledge:mock}], ['mock-source'])
+  assert.deepEqual(registry.get('mock-source').knowledge.dispatch({}, 'c1', { action: 'knowledge-search' }), { connectionId: 'c1', action: 'knowledge-search' })
   assert.throws(() => registry.get('unknown'), /不支持/)
-  assert.throws(() => createKnowledgeRegistry([], ['mock-source']), /缺少/)
-  assert.throws(() => createKnowledgeRegistry([mock, mock], ['mock-source']), /重复/)
+  assert.throws(() => createHostModuleRegistry([], ['mock-source']), /缺少/)
+  assert.throws(() => createHostModuleRegistry([mockHostModule, mockHostModule], ['mock-source']), /重复/)
 })
 
 test('knowledge dispatch is bound to the actual source and connection', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-knowledge-service-'))
+  const { directory: root, cleanup } = temporaryDirectory('dsh-knowledge-service-')
   try {
     const store = new SqlTemplateStore(root)
     const service = new KnowledgeService(store)
@@ -34,5 +33,5 @@ test('knowledge dispatch is bound to the actual source and connection', async ()
     assert.equal((await service.dispatch('mysql', 'mysql-a', { action: 'template-get', id: sql.id })).id, sql.id)
     assert.throws(() => service.dispatch('mysql', 'mysql-b', { action: 'template-get', id: sql.id }), /不属于此连接/)
     assert.throws(() => service.dispatch('oracle', 'mysql-a', { action: 'template-get', id: sql.id, dialect: 'mysql' }), /不匹配/)
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally { cleanup() }
 })

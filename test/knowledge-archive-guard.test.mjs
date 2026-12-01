@@ -1,3 +1,4 @@
+import {dispatchTemplate} from './helpers/template-dispatch.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -11,7 +12,7 @@ for (const sourceId of ['mysql', 'oracle', 'redis', 'kafka']) {
     const store = new SqlTemplateStore(temporaryDirectory(t, 'archive-guard-')), service = new KnowledgeService(store)
     const text = sql ? 'SELECT id FROM orders' : sourceId === 'redis' ? 'GET keep' : 'TOPICS'
     const keep = sql
-      ? await store.dispatch({ action: 'template-publish', publishAction: 'create', connectionId: 'a', dialect: sourceId, sql: text, title: 'Keep' })
+      ? await dispatchTemplate(store, { action: 'template-publish', publishAction: 'create', connectionId: 'a', dialect: sourceId, sql: text, title: 'Keep' })
       : store.publishKnowledge({ sourceId, connectionId: 'a', text, title: 'Keep' })
     let target
     if (sql) target = await store.publish({ action: 'variant', connectionId: 'a', dialect: sourceId, targetId: keep.id, expectedVersion: keep.version, sql: text, title: 'Target' })
@@ -21,7 +22,7 @@ for (const sourceId of ['mysql', 'oracle', 'redis', 'kafka']) {
     }
     await store.whenIdle()
     const foreign = sql
-      ? await store.dispatch({ action: 'template-publish', publishAction: 'create', connectionId: 'foreign', dialect: sourceId, sql: text, title: 'Foreign' })
+      ? await dispatchTemplate(store, { action: 'template-publish', publishAction: 'create', connectionId: 'foreign', dialect: sourceId, sql: text, title: 'Foreign' })
       : store.publishKnowledge({ sourceId, connectionId: 'foreign', text, title: 'Foreign' })
     const groups = sql ? store.clusterPublished('a', sourceId) : store.clusterKnowledge(sourceId, 'a')
     const group = groups.find(group => group.members.some(item => item.id === target.id))

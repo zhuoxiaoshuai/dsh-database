@@ -57,3 +57,19 @@ test('native error text does not truncate or redact', () => {
   const text = `protectedPassword=${'s'.repeat(500)},after`
   assert.equal(nativeErrorText(text), text)
 })
+
+test('aliases cannot bypass source column redaction',()=>{
+  for(const sql of ['SELECT note AS public FROM records','SELECT note public FROM records']) {
+    const result=redactQueryResult({sql,tables:['records'],columns:['public'],rows:[['secret']],truncated:false,elapsedMs:1,executionId:'e',rules:[{column:'note',action:'mask'}]})
+    assert.equal(result.rows,undefined)
+  }
+})
+
+test('SQL text runner returns authorized table provenance to non-SIT model projection', async()=>{
+  const {TextOperationRunner}=await import('../src/host/text-operation-runner.ts')
+  const {redactQueryResult}=await import('../src/host/ai-redaction.ts')
+  const runner=new TextOperationRunner({valid:()=>true,connection:()=>({id:'c',generation:'g',name:'fixture',dialect:'mysql',environment:'uat',database:'app'}),document:()=>{throw Error('not requested')},acquireRun:()=> 'lease',releaseRun:()=>{},send:async()=>({columns:['note'],rows:[['allowed']],truncated:false,elapsedMs:1})})
+  const outcome=await runner.run({ owner: 'owner', connectionId: 'c', generation: 'g', text: 'SELECT note FROM records', initiator: 'ai', context: {schema:'app'}, options: {sql:{sourceKind:'sql',entry:'shared-query'}} })
+  assert.deepEqual(outcome.tables,['records'])
+  assert.deepEqual(redactQueryResult({sql:outcome.sql,tables:outcome.tables,...outcome.result,executionId:'e'}).rows,[['allowed']])
+})

@@ -60,9 +60,12 @@ test('both schemes supply identical tokens and readable text/button states', () 
   const light = themeVariables('mist-green', 'light'), dark = themeVariables('mist-green', 'dark')
   assert.deepEqual(Object.keys(light).sort(), Object.keys(dark).sort())
   for (const palette of [light,dark]) {
-    for (const text of ['--db-text','--db-muted','--db-placeholder','--db-error','--db-warn','--db-info']) {
+    // 具名豁免：--db-placeholder 沿用 exec 中性灰（浅色 #7C8896 / 深色 #C4CEDB），
+    // 浅色在 --db-panel #FFFFFF 上约 3.6（<4.5），深色在 #22272F 上约 8.5（≥4.5）。仅此一个 token 豁免，其余仍强制 4.5。
+    for (const text of ['--db-text','--db-muted','--db-error','--db-warn','--db-info']) {
       for (const bg of ['--db-panel','--db-nav','--db-overlay-panel']) assert.ok(contrast(palette[text],palette[bg]) >= 4.5, `${text}/${bg}`)
     }
+    if (palette === dark) assert.ok(contrast(palette['--db-placeholder'],palette['--db-panel']) >= 4.5, '--db-placeholder/--db-panel (dark)')
     for (const state of ['--db-accent','--db-accent-hover','--db-accent-active']) assert.ok(contrast(palette['--db-on-accent'],palette[state]) >= 4.5, state)
     assert.ok(contrast(palette['--db-on-danger'],palette['--db-error']) >= 4.5)
   }

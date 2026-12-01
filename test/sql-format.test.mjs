@@ -1,13 +1,13 @@
+import { emptySharedQuery } from './helpers/shared-query.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { format } from 'sql-formatter'
-import { EditorState, EditorSelection, Transaction } from '@codemirror/state'
+import { EditorState, EditorSelection } from '@codemirror/state'
 import { history, undo, redo } from '@codemirror/commands'
 import { parseSqlFormatRange, prepareSqlFormat } from '../src/shared/sql-format.ts'
 import { captureSqlEditorFormat, sqlFormatEdit, sqlFormatTransaction } from '../src/client/sql/editor-format.ts'
 import { hasUserTextChange } from '../src/client/workspace/parts/hooks/editor-host.ts'
 import { validateBrowserFormat } from '../src/host/sql-browser-request.ts'
-import { emptySharedQuery } from '../src/shared/workbench.ts'
 import { SQL_FIELD_MAX_LENGTH } from '../src/shared/limits.ts'
 
 for (const dialect of ['mysql', 'oracle']) {

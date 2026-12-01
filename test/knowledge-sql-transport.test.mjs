@@ -19,7 +19,7 @@ async function fixture(t, mode) {
   let dispatches = 0, accepted, started, release
   const acceptedGate = new Promise(resolve => accepted = resolve), startedGate = new Promise(resolve => started = resolve)
   const service = {
-    async executeText(owner, id, generation, text, signal, initiator, callId, _revision, _root, context, options) {
+    async executeText({ owner, connectionId: id, generation, text, signal, initiator, callId, context, options }) {
       const outcome = await runOperation(executions, { owner, connectionId: id, generation, sourceId: 'mysql', connectionName: 'fixture', environment: 'sit' },
         { operation: 'knowledge_sql_execute', title: 'Knowledge', initiator, callId, sql: text, schema: context.schema, historyVisible: false },
         async (workSignal, dispatched) => {
@@ -45,7 +45,7 @@ async function fixture(t, mode) {
           projectCompletion: result => ({ result }),
         })
       if (outcome.executionStatus === 'unknown') {
-        const saved = executions.get(owner, outcome.executionId, true)
+        const saved = executions.get(outcome.executionId, true)
         throw Object.assign(Error('Unknown stays unknown'), { effect: 'unknown', phase: 'receipt', executionId: outcome.executionId,
           executionStatus: 'unknown', steps: saved.result?.steps, batch: saved.result?.batch })
       }
@@ -81,17 +81,19 @@ async function fixture(t, mode) {
 }
 
 for (const mode of ['success', 'stop', 'before-accept', 'delayed-settlement', 'drop-terminal', 'missing-accept', 'late-success', 'between-steps']) {
-  test(`knowledge SQL transport ${mode} owns receipts without replay or history adoption`, async t => {
+  test(`knowledge SQL transport ${mode} owns receipts without replay or history adoption`, { timeout: 15000 }, async t => {
     const f = await fixture(t, mode), stop = new AbortController(), lifecycle = new AbortController()
     const run = executeKnowledgeRequest(f.endpoint, f.request, connection, 'INSERT INTO a VALUES (1); INSERT INTO b VALUES (2); INSERT INTO c VALUES (3)', { signal: lifecycle.signal, stopSignal: stop.signal })
     // Attach rejection handling before cancellation can settle the transport.
     const outcome = run.then(value => ({ value }), error => ({ error }))
-    const id = await f.acceptedGate
+    const id = await Promise.race([f.acceptedGate, outcome.then(result => { throw result.error || new Error('Transport ended before fixture acceptance') })])
     if (mode === 'before-accept') stop.abort()
     else if (!['success', 'missing-accept', 'drop-terminal', 'between-steps'].includes(mode)) { await f.startedGate; stop.abort() }
     const result = await outcome
-    if (['success', 'missing-accept'].includes(mode)) assert.deepEqual(result.value.rows, [[1]])
-    else {
+    if (['success', 'missing-accept', 'late-success'].includes(mode)) {
+      assert.deepEqual(result.value.rows, [[1]])
+      assert.equal(result.value.executionStatus, 'succeeded')
+    } else {
       assert.ok(result.error)
       assert.equal(result.error.executionId, id)
       if (mode === 'before-accept') assert.ok(['cancelled', 'unknown'].includes(result.error.executionStatus))
@@ -103,11 +105,12 @@ for (const mode of ['success', 'stop', 'before-accept', 'delayed-settlement', 'd
       if (mode === 'between-steps') assert.deepEqual(result.error.steps.map(step => step.status), ['succeeded', 'not-run', 'not-run'])
     }
     assert.ok(f.dispatches() <= 1)
-    assert.equal(f.executions.get('owner', id, true).receiptPending, false)
-    assert.equal(f.executions.latestDisplay('owner', 'a'), undefined)
+    assert.equal(f.executions.get(id, true).receiptPending, false)
+    assert.equal(f.executions.latestDisplay('a'), undefined)
     assert.equal(historyItemsForConnection(f.executions.list('owner'), 'a').length, 0)
-    assert.equal(f.executions.knowledgeRequest('other', f.executions.get('owner', id).callId, 'a', 'g1', 'app'), undefined)
-    assert.equal(f.executions.knowledgeRequest('owner', f.executions.get('owner', id).callId, 'a', 'g2', 'app'), undefined)
+    // 去重键是 callId + connectionId + generation：同代返回原回执，换代不再复用。
+    assert.equal(f.executions.knowledgeRequest(f.executions.get(id).callId, 'a', 'g1', 'app')?.executionId, id)
+    assert.equal(f.executions.knowledgeRequest(f.executions.get(id).callId, 'a', 'g2', 'app'), undefined)
   })
 }
 
@@ -121,9 +124,9 @@ test('knowledge SQL recovery deadline returns unknown without replay or pretendi
   const f = await fixture(t, 'recovery-timeout'), started = Date.now()
   const run = executeKnowledgeRequest(f.endpoint, f.request, connection, 'SELECT 1', { signal: new AbortController().signal, stopSignal: new AbortController().signal })
   const outcome = run.then(value => ({ value }), error => ({ error }))
-  const id = await f.acceptedGate, result = await outcome
+  const id = await Promise.race([f.acceptedGate, outcome.then(result => { throw result.error || new Error('Transport ended before fixture acceptance') })]), result = await outcome
   assert.equal(result.error.effect, 'unknown'); assert.match(result.error.message, /未能完整恢复/)
   assert.ok(Date.now() - started >= 9800 && Date.now() - started < 15000)
-  assert.equal(f.dispatches(), 1); assert.equal(f.executions.get('owner', id).receiptPending, true)
+  assert.equal(f.dispatches(), 1); assert.equal(f.executions.get(id).receiptPending, true)
   f.release()
 })

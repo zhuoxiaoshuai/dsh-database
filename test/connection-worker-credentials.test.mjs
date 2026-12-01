@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 test('session factories keep credentials after input.password is cleared', () => {
   const worker = readFileSync(new URL('../src/host/connection-worker.mjs', import.meta.url), 'utf8')
   const start = worker.indexOf('const sessions = createSessionManager')
-  const end = worker.indexOf('const inflight = new Map()')
+  const end = worker.indexOf('let catalogActive = false')
   assert.ok(start >= 0 && end > start)
   const block = worker.slice(start, end)
   assert.equal(block.includes('openMysql(input'), false)

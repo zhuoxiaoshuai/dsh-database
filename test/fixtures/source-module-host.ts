@@ -13,13 +13,14 @@ export const mockHostModule = {
     return {}
   }, prepareText(text) {
     mockPolicy.analyze(text)
-    return { action: 'mock-read', text, input: { text }, operation: 'mock_read', title: '读取模拟对象',
-      queue: 'manual', recordPolicy: 'owned', summarize: () => '读取完成。' }
+    return { stage:'prepared', sourceKind:'mock-source', action: 'mock-read', text, input: { text }, operation: 'mock_read', title: '读取模拟对象',
+      record: 'operation', summarize: () => '读取完成。' }
   }, authorize(prepared, actor, binding) {
     if (!['user', 'ai'].includes(actor) || !binding.generation || binding.dialect !== 'mock-source') throw new Error('模拟源授权失败。')
     mockPolicy.analyze(prepared.text)
+    return {...prepared,stage:'authorized',queue:'manual',input:{...prepared.input}}
   } },
-  explorer: { id: 'mock-source', readonlyActions: ['mock-read'], list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item', title: '对象 item', kind: 'item', hasChildren: false }], complete: true }), read: async transport => transport.source('mock-read', { text: 'READ item' }) },
+  explorer: { id: 'mock-source', readonlyActions: ['mock-read'], list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item', title: '对象 item', kind: 'item', hasChildren: false }], complete: true }), read: async transport => transport.request('mock-read', { text: 'READ item' }) },
   knowledge: { id: 'mock-source', dispatch(store, connectionId, body) {
     if (body.action === 'knowledge-search') return { items: store.searchKnowledge('mock-source', connectionId, body.query) }
     if (body.action === 'knowledge-publish') return store.publishKnowledge({ ...body, sourceId: 'mock-source', connectionId })
@@ -30,9 +31,9 @@ export const mockHostModule = {
     ctx.tools.register({ name: 'mock_read', async execute(args, call) {
       const owner = call.agent.session.id
       if (!validOwner(owner)) throw new Error('对话无效。')
-      const previous = service.getExecutionDocument(owner, args.id, args.generation)
-      const document = service.updateExecutionDocument(owner, args.id, args.text, 'ai', previous.revision, args.generation)
-      return service.executeText(owner, args.id, args.generation, document.text, undefined, 'ai', call.callId, document.revision, undefined, document.context)
-    } })
+      const previous = service.getExecutionDocument(args.connectionId, args.generation)
+      const document = service.updateExecutionDocument(args.connectionId, args.text, 'ai', previous.revision, args.generation)
+      return service.executeText({ owner, connectionId: args.connectionId, generation: args.generation, text: document.text, initiator: 'ai', callId: call.callId, queryRevision: document.revision, context: document.context })
+    } }, {kind:'connection',family:'mock-source'})
   } },
 }

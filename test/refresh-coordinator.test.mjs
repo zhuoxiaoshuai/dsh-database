@@ -1,7 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SchemaCache } from '../src/client/schema/schema-cache.ts'
-import { blendLiveConnection, mergeSessionConnections, mergeWorkspaceConnections, refreshCatalogLayer } from '../src/client/schema/refresh.ts'
+import { blendLiveConnection, mergeWorkspaceConnections, refreshCatalogLayer } from '../src/client/schema/refresh.ts'
+
+test('connection status changes refresh without replacing generation or local drafts', () => {
+  const previous = {id:'c',dialect:'mysql',generation:'g',live:true,name:'db',environment:'sit',database:'app',version:'8',health:'ok',workbench:{queryTabs:[{id:'draft',sql:'SELECT draft'}]}}
+  for (const health of ['degraded','failed']) {
+    const next = {...previous,health,workbench:undefined}
+    const merged = mergeWorkspaceConnections([previous],[next])[0]
+    assert.notEqual(merged,previous)
+    assert.equal(merged.health,health)
+    assert.equal(merged.generation,'g')
+    assert.equal(merged.workbench.queryTabs[0].sql,'SELECT draft')
+  }
+})
 
 test('refresh keeps the previous snapshot until replacement succeeds', async () => {
   let calls = 0
@@ -57,28 +69,37 @@ test('workspace merge keeps unchanged connection object identity', () => {
   assert.equal(merged[1].id, 'c2')
 })
 
-test('blend keeps local visibleSchemas when live snapshot omits them', () => {
+test('workspace merge follows server order when connections were reordered', () => {
+  const first = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: true }
+  const second = { id: 'c2', generation: 'g1', dialect: 'mysql', name: 'other', environment: 'sit', database: 'app', version: '8', live: false }
+  const merged = mergeWorkspaceConnections([first, second], [second, first])
+  assert.deepEqual(merged.map(row => row.id), ['c2', 'c1'])
+  assert.equal(merged[0], second)
+  assert.equal(merged[1], first)
+})
+
+test('workspace merge refreshes a connection when only its folder changed', () => {
+  const previous = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: false }
+  const listed = { ...previous, folderId: 'f1' }
+  const merged = mergeWorkspaceConnections([previous], [listed])
+  assert.equal(merged[0].folderId, 'f1')
+  assert.notEqual(merged[0], previous)
+  const back = mergeWorkspaceConnections(merged, [{ ...previous }])
+  assert.equal(back[0].folderId, undefined)
+})
+
+test('blend adopts cleared server filter when snapshot omits visibleSchemas', () => {
   const previous = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: false, workbench: { schema: 'app', visibleSchemas: ['app', 'hr'] } }
   const next = { id: 'c1', generation: 'g2', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8.4', live: true, workbench: { schema: 'app' } }
   const blended = blendLiveConnection(previous, next)
   assert.equal(blended.live, true)
   assert.equal(blended.generation, 'g2')
-  assert.deepEqual(blended.workbench?.visibleSchemas, ['app', 'hr'])
+  assert.equal(blended.workbench?.visibleSchemas, undefined)
 })
 
-test('blend keeps a cleared visibleSchemas list instead of restoring the server filter', () => {
+test('blend adopts newer shared server filter', () => {
   const previous = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: true, workbench: { schema: 'app', visibleSchemas: [] } }
   const fresh = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: true, workbench: { schema: 'app', visibleSchemas: ['app'] } }
   const merged = mergeWorkspaceConnections([previous], [fresh])
-  assert.deepEqual(merged[0].workbench?.visibleSchemas, [])
-})
-
-test('session merge replaces query tabs and keeps the visible schema filter', () => {
-  const previous = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: true, workbench: { schema: 'app', queryTabs: [{ id: 'a', name: 'A', sql: 'SELECT a' }], visibleSchemas: ['app'] } }
-  const next = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'app', version: '8', live: true, workbench: { schema: 'hr', visibleSchemas: ['app'] } }
-  const merged = mergeSessionConnections([previous], [next])
-  assert.equal(merged[0].workbench?.queryTabs, undefined)
-  assert.equal(merged[0].workbench?.schema, 'hr')
   assert.deepEqual(merged[0].workbench?.visibleSchemas, ['app'])
-  assert.equal(merged[0].id, 'c1')
 })

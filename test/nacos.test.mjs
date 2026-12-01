@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { nacosEndpoint } from '../src/shared/data-sources/nacos-endpoints.mjs'
 import { NacosHttpClient } from '../src/host/data-sources/nacos/http-client.mjs'
 import { nacosModule } from '../src/host/data-sources/nacos/module.ts'
-import { canReuseSavedLogin, passwordRequired, validateConnection } from '../src/shared/connection-input.ts'
+import { canReuseSavedLogin, connectionFingerprint, passwordRequired, validateConnection } from '../src/shared/connection-input.ts'
 
 const base = { name: '', dialect: 'nacos', host: '127.0.0.1', port: 8848, database: '', oracleMode: 'service', username: '', password: '', environment: 'sit' }
 
@@ -41,6 +41,19 @@ test('Nacos endpoint defaults and custom protocol/path are validated', () => {
   assert.doesNotMatch(readFileSync(new URL('../src/shared/data-sources/nacos.ts', import.meta.url), 'utf8'), /from ['"](?:node:|\.\.\/\.\.\/host)/)
 })
 
+test('Nacos connection fingerprint distinguishes protocol and contextPath', () => {
+  const plain = { dialect: 'nacos', host: '127.0.0.1', port: 8848, username: '' }
+  const http = connectionFingerprint({ ...plain, protocol: 'http', contextPath: '/nacos' })
+  const https = connectionFingerprint({ ...plain, protocol: 'https', contextPath: '/nacos' })
+  const custom = connectionFingerprint({ ...plain, protocol: 'http', contextPath: '/nacos-prod' })
+  assert.notEqual(http, https)
+  assert.notEqual(http, custom)
+  assert.notEqual(https, custom)
+  assert.equal(http, connectionFingerprint({ ...plain, protocol: 'http', contextPath: '/nacos' }))
+  // 缺省时与 connectionExtras 的默认值（http + /nacos）一致。
+  assert.equal(http, connectionFingerprint(plain))
+})
+
 test('production Nacos HTTP client handles health and login without exposing credentials', async () => {
   const calls = []
   const fetch = async (url, init) => {
@@ -58,7 +71,7 @@ test('production Nacos HTTP client handles health and login without exposing cre
   assert.equal(calls[1].method, 'POST')
   assert.equal(calls[1].body, 'username=nacos&password=secret')
   assert.equal(calls[1].url.includes('secret'), false)
-  const denied = async (url, init) => ({ ok: false, status: 403, text: async () => `denied secret ${init.body}`, json: async () => ({}) })
+  const denied = async (_url, init) => ({ ok: false, status: 403, text: async () => `denied secret ${init.body}`, json: async () => ({}) })
   await assert.rejects(new NacosHttpClient({ host: '127.0.0.1', port: 8848, username: 'nacos', password: 'secret' }, { fetch: denied }).login(), error => {
     assert.match(error.message, /登录失败/)
     assert.equal(error.message.includes('secret'), false)
@@ -75,7 +88,10 @@ test('production Nacos HTTP client reports timeout without hanging', async t => 
   t.mock.method(AbortSignal, 'timeout', ms => { armed.push(ms); return realTimeout(ms) })
   const pending = new NacosHttpClient(base, { fetch, timeoutMs: 30 }).request('/v1/console/health/liveness',{text:true})
   assert.deepEqual(armed, [30], '必须按配置的 30 毫秒启动超时')
-  await assert.rejects(pending, /超时/)
+  // AbortSignal.timeout 的定时器是 unref 的：事件循环为空时会被直接丢弃，
+  // 断言就会在超时触发前结束（ERR_TEST_FAILURE: Promise resolution is still pending）。
+  const keepAlive = setTimeout(() => {}, 1000)
+  try { await assert.rejects(pending, /超时/) } finally { clearTimeout(keepAlive) }
 })
 
 function listen(handler) {
@@ -148,7 +164,7 @@ test('Nacos worker health, login and rejected login do not echo the password', a
     loginServer.close()
   }
 
-  const deniedServer = await listen((request, response) => {
+  const deniedServer = await listen((_request, response) => {
     response.writeHead(401, { 'content-type': 'text/plain' })
     response.end('bad secret')
   })

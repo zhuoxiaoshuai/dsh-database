@@ -18,10 +18,10 @@ test('Host validates both preview and execution while deletion does not validate
   const base={namespaceId:'',group:'G',dataId:'a.json',expectedMd5:'m',kind:'update',type:'json',content:'{"secret":'}
   let writes=0
   const send=async action=>{if(action==='nacos-config')return {content:'{malformed',type:'json',md5:'m'};writes++;return {saved:true}}
-  for(const action of ['nacos-preview','nacos-write'])await assert.rejects(service.request('owner',connection,action,base,'user',send,()=>{}),/JSON 格式错误/)
+  for(const action of ['nacos-preview','nacos-write'])await assert.rejects(service.request({ owner: 'owner', connection, action, input: base, actor: 'user' }, send, ()=>{}),/JSON 格式错误/)
   assert.equal(writes,0)
-  const change={...base,kind:'delete'},preview=await service.request('owner',connection,'nacos-preview',change,'user',send,()=>{})
-  await service.request('owner',connection,'nacos-write',{...change,previewToken:preview.previewToken},'user',send,()=>{})
+  const change={...base,kind:'delete'},preview=await service.request({ owner: 'owner', connection, action: 'nacos-preview', input: change, actor: 'user' }, send, ()=>{})
+  await service.request({ owner: 'owner', connection, action: 'nacos-write', input: {...change,previewToken:preview.previewToken}, actor: 'user' }, send, ()=>{})
   assert.equal(writes,1)
 })
 
@@ -52,7 +52,7 @@ test('Host blocks scalar YAML at both preview and write for human and AI',async(
   const input={namespaceId:'',group:'G',dataId:'bad.yaml',kind:'create',content:'222\nkkk',type:'yaml'}
   let writes=0
   const send=async action=>{if(action==='nacos-config')throw Object.assign(new Error('missing'),{category:'not-found'});writes++;return {}}
-  for(const actor of ['user','ai'])for(const action of ['nacos-preview','nacos-write'])await assert.rejects(service.request('owner',connection,action,input,actor,send,()=>{}),/顶层键值对象/)
+  for(const actor of ['user','ai'])for(const action of ['nacos-preview','nacos-write'])await assert.rejects(service.request({ owner: 'owner', connection, action, input, actor }, send, ()=>{}),/顶层键值对象/)
   assert.equal(writes,0)
 })
 

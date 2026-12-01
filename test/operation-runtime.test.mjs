@@ -6,6 +6,7 @@ import { runOperation, runLocalOperation } from '../src/host/operation-runtime.t
 import { getEventListeners } from 'node:events'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { temporaryDirectory } from './helpers.mjs'
+import { RESULT_PREVIEW_MAX_ROWS } from '../src/shared/limits.ts'
 
 const binding = { owner: 'owner', connectionId: 'connection', generation: 'g1', connectionName: 'Redis', sourceId: 'redis', environment: 'sit' }
 const metadata = { operation: 'redis_execute', title: 'Redis SET', initiator: 'ai', callId: 'call', rootCallId: 'root', type: 'tool' }
@@ -23,7 +24,7 @@ for (const mode of ['success', 'failure', 'cancel', 'store-cancel', 'unknown']) 
     assert.equal(context.markDispatched, undefined)
     context.markChecked(); context.markChecked(); context.markRunning(); context.markRunning()
     context.annotate({ sql: 'SELECT 1', draft: { kind: 'query', sql: 'SELECT 1' }, controller: 'forged' })
-    if (mode === 'store-cancel') store.cancel('owner', context.executionId, false)
+    if (mode === 'store-cancel') store.cancel(context.executionId, false)
     if (mode === 'unknown') complete(context.executionId, 'unknown', 'prior outcome')
     if (mode === 'cancel') { external.abort(); assert.equal(signal.aborted, true); throw new Error('cancelled') }
     if (mode === 'failure') throw new Error('failed')
@@ -171,7 +172,8 @@ test('SQL completion preserves explicit history metadata and bounded preview wit
   const store = new ExecutionStore(temporaryDirectory(t, 'operation-sql-'))
   t.after(() => store.dispose())
   const sql = 'SELECT id FROM records'
-  const result = { columns: ['id'], rows: Array.from({ length: 150 }, (_, i) => [String(i)]), elapsedMs: 2, truncated: false }
+  const previewRows = RESULT_PREVIEW_MAX_ROWS * 2
+  const result = { columns: ['id'], rows: Array.from({ length: previewRows }, (_, i) => [String(i)]), elapsedMs: 2, truncated: false }
   const output = await runOperation(store, { ...binding, sourceId: 'mysql' }, {
     ...metadata, type: 'query', historyVisible: false, schema: 'app', tables: ['records'], sql, executedSql: sql,
     draft: { kind: 'query', sql, schema: 'app' }, reason: 'existing reason', queryRevision: 3,
@@ -182,12 +184,12 @@ test('SQL completion preserves explicit history metadata and bounded preview wit
     return { result }
   }, () => 'unused', undefined, undefined, { deferCheckPassed: true,
     projectCompletion: value => ({ message: 'complete', result: value.result, conclusion: 'SQL conclusion' }) })
-  const record = store.get('owner', output.executionId, true)
+  const record = store.get(output.executionId, true)
   assert.equal(record.historyVisible, false)
   assert.equal(record.schema, 'app'); assert.equal(record.sql, sql); assert.equal(record.executedSql, sql)
   assert.deepEqual(record.tables, ['records']); assert.equal(record.reason, 'existing reason')
   assert.equal(record.queryRevision, 3); assert.equal(record.conclusion, 'SQL conclusion')
-  assert.equal(record.resultMeta.rowCount, 150); assert.ok(record.result.rows.length < 150)
+  assert.equal(record.resultMeta.rowCount, previewRows); assert.equal(record.result.rows.length, RESULT_PREVIEW_MAX_ROWS)
   assert.equal(record.events.filter(e => e.kind === 'check-passed').length, 1)
   assert.equal(record.events.filter(e => e.kind === 'dispatched').length, 1)
 })

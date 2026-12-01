@@ -8,11 +8,12 @@ import { connectionBridge } from '../src/client/connection-bridge.ts'
 
 function validDraft(kind) {
   const draft = newBuilderDraft(kind)
-  draft.topic = kind === 'create-topic' ? 'dsh-test-events' : '订单 "quoted"\\path'
+  draft.topic = kind === 'create-topic' ? 'events' : '订单 "quoted"\\path'
   draft.groupId = 'billing'; draft.time = '2026-10-16T12:00:00'
   draft.partitions[0].expected = '9007199254740993'
   draft.partitions[0].offset = '9007199254740994'
   draft.message.key.value = 'key'
+  draft.principal = 'User:app'; draft.aclHost = '*'; draft.aclOperations = ['read', 'write']
   return draft
 }
 for (const {kind} of kafkaBuilderOperations) test(`Kafka builder generates valid ${kind} with shared syntax`, () => {

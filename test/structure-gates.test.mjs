@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -88,7 +88,8 @@ test('client and host have no compatibility re-export shims', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 跨文件重复实现门禁：函数体与常量字面量不得在不同文件重复
+// 有限重复检查：只覆盖具名 function 声明和数组/对象常量字面量。
+// 箭头、对象方法、局部改名及业务语义重复需独立审查，不能由本门禁保证。
 // ---------------------------------------------------------------------------
 
 /** 函数体空白归一化后达到该长度才判定重复，短助手不拦。 */
@@ -220,7 +221,7 @@ function isKnownDuplicate(group, known = KNOWN_DUPLICATES) {
     known.some(entry => entry.name === occurrence.name && entry.files.includes(occurrence.path)))
 }
 
-test('no duplicated implementations across source files', () => {
+test('named function bodies and literal constants have no unlisted exact duplicates', () => {
   const entries = walk('src', ['.ts', '.tsx', '.mjs']).map(path => ({ path, source: read(path) }))
   for (const group of collectDuplicates(entries)) {
     const files = [...new Set(group.occurrences.map(occurrence => occurrence.path))]
@@ -312,7 +313,7 @@ test('sharedQuery is read only by its public projection and legacy migration', (
   // - src/host/conversation-workbench-store.ts：旧持久化数据迁移，sanitize 删除已迁移字段并重置旧模型会话字段。
   // - src/shared/workbench.ts：SharedQuery 类型与 sanitizeSharedQuery/migrateSharedQuery/legacySharedQueryDocument，旧数据还要读。
   // 其余 src/** 一律读 aiDocument 或文档派生值。
-  const allowed = new Set(['src/host/saved-connections.ts', 'src/host/conversation-workbench-store.ts', 'src/shared/workbench.ts'])
+  const allowed = new Set(['src/host/workbench-projection.ts', 'src/host/saved-connections.ts', 'src/host/conversation-workbench-store.ts', 'src/shared/workbench.ts'])
   const access = /\.\s*sharedQuery\b|\[\s*['"]sharedQuery['"]\s*\]/
   const offenders = walk('src', ['.ts', '.tsx', '.mjs', '.js']).filter(path => !allowed.has(path) && access.test(read(path)))
   assert.deepEqual(offenders, [], '只有公共投影与旧数据迁移允许读取 sharedQuery')

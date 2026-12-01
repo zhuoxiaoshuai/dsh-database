@@ -1,3 +1,4 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerNacosAiTools } from '../src/host/data-sources/nacos/ai-tools.ts'
@@ -7,33 +8,34 @@ function fixture(connections = []) {
   const calls = []
   const service = {
     list: () => connections,
-    restoreRemembered: async () => {},
-    nacosRequest: async (_owner, id, generation, action) => {
+
+    nacosRequest: async ({connectionId:id,generation,action}) => {
       calls.push({ id, generation, action })
       return { id, generation, action }
     },
   }
-  registerNacosAiTools({ tools: { register(tool) { tools.set(tool.name, tool) } } }, service, {}, id => id === 'owner')
+  registerNacosAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, service, {}, id => id === 'owner')
   const execution = { agent: { session: { id: 'owner' } }, callId: 'c', rootCallId: 'r', signal: new AbortController().signal }
   return { tools, calls, execution }
 }
 
-test('nacos handles are optional and business fields stay required', () => {
+test('nacos merged tools keep optional handles and per-action required fields', () => {
   const { tools } = fixture()
   const namespaces = tools.get('nacos_namespaces').parameters
   assert.equal(namespaces.required, undefined)
   assert.match(namespaces.properties.connectionId.description, /唯一已登录/)
   assert.match(namespaces.properties.generation.description, /省略则用当前/)
-  const config = tools.get('nacos_get_config').parameters
-  assert.deepEqual(config.required, ['namespaceId', 'group', 'dataId'])
-  assert.equal(config.required.includes('connectionId'), false)
-  assert.ok(tools.get('nacos_publish_config').parameters.required.includes('previewToken'))
-  assert.ok(tools.get('nacos_publish_config').parameters.required.includes('namespaceId'))
-  assert.deepEqual(tools.get('nacos_publish_config').parameters.properties.type.enum,['yaml','json','properties','xml','html','text'])
-  const remove = tools.get('nacos_delete_config').parameters.required
-  assert.ok(remove.includes('expectedMd5'))
-  assert.ok(remove.includes('previewToken'))
-  assert.equal(remove.includes('connectionId'), false)
+  const config = tools.get('nacos_config').parameters
+  assert.deepEqual(config.required, ['action', 'namespaceId'])
+  assert.deepEqual(config.properties.action.enum, ['search', 'get', 'history', 'listeners'])
+  const write = tools.get('nacos_config_write').parameters
+  assert.deepEqual(write.required, ['action', 'namespaceId', 'group', 'dataId'])
+  assert.deepEqual(write.properties.type.enum, ['yaml', 'json', 'properties', 'xml', 'html', 'text'])
+  assert.ok(write.properties.previewToken)
+  assert.ok(write.properties.expectedMd5)
+  const services = tools.get('nacos_services').parameters
+  assert.deepEqual(services.required, ['action', 'namespaceId'])
+  assert.deepEqual(services.properties.action.enum, ['search', 'detail'])
 })
 
 test('nacos tools bind the only live connection and return a Nacos list otherwise', async () => {

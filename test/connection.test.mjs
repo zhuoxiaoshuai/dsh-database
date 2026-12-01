@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { validateConnection, connectionFingerprint, ConnectionService } from '../src/host/connection-service.ts'
+import { temporaryDirectory } from './helpers.mjs'
 const input = { name: '', dialect: 'mysql', host: 'localhost', port: 3306, database: '', oracleMode: 'service', username: 'dev', password: ' p@ss ', environment: 'dev' }
 test('MySQL database/name optional, password whitespace preserved, Oracle target required and descriptors rejected', () => {
   assert.equal(validateConnection(input).name, 'MySQL · localhost:3306')
@@ -28,8 +29,14 @@ test('connectionFingerprint ignores empty mysql database and lowercases host', (
     connectionFingerprint({ dialect: 'oracle', host: 'db.test', port: 1521, database: 'ORCL', username: 'scott', oracleMode: 'sid' }),
   )
 })
-test('missing/deleted owners and disposed services cannot start connections', async () => {
-  const service = new ConnectionService(owner => owner === 'a')
-  try { await assert.rejects(service.open('b', input, false)); assert.throws(() => service.list('b')); await service.dispose(); await assert.rejects(service.open('a', input, false)) }
-  finally { await service.dispose() }
+test('workbench reads do not require a conversation and disposed services cannot start connections', async t => {
+  const { directory, cleanup } = temporaryDirectory('connection-disposed-')
+  t.after(cleanup)
+  const service = new ConnectionService(owner => owner === 'a', directory)
+  try {
+    // 会话不再是工作台读写门禁。
+    assert.deepEqual(service.list(), [])
+    await service.dispose()
+    await assert.rejects(service.open(input, false))
+  } finally { await service.dispose() }
 })

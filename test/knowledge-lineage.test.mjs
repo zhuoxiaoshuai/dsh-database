@@ -1,3 +1,4 @@
+import {dispatchTemplate} from './helpers/template-dispatch.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
@@ -60,10 +61,10 @@ test('touching an old revision does not replace the newest visible revision', as
 
 test('API create receipt includes its own enrichment and is a usable next-save snapshot', async t => {
   const store = new SqlTemplateStore(temporaryDirectory(t, 'create-receipt-'))
-  const first = await store.dispatch({ action: 'template-publish', publishAction: 'create', connectionId: 'a', dialect: 'mysql', title: 'Created', sql: 'SELECT id FROM orders' })
+  const first = await dispatchTemplate(store, { action: 'template-publish', publishAction: 'create', connectionId: 'a', dialect: 'mysql', title: 'Created', sql: 'SELECT id FROM orders' })
   assert.equal(first.features.parseOk, true)
   assert.match(first.summary, /orders/)
-  const next = await store.dispatch({ action: 'template-publish', publishAction: 'newVersion', connectionId: 'a', dialect: 'mysql', targetId: first.id, expectedVersion: first.version,
+  const next = await dispatchTemplate(store, { action: 'template-publish', publishAction: 'newVersion', connectionId: 'a', dialect: 'mysql', targetId: first.id, expectedVersion: first.version,
     expectedSnapshot: { text: first.originalSql, title: first.title, summary: first.summary, tags: first.tags }, title: 'Next', sql: first.originalSql })
   assert.equal(next.version, 2)
 })
@@ -82,7 +83,7 @@ test('exact create cannot merge metadata into an obsolete revision', async t => 
 
 test('enrichment cannot acknowledge a concurrent author as the original save receipt', async t => {
   const store = new SqlTemplateStore(temporaryDirectory(t, 'enrich-concurrency-'))
-  const pending = store.dispatch({ action: 'template-publish', publishAction: 'create', connectionId: 'a', dialect: 'mysql', title: 'First author', sql: 'SELECT id FROM orders' })
+  const pending = dispatchTemplate(store, { action: 'template-publish', publishAction: 'create', connectionId: 'a', dialect: 'mysql', title: 'First author', sql: 'SELECT id FROM orders' })
   const initial = store.ensure().templates[0]
   await publish(store, initial, 'mergeMeta', initial.originalSql, { title: 'External author', summary: 'External summary' })
   const receipt = await pending

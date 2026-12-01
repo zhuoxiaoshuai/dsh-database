@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cellsInSelection, formatCommaList, formatInsert, formatTsv, sqlLiteral } from '../src/client/grid-copy/format.ts'
+import { cellsInSelection, formatCommaList, formatInsert, formatTsv, formatUpdate, sqlLiteral } from '../src/client/grid-copy/format.ts'
 import { selectColumn, selectionContains, selectionRows } from '../src/client/grid-copy/selection.ts'
 import { placeCopyMenu } from '../src/client/grid-copy/placement.ts'
 
@@ -44,7 +44,7 @@ test('discontinuous columns copy in table order with draft and changed values', 
   const selection = { kind: 'columns', columns: [2, 0] }
   const picked = cellsInSelection({ columns: ['id', 'ignored', 'note'], rows: [['1', 'skip', 'old']] },
     [{ values: { id: '7', note: 'draft' } }, { values: { id: '8', note: '' } }],
-    { '1': { note: 'edited' } }, ['id'], selection, ['int', 'varchar', 'varchar'])
+    { '["1"]': { note: 'edited' } }, ['id'], selection, ['int', 'varchar', 'varchar'])
   assert.deepEqual(picked, { columns: ['id', 'note'], rows: [['7', 'draft'], ['8', ''], ['1', 'edited']], types: ['int', 'varchar'] })
   assert.equal(selectionContains(selection, { row: -2, col: 2 }, 2, 1), true)
   assert.equal(selectionContains(selection, { row: 0, col: 1 }, 2, 1), false)
@@ -83,21 +83,52 @@ test('insert quotes identifiers and values', () => {
     formatInsert('mysql', 'records', ['a字段', 'c字段'], [['a', '1']], ['varchar(10)', 'int'], 'app'),
     "INSERT INTO `app`.`records` (`a字段`, `c字段`) VALUES ('a', 1);",
   )
-  assert.equal(
-    formatInsert('oracle', '', ['id'], [['7']]),
-    'INSERT INTO "_result" ("id") VALUES (7);',
-  )
+  // 表名未知也不拒绝：落成显眼的占位符，粘进客户端会立刻报错而不是静默改错表。
+  assert.equal(formatInsert('oracle', '', ['id'], [['7']]), "INSERT INTO <表名> (\"id\") VALUES (7);")
   assert.equal(
     formatInsert('mysql', 'records', ['note'], [['a'], ['b']]),
     "INSERT INTO `records` (`note`) VALUES ('a');\nINSERT INTO `records` (`note`) VALUES ('b');",
   )
 })
 
+test('update sets the selected columns and filters by primary key', () => {
+  const names = ['id', 'note', 'extra']
+  const rows = [['1', 'a', 'x'], ['2', null, 'y']]
+  // 全列选中：SET 覆盖所有字段，WHERE 只用主键。
+  assert.equal(
+    formatUpdate('mysql', 'records', rows, names, ['int', 'varchar', 'varchar'], [0, 1, 2], [0], 'app'),
+    "UPDATE `app`.`records` SET `id` = 1, `note` = 'a', `extra` = 'x' WHERE `id` = 1;\n"
+    + "UPDATE `app`.`records` SET `id` = 2, `note` = NULL, `extra` = 'y' WHERE `id` = 2;",
+  )
+  // 只选中部分字段：SET 收窄，WHERE 不变。
+  assert.equal(
+    formatUpdate('mysql', 'records', rows, names, ['int', 'varchar', 'varchar'], [1], [0]),
+    "UPDATE `records` SET `note` = 'a' WHERE `id` = 1;\nUPDATE `records` SET `note` = NULL WHERE `id` = 2;",
+  )
+  // 复合主键用 AND 连接；主键为 NULL 时退化成 IS NULL。
+  assert.equal(
+    formatUpdate('oracle', 't', [[null, 'n', 'v']], ['ID', 'NOTE', 'EXTRA'], [], [2], [0, 1]),
+    'UPDATE "t" SET "EXTRA" = \'v\' WHERE "ID" IS NULL AND "NOTE" = \'n\';',
+  )
+  // 没有主键不再拒绝：退化成用选中字段定位，粘出去至少是一份能改的草稿。
+  assert.equal(
+    formatUpdate('mysql', 'records', [['1', 'a']], ['id', 'note'], [], [1], []),
+    "UPDATE `records` SET `note` = 'a' WHERE `note` = 'a';",
+  )
+  // 表名确认不了用占位符，而不是拒绝生成。
+  assert.equal(
+    formatUpdate('oracle', '', [['7', 'n']], ['ID', 'NOTE'], [], [1], [0]),
+    'UPDATE <表名> SET "NOTE" = \'n\' WHERE "ID" = 7;',
+  )
+  // 唯一还拦的情况：完全没有 SET 字段。
+  assert.throws(() => formatUpdate('mysql', 'records', rows, names, [], [], [0]), /字段/)
+})
+
 test('range copy keeps edits and draft rows in screen order', () => {
   const picked = cellsInSelection(
     { columns: ['id', 'note'], rows: [['1', 'old']] },
     [{ values: { id: '', note: 'new' } }],
-    { '1': { note: 'edited' } },
+    { '["1"]': { note: 'edited' } },
     ['id'],
     { kind: 'range', r1: -1, c1: 1, r2: 0, c2: 1 },
   )

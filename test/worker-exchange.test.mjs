@@ -24,9 +24,9 @@ test('worker exchange cleans abort and timeout handlers; late replies cannot set
  const result=workerExchange(worker,'a',5,controller.signal,finish=>({message:reply=>{finishes++;finish(undefined,reply.result)},exit:()=>finish(Error('exit')),timeout:()=>finish(Error('timeout')),abort:()=>finish(Error('abort')),send:()=>{if(mode==='send')throw Error('send');if(mode==='abort')controller.abort();if(mode==='exit')worker.emit('exit')}}))
  await assert.rejects(result,new RegExp(mode));worker.emit('message',{requestId:'a',result:'late'});assert.equal(finishes,0);assert.equal(worker.listenerCount('message'),0);assert.equal(worker.listenerCount('exit'),0)}
 })
-test('navigation cancellation stops action and guard cleanup is isolated by owner',async()=>{
- const stopA=registerNavigationGuard('a','draft',()=>false),stopB=registerNavigationGuard('b','draft',()=>true)
- assert.equal(await allowNavigation('a'),false);assert.equal(await allowNavigation('b'),true);stopA();assert.equal(await allowNavigation('a'),true);stopB()
+test('navigation cancellation stops action and guard cleanup is isolated by connection',async()=>{
+ const stopA=registerNavigationGuard('draft-a',()=>false,'a'),stopB=registerNavigationGuard('draft-b',()=>true,'b')
+ assert.equal(await allowNavigation({connectionId:'a'}),false);assert.equal(await allowNavigation({connectionId:'b'}),true);stopA();assert.equal(await allowNavigation({connectionId:'a'}),true);stopB()
 })
 
 

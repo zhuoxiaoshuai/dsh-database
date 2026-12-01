@@ -1,3 +1,4 @@
+import { waitForCondition } from './helpers/wait-for.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Worker } from 'node:worker_threads'
@@ -22,7 +23,7 @@ async function fixture(t, dialect = 'mysql', receipt) {
     return worker
   })
   t.after(async () => { await service.dispose(); await store.dispose() })
-  const connection = await service.open('owner', connectionInput({ dialect }), false)
+  const connection = await service.open(connectionInput({ dialect }), false)
   const sent = () => existsSync(marker) ? readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []
   const api = async body => {
     const req = Readable.from([Buffer.from(JSON.stringify({ id: connection.id, generation: connection.generation, ...body }))])
@@ -33,30 +34,27 @@ async function fixture(t, dialect = 'mysql', receipt) {
     return res
   }
   const edit = sql => {
-    const document = service.getExecutionDocument('owner', connection.id)
-    return service.updateExecutionDocument('owner', connection.id, sql, 'user', document.revision, connection.generation, { schema: 'app' })
+    const document = service.getExecutionDocument(connection.id)
+    return service.updateExecutionDocument(connection.id, sql, 'user', document.revision, connection.generation, { schema: 'app' })
   }
   return { directory, service, store, connection, sent, api, edit, release: () => worker.postMessage({ fixtureRelease: true }) }
 }
 
-async function waitFor(check) {
-  const until = Date.now() + 5000
-  while (!check()) { assert.ok(Date.now() < until, 'fixture deadline'); await new Promise(resolve => setTimeout(resolve, 5)) }
-}
+const waitFor = check => waitForCondition(check, { timeoutMs: 5000, message: 'host-boundary-repair fixture deadline' })
 
 for (const dialect of ['mysql', 'oracle']) test(`${dialect} AI verification preserves canonical document and does not publish a display result`, async t => {
   const f = await fixture(t, dialect)
   let document = f.edit('SELECT id FROM records')
-  document = f.service.controlExecutionDocument('owner', f.connection.id, 'ai', undefined, f.connection.generation, document.revision)
-  const receipt = await f.service.runSharedQuery('owner', { connectionId: f.connection.id, generation: f.connection.generation,
+  document = f.service.controlExecutionDocument(f.connection.id, 'ai', undefined, f.connection.generation, document.revision)
+  const receipt = await f.service.runSharedQuery({ connectionId: f.connection.id, generation: f.connection.generation,
     sql: 'SELECT 1', schema: 'app', revision: document.revision, initiator: 'ai' })
-  assert.deepEqual(f.service.getExecutionDocument('owner', f.connection.id), document)
-  assert.equal(f.store.get('owner', receipt.executionId).type, 'verify')
-  assert.equal(f.store.latestDisplay('owner', f.connection.id), undefined)
-  const explicit = await f.service.runSharedQuery('owner', { connectionId: f.connection.id, generation: f.connection.generation,
+  assert.deepEqual(f.service.getExecutionDocument(f.connection.id), document)
+  assert.equal(f.store.get(receipt.executionId).type, 'verify')
+  assert.equal(f.store.latestDisplay(f.connection.id), undefined)
+  const explicit = await f.service.runSharedQuery({ connectionId: f.connection.id, generation: f.connection.generation,
     sql: 'SELECT 1', schema: 'app', revision: document.revision, initiator: 'ai', purpose: 'result' })
-  assert.equal(f.service.getExecutionDocument('owner', f.connection.id).text, 'SELECT 1')
-  assert.equal(f.store.latestDisplay('owner', f.connection.id).executionId, explicit.executionId)
+  assert.equal(f.service.getExecutionDocument(f.connection.id).text, 'SELECT 1')
+  assert.equal(f.store.latestDisplay(f.connection.id).executionId, explicit.executionId)
 })
 
 for (const dialect of ['mysql', 'oracle']) test(`${dialect} document core and compatibility execution do not read history projections`, async t => {
@@ -65,7 +63,7 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} document core and co
   const response = await f.api({ action: 'execution-document-run', revision: document.revision })
   assert.equal(response.status, 200)
   assert.deepEqual(response.body.identity, {
-    conversationId: 'owner', connectionId: f.connection.id, sourceId: dialect,
+    connectionId: f.connection.id, sourceId: dialect,
     generation: f.connection.generation, context: { schema: 'app' }, queryRevision: document.revision,
     documentText: document.text, executedSql: response.body.executedSql, initiator: 'user',
   })
@@ -79,7 +77,7 @@ for (const action of ['execution-document-run', 'shared-query-run']) test(`${act
   for (const change of [{ revision: undefined }, { generation: 'old', revision: document.revision }, { revision: document.revision - 1 }]) {
     assert.notEqual((await f.api({ action, ...change })).status, 200)
   }
-  const controlled = f.service.controlExecutionDocument('owner', f.connection.id, 'ai', 'return-ai', f.connection.generation, document.revision)
+  const controlled = f.service.controlExecutionDocument(f.connection.id, 'ai', 'return-ai', f.connection.generation, document.revision)
   assert.notEqual((await f.api({ action, revision: controlled.revision, initiator: 'ai' })).status, 200)
   assert.equal(f.sent().length, 0)
 })
@@ -88,7 +86,7 @@ test('late SQL receipt retains its original identity after the document changes'
   const f = await fixture(t), document = f.edit('SELECT id FROM records /* FIXTURE_BLOCK */')
   const finished = [], emit = f.store.emitWorkbench.bind(f.store)
   f.store.emitWorkbench = (owner, event) => { if (event.type === 'EXECUTION_FINISHED') finished.push(event); return emit(owner, event) }
-  const running = f.service.runExecutionDocument('owner', f.connection.id, f.connection.generation, document.revision)
+  const running = f.service.runExecutionDocument(f.connection.id, f.connection.generation, document.revision)
   await waitFor(() => f.sent().length === 1)
   f.edit('SELECT id FROM newer_records')
   f.release()
@@ -96,8 +94,8 @@ test('late SQL receipt retains its original identity after the document changes'
   assert.equal(result.identity.documentText, document.text)
   assert.equal(result.identity.queryRevision, document.revision)
   assert.equal(finished.length, 0)
-  assert.deepEqual(f.store.get('owner', result.executionId).identity, result.identity)
-  assert.notEqual(f.service.getExecutionDocument('owner', f.connection.id).text, result.identity.documentText)
+  assert.deepEqual(f.store.get(result.executionId).identity, result.identity)
+  assert.notEqual(f.service.getExecutionDocument(f.connection.id).text, result.identity.documentText)
 })
 
 test('SQL failure HTTP response carries the captured identity and execution record', async t => {
@@ -111,34 +109,38 @@ test('SQL failure HTTP response carries the captured identity and execution reco
   assert.equal(response.body.kind, 'query')
 })
 
-for (const dialect of ['mysql', 'oracle']) test(`${dialect} direct and failed EXPLAIN receipts keep their authorized display kind`, async t => {
+// 人工 SQL 不再经过语句解析（README：Human SQL goes directly to the driver without plugin
+// execution timeouts），所以文档里手写的 EXPLAIN 与普通查询一样按入口归为 query；
+// kind='explain' 仍由独立的 explainPlan 入口产出。
+for (const dialect of ['mysql', 'oracle']) test(`${dialect} manual EXPLAIN text keeps the entry kind because user SQL is not parsed`, async t => {
   const f = await fixture(t, dialect)
   const prefix = dialect === 'oracle' ? 'EXPLAIN PLAN FOR ' : 'EXPLAIN '
   for (const suffix of ['', ' /* FIXTURE_ERROR */']) {
     const document = f.edit(prefix + 'SELECT id FROM records' + suffix)
     const response = await f.api({ action: 'execution-document-run', revision: document.revision })
-    assert.equal(response.body.kind, 'explain')
+    assert.equal(response.body.kind, 'query')
     assert.equal(response.body.identity.documentText, document.text)
     assert.equal(response.status === 200, suffix === '')
   }
 })
 
-test('SQL authorization returns its analysis explicitly without an afterAnalysis callback', async () => {
+test('manual SQL authorization hands the text straight to the driver without a statement analysis', async () => {
   const execution = createSqlTextExecution('mysql'), options = { sourceKind: 'sql', entry: 'shared-query' }
   const prepared = execution.prepareText('UPDATE records SET id=2', { schema: 'app' }, options)
   const analysis = await authorizeTextOperation(execution, prepared, 'user', { dialect: 'mysql', environment: 'pvt' }, options)
-  assert.equal(analysis.kind, 'write')
+  assert.equal(analysis.authorized, undefined, '人工 SQL 不做语句分析')
   assert.equal(prepared.sourceKind, 'sql')
-  assert.equal(prepared.authorized.sql, analysis.sql)
-  assert.equal(Object.hasOwn(prepared, 'analysis'), false)
+  assert.equal(analysis.action, 'manual-query'); assert.equal(prepared.action,'query')
+  assert.equal(prepared.input.sql, 'UPDATE records SET id=2')
+  assert.equal(prepared.authorized, undefined, '不写入授权结果，由数据库账号权限约束')
 })
 
 test('SQL recovery retains the captured identity without inventing current toolbar fields', async t => {
   const f = await fixture(t), document = f.edit('SELECT id FROM records')
-  const result = await f.service.runExecutionDocument('owner', f.connection.id, f.connection.generation, document.revision)
+  const result = await f.service.runExecutionDocument(f.connection.id, f.connection.generation, document.revision)
   const restarted = new ExecutionStore(f.directory)
   t.after(() => restarted.dispose())
-  const recovered = restarted.latestDisplay('owner', f.connection.id)
+  const recovered = restarted.latestDisplay(f.connection.id)
   assert.deepEqual(recovered.identity, result.identity)
   assert.equal(recovered.result.rows[0][0], '1')
 })
@@ -165,7 +167,7 @@ test('a late trusted SQL reply cannot turn an existing unknown record into a ret
   assert.equal(response.body.kind, 'write')
   assert.deepEqual(response.body.steps, steps)
   assert.deepEqual(response.body.batch, batch)
-  assert.deepEqual(response.body.identity, f.store.get('owner', record.executionId).identity)
+  assert.deepEqual(response.body.identity, f.store.get(record.executionId).identity)
 })
 
 for (const sourceId of ['redis', 'kafka']) test(`${sourceId} live identity does not expand persisted business payload`, async t => {
@@ -176,7 +178,7 @@ for (const sourceId of ['redis', 'kafka']) test(`${sourceId} live identity does 
     documentText: 'PRIVATE_BUSINESS_BODY', executedSql: 'PRIVATE_BUSINESS_BODY', initiator: 'user' }
   const record = store.create({ conversationId: 'owner', connectionId: 'connection', generation: 'g', dialect: sourceId,
     operation: `${sourceId}_execute`, documentText: identity.documentText, executedSql: identity.executedSql, identity })
-  assert.deepEqual(store.get('owner', record.executionId).identity, identity)
+  assert.deepEqual(store.get(record.executionId).identity, identity)
   const disk = readFileSync(join(directory, 'ai-executions.json'), 'utf8')
   assert.equal(disk.includes('PRIVATE_BUSINESS_BODY'), false)
 })
@@ -189,7 +191,7 @@ test('Worker SQL progress is not terminal and the structured partial receipt rea
   assert.equal(response.body.effect, 'unknown'); assert.equal(response.body.phase, 'execute')
   assert.equal(response.body.category, 'transport-or-interruption'); assert.equal(response.body.databaseCode, 'ECONNRESET')
   assert.deepEqual(response.body.steps.map(step => step.status), ['succeeded', 'unknown'])
-  assert.deepEqual(f.store.get('owner', response.body.executionId, true).result.steps, response.body.steps)
+  assert.deepEqual(f.store.get(response.body.executionId, true).result.steps, response.body.steps)
   assert.equal(f.sent().length, 1)
   assert.equal(f.sent()[0].lane, 'manual', 'Worker receives trusted human lane at the outer message boundary')
 })

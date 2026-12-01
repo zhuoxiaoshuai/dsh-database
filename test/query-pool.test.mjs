@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { createSourceRuntime, sourceAdapter } from '../src/host/source-runtime.mjs'
 
 test('cancelled late creation holds physical capacity until orphan destruction finishes', async () => {
   let finishOpen, finishDestroy, created = 0, physical = 0
@@ -26,23 +28,25 @@ test('cancelled late creation holds physical capacity until orphan destruction f
   assert.equal(physical, 0)
 })
 
-test('stalled orphan destruction closes the pool while retaining its reservation', async t => {
+test('stalled orphan destruction retains its own reservation', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let finishOpen, finishDestroy, created = 0, stalls = 0
   const pool = createReadonlyQueryPool({ size: 1, operationTimeoutMs: 10,
     create: () => { created++; return new Promise(resolve => { finishOpen = resolve }) },
     prepare: async () => {}, reset: async () => {},
-    destroy: () => new Promise(resolve => { finishDestroy = resolve }), onStall: () => { stalls++ } })
+    destroy: () => new Promise(resolve => { finishDestroy = resolve }), onUnsafe: () => { stalls++ } })
   const abort = new AbortController(), first = pool.acquire('app', abort.signal)
   abort.abort(); await assert.rejects(first, /取消/)
-  const rejected = assert.rejects(pool.acquire('app'), /超时/)
+  const waiting = pool.acquire('app')
   finishOpen({ id: 1 })
   await new Promise(resolve => setImmediate(resolve))
   t.mock.timers.tick(10)
-  await rejected
-  assert.equal(stalls, 1); assert.equal(created, 1)
-  assert.equal(pool.stats().closed, true); assert.equal(pool.stats().creating, 1)
+  assert.equal(stalls, 0); assert.equal(created, 1)
+  assert.equal(pool.stats().closed, false); assert.equal(pool.stats().creating, 1)
+  const ending = pool.close()
+  await assert.rejects(waiting, /已关闭/)
   finishDestroy()
+  await ending
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(pool.stats().creating, 0)
   await pool.close()
@@ -66,21 +70,21 @@ test('cancelled late connection creation retains its reservation and destroys th
   assert.equal(created,1)
 })
 
-test('a stalled destroy closes the pool and cannot free physical capacity prematurely', async t => {
+test('a stalled destroy retains its own capacity until completion', async t => {
   t.mock.timers.enable({apis:['setTimeout']})
   let releaseDestroy, created = 0, stalls = 0
   const pool = createReadonlyQueryPool({size:1,operationTimeoutMs:10,create:async()=>({id:++created}),prepare:async()=>{},reset:async()=>{},
-    destroy:()=>new Promise(resolve=>{releaseDestroy = resolve}),onStall:()=>{stalls++}})
+    destroy:()=>new Promise(resolve=>{releaseDestroy = resolve}),onUnsafe:()=>{stalls++}})
   const lease = await pool.acquire('app')
   const queued = pool.acquire('app')
-  const rejected = assert.rejects(queued, /超时/)
+  const rejected = assert.rejects(queued, /已关闭/)
   const discarding = lease.discard()
   await new Promise(resolve=>setImmediate(resolve))
   t.mock.timers.tick(10)
-  await discarding; await rejected
-  assert.equal(stalls,1); assert.equal(created,1)
-  assert.equal(pool.stats().live,1); assert.equal(pool.stats().closed,true)
-  releaseDestroy()
+  assert.equal(stalls,0); assert.equal(created,1)
+  assert.equal(pool.stats().live,1); assert.equal(pool.stats().closed,false)
+  await pool.close(); await rejected
+  releaseDestroy(); await discarding
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(pool.stats().live,0)
 })
@@ -109,7 +113,7 @@ test('pool preparation and reset deadlines retire only their physical session', 
   assert.equal(pool.stats().live, 0)
   await pool.close()
 })
-import { createReadonlyQueryPool, isFatalSessionError } from '../src/host/query-pool.mjs'
+import { createReadonlyQueryPool } from '../src/host/query-pool.mjs'
 import { executeSelect, executeSql } from '../src/host/query.mjs'
 
 test('readonly pool reuses reset connections and isolates concurrent borrows', async () => {
@@ -215,9 +219,63 @@ test('executeSql reuses authorizeStatement result for write routing', async () =
   )
 })
 
-test('fatal session errors include protocol and identity failures', () => {
-  assert.equal(isFatalSessionError(new Error('PROTOCOL_CONNECTION_LOST')), true)
-  assert.equal(isFatalSessionError(new Error('数据库实例或账号身份发生变化，请重新连接。')), true)
-  assert.equal(isFatalSessionError(new Error('syntax'), { truncated: false }), false)
-  assert.equal(isFatalSessionError(new Error('ok'), { truncated: true }), true)
+test('one timed-out handshake does not close a pool with an unrelated healthy lease', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  let opens=0, finishOpen, unsafe=0
+  const pool=createReadonlyQueryPool({size:2,connectTimeoutMs:5,
+    create:()=>++opens===1 ? {} : new Promise(resolve=>{finishOpen=resolve}),
+    prepare:async()=>{},reset:async()=>{},destroy:async()=>{},onUnsafe:()=>unsafe++})
+  const healthy=await pool.acquire('app')
+  const failure=assert.rejects(pool.acquire('app'), /超时/)
+  t.mock.timers.tick(5); await failure
+  finishOpen({}); await new Promise(setImmediate)
+  t.mock.timers.tick(10001)
+  assert.equal(pool.stats().closed,false)
+  assert.equal(unsafe,0)
+  await healthy.release(); await pool.close()
+})
+
+test('an abort after lease release or transfer cannot cancel a subsequent owner', async () => {
+  let cancelled=0
+  const pool=createReadonlyQueryPool({size:1,create:async()=>({}),prepare:async()=>{},reset:async()=>{},destroy:async()=>{},cancel:()=>cancelled++})
+  const a=new AbortController()
+  await (await pool.acquire('app',a.signal)).release()
+  const b=new AbortController()
+  const lease=await pool.acquire('app',b.signal)
+  a.abort()
+  assert.equal(cancelled,0)
+  lease.detachRequest()
+  b.abort()
+  assert.equal(cancelled,0)
+  await lease.discard(); await pool.close()
+})
+
+test('runtime cancellation after A releases never interrupts B on the same connection', async () => {
+  const port = new EventEmitter()
+  port.postMessage = () => {}
+  let cancelled=0, finishA, finishB
+  const pool=createReadonlyQueryPool({size:1,create:async()=>({}),prepare:async()=>{},reset:async()=>{},destroy:async()=>{},cancel:()=>cancelled++})
+  const runtime=createSourceRuntime({port,resourceFor:request=>request.requestId,adapter:sourceAdapter(async (request,context)=>{
+    const lease=await pool.acquire('app',context.signal)
+    if(request.requestId==='a'){
+      await lease.release()
+      await new Promise(resolve=>{finishA=resolve})
+    } else {
+      await new Promise(resolve=>{finishB=resolve})
+      await lease.release()
+    }
+    return {result:{}}
+  },{initialize:async()=>{}})})
+  await runtime.start()
+  port.emit('message',{requestId:'a',action:'browse'})
+  await new Promise(setImmediate)
+  port.emit('message',{requestId:'b',action:'browse'})
+  await new Promise(setImmediate)
+  assert.ok(finishB)
+  port.emit('message',{requestId:'a',cancel:true})
+  await new Promise(setImmediate)
+  assert.equal(cancelled,0)
+  finishA(); finishB()
+  await new Promise(setImmediate)
+  await runtime.close(); await pool.close()
 })

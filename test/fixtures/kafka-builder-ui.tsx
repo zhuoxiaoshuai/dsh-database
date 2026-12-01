@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { StandardSourceMount } from '../../src/client/workspace-sources.tsx'
 import { kafkaModule } from '../../src/client/data-sources/kafka.tsx'
@@ -34,7 +34,7 @@ const bridge: any = {
       ...(op.kind === 'group' ? {state:'Empty',members:[]} : {}),
     }
   },
-  explorer: async (_connection: any, action: string, input: any, signal?: AbortSignal) => {
+  explorer: async (_connection: any, action: string, input: any, _signal?: AbortSignal) => {
     state.reads.push({action,input,generation:_connection.generation})
     if (state.delayCandidates && action === 'list') {
       state.delayCandidates = false

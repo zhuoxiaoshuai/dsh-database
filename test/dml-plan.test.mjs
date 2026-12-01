@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDmlPlan } from '../src/host/dml-plan.mjs'
 import { resolvePrimaryKeys } from '../src/shared/primary-keys.ts'
-import { resolvePrimaryKeys as resolveHostPrimaryKeys } from '../src/host/primary-keys.mjs'
+import { resolvePrimaryKeys as resolveHostPrimaryKeys } from '../src/shared/primary-keys.mjs'
 
 const metadata = { columns: [{ name: 'id', type: 'bigint', key: 'PRI' }, { name: 'note', type: 'varchar(100)' }] }
 test('host and typed shared entry points use one primary-key runtime', () => {
@@ -23,9 +23,12 @@ test('update with only the primary key locates the row and does not require old 
   assert.match(plan.sql, /SET `note`=\?/)
   assert.deepEqual(plan.params, ['x', '1'])
 })
-test('missing primary key, primary-key edits and forged columns cannot generate DML', () => {
-  for (const operation of [{ kind: 'update', original: { id: '1', note: 'x' }, values: { id: '2' } }, { kind: 'insert', values: { unknown: 'x' } }]) assert.throws(() => createDmlPlan('mysql', 'business', 'records', operation, metadata))
-  assert.throws(() => createDmlPlan('oracle', 'business', 'records', { kind: 'delete', original: { id: '1', note: 'x' } }, { columns: metadata.columns.map(c => ({ ...c, key: '' })) }))
+test('primary-key edits update through the old key while forged inserts are rejected', () => {
+  const editKey = createDmlPlan('mysql', 'business', 'records', { kind: 'update', original: { id: '1', note: 'x' }, values: { id: '2' } }, metadata)
+  assert.match(editKey.sql, /SET `id`=\?/)
+  assert.match(editKey.sql, /WHERE `id`/)
+  assert.deepEqual(editKey.params, ['2', '1'])
+  assert.throws(() => createDmlPlan('mysql', 'business', 'records', { kind: 'insert', values: { unknown: 'x' } }, metadata), /写入字段不存在/)
   const fromIndex = createDmlPlan('mysql', 'business', 'records', { kind: 'delete', original: { id: '1', note: 'x' }, values: {} }, {
     columns: [{ name: 'id', type: 'bigint', columnKey: '' }, { name: 'note', type: 'varchar(100)' }],
     indexes: { values: [{ INDEX_NAME: 'PRIMARY', COLUMN_NAME: 'id', SEQ_IN_INDEX: 1 }] },
@@ -37,6 +40,23 @@ test('PRIMARY KEY constraints recover keys when COLUMN_KEY is missing', () => {
     columns: [{ name: 'aircraft_code', type: 'char(3)' }, { name: 'model', type: 'json' }],
     constraints: { values: [{ CONSTRAINT_TYPE: 'PRIMARY KEY', COLUMN_NAME: 'aircraft_code', ORDINAL_POSITION: 1 }] },
   }), ['aircraft_code'])
+})
+
+test('partial index and constraint sections cannot provide an incomplete primary key', () => {
+  const columns = [{ name: 'id', type: 'number' }, { name: 'tenant_id', type: 'number' }]
+  assert.deepEqual(resolvePrimaryKeys('oracle', {
+    columns,
+    indexes: { status: 'partial', truncated: true, values: [{ name: 'PRIMARY', type: 'PRIMARY', columns: ['id'] }] },
+  }), [])
+  assert.deepEqual(resolvePrimaryKeys('oracle', {
+    columns,
+    constraints: { status: 'partial', truncated: true, values: [{ type: 'primary', columns: ['id'] }] },
+  }), [])
+  assert.deepEqual(resolvePrimaryKeys('oracle', {
+    columns,
+    indexes: { status: 'partial', truncated: true, values: [{ name: 'PRIMARY', type: 'PRIMARY', columns: ['id'] }] },
+    constraints: { status: 'actual', values: [{ type: 'primary', columns: ['id', 'tenant_id'] }] },
+  }), ['id', 'tenant_id'])
 })
 test('tables with json columns can update a scalar field', () => {
   const columns = [
@@ -69,7 +89,7 @@ test('tables with json columns can update a scalar field', () => {
   assert.doesNotMatch(pkOnly.sql, /`model`\s*<=>/)
   assert.deepEqual(pkOnly.params, ['{}', '763'])
 })
-test('Oracle DML binds DATE/TIMESTAMP with conversion functions and still rejects keyless tables', () => {
+test('Oracle DML binds DATE/TIMESTAMP with conversion functions and deletes keyless rows by comparable values', () => {
   const columns = [
     { name: 'ID', type: 'NUMBER' },
     { name: 'CREATED_AT', type: 'DATE', scale: 0 },
@@ -84,7 +104,7 @@ test('Oracle DML binds DATE/TIMESTAMP with conversion functions and still reject
   }, metadata)
   assert.match(update.sql, /TO_TIMESTAMP\(:1, 'YYYY-MM-DD HH24:MI:SS\.FF3'\)/)
   assert.match(update.sql, /TO_TIMESTAMP_TZ\(:2, 'YYYY-MM-DD HH24:MI:SS\.FF6 TZH:TZM'\)/)
-  assert.match(update.sql, /"ID"=:3/)
+  assert.match(update.sql, /"ID"=TO_NUMBER\(:3\)/)
   assert.match(update.sql, /TO_TIMESTAMP\(:4, 'YYYY-MM-DD HH24:MI:SS\.FF3'\)/)
   assert.match(update.sql, /TO_TIMESTAMP_TZ\(:5/)
   assert.deepEqual(update.params, [
@@ -104,10 +124,12 @@ test('Oracle DML binds DATE/TIMESTAMP with conversion functions and still reject
     original: { ID: '1', CREATED_AT: '2024-01-02 03:04:05', TS: 'bad', TZ: '2024-01-02 03:04:05.123456 +08:00' },
     values: { TS: '2024-01-02 03:04:05.100' },
   }, metadata), /时间值无效/)
-  assert.throws(() => createDmlPlan('oracle', 'HR', 'EVENTS', {
+  const keylessDelete = createDmlPlan('oracle', 'HR', 'EVENTS', {
     kind: 'delete',
     original: { CREATED_AT: '2024-01-02 03:04:05' },
-  }, { columns }))
+  }, { columns })
+  assert.match(keylessDelete.sql, /"CREATED_AT"=TO_DATE\(/)
+  assert.deepEqual(keylessDelete.params, ['2024-01-02 03:04:05'])
 })
 
 test('Oracle optimistic WHERE uses the original temporal snapshot, not the new value', () => {
@@ -134,17 +156,23 @@ test('Oracle optimistic WHERE uses the original temporal snapshot, not the new v
   assert.notEqual(first.params[2], stale.params[2])
 })
 
-test('MySQL update/delete without primary keys are rejected, insert still generates parameterized SQL', () => {
+test('MySQL update/delete without primary keys locate rows by the full original snapshot', () => {
   const columns = [{ name: 'aircraft_code', type: 'char(3)' }, { name: 'model', type: 'varchar(200)' }, { name: 'range', type: 'int' }]
-  assert.throws(() => createDmlPlan('mysql', 'XIE_CHENG', 'aircrafts_data', {
+  const update = createDmlPlan('mysql', 'XIE_CHENG', 'aircrafts_data', {
     kind: 'update',
     original: { aircraft_code: '321', model: 'Airbus A321-200', range: '5600' },
     values: { range: '5700' },
-  }, { columns }), /缺少可靠主键/)
-  assert.throws(() => createDmlPlan('mysql', 'XIE_CHENG', 'aircrafts_data', {
+  }, { columns })
+  const updateWhere = update.sql.slice(update.sql.indexOf(' WHERE '))
+  for (const name of ['aircraft_code', 'model', 'range']) assert.ok(updateWhere.includes(`\`${name}\``), name)
+  assert.deepEqual(update.params, ['5700', '321', 'Airbus A321-200', '5600'])
+  const remove = createDmlPlan('mysql', 'XIE_CHENG', 'aircrafts_data', {
     kind: 'delete',
     original: { aircraft_code: '321', model: 'Airbus A321-200', range: '5600' },
-  }, { columns }), /缺少可靠主键/)
+  }, { columns })
+  const deleteWhere = remove.sql.slice(remove.sql.indexOf(' WHERE '))
+  for (const name of ['aircraft_code', 'model', 'range']) assert.ok(deleteWhere.includes(`\`${name}\``), name)
+  assert.deepEqual(remove.params, ['321', 'Airbus A321-200', '5600'])
   const insert = createDmlPlan('mysql', 'XIE_CHENG', 'aircrafts_data', {
     kind: 'insert',
     values: { aircraft_code: '321', model: 'Airbus A321-200' },
@@ -175,6 +203,23 @@ test('wide tables stay editable until the catalog marks the structure truncated'
     original: { id: '1' },
     values: { c0: 'next' },
   }, { columns: [] }), /缺少表结构/)
+})
+
+test('DEFAULT_GENERATED columns stay writable while generated columns are rejected', () => {
+  const metadata = {
+    columns: [
+      { name: 'id', type: 'bigint', key: 'PRI' },
+      { name: 'created_at', type: 'timestamp', extra: 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP' },
+      { name: 'total', type: 'int', extra: 'STORED GENERATED' },
+    ],
+  }
+  const plan = createDmlPlan('mysql', 'app', 'records', {
+    kind: 'update', original: { id: '1' }, values: { created_at: '2026-01-01 00:00:00' },
+  }, metadata)
+  assert.match(plan.sql, /`created_at`=\?/)
+  assert.throws(() => createDmlPlan('mysql', 'app', 'records', {
+    kind: 'update', original: { id: '1' }, values: { total: '1' },
+  }, metadata), /生成列/)
 })
 
 test('partial SELECT snapshots may delete by complete primary key', () => {

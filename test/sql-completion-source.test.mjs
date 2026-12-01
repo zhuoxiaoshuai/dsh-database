@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SchemaCache } from '../src/client/schema/schema-cache.ts'
-import { completionIdentifierRange, completionOptionFingerprint, completionOptionsFromCache, completionRefreshAction, createSqlCompletionSource, ensureCompletionMetadata, shouldRefreshEditorCompletions } from '../src/client/sql/completion/source.ts'
+import { computeCompletion, completionIdentifierRange, completionOptionFingerprint, completionRefreshAction, createSqlCompletionSource } from '../src/client/sql/completion/source.ts'
+
+const optionsFromLiveCache = (...args) => { const computed = computeCompletion(...args); return computed?.options.length ? computed.options : null }
 
 test('completion source loads tables once then suggests FROM tables from cache', async () => {
   let tableCalls = 0, detailCalls = 0
@@ -18,22 +20,40 @@ test('completion source loads tables once then suggests FROM tables from cache',
   const connection = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'biz', version: '8' }
   const live = { dialect: 'mysql', schema: 'biz', connection, cache }
   const sql = 'SELECT * FROM '
-  ensureCompletionMetadata(live, sql)
-  assert.equal(completionOptionsFromCache(live, sql, sql.length, '', false), null)
+  createSqlCompletionSource(() => live)(fakeContext(sql, sql.length))
+  assert.equal(optionsFromLiveCache(live, sql, sql.length, '', false), null)
   await cache.loadTables(connection, 'biz')
-  const options = completionOptionsFromCache(live, sql, sql.length, '', false)
+  const options = optionsFromLiveCache(live, sql, sql.length, '', false)
   assert.ok(options?.some(item => item.label === 'user'))
   assert.ok(options?.some(item => item.label === 'orders'))
-  ensureCompletionMetadata(live, 'SELECT u. FROM user u')
-  await cache.loadTable(connection, 'biz', 'user')
+  createSqlCompletionSource(() => live)(fakeContext('SELECT u. FROM user u', 'SELECT u.'.length))
+  await cache.loadColumns(connection, 'biz', 'user')
   const dotted = 'SELECT u. FROM user u'
   const pos = dotted.indexOf('.') + 1
-  const columns = completionOptionsFromCache(live, dotted, pos, '', false)
+  const columns = optionsFromLiveCache(live, dotted, pos, '', false)
   assert.ok(columns?.some(item => item.label === 'id'))
   assert.equal(tableCalls, 1)
   assert.equal(detailCalls, 1)
-  assert.equal(shouldRefreshEditorCompletions(live, sql, sql.length, true), true)
-  assert.equal(shouldRefreshEditorCompletions(live, sql, sql.length, false), false)
+})
+
+test('completion source isolates statements that lack a semicolon', async () => {
+  const catalog = async (_connection, input) => {
+    if (input.kind === 'tables') return { items: [{ name: 'user', kind: 'BASE TABLE' }, { name: 'orders', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'test' }
+    const columns = input.table === 'user'
+      ? [{ name: 'id', type: 'bigint' }, { name: 'username', type: 'varchar' }]
+      : [{ name: 'id', type: 'bigint' }, { name: 'order_no', type: 'varchar' }]
+    return { columns, collectedAt: '', source: 'test', primaryKeys: ['id'] }
+  }
+  const cache = new SchemaCache(catalog, { emitCoalesceMs: 0, schedule: task => task() })
+  const connection = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'biz', version: '8' }
+  await cache.loadTables(connection, 'biz')
+  await cache.loadColumns(connection, 'biz', 'user')
+  await cache.loadColumns(connection, 'biz', 'orders')
+  const live = { dialect: 'mysql', schema: 'biz', connection, cache }
+  const sql = 'SELECT * FROM user\nSELECT * FROM orders WHERE '
+  const options = optionsFromLiveCache(live, sql, sql.length, '', true)
+  assert.deepEqual(options?.filter(item => item.type === 'property').map(item => item.label), ['id', 'order_no'])
+  assert.ok(!options?.some(item => item.label === 'username'))
 })
 
 function fakeContext(sql, pos, { explicit = false, aborted = false } = {}) {
@@ -118,11 +138,11 @@ test('warm cache serves completions without catalog calls', async () => {
   const cache = new SchemaCache(catalog, { emitCoalesceMs: 0, schedule: task => task() })
   const connection = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'biz', version: '8' }
   await cache.loadTables(connection, 'biz')
-  await cache.loadTable(connection, 'biz', 'user')
+  await cache.loadColumns(connection, 'biz', 'user')
   calls = 0
   const live = { dialect: 'mysql', schema: 'biz', connection, cache }
   const sql = 'SELECT \nFROM user'
-  const options = completionOptionsFromCache(live, sql, 'SELECT '.length, 'i', false)
+  const options = optionsFromLiveCache(live, sql, 'SELECT '.length, 'i', false)
   assert.ok(options?.some(item => item.label === 'id'))
   assert.equal(calls, 0)
 })
@@ -139,7 +159,7 @@ test('completion options rank closer fuzzy matches first', async () => {
   await cache.loadTables(connection, 'biz')
   const live = { dialect: 'mysql', schema: 'biz', connection, cache }
   const sql = 'SELECT * FROM usr'
-  const options = completionOptionsFromCache(live, sql, sql.length, 'usr', false)
+  const options = optionsFromLiveCache(live, sql, sql.length, 'usr', false)
   assert.equal(options?.[0]?.label, 'user')
   assert.ok(options?.some(item => item.label === 'user_status'))
 })
@@ -205,7 +225,7 @@ test('repeated completion queries keep the same option fingerprint', async () =>
   const cache = new SchemaCache(catalog, { emitCoalesceMs: 0, schedule: task => task() })
   const connection = { id: 'c1', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'biz', version: '8' }
   await cache.loadTables(connection, 'biz')
-  await cache.loadTable(connection, 'biz', 'user')
+  await cache.loadColumns(connection, 'biz', 'user')
   const live = { dialect: 'mysql', schema: 'biz', connection, cache }
   const sql = 'SELECT i\nFROM user'
   const first = completionOptionFingerprint(live, sql, 'SELECT i'.length)

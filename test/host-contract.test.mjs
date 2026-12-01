@@ -7,15 +7,28 @@ test('missing or deleted host session identity is rejected; status never enables
   assert.equal(statusForSession(sessions, 'valid').maintenanceEnabled, false)
 })
 function response() { return { code: undefined, body: undefined, setHeader() {}, writeHead(code) { this.code = code }, end(body) { this.body = JSON.parse(body) } } }
-test('browser status uses actual host authentication, not Origin alone', () => {
-  for (const status of [401, 403]) {
+test('status route delegates authentication to webServer admission (no in-handler checks)', () => {
+  // dsh 0.2.x：status 是 required 路由，认证由宿主统一准入承担，handler 内零认证调用。
+  const admitCalls = []
+  const ctx = { connection: { admit: req => { admitCalls.push(req); return { peer: {} } } }, sessions: { get: id => id === 'valid' ? {} : undefined } }
+  const res = response()
+  statusRoute(ctx, { method: 'GET', url: '/?conversationId=valid' }, res)
+  assert.equal(res.code, 200)
+  assert.equal(admitCalls.length, 0)
+})
+test('runtime status reports availability consistently instead of the static release baseline', () => {
+  const ctx = { sessions: { get: () => ({}) } }
+  for (const available of [false, true]) {
     const res = response()
-    statusRoute({ connection: { requestRejection: () => status }, sessions: { get() { throw new Error('must not inspect session before authentication') } } }, { method: 'GET', url: '/?conversationId=valid' }, res)
-    assert.equal(res.code, status)
+    statusRoute(ctx, { method: 'GET', url: '/?conversationId=valid' }, res, { available, storageDegraded: () => false })
+    assert.equal(res.body.maintenanceEnabled, available)
+    assert.equal(res.body.executionEnabled, available)
+    assert.equal(res.body.connectionEnabled, available)
+    assert.equal(res.body.moduleAvailable, available)
   }
 })
 test('status route rejects mutations and nonexisting sessions', () => {
-  const ctx = { connection: { requestRejection: () => undefined }, sessions: { get: id => id === 'valid' ? {} : undefined } }
+  const ctx = { connection: { admit: () => ({ peer: {} }) }, sessions: { get: id => id === 'valid' ? {} : undefined } }
   for (const [method, id, code] of [['POST', 'valid', 405], ['GET', 'other', 404], ['GET', 'valid', 200]]) {
     const res = response(); statusRoute(ctx, { method, url: '/?conversationId=' + id }, res); assert.equal(res.code, code)
     if (code === 200) assert.equal(res.body.maintenanceEnabled, false)

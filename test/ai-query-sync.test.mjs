@@ -1,7 +1,7 @@
 import { emptyExecutionDocument, controlExecutionDocument } from '../src/shared/execution-document.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { inferExecutionType, isDisplayHistoryExecution, historyItemsForConnection } from '../src/shared/execution.ts'
+import { executionInitiator, inferExecutionType, isDisplayHistoryExecution, historyItemsForConnection } from '../src/shared/execution.ts'
 import { isLegacyRedisHistoryExecution } from '../src/client/redis/history.ts'
 
 test('verify-like executions are not display history', () => {
@@ -28,6 +28,23 @@ test('Redis history lists AI ops only', () => {
   const aiRead = { connectionId: 'redis', operation: 'redis_value', initiator: 'ai', type: 'tool', status: 'succeeded' }
   assert.deepEqual(historyItemsForConnection([sql, scan, command, aiCommand, aiRead], 'redis', isLegacyRedisHistoryExecution).map(item => item.operation), ['redis_execute', 'redis_value'])
   assert.deepEqual(historyItemsForConnection([sql, scan, command, aiCommand, aiRead], 'sql').map(item => item.operation), ['database_execute_sql'])
+})
+
+test('AI execution history excludes user-initiated records', () => {
+  const aiRun = { connectionId: 'sql', operation: 'database_execute_sql', initiator: 'ai', type: 'query', status: 'succeeded' }
+  const userRun = { connectionId: 'sql', operation: 'workbench_shared_query', initiator: 'user', type: 'query', status: 'succeeded' }
+  const legacyUser = { connectionId: 'sql', operation: 'workbench_shared_query', type: 'query', status: 'succeeded' }
+  const legacyAi = { connectionId: 'sql', operation: 'database_query_readonly', type: 'query', status: 'succeeded' }
+  const invalid = { connectionId: 'sql', operation: 'database_query_readonly', initiator: 'system', type: 'query', status: 'succeeded' }
+  const items = [aiRun, userRun, legacyUser, legacyAi, invalid]
+  assert.deepEqual(historyItemsForConnection(items, 'sql', undefined, 'ai').map(item => item.operation), ['database_execute_sql', 'database_query_readonly', 'database_query_readonly'])
+  assert.deepEqual(historyItemsForConnection(items, 'sql', undefined, 'user').map(item => item.operation), ['workbench_shared_query', 'workbench_shared_query'])
+  assert.equal(historyItemsForConnection(items, 'sql').length, 5)
+  assert.equal(historyItemsForConnection([], 'sql', undefined, 'ai').length, 0)
+  assert.equal(executionInitiator(userRun), 'user')
+  assert.equal(executionInitiator(legacyUser), 'user')
+  assert.equal(executionInitiator(legacyAi), 'ai')
+  assert.equal(executionInitiator(invalid), 'ai')
 })
 
 test('explicit takeover changes controller without requiring a SQL edit', () => {

@@ -1,12 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  ORACLE_TEMPORAL_SESSION_SQL,
-  canonicalizeOracleTemporal,
-  classifyOracleTemporal,
-  normalizeOracleFetchedString,
-  oracleTemporalExpression,
-} from '../src/host/data-sources/oracle/temporal.mjs'
+import { ORACLE_TEMPORAL_SESSION_SQL } from '../src/host/data-sources/oracle/temporal.mjs'
+import { canonicalizeOracleTemporal, classifyOracleTemporal, normalizeOracleFetchedString, oracleTemporalExpression } from '../src/shared/oracle-temporal.mjs'
 import { createDmlPlan } from '../src/host/dml-plan.mjs'
 import { buildBrowse } from '../src/host/browse.mjs'
 

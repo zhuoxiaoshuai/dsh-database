@@ -38,9 +38,10 @@ test('dragging the dock down only shrinks the dock', () => {
 
 test('stealing editor pixels stops at three editor lines', () => {
   assert.equal(SQL_EDITOR_MIN, 66)
+  // 分隔条 4px 线 + 1px 边框 = 5（SQL_PANE_GUTTER），可分配高度 = 514 - 5 = 509。
   const { stolen, ratio } = stealEditorPixels(0.6, 514, 400)
-  assert.equal(ratio, 66 / 500)
-  assert.ok(Math.abs(stolen - (204 - 66)) < 0.0001)
+  assert.equal(ratio, 66 / 509)
+  assert.ok(Math.abs(stolen - (213 - 66)) < 0.0001)
   assert.equal(stealEditorPixels(ratio, 514, 80).stolen, 0)
 })
 

@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ConnectionScheduler } from '../src/host/connection-scheduler.ts'
 import { connectionFailure, recoveryDelay } from '../src/host/connection-failure.mjs'
+import { aiToolFailure } from '../src/host/ai-tool-contract.ts'
+import { inferConnectionErrorCode } from '../src/shared/connection-errors.ts'
 
 test('global query reservations are atomic and preserve two manual slots', async () => {
   const scheduler = new ConnectionScheduler(3, 16, 2, 14)
@@ -64,5 +66,45 @@ test('structured transport failures do not conflate object ACLs with authenticat
   assert.equal(connectionFailure({code:'CERT_HAS_EXPIRED'}), 'configuration')
   assert.equal(connectionFailure({code:'ORA-00942',message:'object does not exist'}), 'operation')
   assert.equal(connectionFailure({name:'KafkaJSNumberOfRetriesExceeded',cause:{name:'KafkaJSConnectionError'}}), 'network')
-  assert.equal(connectionFailure({code:'remote',message:'Nacos 请求失败（HTTP 503）。'}), 'network')
+  assert.equal(connectionFailure({code:'remote',message:'Nacos 请求失败（HTTP 503）。'}), 'operation')
+})
+
+test('queue expiry reports a distinct undispatched stage and leaves the permit with its owner', async () => {
+  for (const kind of ['catalog','data']) {
+    const scheduler = new ConnectionScheduler(1, 2, 1, 1, 5, undefined, false, kind)
+    const permit = await scheduler.acquire('first')
+    await assert.rejects(scheduler.acquire('first'), error =>
+      error.stage === kind + '-queue' && error.effect === 'none' && error.phase === 'check' && error.queueMs >= 0)
+    assert.equal(scheduler.active('first'), 1)
+    const independent = await scheduler.acquire('second')
+    independent.release()
+    permit.release()
+    scheduler.close()
+  }
+})
+
+// —— A2 拆码：排队连坐不再是 connection_stale ——
+
+test('should reject queued claims with queue_drained instead of connection_stale when the connection changes', async () => {
+  const scheduler = new ConnectionScheduler(1, 2, 1, 1)
+  const permit = await scheduler.acquire('a')
+  const waiting = scheduler.acquire('a')
+  scheduler.cancel('a')
+  await assert.rejects(waiting, error => error.code === 'queue_drained' && /排队请求已中断/.test(error.message))
+  permit.release()
+  scheduler.close()
+})
+
+test('should classify split codes as retryable without flipping connection state', () => {
+  // Arrange/Act/Assert：三种拆码事件的 AI 工具信封必须归类正确。
+  for (const [message, expectedCategory, expectedRetryable] of [
+    ['资源已变化，已丢弃迟到结果。', 'retryable', true],
+    ['排队请求已中断，请重试。', 'retryable', true],
+    ['连接载体已断开，请重试。', 'connection-changed', false],
+  ]) {
+    const envelope = JSON.parse(aiToolFailure('database_query', Object.assign(new Error(message), { code: inferConnectionErrorCode(message) })))
+    assert.equal(envelope.category, expectedCategory, message)
+    assert.equal(envelope.retryable, expectedRetryable, message)
+    if (expectedRetryable) assert.equal(envelope.next[0].tool, 'database_query', message)
+  }
 })

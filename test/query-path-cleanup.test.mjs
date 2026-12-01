@@ -4,6 +4,24 @@ import { readFileSync } from 'node:fs'
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
+test('new query always opens a fresh tab and never resurrects a closed draft', () => {
+  const pane = source('../src/client/sql/workspace-bindings.tsx')
+  const start = pane.indexOf('const openSql = ')
+  assert.ok(start > 0)
+  const body = pane.slice(start, pane.indexOf('const openKnowledgeTab', start))
+  // 新建入口必须无条件追加页签：曾经这里在 sql 为空时回填「最近关闭的草稿」，导致新建查询打开旧窗口。
+  // 工作台级页签下，有统一入口时由它创建（页签自带目标连接与库），本地分支同样只追加。
+  assert.ok(body.includes('openQuery(schema, sql)'))
+  assert.ok(body.includes("setTabs(old => [...old, { id, kind: 'sql', name, sql"))
+  assert.equal(/sqlCacheRef|closedDrafts|lastClosed/.test(body), false)
+  // 关闭即从工作台布局移除：持久化集合由工作台按当前打开的页签生成，
+  // 连接 workbench 不再持有页签副本（否则重开工作区会把删掉的查询加回来）。
+  assert.equal(pane.includes('queryTabs: persistedQueryTabs(tabs)'), false)
+  assert.equal(/sqlCacheRef|closedDrafts|sqlTabsFor/.test(pane), false)
+  // 旧的两参调用（fresh 标记）一并退役，避免留下能再次触发恢复语义的入口。
+  assert.equal(pane.includes("openSql('', true)"), false)
+})
+
 test('inactive workbench tabs keep mounted state but gate background effects', () => {
   const pane = source('../src/client/sql/workspace-bindings.tsx')
   const frame = source('../src/client/workspace/source/source-workspace.tsx')
@@ -17,6 +35,18 @@ test('inactive workbench tabs keep mounted state but gate background effects', (
   assert.ok(object.includes('if (!active || !connection.live)'))
   assert.ok(sql.includes('if (active && connection.live && schema)'))
   assert.ok(ai.includes('if (active && connection.live && query.schema)'))
+})
+
+test('sidebar tab keeps the workbench mounted and follows host visibility', () => {
+  const entry = source('../src/client/index.tsx')
+  const registration = entry.slice(entry.indexOf('ctx.sidebarRightTabs.register'))
+  assert.ok(registration.includes("id: 'database'"))
+  assert.ok(registration.includes('keepMounted: true'))
+  const body = entry.slice(entry.indexOf('const NativeSidebarBody'), entry.indexOf('const openWorkbench'))
+  assert.ok(body.includes('props.useTabInfo()'))
+  assert.ok(body.includes('visible: tab.visible'))
+  assert.equal(body.includes('visible: true'), false)
+  assert.ok(entry.includes('visible: props.visible !== false'))
 })
 
 test('AI hydration is single-flight and aborts its long poll', () => {

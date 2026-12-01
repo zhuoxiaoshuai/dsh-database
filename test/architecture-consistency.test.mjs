@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, readFileSync } from 'node:fs'
+import { mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { temporaryDirectory as makeTemporaryDirectory, connectionInput } from './helpers.mjs'
 import { NacosPreviewConsumption } from '../src/host/nacos-preview-consumption.ts'
@@ -43,8 +43,8 @@ test('unknown Nacos write cannot replay after ledger eviction or concurrent subm
     if (action === 'nacos-config') return { content: 'old', md5: 'm', type: 'text' }
     dispatched(); writes++; throw new Error('lost receipt')
   }
-  const preview = await service.request('s', connection, 'nacos-preview', input, 'user', send, () => {})
-  const write = () => service.request('s', connection, 'nacos-write', { ...input, previewToken: preview.previewToken }, 'user', send, () => {})
+  const preview = await service.request({ owner: 's', connection, action: 'nacos-preview', input, actor: 'user' }, send, () => {})
+  const write = () => service.request({ owner: 's', connection, action: 'nacos-write', input: { ...input, previewToken: preview.previewToken }, actor: 'user' }, send, () => {})
   const outcomes = await Promise.allSettled([write(), write()])
   assert.equal(writes, 1)
   assert.ok(outcomes.some(result => result.reason?.executionStatus === 'unknown'))
@@ -53,31 +53,30 @@ test('unknown Nacos write cannot replay after ledger eviction or concurrent subm
     const record = executions.create({ conversationId: 's', connectionId: 'c', operation: 'read' })
     executions.complete(record.executionId, 'succeeded')
   }
-  assert.equal(executions.get('s', old), undefined)
+  assert.equal(executions.get(old), undefined)
   await assert.rejects(write(), /已执行/)
   assert.equal(writes, 1)
 })
 
-test('active connections survive restart per conversation and activation failure preserves selection', async t => {
+test('active connection survives restart and activation failure preserves selection', async t => {
   const root = temporaryDirectory(t, 'architecture-active-')
   const service = new ConnectionService(() => true, root)
   disposeAfter(root, service)
-  const imported = service.importConnections('a', [connectionInput({ password: '', name: 'a' }), connectionInput({ password: '', name: 'b', host: 'b.test' })]).created
+  const imported = service.importConnections([connectionInput({ password: '', name: 'a' }), connectionInput({ password: '', name: 'b', host: 'b.test' })]).created
   const [a, b] = imported.map(row => row.id)
-  service.activate('a', a); service.activate('b', b)
-  assert.equal(service.snapshot('a').lastActiveId, a)
-  assert.equal(service.snapshot('b').lastActiveId, b)
-  const path = service.conversations.pathFor('a')
+  // 工作台布局全局一份：后一次激活覆盖前一次。
+  service.activate(a); service.activate(b)
+  assert.equal(service.snapshot().lastActiveId, b)
+  const path = join(root, 'workspace-workbench.json')
   rmSync(path); mkdirSync(path)
-  assert.throws(() => service.activate('a', b))
-  assert.equal(service.snapshot('a').lastActiveId, a)
-  rmSync(path, { recursive: true }); service.activate('a', a)
+  assert.throws(() => service.activate(a))
+  assert.equal(service.snapshot().lastActiveId, b)
+  rmSync(path, { recursive: true }); service.activate(a)
   const restart = new ConnectionService(() => true, root)
   disposeAfter(root, restart)
-  assert.equal(restart.snapshot('a').lastActiveId, a)
-  assert.equal(restart.snapshot('b').lastActiveId, b)
-  restart.activate('a')
-  assert.equal(restart.snapshot('a').lastActiveId, undefined)
+  assert.equal(restart.snapshot().lastActiveId, a)
+  restart.activate()
+  assert.equal(restart.snapshot().lastActiveId, undefined)
 })
 
 test('failed SQL and native knowledge commits preserve memory, version, search and disk', async t => {
@@ -99,24 +98,23 @@ test('failed SQL and native knowledge commits preserve memory, version, search a
   assert.deepEqual(new SqlTemplateStore(root).get(saved.id), { ...before, unpublished: !!before.unpublished })
 })
 
-test('connection import, copy, visible schemas and disconnect failures preserve authoritative profiles', async t => {
+test('connection import, visible schemas and disconnect failures preserve authoritative profiles', async t => {
   const root = temporaryDirectory(t, 'architecture-profile-failure-')
   const service = new ConnectionService(() => true, root)
   disposeAfter(root, service)
-  const connection = service.importConnections('a', [connectionInput({password:''})]).created[0]
-  const before = service.snapshot('a')
+  const connection = service.importConnections([connectionInput({password:''})]).created[0]
+  const before = service.snapshot()
   const path = join(root, 'database-workspace.json'), disk = readFileSync(path, 'utf8')
   rmSync(path); mkdirSync(path)
-  assert.throws(() => service.importConnections('a', [connectionInput({password:'',host:'new.test'})]))
-  await assert.rejects(service.duplicate('a', connection.id))
-  assert.throws(() => service.saveWorkbench('a', connection.id, {visibleSchemas:['ghost']}))
-  await assert.rejects(service.disconnect('a', connection.id))
-  assert.deepEqual(service.snapshot('a'), before)
+  assert.throws(() => service.importConnections([connectionInput({password:'',host:'new.test'})]))
+  assert.throws(() => service.saveWorkbench(connection.id, {visibleSchemas:['ghost']}))
+  await assert.rejects(service.disconnect(connection.id))
+  assert.deepEqual(service.snapshot(), before)
   rmSync(path, {recursive:true})
   const {writeFileSync} = await import('node:fs'); writeFileSync(path,disk)
   const restarted = new ConnectionService(() => true, root)
   disposeAfter(root, restarted)
-  assert.deepEqual(restarted.snapshot('a').connections, before.connections)
+  assert.deepEqual(restarted.snapshot().connections, before.connections)
 })
 
 test('async SQL parsing commits onto the latest knowledge snapshot without losing concurrent saves', async t => {
@@ -141,16 +139,16 @@ test('native result recovers after an event gap, stays off disk and cannot overr
   store.complete(row.executionId, 'succeeded', 'done', undefined, undefined, { sourceId: 'redis', kind: 'resp', status: 'succeeded', truncated: false, payload: { result: { type: 'string', value: 'private-value' } } })
   for (let i = 0; i < 90; i++) store.emitWorkbench('s', { type: 'EXECUTION_STARTED', identity })
   assert.equal((await store.wait('s', 1, 0)).gap, true)
-  assert.equal(store.latestDisplay('s', 'c').resultEnvelope.payload.result.value, 'private-value')
+  assert.equal(store.latestDisplay('c', 's').resultEnvelope.payload.result.value, 'private-value')
   assert.doesNotMatch(readFileSync(join(root, 'ai-executions.json'), 'utf8'), /private-value/)
   const unknown = store.create({ conversationId: 's', connectionId: 'c', dialect: 'redis', operation: 'command' })
   store.complete(unknown.executionId, 'unknown')
   store.complete(unknown.executionId, 'succeeded', '', undefined, undefined, { sourceId: 'redis', kind: 'resp', status: 'succeeded', truncated: false, payload: { value: 'late' } })
-  assert.equal(store.get('s', unknown.executionId, true).resultEnvelope, undefined)
+  assert.equal(store.get(unknown.executionId, true).resultEnvelope, undefined)
   const pending = store.wait('s', store.clock('s'), 10000)
   store.releaseConversation('s')
   assert.equal((await pending).events.length, 0)
-  assert.equal(store.get('s', row.executionId, true).resultEnvelope, undefined)
+  assert.equal(store.get(row.executionId, true).resultEnvelope, undefined)
 })
 
 test('abrupt process exit after asynchronous dispatch persistence recovers as unknown without replay', async t => {
@@ -171,24 +169,24 @@ test('abrupt process exit after asynchronous dispatch persistence recovers as un
   assert.equal(restarted.list('s').length, 1)
 })
 
-test('owner release archives drafts and cleans late execution events while retaining shared profiles', async t => {
+test('owner release cleans late execution events without dropping the shared draft', async t => {
   const root = temporaryDirectory(t, 'architecture-release-')
   const executions = new ExecutionStore(root)
   const service = new ConnectionService(() => true, root, undefined, undefined, executions)
   disposeAfter(root, service)
-  const connection = service.importConnections('a', [connectionInput({ password: '' })]).created[0]
-  service.activate('a', connection.id)
-  service.saveWorkbench('a', connection.id, { queryTabs: [{id:'tab',name:'draft',sql:'SELECT 1'}] })
+  const connection = service.importConnections([connectionInput({ password: '' })]).created[0]
+  service.activate(connection.id)
+  service.saveWorkbench(connection.id, { queryTabs: [{id:'tab',name:'draft',sql:'SELECT 1'}] })
   const record = executions.create({conversationId:'a',connectionId:connection.id,operation:'query'})
   const wait = executions.wait('a', executions.clock('a'), 10000)
   await service.releaseOwner('a')
   assert.deepEqual((await wait).events, [])
   executions.event(record.executionId, 'late-result', 'late')
   assert.deepEqual((await executions.wait('a', 0, 0)).events, [])
-  assert.equal(service.snapshot('b').connections[0].id, connection.id)
-  assert.equal(service.snapshot('a').connections[0].workbench?.queryTabs, undefined)
-  const { readdirSync } = await import('node:fs')
-  assert.equal(readdirSync(join(root, 'removed-conversation-workbenches')).filter(name => name.endsWith('.json')).length, 1)
+  assert.equal(service.snapshot().connections[0].id, connection.id)
+  // 布局全局一份：释放会话不再归档或清空草稿。
+  assert.equal(service.snapshot().connections[0].workbench?.queryTabs?.[0].sql, 'SELECT 1')
+  assert.equal(existsSync(join(root, 'removed-conversation-workbenches')), false)
 })
 
 test('connection health listeners ignore malformed messages and reject malformed correlated receipts', async t => {
@@ -203,8 +201,8 @@ test('connection health listeners ignore malformed messages and reject malformed
   const worker = new Worker()
   const service = new ConnectionService(() => true,root,undefined,undefined,undefined,undefined,() => worker)
   disposeAfter(root,service)
-  const connection = await service.open('a',connectionInput(),false)
+  const connection = await service.open(connectionInput(),false)
   assert.doesNotThrow(() => { worker.emit('message',null); worker.emit('message',{health:42}); worker.emit('message',{closed:'false'}) })
-  assert.equal(service.snapshot('a').connections[0].live,true)
-  await assert.rejects(service.executeText('a',connection.id,connection.generation,'SELECT 1'),error => error.code === 'PROTOCOL_INVALID' && error.effect === 'unknown')
+  assert.equal(service.snapshot().connections[0].live,true)
+  await assert.rejects(service.executeText({ owner: 'a', connectionId: connection.id, generation: connection.generation, text: 'SELECT 1' }),error => error.code === 'PROTOCOL_INVALID' && error.effect === 'unknown')
 })

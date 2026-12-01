@@ -19,6 +19,13 @@ test('displayBytes keeps readable UTF-8 and escapes every other byte', () => {
   assert.equal(displayBytes('a\\xAC'), 'a\\\\xAC')
 })
 
+test('displayBytes keeps readable characters when only control bytes need escaping', () => {
+  const sample = encodeTextBytes('张三\n李四\t尾')
+  assert.equal(displayBytes(sample), '张三\\x0A李四\\x09尾')
+  assert.equal(displayBytes(sample, { keepNewlines: true }), '张三\n李四\\x09尾')
+  assert.equal(parseBytes(displayBytes(sample, { keepNewlines: true })), sample)
+})
+
 test('parseBytes inverts displayBytes for text, binary and control bytes', () => {
   const binary = [
     bytesOf(0x00, 0x01), bytesOf(0xac, 0xed, 0x00, 0x05) + 'com.x.Y',
@@ -43,6 +50,18 @@ test('byte helpers reject non-byte input instead of truncating it', () => {
   assert.equal(byteLengthOf(bytesOf(0xe4, 0xb8, 0xad)), 3)
   assert.throws(() => fromBytesString('中文'), /编码无效/)
   assert.equal(toBytesString(Uint8Array.from([0xac, 0xed])), bytesOf(0xac, 0xed))
+})
+
+test('mixed hexadecimal escapes preserve complete Unicode code points', () => {
+  for (const [command, hex] of [
+    [String.raw`SET k \x41😀`, '41f09f9880'],
+    [String.raw`SET k 😀\x41`, 'f09f988041'],
+    [String.raw`SET k "中\x00😀"`, 'e4b8ad00f09f9880'],
+    [String.raw`SET k \x41\xF0\x9F\x98\x80`, '41f09f9880'],
+  ]) {
+    const parsed = parseRedisCommandArgs(command)
+    assert.equal(Buffer.from(parsed[2].value, 'latin1').toString('hex'), hex)
+  }
 })
 
 test('command parser marks hexadecimal arguments as bytes', () => {
