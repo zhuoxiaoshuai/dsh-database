@@ -1,3 +1,6 @@
+import { createLatestSaveScheduler } from './latest-save.ts'
+import { useNavigationGuard } from '../parts/navigation-guard.ts'
+import { useWorkspaceUsage } from '../parts/retained-workspace.tsx'
 import { useEffect, useReducer, useRef } from 'react'
 import type { Connection, WorkspaceBridge } from '../../../shared/workbench.ts'
 import { emptyExecutionDocument, sameStringMap, type ExecutionDocument } from '../../../shared/execution-document.ts'
@@ -29,7 +32,7 @@ const blocked = (s: State) => s.save.status === 'failed' || s.save.status === 'c
 function reducer(s: State, a: Action): State {
   switch (a.type) {
     case 'reset': return initial(a.source)
-    case 'edit': return { ...s, version: s.version + 1, pending: s.pending + 1,
+    case 'edit': return { ...s, version: s.version + 1, pending: 1,
       draft: { ...s.draft, text: a.text, context: a.context, ...(a.takeControl ? { controller: 'user', controllerReason: 'user-edit' } : {}) },
       save: blocked(s) ? s.save : { status: 'saving' }, operationError: '' }
     case 'snapshot': {
@@ -42,7 +45,7 @@ function reducer(s: State, a: Action): State {
         save: a.acknowledged !== undefined && replace ? { status: s.pending > 1 ? 'saving' : 'idle' } : s.save }
     }
     case 'settled': {
-      const pending = Math.max(0, s.pending - 1)
+      const pending = dirty(s) && !blocked(s) ? 1 : 0
       return { ...s, pending, save: blocked(s) ? s.save : { status: pending ? 'saving' : 'idle' } }
     }
     case 'save-failed': return { ...s, save: { status: /修订|变化|冲突/.test(a.error) ? 'conflict' : 'failed', error: a.error } }
@@ -61,6 +64,7 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
   const current = useRef(state)
   const commit = (action: Action) => { current.current = reducer(current.current, action); dispatch(action) }
   const queue = useRef<Promise<void>>(Promise.resolve())
+  const scheduler = useRef(createLatestSaveScheduler())
   const formatting = useRef<Promise<ExecutionDocument>>()
   const identity = `${connection.id}\0${connection.dialect}\0${connection.generation || ''}\0${executionContextKey}`
   const identityRef = useRef(identity)
@@ -89,37 +93,46 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
     } finally { scope.current.finish(ticket) }
   }
   const saveDraft = (text: string, takeControl = true, target = current.current.draft.context, source = 'user', format?: { revision: number; text: string; range?: SqlFormatRange }) => {
+    const immediate = source !== "user" || current.current.confirmed?.controller !== "user"
     const context = { ...target }
     commit({ type: 'edit', text, context, takeControl })
     const version = current.current.version, owner = identity
-    queue.current = queue.current.catch(() => {}).then(async () => {
-      if (!bridge.executions || identityRef.current !== owner) return
-      if (blocked(current.current)) throw new Error(current.current.save.error || '最后本地草稿已保留，请显式重试保存。')
-      const ticket = scope.current.begin()
-      try {
-        if (!scope.current.isCurrent(ticket)) return
-        if (!current.current.confirmed) {
-          const fresh = await bridge.executions('execution-document-get', { id: connection.id, generation: connection.generation }, ticket.signal) as { document?: ExecutionDocument }
+    if (blocked(current.current)) return
+    const submit = () => {
+      queue.current = queue.current.catch(() => {}).then(async () => {
+        if (!bridge.executions || identityRef.current !== owner) return
+        if (blocked(current.current)) throw new Error(current.current.save.error || '最后本地草稿已保留，请显式重试保存。')
+        const ticket = scope.current.begin()
+        try {
           if (!scope.current.isCurrent(ticket)) return
-          if (fresh.document) commit({ type: 'snapshot', document: fresh.document, preserveDraft: true })
-        }
-        const revision = format?.revision ?? current.current.confirmed?.revision
-        if (revision === undefined) throw new Error('尚未读取权威文档，请刷新后重试。')
-        if (format && (revision !== current.current.confirmed?.revision || format.text !== current.current.confirmed?.text
-          || !sameStringMap(context, current.current.confirmed.context))) throw new Error('内容已变化，请重新格式化；本地草稿已保留。')
-        const response = await bridge.executions('execution-document-update', { id: connection.id, generation: connection.generation, text, context, revision, source,
-          ...(format?.range ? { formatRange: format.range } : {}) }, ticket.signal) as { document?: ExecutionDocument }
-        if (!scope.current.isCurrent(ticket)) return
-        if (!response.document || response.document.text !== text || !sameStringMap(response.document.context, context)) throw new Error('保存回执与草稿不一致，请刷新后重试。')
-        commit({ type: 'snapshot', document: response.document, acknowledged: version })
-      } finally { scope.current.finish(ticket) }
-    }).catch(async caught => {
-      if (identityRef.current !== owner) return
-      commit({ type: 'save-failed', error: caught instanceof Error ? caught.message : 'AI Query 保存失败。' })
-      await load(true).catch(() => {})
-    }).finally(() => { if (identityRef.current === owner) commit({ type: 'settled' }) })
+          if (!current.current.confirmed) {
+            const fresh = await bridge.executions('execution-document-get', { id: connection.id, generation: connection.generation }, ticket.signal) as { document?: ExecutionDocument }
+            if (!scope.current.isCurrent(ticket)) return
+            if (fresh.document) commit({ type: 'snapshot', document: fresh.document, preserveDraft: true })
+          }
+          const revision = format?.revision ?? current.current.confirmed?.revision
+          if (revision === undefined) throw new Error('尚未读取权威文档，请刷新后重试。')
+          if (format && (revision !== current.current.confirmed?.revision || format.text !== current.current.confirmed?.text
+            || !sameStringMap(context, current.current.confirmed.context))) throw new Error('内容已变化，请重新格式化；本地草稿已保留。')
+          const response = await bridge.executions('execution-document-update', { id: connection.id, generation: connection.generation, text, context, revision, source,
+            ...(format?.range ? { formatRange: format.range } : {}) }, ticket.signal) as { document?: ExecutionDocument }
+          if (!scope.current.isCurrent(ticket)) return
+          if (!response.document || response.document.text !== text || !sameStringMap(response.document.context, context)) throw new Error('保存回执与草稿不一致，请刷新后重试。')
+          commit({ type: 'snapshot', document: response.document, acknowledged: version })
+        } finally { scope.current.finish(ticket) }
+      }).catch(async caught => {
+        if (identityRef.current !== owner) return
+        scheduler.current.cancel()
+        commit({ type: 'save-failed', error: caught instanceof Error ? caught.message : 'AI Query 保存失败。' })
+        await load(true).catch(() => {})
+      }).finally(() => { if (identityRef.current === owner) commit({ type: 'settled' }) })
+      return queue.current
+    }
+    scheduler.current.schedule(submit, immediate)
   }
   useEffect(() => {
+    scheduler.current.cancel()
+    formatting.current = undefined
     scope.current = createRequestScope(identity)
     const old = previous.current
     previous.current = { id: connection.id, source: connection.dialect, generation: connection.generation, context: executionContextKey }
@@ -138,10 +151,13 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
     void load(dirty(current.current)).catch(caught => {
       if (identityRef.current === owner) commit({ type: 'read-failed', error: caught instanceof Error ? caught.message : 'AI Query 读取失败。' })
     })
-    return () => scope.current.dispose()
+    return () => { scheduler.current.cancel(); scope.current.dispose() }
   }, [identity])
   const flush = async () => {
-    await queue.current
+    const owner = identity, version = current.current.version
+    await scheduler.current.flush()
+    await queue.current.catch(() => {})
+    if (identityRef.current !== owner || current.current.version !== version) throw new Error("内容已变化或目标已变化，请重新操作；草稿已保留。")
     if (dirty(current.current) || current.current.pending || blocked(current.current)) throw new Error(current.current.save.error || '当前草稿尚未保存，请重试保存。')
     if (!current.current.confirmed) throw new Error('尚未读取权威文档，请刷新后重试。')
     return current.current.confirmed
@@ -238,9 +254,32 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
     void task.finally(() => { if (formatting.current === task) formatting.current = undefined }).catch(() => {})
     return task
   }
-  return { document: state.draft, text: state.draft.text, error: state.operationError || state.save.error || state.readError,
+  const unsaved = dirty(state) || state.pending > 0
+  useWorkspaceUsage(undefined, state.busy, unsaved)
+  useNavigationGuard('document:' + connection.id, unsaved, async () => {
+    const owner = identity
+    try { await flush(); return true }
+    catch {
+      if (identityRef.current !== owner) return false
+      const discard = window.confirm('草稿保存失败。确定放弃未保存内容并关闭？取消后可重试保存。')
+      if (discard) scheduler.current.cancel()
+      return discard
+    }
+  }, connection.id)
+  return { saveState: blocked(state) ? state.save.status : unsaved ? scheduler.current.phase === "saved" ? "scheduled" : scheduler.current.phase : "saved", document: state.draft, text: state.draft.text, error: state.operationError || state.save.error || state.readError,
     busy: state.busy || !!state.controlling, controlling: state.controlling, saveFailed: !!state.save.error, confirmedController: state.confirmed?.controller ?? 'ai', unsaved: dirty(state) || state.pending > 0, load, edit: (text: string, context?: Record<string, string>) => saveDraft(text, true, context),
-    flush, formatText, retrySave: () => { commit({ type: 'retry' }); saveDraft(current.current.draft.text, false, current.current.draft.context) },
-    takeOver: () => control('user'), returnToAi: () => control('ai'), run }
+    flush, formatText, retrySave: () => {
+      const owner = identity
+      void (async () => {
+        await load(true)
+        if (identityRef.current !== owner) return
+        commit({ type: 'retry' })
+        saveDraft(current.current.draft.text, false, current.current.draft.context)
+        await flush()
+      })().catch(caught => {
+        if (identityRef.current === owner) commit({ type: 'save-failed', error: caught instanceof Error ? caught.message : '保存失败。' })
+      })
+    },
+    takeOver: async () => { if (dirty(current.current)) await flush(); await control('user') }, returnToAi: async () => { await flush(); await control('ai') }, run }
 }
 export type ExecutionDocumentController = ReturnType<typeof useExecutionDocument>

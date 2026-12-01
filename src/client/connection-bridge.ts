@@ -1,27 +1,36 @@
+import { CONNECTION_REQUEST_MAX_BYTES } from '../shared/limits.ts'
 import { validExecutionReply, validSteps } from './execution-reply.ts'
 import { executeKnowledgeRequest } from './knowledge-sql-request.ts'
-import type { CatalogResult, Connection, ConnectionTest, ConnectionWorkbench, DatabaseWorkspaceSnapshot, MaintenanceResult, Result, WorkspaceBridge } from '../shared/workbench.ts'
+import type { CatalogResult, Connection, ConnectionStateReceipt, ConnectionTest, ConnectionWorkbench, DatabaseWorkspaceSnapshot, ImportConnectionSkip, ImportQueryResult, MaintenanceResult, NavicatSyncResult, Result, TableStatsResult, VisibleSchemasReceipt, WorkspaceBridge } from '../shared/workbench.ts'
+import { executionTargetSchema } from '../shared/workbench.ts'
+import type { NavicatScanResult } from '../shared/navicat.ts'
 import { ConnectionRequestError, inferConnectionErrorCode, transportRequestError } from '../shared/connection-errors.ts'
-import { DEFAULT_QUERY_PAGE_SIZE } from '../shared/limits.ts'
+import { acceptsManualSqlPayload, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES } from '../shared/database-actions.ts'
 import type { RedisResponse } from '../shared/redis-result.ts'
 
-export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false): WorkspaceBridge {
-  const endpoint = `${preview ? '/api/database/connections' : '/plugins/database/connections'}?conversationId=${encodeURIComponent(conversationId)}`
+export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false): WorkspaceBridge {
+  const path = preview ? '/api/database/connections' : windowMode ? '/plugins/database/window/connections' : '/plugins/database/connections'
+  const endpoint = `${path}?conversationId=${encodeURIComponent(conversationId)}`
   const request = async (body?: unknown, signal?: AbortSignal) => {
     const input = body && typeof body === 'object' ? body as { id?: string; action?: string; input?: { kind?: string; operation?:string } } : undefined
     const connectionId = typeof input?.id === 'string' ? input.id : undefined
-    const nacosWrite=input?.action==='nacos-request' && input.input?.operation==='nacos-write'
-    const executing = nacosWrite || ['query', 'manual-query', 'source-execute', 'execution-document-run', 'shared-query-run', 'shared-query-explain', 'explain'].includes(input?.action || '')
+    const nacosOperation = input?.action === 'nacos-request' ? String(input.input?.operation || '') : ''
+    const nacosWrite = nacosOperation === 'nacos-write'
+    // 实例上下线与配置写入同属 Nacos 写操作：成功响应必须带执行回执，否则按结果未知处理。
+    const nacosInstanceWrite = nacosOperation === 'nacos-instance-write'
+    const executing = nacosWrite || nacosInstanceWrite || ['query', 'manual-query', 'source-execute', 'execution-document-run', 'shared-query-run', 'shared-query-explain', 'explain'].includes(input?.action || '')
       || input?.action === 'maintenance' && input.input?.kind === 'execute'
-    if (body && new TextEncoder().encode(JSON.stringify(body)).byteLength > 524288) throw new Error('请求超过 512 KiB，不能提交。')
+    const sqlPayload = acceptsManualSqlPayload(input?.action)
+    const json = body ? JSON.stringify(body) : undefined
+    if (json && new TextEncoder().encode(json).byteLength > (sqlPayload ? SQL_PAYLOAD_MAX_BYTES : CONNECTION_REQUEST_MAX_BYTES)) throw new Error(sqlPayload ? '请求超过 16 MiB，不能提交。' : '请求超过 512 KiB，不能提交。')
     if (signal?.aborted) throw transportRequestError('未派发，请求已取消。', connectionId, 'before-fetch')
     let response: Response
-    try { response = await fetch(endpoint, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }) }
+    try { response = await fetch(endpoint, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
     catch { throw transportRequestError('未收到可信回执，请求结果未知；写入须先核验，不能重试原写入。', connectionId, 'fetch') }
     let parsed: unknown
     try { parsed = await response.json() } catch { throw transportRequestError('响应体不完整或不是有效 JSON，请求结果未知。', connectionId, 'response') }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw transportRequestError('响应结构无效，请求结果未知。', connectionId, 'response')
-    const value = parsed as { error?: string; code?: string; effect?: string; phase?: string; category?: string; databaseCode?: string; executionId?: string; status?: string; steps?: unknown; batch?: unknown;
+    const value = parsed as { error?: string; code?: string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; executionId?: string; status?: string; steps?: unknown; batch?: unknown;
       generation?: string; schema?: string; context?: Record<string, string>; documentText?: string; executedSql?: string; queryRevision?: number; initiator?: 'user' | 'ai' }
     if (!response.ok) {
       const trustedReceipt = typeof value.error === 'string' && ['none', 'unknown', 'committed'].includes(value.effect || '')
@@ -44,7 +53,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
       throw Object.assign(new ConnectionRequestError(message, code, connectionId), { ...value, trustedReceipt, requestPhase: 'response', effect: value.effect, phase: value.phase, category: value.category, databaseCode: value.databaseCode, executionId: value.executionId, executionStatus: value.status, steps: value.steps, batch: value.batch,
         generation: value.generation, schema: value.schema, context: value.context, documentText: value.documentText, executedSql: value.executedSql, queryRevision: value.queryRevision, initiator: value.initiator })
     }
-    const nacosReceipt=nacosWrite && (value as any).saved===true && (value as any).executionStatus==='succeeded'
+    const nacosReceipt=((nacosWrite && (value as any).saved===true) || (nacosInstanceWrite && typeof (value as any).ip==='string')) && (value as any).executionStatus==='succeeded'
     const maintenanceReceipt = input?.action === 'maintenance' && ['success', 'failed', 'unknown', 'cancelled'].includes(String(value.status))
     if (executing && !nacosReceipt && !maintenanceReceipt && !validExecutionReply(value, input?.action)) throw transportRequestError('成功响应缺少有效执行回执，请求结果未知。', connectionId, 'response')
     return value
@@ -59,18 +68,21 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     executeText: (connection, text, context = {}, signal) => sourceRequest(connection, 'source-execute', { text, context }, signal),
     explorer: (connection, action, input, signal) => sourceRequest(connection, action === 'list' ? 'explorer-list' : 'explorer-read', input, signal) as Promise<any>,
     catalog: (connection, input, signal) => sourceRequest(connection, 'catalog', input, signal) as Promise<CatalogResult>,
+    tableStats: (connection, input, signal) => sourceRequest(connection, 'table-stats', input, signal) as Promise<TableStatsResult>,
     browse: (connection, input, signal) => sourceRequest(connection, 'browse', input, signal) as Promise<Result & { generatedSql: string; warning: string }>,
     maintenance: (connection, input) => sourceRequest(connection, 'maintenance', input) as Promise<MaintenanceResult>,
     redis: (connection, action, input, signal) => sourceRequest(connection, action, input, signal) as Promise<RedisResponse>,
     tables: connection => connection.live ? [] : base.tables(connection),
-    execute: (connection, sql, signal) => connection.live ? sourceRequest(connection, 'query', { sql, schema: connection.database, limit: DEFAULT_QUERY_PAGE_SIZE }, signal) as Promise<Result> : base.execute(connection, sql, signal),
-    executeManual: (connection, sql, signal) => connection.live
-      ? sourceRequest(connection, 'manual-query', { sql, schema: connection.database, limit: DEFAULT_QUERY_PAGE_SIZE }, signal) as Promise<Result>
+    execute: (connection, sql, signal) => connection.live ? sourceRequest(connection, 'query', { sql, schema: executionTargetSchema(connection) }, signal) as Promise<Result> : base.execute(connection, sql, signal),
+    executeManual: (connection, sql, signal, options) => connection.live
+      ? sourceRequest(connection, 'manual-query', { sql, schema: executionTargetSchema(connection, options?.schema), ...(options?.page ? { page: options.page } : {}) }, signal) as Promise<Result>
       : (base.executeManual || base.execute)(connection, sql, signal),
     testConnection: (input, id, signal) => request({ action: 'test', input, ...(id ? { id } : {}) }, signal) as Promise<ConnectionTest>,
     startConnection: async (input, operationId, id) => {
       try {
-        const reply = await request({ action: 'connection-start', input, operationId, ...(id ? { id } : {}) }) as import('../shared/connection-lifecycle.ts').ConnectionStart
+        // wait：请宿主在受理后顺带等一小段，本地库建连常在一个往返内完成，免去轮询快照。
+        // failure 只是确定性失败的透传，不在这里抛出：表单/连接树按原 UX 呈现失败状态。
+        const reply = await request({ action: 'connection-start', input, operationId, wait: 3000, ...(id ? { id } : {}) }) as import('../shared/connection-lifecycle.ts').ConnectionStart & { connection?: Connection; failure?: string; revision?: number; structureRevision?: number }
         if (typeof reply.connectionId !== 'string' || !reply.connectionId || reply.operationId !== operationId) throw transportRequestError('缺少可信的连接接受回执，请核对连接状态。', id, 'response')
         return reply
       }
@@ -80,20 +92,29 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
         try {
           const snapshot = await request() as DatabaseWorkspaceSnapshot
           const accepted = snapshot.connections.find(row => row.lifecycle?.operationId === operationId)
-          if (accepted) return { connectionId: accepted.id, operationId }
+          if (accepted) return { connectionId: accepted.id, operationId, revision:snapshot.revision, structureRevision:snapshot.structureRevision }
         } catch { /* Keep the nonce for reconciliation after an uncertain acceptance. */ }
         throw Object.assign(error as Error, { acceptanceUnknown: true })
       }
     },
-    cancelConnection: async (id, operationId) => { await request({ action: 'connection-cancel', id, operationId }) },
+    stopRecovery: async id => await request({action:'connection-stop-recovery',id}) as ConnectionStateReceipt,
+    resumeRecovery: async id => await request({action:'connection-resume-recovery',id}) as ConnectionStateReceipt,
+    cancelConnection: async (id, operationId) => await request({ action: 'connection-cancel', id, operationId }) as ConnectionStateReceipt,
     connect: input => request({ action: 'connect', input }) as Promise<Connection>,
     updateConnection: (id, input) => request({ action: 'update', id, input }) as Promise<Connection>,
-    duplicateConnection: id => request({ action: 'duplicate', id }) as Promise<Connection>,
     listWorkspace: async () => await request() as DatabaseWorkspaceSnapshot,
-    listConnections: async () => ((await request()) as DatabaseWorkspaceSnapshot).connections,
-    disconnectConnection: async id => { await request({ action: 'disconnect', id }) },
-    removeConnection: async id => { await request({ action: 'remove', id }) },
+    connectionState: async id => await request({action:'connection-state',id}) as ConnectionStateReceipt,
+    organizeWorkspace: async input => await request({ action: 'organize', input }) as DatabaseWorkspaceSnapshot,
+    moveConnection: async input => await request({ action: 'connection-move', input }) as ConnectionStateReceipt,
+    navicatScan: async () => await request({ action: 'navicat-scan' }) as NavicatScanResult,
+    importConnections: async items => await request({ action: 'import-connections', connections: items }) as { created: Connection[]; skipped: ImportConnectionSkip[] },
+    syncNavicat: async items => await request({ action: 'sync-navicat', connections: items }) as NavicatSyncResult,
+    importQueries: async items => await request({ action: 'import-queries', queries: items }) as ImportQueryResult,
+    disconnectConnection: async id => await request({ action: 'disconnect', id }) as ConnectionStateReceipt,
+    removeConnection: async id => await request({ action: 'remove', id }) as ConnectionStateReceipt,
+    saveVisibleSchemas: async (id, visibleSchemas) => await request({ action: 'connection-visible-schemas', id, visibleSchemas }) as VisibleSchemasReceipt,
     saveWorkbench: async (id, workbench) => ((await request({ action: 'workbench', id, workbench })) as { workbench: ConnectionWorkbench }).workbench,
+    saveWorkbenchTabs: async input => await request({ action: 'workbench-tabs', input }) as { tabs: import('../shared/workbench-tabs.ts').PersistedWorkbenchTab[]; activeTabId?: string },
     activate: async id => { await request({ action: 'activate', ...(id ? { id } : {}) }) },
     executions: (action, body, signal) => request({ action, ...body }, signal),
     templates: (action, body, signal) => request({ action, ...body }, signal),

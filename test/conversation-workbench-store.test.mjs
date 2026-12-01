@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConversationWorkbenchStore, hashConversationId } from '../src/host/conversation-workbench-store.ts'
+import { ConversationWorkbenchStore } from '../src/host/conversation-workbench-store.ts'
 import { temporaryDirectory } from './helpers.mjs'
 
 function makeStore(t) {
@@ -12,62 +12,67 @@ function makeStore(t) {
 
 const sharedQuery = overrides => ({ sql: 'SELECT 1', controller: 'user', revision: 3, ...overrides })
 
-test('save resets session-scoped fields in the snapshot but keeps live state in memory', t => {
+test('save writes one workspace layout and resets session-scoped fields on disk', t => {
   const { store, root } = makeStore(t)
   const layout = {
     workbenches: { 'conn-1': { sharedQuery: sharedQuery() } },
   }
-  store.save('session-a', layout, new Set(['conn-1']))
-  // 磁盘快照：控制权回 AI，内容字段保留
-  const disk = JSON.parse(readFileSync(join(root, 'conversation-workbenches', `${hashConversationId('session-a')}.json`), 'utf8'))
+  store.save(layout, new Set(['conn-1']))
+  const disk = JSON.parse(readFileSync(join(root, 'workspace-workbench.json'), 'utf8'))
   assert.equal(disk.workbenches['conn-1'].sharedQuery.controller, 'ai')
   assert.equal(disk.workbenches['conn-1'].sharedQuery.sql, 'SELECT 1')
   assert.equal(disk.workbenches['conn-1'].sharedQuery.revision, 3)
   assert.equal(disk.openIds, undefined)
   assert.equal(disk.lastActiveId, undefined)
   // 内存缓存：真实状态保留
-  const live = store.load('session-a').workbenches['conn-1'].sharedQuery
+  const live = store.load().workbenches['conn-1'].sharedQuery
   assert.equal(live.controller, 'user')
 })
 
-test('load resets session-scoped fields from a legacy snapshot', t => {
+test('load migrates a legacy conversation snapshot and resets its session-scoped fields', t => {
   const { store, root } = makeStore(t)
-  const path = join(root, 'conversation-workbenches', `${hashConversationId('session-b')}.json`)
-  mkdirSync(join(root, 'conversation-workbenches'), { recursive: true })
-  writeFileSync(path, JSON.stringify({
+  const directory = join(root, 'conversation-workbenches')
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, 'legacy.json'), JSON.stringify({
     version: 1,
     openIds: ['conn-1'],
     workbenches: { 'conn-1': { sharedQuery: sharedQuery({ controller: 'user' }) } },
   }))
-  const loaded = store.load('session-b').workbenches['conn-1'].sharedQuery
+  const loaded = store.load().workbenches['conn-1'].sharedQuery
   assert.equal(loaded.controller, 'ai')
+  assert.ok(existsSync(join(root, 'workspace-workbench.json')))
+  // 旧文件原地保留
+  assert.ok(existsSync(join(directory, 'legacy.json')))
 })
 
-test('load hits the in-memory cache and skips disk rereads', t => {
+test('migration picks the newest legacy file and never overwrites an existing workspace layout', t => {
   const { store, root } = makeStore(t)
-  const first = store.load('session-c')
-  // 磁盘被外部改写后缓存命中：不再读盘
-  const path = join(root, 'conversation-workbenches', `${hashConversationId('session-c')}.json`)
-  mkdirSync(join(root, 'conversation-workbenches'), { recursive: true })
-  writeFileSync(path, JSON.stringify({ version: 1, openIds: ['other'], workbenches: {} }))
-  const second = store.load('session-c')
-  assert.deepEqual(second, first)
-  second.workbenches.injected = {}
-  assert.deepEqual(store.load('session-c').workbenches, {})
-  assert.deepEqual(first.workbenches, {})
+  const directory = join(root, 'conversation-workbenches')
+  mkdirSync(directory, { recursive: true })
+  const older = join(directory, 'older.json')
+  const newer = join(directory, 'newer.json')
+  writeFileSync(older, JSON.stringify({ version: 1, workbenches: { old: { sharedQuery: sharedQuery({ sql: 'SELECT OLD' }) } } }))
+  writeFileSync(newer, JSON.stringify({ version: 1, workbenches: { fresh: { sharedQuery: sharedQuery({ sql: 'SELECT NEW' }) } } }))
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(older, past, past)
+  assert.equal(store.load().workbenches.fresh.sharedQuery.sql, 'SELECT NEW')
+
+  // 已存在的工作区文件是唯一真相：再次 load 不覆盖它
+  writeFileSync(join(root, 'workspace-workbench.json'), JSON.stringify({ version: 2, workbenches: { kept: { sharedQuery: sharedQuery({ sql: 'SELECT KEPT' }) } } }))
+  assert.deepEqual(Object.keys(new ConversationWorkbenchStore(root).load().workbenches), ['kept'])
 })
 
 test('Redis AI document keeps ordinary text but never writes known credentials', t => {
   const { store, root } = makeStore(t)
   const base = { sourceId: 'redis', context: { database: '0' }, controller: 'user', revision: 2 }
   const layout = { workbenches: { 'conn-1': { aiDocument: { ...base, text: 'AUTH user secret' } } } }
-  store.save('session-d', layout, new Set(['conn-1']))
-  const path = join(root, 'conversation-workbenches', `${hashConversationId('session-d')}.json`)
+  store.save(layout, new Set(['conn-1']))
+  const path = join(root, 'workspace-workbench.json')
   const disk = JSON.parse(readFileSync(path, 'utf8'))
   assert.equal(disk.workbenches['conn-1'].aiDocument.text, '')
   assert.equal(disk.workbenches['conn-1'].aiDocument.controller, 'user')
-  assert.equal(store.load('session-d').workbenches['conn-1'].aiDocument.text, 'AUTH user secret')
+  assert.equal(store.load().workbenches['conn-1'].aiDocument.text, 'AUTH user secret')
   layout.workbenches['conn-1'].aiDocument.text = 'GET customer:1'
-  store.save('session-d', layout, new Set(['conn-1']))
+  store.save(layout, new Set(['conn-1']))
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).workbenches['conn-1'].aiDocument.text, 'GET customer:1')
 })
