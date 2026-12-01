@@ -1,6 +1,6 @@
 import { launchBrowser } from './lib/browser.mjs'
 import { startFixtureServer } from './lib/fixture-server.mjs'
-import { collectStyleMetrics, FONT_SIZE_EXEMPTIONS, ICON_SIZE_EXEMPTIONS, STYLE_GATE_LIMITS } from './style-gate-metrics.mjs'
+import { collectStyleMetrics, FONT_SIZE_EXEMPTIONS, HEIGHT_EXEMPTIONS, ICON_SIZE_EXEMPTIONS, STYLE_GATE_LIMITS } from './style-gate-metrics.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -37,7 +37,6 @@ await build({
       import { KafkaResultView } from './src/client/kafka/results.tsx'
       import { KafkaTopicGroups } from './src/client/kafka/inspection-panels.tsx'
       import { SchemaCache } from './src/client/schema/schema-cache.ts'
-      import { MaintenanceToggle } from './src/client/maintenance-toggle.tsx'
       import { ResourceActions } from './src/client/workspace/parts/controls/resource-actions.tsx'
       import { ReadonlyResultGrid } from './src/client/results.tsx'
 
@@ -104,7 +103,7 @@ await build({
         const [sql, setSql] = useState('SELECT id, payload, status FROM demo'), [open, setOpen] = useState(true), [ratio, setRatio] = useState(.5), [pane, setPane] = useState('result'), [selected, setSelected] = useState()
         return <SqlRunWorkspace connection={connection} schema="app" sql={sql} onChange={setSql} onRun={() => {}} resultKey="gate" resultOpen={open} onResultOpenChange={setOpen} editorRatio={ratio} onRatioChange={setRatio} actions={{ save: false, explain: false, ai: false }} resultFrame={<QueryResultFrame pane={pane} onPaneChange={setPane} summary={<span>80 行 · 12 ms</span>} message={<div className="db-sql-step-log"><p>Fixture message</p></div>}><QueryResultGrid result={result} readOnly allowInsert={false} primaryKeys={[]} changed={{}} draftRows={[]} selected={selected} onSelect={setSelected} onEditStart={() => {}} onEditCommit={() => {}} onEditCancel={() => {}} onRowSelect={row => setSelected({ row, col: 0 })} onContext={() => {}} detailColumn={selected ? result.columns[selected.col] : undefined} detailValue={selected ? result.rows[selected.row][selected.col] : undefined} /></QueryResultFrame>} />
       }
-      // 窄宽结果框取样：真实组件（QueryResultFrame + MaintenanceToggle + ResourceActions）固定 280 宽，
+      // 窄宽结果框取样：真实组件（QueryResultFrame + 维护原因文本 + ResourceActions）固定 280 宽，
       // 让 db-result 容器同时命中 ≤640/≤520/≤300 三档，覆盖 .db-maintenance-reason、底栏提示与资源动作。
       function NarrowResultPage() {
         const [pane, setPane] = useState('result')
@@ -118,7 +117,7 @@ await build({
             summary={<span>2 行 · 4 ms</span>}
             actions={<>
               <span className="db-muted db-sql-foot-hint" role="status" title="人工 SQL · 按数据库账号权限执行">人工 SQL · 按数据库账号权限执行</span>
-              <MaintenanceToggle capability={capability} checking={false} enabled={false} busy={false} onToggle={() => {}} onReason={() => {}} />
+              <span title={capability.reason}>不可维护<span className="db-maintenance-reason">：{capability.reason}</span></span>
               <ResourceActions label="更多维护操作" items={[
                 { id: 'add', label: '新增', disabled: true, onClick: () => {} },
                 { id: 'delete', label: '删除', disabled: true, onClick: () => {} },
@@ -294,7 +293,8 @@ const setups = {
   },
   redis: async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
-    await main.locator('button[title="sample:key"]:visible').click()
+    // Keys 含 ":" 时树行按段展示，完整 Key 只存在于 data-title（title 现在仅在裁切时挂载）。
+    await main.locator('button[data-title="sample:key"]:visible').click()
     await main.getByLabel('String 值', { exact: true }).waitFor()
   },
   nacos: async () => {
@@ -385,11 +385,11 @@ const setups = {
   },
   'redis-overview': async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
-    await main.locator('button[title="sample:key"]:visible').waitFor()
+    await main.locator('button[data-title="sample:key"]:visible').waitFor()
   },
   'redis-hash': async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
-    await main.locator('button[title="profile:hash"]:visible').click()
+    await main.locator('button[data-title="profile:hash"]:visible').click()
     await main.getByRole('cell', { name: 'Alice', exact: true }).waitFor()
   },
   'nacos-overview': async () => {
@@ -423,9 +423,16 @@ const setups = {
 }
 
 const results = []
+// 宽视口补测：720/560/400 覆盖不到 @container 的 ≥1024 断点。
+// 只补受影响的路由（结果头动作组只在 sql 路由出现），不把全量路由再跑两遍。
+// 注意：夹具把 SqlRunWorkspace 铺满视口，1920/1400 视口≈容器 1920/1400；
+// 真机有侧栏与编辑器分栏，结果容器要达到 1024 约需 1600+ 的窗口宽度，别把 1400 当作真机达标线。
+const WIDE_WIDTHS = [1920, 1400]
+const WIDE_ROUTES = ['sql']
 // 可选：STYLE_GATE_ROUTES=ai,knowledge 只跑指定路由，便于排查；默认全量。
 const routeFilter = (process.env.STYLE_GATE_ROUTES || '').split(',').map(item => item.trim()).filter(Boolean)
 const routes = Object.keys(setups).filter(route => !routeFilter.length || routeFilter.includes(route))
+const wideRoutes = WIDE_ROUTES.filter(route => routes.includes(route))
 
 // CSSOM 只包含“被解析器接受”的规则：真正被整条丢弃的 @container（如名称后直接跟 and）
 // 在页面上根本不存在，单靠遍历 CSSOM 无法发现。因此回到源码统计条数并与 CSSOM 多重集对账，
@@ -575,14 +582,27 @@ try {
       await page.setViewportSize({ width, height: 900 })
       await theme('light')
       await settle()
-      results.push(await page.evaluate(collectStyleMetrics, { page: route, mode: 'light', limits: STYLE_GATE_LIMITS, exemptions: ICON_SIZE_EXEMPTIONS, fontExemptions: FONT_SIZE_EXEMPTIONS }))
+      results.push(await page.evaluate(collectStyleMetrics, { page: route, mode: 'light', limits: STYLE_GATE_LIMITS, exemptions: ICON_SIZE_EXEMPTIONS, heightExemptions: HEIGHT_EXEMPTIONS, fontExemptions: FONT_SIZE_EXEMPTIONS }))
       await page.screenshot({ animations: 'disabled', path: resolve(outdir, `${route}-${width}-light.png`) })
     }
     await page.setViewportSize({ width: 720, height: 900 })
     await theme('dark')
     await settle()
-    results.push(await page.evaluate(collectStyleMetrics, { page: route, mode: 'dark', limits: STYLE_GATE_LIMITS, exemptions: ICON_SIZE_EXEMPTIONS, fontExemptions: FONT_SIZE_EXEMPTIONS }))
+    results.push(await page.evaluate(collectStyleMetrics, { page: route, mode: 'dark', limits: STYLE_GATE_LIMITS, exemptions: ICON_SIZE_EXEMPTIONS, heightExemptions: HEIGHT_EXEMPTIONS, fontExemptions: FONT_SIZE_EXEMPTIONS }))
     await page.screenshot({ animations: 'disabled', path: resolve(outdir, `${route}-720-dark.png`) })
+  }
+  for (const route of wideRoutes) {
+    console.log(`[style-gate] ${route}: measure wide ${WIDE_WIDTHS.join('/')}`)
+    await page.evaluate(value => { location.hash = value; window.fixture.setRoute(value) }, route)
+    await page.waitForFunction(value => document.querySelector('[data-instance=main]')?.dataset.stylePage === value, route, { timeout: 5000 })
+    await setups[route]()
+    for (const width of WIDE_WIDTHS) {
+      await page.setViewportSize({ width, height: 900 })
+      await theme('light')
+      await settle()
+      results.push(await page.evaluate(collectStyleMetrics, { page: route, mode: 'light', limits: STYLE_GATE_LIMITS, exemptions: ICON_SIZE_EXEMPTIONS, heightExemptions: HEIGHT_EXEMPTIONS, fontExemptions: FONT_SIZE_EXEMPTIONS }))
+      await page.screenshot({ animations: 'disabled', path: resolve(outdir, `${route}-${width}-light.png`) })
+    }
   }
   assert.deepEqual(errors, [])
 
@@ -813,12 +833,20 @@ try {
     limits: STYLE_GATE_LIMITS,
     pages: routes,
     widths: [720, 560, 400],
+    // 宽视口只补受影响路由，单独记账，避免被误读成“全量都测了 1920/1400”。
+    wide: { routes: wideRoutes, widths: WIDE_WIDTHS },
+    wideContainers: results.filter(item => item.viewport.width >= Math.min(...WIDE_WIDTHS))
+      .flatMap(item => (item.containerHosts || []).filter(host => host.name === 'db-result')
+        .map(host => ({ page: item.page, viewport: item.viewport.width, width: Math.round(host.width), height: Math.round(host.height), type: host.type }))),
     counts: results.reduce((sum, item) => { for (const [key, value] of Object.entries(item.counts)) sum[key] = (sum[key] || 0) + value; return sum }, {}),
     containers: { source: sourceContainers.length, cssom: cssomContainerCounts },
     accent: results.filter(item => item.mode === 'light').map(item => ({ page: item.page, width: item.viewport.width, ...item.accent })),
     overflow: results.map(item => ({ page: item.page, width: item.viewport.width, mode: item.mode, ...item.overflow })),
     hintWraps,
     unverifiedConditions,
+    // 具名豁免的命中台账：验证命令据此逐条做反证；无命中记录的豁免视为死豁免。
+    exemptionMatches: [...new Map(results.flatMap(item => item.exemptionsSeen || [])
+      .map(entry => [[entry.kind, entry.key || entry.scope, entry.page, entry.width, entry.mode, entry.size].join('|'), entry])).values()],
     violations,
   }
   await writeFile(resolve(outdir, 'result.json'), JSON.stringify(report, null, 2))
@@ -832,6 +860,85 @@ try {
   if (violations.length) {
     const first = violations.slice(0, 5).map(v => `${v.page}@${v.width} ${v.rule} ${v.selector} 实测 ${v.measured}，要求 ${v.limit}`)
     throw new Error(`style gate failed: ${violations.length} 项不达标\n` + first.join('\n'))
+  }
+  // 具名豁免可复跑验证（STYLE_GATE_EXEMPTION_CHECK=1）：
+  // 每条豁免做两次反证——A 去掉豁免后原设计值必须重新判红；B 把实现改坏到非设计值后必须判红。
+  // 无命中元素的豁免直接判失败，避免“看起来已处理”的死豁免。
+  if (process.env.STYLE_GATE_EXEMPTION_CHECK === '1') {
+    const matches = report.exemptionMatches
+    const passed = [], failures = []
+    const measureAt = async (hit, overrides = {}, mutation = '') => {
+      await page.setViewportSize({ width: hit.width, height: 900 })
+      await page.evaluate(value => { location.hash = value; window.fixture.setRoute(value) }, hit.page)
+      await page.waitForFunction(value => document.querySelector('[data-instance=main]')?.dataset.stylePage === value, hit.page, { timeout: 5000 })
+      await setups[hit.page]()
+      await theme(hit.mode)
+      await settle()
+      const tag = mutation ? await page.addStyleTag({ content: mutation }) : null
+      const measured = await page.evaluate(collectStyleMetrics, {
+        page: hit.page, mode: hit.mode, limits: STYLE_GATE_LIMITS,
+        exemptions: ICON_SIZE_EXEMPTIONS, heightExemptions: HEIGHT_EXEMPTIONS, fontExemptions: FONT_SIZE_EXEMPTIONS,
+        ...overrides,
+      })
+      if (tag) await tag.evaluate(el => el.remove())
+      return measured
+    }
+    const sameSelector = (selector, key) => selector === key || selector.startsWith(key + ' ')
+    const hasViolation = (measured, rule, predicate) => (measured.violations || []).some(item => item.rule === rule && predicate(item))
+    const verify = async (label, hit, run) => {
+      if (!hit) {
+        failures.push(`${label}: 无命中元素（冻结值未在任何路由/主题实测到）`)
+        console.log(`FAIL EXEMPT ${label}: 无命中元素`)
+        return
+      }
+      try {
+        const [withoutExemption, mutated] = await run()
+        const reasons = []
+        if (!withoutExemption) reasons.push('去掉豁免后违规未重现')
+        if (!mutated) reasons.push('改坏到非设计值后违规未重现')
+        if (reasons.length) {
+          failures.push(`${label}: ${reasons.join('；')}`)
+          console.log(`FAIL EXEMPT ${label}: ${reasons.join('；')}`)
+        } else {
+          passed.push(label)
+          console.log(`PASS EXEMPT ${label}（${hit.page}@${hit.width} ${hit.mode}）`)
+        }
+      } catch (error) {
+        failures.push(`${label}: ${error.message}`)
+        console.log(`FAIL EXEMPT ${label}: ${error.message}`)
+      }
+    }
+    for (const [key, def] of Object.entries(ICON_SIZE_EXEMPTIONS)) {
+      const hit = matches.find(item => item.kind === 'icon' && item.key === key && item.matched)
+      await verify(`icon ${key} @${def.size}`, hit, async () => {
+        const without = Object.fromEntries(Object.entries(ICON_SIZE_EXEMPTIONS).filter(([name]) => name !== key))
+        const a = hasViolation(await measureAt(hit, { exemptions: without }), 'interactive-min-height', item => sameSelector(item.selector, key))
+        // 侧栏按钮的尺寸由 min-width/min-height 兜底，改坏时必须连 min-* 一起压下去，否则高度仍是设计值。
+        const b = hasViolation(await measureAt(hit, {}, `${key}{width:${def.size - 1}px!important;height:${def.size - 1}px!important;min-width:${def.size - 1}px!important;min-height:${def.size - 1}px!important}`), 'interactive-min-height', item => sameSelector(item.selector, key))
+        return [a, b]
+      })
+    }
+    for (const def of HEIGHT_EXEMPTIONS) {
+      const hit = matches.find(item => item.kind === 'height' && item.scope === def.scope && item.matched)
+      await verify(`height ${def.scope} @${def.size}`, hit, async () => {
+        const without = HEIGHT_EXEMPTIONS.filter(item => item.scope !== def.scope)
+        const a = hasViolation(await measureAt(hit, { heightExemptions: without }), 'interactive-min-height', item => parseFloat(item.measured) === def.size)
+        const b = hasViolation(await measureAt(hit, {}, `${def.scope}{height:${def.size - 1}px!important;min-height:${def.size - 1}px!important}`), 'interactive-min-height', item => parseFloat(item.measured) === def.size - 1)
+        return [a, b]
+      })
+    }
+    for (const def of FONT_SIZE_EXEMPTIONS) {
+      const hit = matches.find(item => item.kind === 'font' && item.scope === def.scope && item.matched)
+      await verify(`font ${def.scope} @${def.size}`, hit, async () => {
+        const without = FONT_SIZE_EXEMPTIONS.filter(item => !(item.scope === def.scope && item.size === def.size && item.maxWidth === def.maxWidth))
+        const a = hasViolation(await measureAt(hit, { fontExemptions: without }), 'font-min-size', item => parseFloat(item.measured) === def.size)
+        const b = hasViolation(await measureAt(hit, {}, `${def.scope}, ${def.scope} *{font-size:${def.size - 0.5}px!important}`), 'font-min-size', item => parseFloat(item.measured) === def.size - 0.5)
+        return [a, b]
+      })
+    }
+    await writeFile(resolve(outdir, 'exemptions.json'), JSON.stringify({ status: failures.length ? 'FAIL' : 'PASS', passed, failures }, null, 2))
+    console.log(`[style-gate] 具名豁免验证：${passed.length} 通过 / ${failures.length} 失败`)
+    if (failures.length) throw new Error('exemption check failed: ' + failures.join(' | '))
   }
   console.log(JSON.stringify({ status: report.status, pages: report.pages, widths: report.widths, counts: report.counts, hintWraps: hintWraps.length }))
   // 子集运行只用于定位问题，不能伪装成通过：status 固定 PARTIAL，并以非零退出码交付。

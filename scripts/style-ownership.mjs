@@ -3,7 +3,7 @@
 // 片界只能落在两条顶层规则之间；分片正文是冻结件的连续字节区间，拼接后与冻结件逐字节等价。
 import fs from 'node:fs'
 import path from 'node:path'
-import { execSync } from 'node:child_process'
+import { collectChangedFiles } from './lib/changed-files.mjs'
 import {
   norm,
   sha256,
@@ -126,8 +126,7 @@ export function planRanges(text) {
 }
 
 function gitChangedFiles() {
-  const out = execSync('git status --porcelain', { cwd: ROOT, encoding: 'utf8' })
-  return out.split('\n').map((line) => line.slice(3).trim().replace(/^"|"$/g, '')).filter(Boolean)
+  return collectChangedFiles({ cwd: ROOT })
 }
 
 function isProductPath(file) {

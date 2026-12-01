@@ -2,7 +2,7 @@
  * 反傻大 + 窄宽闸门的实机测量。
  * collectStyleMetrics 会被 Playwright 序列化后在页面内执行，内部禁止引用模块作用域变量。
  */
-export async function collectStyleMetrics({ page, mode, limits, exemptions = {}, fontExemptions = [] }) {
+export async function collectStyleMetrics({ page, mode, limits, exemptions = {}, heightExemptions = [], fontExemptions = [] }) {
   const root = document.querySelector('[data-instance=main]')
   if (!root) throw new Error('style gate root missing: [data-instance=main]')
   const viewport = { width: window.innerWidth, height: window.innerHeight }
@@ -52,14 +52,18 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
     const rect = el.getBoundingClientRect()
     return rect.width > 0 && rect.height > 0 && intersectViewport(rect)
   }
-  function describe(el) {
+  // 豁免键与违规描述共用同一条归一化管线：键只由 tag/id/class/aria-label 组成，
+  // 描述再追加可见文本；title 不再参与键（它现在只在裁切时挂载，作为键会随内容漂移）。
+  function describe(el, { text = true, title = true } = {}) {
     const tag = el.tagName.toLowerCase()
     const id = el.id ? '#' + el.id : ''
     const classes = [...el.classList].slice(0, 3).map(name => '.' + name).join('')
-    const label = el.getAttribute('aria-label') || el.getAttribute('title') || ''
-    const text = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 24)
-    return tag + id + classes + (label ? `[aria-label="${label}"]` : '') + (text ? ` "${text}"` : '')
+    const label = el.getAttribute('aria-label') || (title ? el.getAttribute('title') : '') || ''
+    const content = (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 24)
+    return tag + id + classes + (label ? `[aria-label="${label}"]` : '') + (text && content ? ` "${content}"` : '')
   }
+  const describeKey = el => describe(el, { text: false, title: false })
+  const exemptionsSeen = []
   function effectiveBackground(el) {
     const layers = []
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
@@ -173,11 +177,19 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
     const style = getComputedStyle(el)
     const iconOnly = !(el.textContent || '').trim() && !!el.querySelector('svg')
     const selector = describe(el)
-    // 23px 具名豁免只认冻结值：实测尺寸必须精确等于豁免登记的 size，数值一变立刻恢复按 24 判红。
-    const exemption = exemptions[selector]
+    // 具名豁免只认冻结值：实测尺寸必须精确等于豁免登记的 size，数值一变立刻恢复按 24 判红。
+    // 键用 describeKey（不含文本/title），与违规描述同一条归一化管线。
+    const exemption = exemptions[describeKey(el)]
     const frozen = exemption ? exemption.size : undefined
-    const heightExempt = frozen === rect.height
+    const heightScopeExempt = heightExemptions.find(item => rect.height === item.size && el.matches(item.scope))
+    const heightExempt = frozen === rect.height || !!heightScopeExempt
     const iconExempt = frozen === rect.width && frozen === rect.height
+    if (exemption) exemptionsSeen.push({ kind: 'icon', key: describeKey(el), page, mode, width: viewport.width, size: rect.height, frozen: exemption.size, matched: frozen === rect.height })
+    if (rect.height < limits.interactiveMinHeight) {
+      for (const item of heightExemptions) {
+        if (el.matches(item.scope)) exemptionsSeen.push({ kind: 'height', scope: item.scope, page, mode, width: viewport.width, size: rect.height, frozen: item.size, matched: rect.height === item.size })
+      }
+    }
     counts.controls++
     if (!rowLikeControl(el) && rect.height > limits.controlMaxHeight) fail('control-max-height', selector, rect.height.toFixed(1) + 'px', '≤' + limits.controlMaxHeight + 'px')
     if (rect.height < limits.interactiveMinHeight && !heightExempt) fail('interactive-min-height', selector, rect.height.toFixed(1) + 'px', '≥' + limits.interactiveMinHeight + 'px')
@@ -220,6 +232,11 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
       counts.texts++
       // 字号具名豁免只认冻结值 + 限定作用域与媒体档：11px 只在小屏命令条成立，别处仍是 ≥12。
       const fontExempt = fontExemptions.some(item => viewport.width <= item.maxWidth && fontSize === item.size && !!el.closest(item.scope))
+      if (fontSize < limits.fontMin) {
+        for (const item of fontExemptions) {
+          if (viewport.width <= item.maxWidth && el.closest(item.scope)) exemptionsSeen.push({ kind: 'font', scope: item.scope, page, mode, width: viewport.width, size: fontSize, frozen: item.size, matched: fontSize === item.size })
+        }
+      }
       if (fontSize < limits.fontMin && !fontExempt) fail('font-min-size', describe(el), fontSize + 'px', '≥' + limits.fontMin + 'px')
       if (mode === 'dark' && !el.closest('[disabled]')) {
         const foreground = color(style.color)
@@ -330,7 +347,11 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
       if (!visible(header)) continue
       counts.headers++
       const height = header.getBoundingClientRect().height
-      if (height > limits.tableHeaderMaxHeight) fail('table-header-height', describe(header) + ' @table', height.toFixed(1) + 'px', '≤' + limits.tableHeaderMaxHeight + 'px')
+      // 带字段注释的列头是设计上的两行（名称 + 注释），整行 th 等高，因此按所在行判断档位；
+      // 同行没有任何注释的普通表头仍受 27 上限约束。
+      const commented = header.closest('tr')?.querySelector('.db-grid-column-comment') !== null
+      const limit = commented ? limits.tableHeaderCommentMaxHeight : limits.tableHeaderMaxHeight
+      if (height > limit) fail('table-header-height', describe(header) + ' @table', height.toFixed(1) + 'px', '≤' + limit + 'px')
     }
   }
 
@@ -376,26 +397,25 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
   if (workbenchOverflow > limits.overflowMax) fail('horizontal-overflow', '.db-workbench', workbenchOverflow + 'px', '0px')
 
   for (const list of limited.values()) violations.push(...list)
-  return { page, mode, viewport, counts, violations, containers: containerRules, containerHosts, hintWraps, accent: { color: accentColor, area: Math.round(accentArea), ratio: accentRatio, samples: accentSamples }, overflow: { document: documentOverflow, workbench: workbenchOverflow } }
+  return { page, mode, viewport, counts, violations, exemptionsSeen, containers: containerRules, containerHosts, hintWraps, accent: { color: accentColor, area: Math.round(accentArea), ratio: accentRatio, samples: accentSamples }, overflow: { document: documentOverflow, workbench: workbenchOverflow } }
 }
 
 /**
- * 23px 图标按钮具名豁免（2026-11-15 验收裁决）。
- * 键是 describe(el) 的完整字符串，必须逐选择器命中；设计出处 main-v2#L231 `.res-actions .icon-btn{23px}`。
+ * 图标按钮具名豁免（2026-11-15 验收裁决）。
+ * 键是 describeKey(el)（tag/id/class/aria-label，不含文本与 title），必须逐选择器命中。
+ * 24px 仍是图标按钮通用下限（main-v2#L241 `.res-actions .icon-btn{width:24px;height:24px}`）。
+ * 2026-11-15 复核：复制/收起结果/更多导出/CSV/JSON 已全部实测 24×24，原 23px 冻结豁免成为死条目，已删除；
+ * 其中「更多导出」旧豁免引用的 main-v2#L231 实为 `.rtab.active`，真正 24×24 在 L241——随条目删除一并消失。
  * 语义是“冻结值”：只有实测尺寸精确等于 size 时才跳过 24px 下限，数值一变立即按 ≥24 判红。
  * 该清单随参数传入浏览器执行函数，函数内不引用此模块作用域。
  */
 export const ICON_SIZE_EXEMPTIONS = Object.freeze({
-  'button.db-icon-button[aria-label="复制"]': Object.freeze({ size: 23, design: 'main-v2#L231 .res-actions .icon-btn{23px}' }),
-  'button.db-icon-button[aria-label="收起结果"]': Object.freeze({ size: 23, design: 'main-v2#L231 .res-actions .icon-btn{23px}' }),
-  'button.db-icon-button[aria-label="更多导出"]': Object.freeze({ size: 23, design: 'main-v2#L231 .res-actions .icon-btn{23px}' }),
-  'button.db-maintenance-small[aria-label="CSV"]': Object.freeze({ size: 23, design: 'main-v2#L231 .res-actions .icon-btn{23px}' }),
-  'button.db-maintenance-small[aria-label="JSON"]': Object.freeze({ size: 23, design: 'main-v2#L231 .res-actions .icon-btn{23px}' }),
   // 侧栏 .side-tools 按钮：设计 main-v2 L112-L114 明确「按钮 20×20、图标 13」，按设计值冻结豁免。
   // 注意：清单里不得出现说不出出处的选择器——「更多查询操作」22px 查无出处，已改实现到 24，不在清单内。
   'button.db-icon-button[aria-label="刷新目录"]': Object.freeze({ size: 20, design: 'main-v2#L112-L114 .side-tools 按钮 20×20' }),
   'button.db-icon-button[aria-label="新建连接"]': Object.freeze({ size: 20, design: 'main-v2#L112-L114 .side-tools 按钮 20×20' }),
   'button.db-icon-button[aria-label="新建文件夹"]': Object.freeze({ size: 20, design: 'main-v2#L112-L114 .side-tools 按钮 20×20' }),
+  'button.db-icon-button[aria-label="收起连接栏"]': Object.freeze({ size: 20, design: '与 .side-tools 同组 20×20（折叠入口）' }),
 })
 
 /**
@@ -410,6 +430,34 @@ export const FONT_SIZE_EXEMPTIONS = Object.freeze([
   Object.freeze({ scope: '.db-sql-toolbar', maxWidth: 640, size: 11, design: 'narrow-v2#L121 .btn{font-size:11px}（#L123 .btn.primary 继承）' }),
   // 侧栏分组标题 10px·700·字距 .7 是设计值（main-v2 L111），作用域限定 .db-sidebar-title。
   Object.freeze({ scope: '.db-sidebar-title', maxWidth: Number.POSITIVE_INFINITY, size: 10, design: 'main-v2#L111 标题 10px·700·字距 .7' }),
+  // 版本徽章：main-v2#L104 `.ver{...font-size:9.5px...}`、narrow-v2#L95 同值。
+  Object.freeze({ scope: '.db-queries-version', maxWidth: Number.POSITIVE_INFINITY, size: 9.5, design: 'main-v2#L104 .ver{font-size:9.5px}；narrow-v2#L95 同值' }),
+  // 缺口说明（2026-11-15 裁决）：main-v2#L141 `.tree-row .side-tag{font-size:9px}` 目前实现未引入 .side-tag，
+  // 因此不登记豁免——豁免必须挂在真实存在、可实测的元素上；引入该类时再登记并补验证。
+])
+
+/**
+ * 树行高度具名豁免（2026-11-15 验收裁决）。
+ * 24px 仍是通用下限（图标按钮等常规控件按 main-v2#L241 的 24×24），
+ * 但设计稿明确把连接树/搜索树的树行定为 20px，物理放不下 24px 命中区：
+ *   main-v2#L27 `--row-tree:20px`、main-v2#L129 `.tree-row{height:var(--row-tree)}`；
+ *   narrow-v2#L24 同值、#L119 同名规则；spec-v2#L118「与 20 / 23 行高配套」；
+ *   D-navicat对照.md#L71/L177 Navicat 树行 pitch 恒 20。
+ * 语义同为冻结值：只有实测高度精确等于 size 且命中 scope 才放行，改成 19/21 立即按 ≥24 判红。
+ */
+export const HEIGHT_EXEMPTIONS = Object.freeze([
+  Object.freeze({
+    scope: '.db-conn-tree button.db-tree-label',
+    size: 20,
+    design: 'main-v2#L27 --row-tree:20px / #L129 .tree-row{height:var(--row-tree)}；narrow-v2#L24/L119；spec-v2#L118；D-navicat对照.md#L71/L177 pitch 恒 20',
+  }),
+  // 用户 2026-11-16 裁决：SQL 命令条五个动作按钮（运行/解释/格式化/保存/清空）整体缩小 1/3（25→17）。
+  // 用户直接裁决覆盖 24px 通用下限；只放行该作用域内实测恰为 17 的主/文本按钮，改 18/16 立即按 ≥24 判红。
+  Object.freeze({
+    scope: '.db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar :is(.db-primary,.db-text-button)',
+    size: 17,
+    design: '用户 2026-11-16 裁决：命令条按钮缩小 1/3；实现 src/client/styles/m03-16.css 末尾规则',
+  }),
 ])
 
 export const STYLE_GATE_LIMITS = Object.freeze({
@@ -420,6 +468,8 @@ export const STYLE_GATE_LIMITS = Object.freeze({
   hintMaxHeight: 24,
   tableRowMaxHeight: 28,
   tableHeaderMaxHeight: 27,
+  /** 两行表头（字段名 + 注释）上限：名称 15px + 注释 13px + 行间 1px + 边框。 */
+  tableHeaderCommentMaxHeight: 38,
   accentMaxRatio: 0.015,
   overflowMax: 0,
   textContrastMin: 4.5,
