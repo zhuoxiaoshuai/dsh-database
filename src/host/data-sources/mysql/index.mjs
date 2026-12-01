@@ -5,22 +5,22 @@ import * as policy from './policy.mjs'
 import * as maintenance from './maintenance.mjs'
 import { mysqlRuntime } from './runtime.mjs'
 
-const isTimeout = error => /timeout|timed out|ETIMEDOUT|PROTOCOL_SEQUENCE_TIMEOUT/i.test(`${error?.code || ''} ${error?.message || ''}`)
+const TIMEOUT_CODES = new Set(['ETIMEDOUT', 'PROTOCOL_SEQUENCE_TIMEOUT'])
+// 语句超时（PROTOCOL_SEQUENCE_TIMEOUT）只说明这条会话的协议状态不确定，要丢弃会话；
+// 它不代表连接已丢失，判成 lost 会把一次可重试的超时升级成降级 + 重连。
+const LOST_CODES = new Set(['ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR', 'PROTOCOL_ENQUEUE_AFTER_QUIT', 'PROTOCOL_ENQUEUE_AFTER_DESTROY'])
+const isTimeout = error => TIMEOUT_CODES.has(error?.code)
+const isLost = error => error?.fatal === true || LOST_CODES.has(error?.code)
 const isFatalQuery = (error, flags = {}) => {
   if (flags.aborted || flags.truncated || flags.cancelled || error?.cancelled) return true
-  return /PROTOCOL|ECONNRESET|EPIPE|ECONNREFUSED|not connected|closed|Connection lost/i.test(`${error?.code || ''} ${error?.message || error || ''}`)
+  return isLost(error)
 }
-const isFatalCatalog = error => {
-  if (error?.cancelled) return false
-  const text = `${error?.code || ''} ${error?.message || error || ''}`
-  if (/ER_ACCESS|ER_DBACCESS|ER_TABLEACCESS|ER_BAD_DB|ER_NO_SUCH|ER_PARSE|无权|不存在|语法|已取消/i.test(text)) return false
-  return /ECONNRESET|EPIPE|ECONNREFUSED|PROTOCOL_CONNECTION_LOST|PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR|not connected|socket closed|Connection lost/i.test(text)
-}
+const isFatalCatalog = error => !error?.cancelled && isLost(error)
 
 export const mysqlProvider = Object.freeze({
   id: 'mysql', family: 'sql',
   runtime: mysqlRuntime,
-  capabilities: Object.freeze({ showIndex: true, showStatement: true, columnComment: false }),
+  capabilities: Object.freeze({ showIndex: true, showStatement: true, columnComment: false, dataMaintenance: true, structureMaintenance: true }),
   connection,
   driver: mysqlDialect,
   catalog,
@@ -31,6 +31,5 @@ export const mysqlProvider = Object.freeze({
     discardOnTimeout: isTimeout,
     isFatalCatalog,
     isFatalQuery,
-    shouldRetryReadonly: (error, flags = {}) => !flags.aborted && !flags.cancelled && !error?.cancelled && !isTimeout(error) && isFatalQuery(error),
   }),
 })

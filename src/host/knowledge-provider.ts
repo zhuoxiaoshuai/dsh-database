@@ -1,11 +1,8 @@
 import type { DataSourceId } from '../shared/data-sources/types.ts'
-import type { SqlTemplate } from './sql-template-store.ts'
+import type { SqlTemplateStore } from './sql-template-store.ts'
 import type { KnowledgeClusterGroup, KnowledgeItem, KnowledgeTidyBatch } from '../shared/knowledge.ts'
 
-export interface SqlKnowledgePort {
-  get(id: string, publishedOnly?: boolean): SqlTemplate | undefined
-  dispatch(body: Record<string, unknown>): Promise<unknown>
-}
+export type SqlKnowledgePort = Pick<SqlTemplateStore, 'get' | 'searchSummaries' | 'preview' | 'archiveForConnection' | 'getTidy' | 'rejectTidy' | 'applyTidy' | 'clusterPublished' | 'annotateSql' | 'archiveDuplicates' | 'publishFromSql' | 'publishReceipt' | 'mergePreview' | 'merge' | 'unmerge' | 'mergeSourceRows'>
 export interface CommandKnowledgePort {
   searchKnowledge(sourceId: DataSourceId, connectionId: string, query?: string): KnowledgeItem[]
   getKnowledge(sourceId: DataSourceId, id: string, connectionId: string): KnowledgeItem | undefined

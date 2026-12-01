@@ -1,6 +1,7 @@
 import { supportedAllDataSources } from '../../shared/data-sources/registry.ts'
 import type { DataSourceId } from '../../shared/data-sources/types.ts'
 import { mysqlModule } from './mysql/module.ts'
+import { oceanbaseOracleModule } from './oceanbase-oracle/module.ts'
 import { oracleModule } from './oracle/module.ts'
 import { redisModule } from './redis/module.ts'
 import { kafkaModule } from './kafka/module.ts'
@@ -14,10 +15,10 @@ export function createHostModuleRegistry(entries: readonly HostSourceModule[], e
   if (ids.size !== expected.length) throw new Error('Host 数据源模块声明重复。')
   for (const module of entries) {
     if (!module || !ids.has(module.id) || byId.has(module.id) || module.runtime?.id !== module.id
+      || !isValidSourceRuntime(module.runtime)
       || typeof module.connection?.validate !== 'function' || typeof module.connection?.fingerprint !== 'function'
       || typeof module.connection?.normalizeStoredSettings !== 'function'
       || (module.execution !== undefined && !['sql','command'].includes(module.runtime.documentKind || ''))
-      || (module.ai !== undefined && (!module.ai.key || typeof module.ai.register !== 'function'))
       || (module.explorer !== undefined && (typeof module.explorer.list !== 'function' || typeof module.explorer.read !== 'function'))
       || (module.knowledge !== undefined && typeof module.knowledge.dispatch !== 'function')
       || (module.execution !== undefined && (module.execution.mode !== 'standard-text' || typeof module.execution.prepareText !== 'function'
@@ -32,29 +33,7 @@ export function createHostModuleRegistry(entries: readonly HostSourceModule[], e
   } })
 }
 
-export const hostModules = createHostModuleRegistry([mysqlModule, oracleModule, redisModule, kafkaModule, nacosModule], supportedAllDataSources)
+export const hostModules = createHostModuleRegistry([mysqlModule, oracleModule, oceanbaseOracleModule, redisModule, kafkaModule, nacosModule], supportedAllDataSources)
 
-export type HostSourceRuntime = HostSourceModule['runtime']
 
-export function createRuntimeRegistry(entries: readonly HostSourceRuntime[]) {
-  const byId = new Map<DataSourceId, HostSourceRuntime>()
-  for (const entry of entries) {
-    // runtime 形状规则单源于 runtime-contract.mjs（与 provider-registry.mjs 共用）。
-    if (!entry || byId.has(entry.id) || !isValidSourceRuntime(entry)) {
-      throw new Error(`数据源运行能力不完整或重复：${String(entry?.id)}`)
-    }
-    byId.set(entry.id, entry)
-  }
-  return Object.freeze({
-    ids: () => [...byId.keys()],
-    get(id: DataSourceId) {
-      const runtime = byId.get(id)
-      if (!runtime) throw new Error(`不支持此数据源：${String(id)}`)
-      return runtime
-    },
-  })
-}
-
-const runtimes = createRuntimeRegistry(hostModules.ids().map(id => hostModules.get(id).runtime))
-export const getSourceRuntime = (id: DataSourceId) => runtimes.get(id)
-export const registeredSourceRuntimes = () => runtimes.ids()
+export const getSourceRuntime = (id:DataSourceId) => hostModules.get(id).runtime

@@ -30,7 +30,7 @@ function decodeRef(ref: string): { kind: 'topic' | 'partition' | 'group' | 'grou
 
 export const kafkaExplorer: ExplorerProvider<'kafka'> = {
   id: 'kafka',
-  readonlyActions: ['kafka-topics', 'kafka-describe', 'kafka-groups', 'kafka-group', 'kafka-topic-groups'],
+  readonlyActions: ['kafka-topics', 'kafka-describe', 'kafka-groups', 'kafka-group', 'kafka-topic-groups', 'kafka-topic-owners'],
   async list(transport, input, signal) {
     if (!input.parent) {
       const page = await transport.request('kafka-topics', { cursor: input.cursor || '0', search: input.search || '', details: true }, signal)
@@ -57,6 +57,8 @@ export const kafkaExplorer: ExplorerProvider<'kafka'> = {
       topic: decodeComponent(input.ref.slice('topic-groups:'.length), 249), cursor: input.cursor || '0', refresh: input.refresh }, signal)
     if (input.ref.startsWith('group-summary:')) return transport.request('kafka-group', {
       groupId: decodeComponent(input.ref.slice('group-summary:'.length), 255), summary: true, refresh: input.refresh }, signal)
+    if (input.ref.startsWith('topic-owners:')) return transport.request('kafka-topic-owners', {
+      topic: decodeComponent(input.ref.slice('topic-owners:'.length), 249), refresh: input.refresh }, signal)
     const target = decodeRef(input.ref)
     if (target.kind === 'group') return transport.request('kafka-group', { groupId: target.groupId, refresh: input.refresh }, signal)
     if (target.kind === 'group-topic') return transport.request('kafka-group', { groupId: target.groupId, topic: target.topic, refresh: input.refresh }, signal)

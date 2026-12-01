@@ -1,14 +1,21 @@
-import {toolOwner, type ToolExecution} from './ai-tool-context.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { AiToolContext } from './ai-tool-registration.ts'
+import { clipName, queryDraft } from './ai-tool-display.ts'
+import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
+import {toolOwner, type ToolExecution} from './ai-tool-context.ts'
 import { redactQueryResult, type RedactionRule } from './ai-redaction.ts'
 import type { SqlAiPort } from './ai-service-ports.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { isWritableEnvironment } from '../shared/connection-permission.ts'
 import { runLocalAiOperation } from './local-ai-operation.ts'
-import { type Connection, type Result } from '../shared/workbench.ts'
+import { defaultExecutionSchema, type Connection, type Result, sharedQuerySurface } from '../shared/workbench.ts'
 import { databaseGuideTopics, lookupDatabaseGuide } from './ai-tool-guides.ts'
 import { workbenchEditorViews } from './workbench-editors.ts'
-import { aiConnectionHeal, resolveAiConnection } from './ai-connection-resolve.ts'
+import { resolveAiConnection } from './ai-connection-resolve.ts'
+import { DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
+import { isIP } from 'node:net'
+import { hostModules } from './data-sources/modules.ts'
+import type { DataSourceId } from '../shared/data-sources/types.ts'
 
 // 构建时由 build.mjs 从 package.json 注入；源码直跑（测试）时回落 'dev'
 declare const __PLUGIN_VERSION__: string
@@ -16,9 +23,9 @@ const PLUGIN_VERSION = typeof __PLUGIN_VERSION__ === 'string' ? __PLUGIN_VERSION
 
 const sessionId = toolOwner
 
-function resolveSql<Live extends boolean = true>(service: SqlAiPort, session: string, connectionId: unknown, generation: unknown, requireLive: Live = true as Live, lastActiveId?: unknown) {
+function resolveSql<Live extends boolean = true>(service: SqlAiPort, connectionId: unknown, generation: unknown, requireLive: Live = true as Live, lastActiveId?: unknown) {
   return resolveAiConnection({
-    connections: service.list(session),
+    connections: service.list(),
     family: 'sql',
     connectionId,
     generation,
@@ -27,8 +34,8 @@ function resolveSql<Live extends boolean = true>(service: SqlAiPort, session: st
   })
 }
 
-function resolveKnowledge(service: SqlAiPort, session: string, connectionId: unknown, generation?: unknown) {
-  const connections = service.list(session)
+function resolveKnowledge(service: SqlAiPort, connectionId: unknown, generation?: unknown) {
+  const connections = service.list()
   if (typeof connectionId === 'string' && connectionId.trim()) {
     const hinted = connections.find(item => item.id === connectionId)
     if (hinted?.dialect === 'nacos') throw new Error('Nacos 没有经验库。')
@@ -39,7 +46,7 @@ function resolveKnowledge(service: SqlAiPort, session: string, connectionId: unk
     const resolved = resolveAiConnection({ connections, family, connectionId, generation, requireLive: false })
     if (resolved.ok) return resolved
   }
-  return resolveSql(service, session, connectionId, generation, false)
+  return resolveSql(service, connectionId, generation, false)
 }
 
 function isCommandKnowledge(dialect: Connection['dialect']): dialect is 'redis' | 'kafka' {
@@ -54,38 +61,148 @@ function defaultMysqlSchema(connection: Connection): string | undefined {
   return schema
 }
 
-function catalogInsteadOfSql(sql: string): { ok: false; error: string; help: string } | undefined {
+/**
+ * 用 SQL 查结构时直接给出替代调用。
+ * 带上 category/code/next：这些回执以前只有 ok/error/help，字段集合与其它失败形状不一致。
+ */
+function catalogInsteadOfSql(sql: string): Record<string, unknown> | undefined {
   const text = sql.replace(/^\s+/, '')
   if (/^show\s+(full\s+)?tables\b/i.test(text) || /^show\s+(databases|schemas)\b/i.test(text)) {
     return {
       ok: false,
+      category: 'validation',
+      code: 'USE_CATALOG_TOOL',
+      retryable: false,
       error: '列表和库结构用 database_catalog，不要 SHOW TABLES / SHOW DATABASES。',
       help: '列库：database_catalog kind=schemas。列表：kind=tables。列：kind=table 加 table。',
+      next: [{ tool: 'database_catalog', args: { kind: 'schemas' }, note: '列库用 kind=schemas；列表用 kind=tables。' }],
     }
   }
   if (/^show\s+(full\s+)?columns\b/i.test(text) || /^desc(?:ribe)?\s+/i.test(text) || /information_schema\.(tables|columns|schemata)\b/i.test(text)) {
     return {
       ok: false,
+      category: 'validation',
+      code: 'USE_CATALOG_TOOL',
+      retryable: false,
       error: '表结构用 database_catalog，不要 DESC / SHOW COLUMNS / information_schema。',
       help: 'database_catalog kind=table，传 schema 和 table。',
+      next: [{ tool: 'database_catalog', args: { kind: 'table' }, note: '补上 schema 与 table 两个参数。' }],
     }
   }
 }
 
-function clipName(value: unknown, max = 40): string {
-  const text = String(value || '').replace(/\s+/g, ' ').trim()
-  if (!text) return ''
-  return text.length > max ? text.slice(0, max) + '…' : text
+const MAX_STATUS_CONNECTIONS = 20
+const MAX_STATUS_NEXT = 6
+
+type ImportSkip = { name: string; host: string; port?: number; username: string; database: string; reason: string; message?: string }
+const SKIP_FIELDS: [RegExp, string, string][] = [
+  [/密码|凭据|password|caPem/i, 'password', '不要传 password、caPem、rememberPassword、useSavedPassword'],
+  [/已存在|duplicate/i, 'connection', '方言+主机+端口+用户名唯一，有库名再比库名'],
+  [/50 条|导入条数/, 'connections', '单次最多 50 条'],
+  [/保存连接数|上限/, 'connections', '释放部分已保存连接后再导入'],
+  [/主机|host/i, 'host', '主机名或 IP'],
+  [/端口|port/i, 'port', '1-65535 的整数'],
+  [/用户名|username/i, 'username', '数据库用户名'],
+  [/库名|database/i, 'database', '数据库名'],
+  [/Service Name|SID|oracleMode/i, 'oracleMode', 'service|sid'],
+  [/broker/i, 'brokers', 'Kafka broker 数组'],
+  [/sentinel/i, 'sentinelMaster', '哨兵主节点名'],
+  [/environment|环境/i, 'environment', 'sit|uat|pvt'],
+  [/方言|dialect/i, 'dialect', 'mysql|oracle|oceanbase-oracle|redis|kafka'],
+]
+
+export type AiImportConnectionError = { index: number; field: string; code: 'invalid' | 'missing'; message: string }
+type AiImportValidation = { ok: true; connections: Record<string, unknown>[] } | { ok: false; errors: AiImportConnectionError[] }
+
+const AI_IMPORT_FIELDS = new Set(['name', 'dialect', 'host', 'port', 'database', 'tenant', 'cluster', 'oracleMode', 'redisMode', 'brokers', 'tls', 'saslMechanism', 'sentinelMaster', 'username', 'environment'])
+const AI_IMPORT_DIALECTS = new Set(['mysql', 'oracle', 'oceanbase-oracle', 'redis', 'kafka'])
+const AI_IMPORT_CREDENTIAL_FIELDS = ['password', 'caPem', 'rememberPassword', 'useSavedPassword']
+const AI_IMPORT_BLOCKED_HOSTS = new Set(['0.0.0.0', '::', 'metadata', 'metadata.google.internal', 'instance-data', '169.254.169.254', '169.254.170.2', '100.100.100.200'])
+
+function aiImportHost(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const host = value.trim()
+  if (!host || host.length > 253 || /[\s/@\\\0-\x1f\x7f]/.test(host) || host.includes('://')) return undefined
+  const raw = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  if (AI_IMPORT_BLOCKED_HOSTS.has(raw.toLowerCase())) return undefined
+  if (isIP(raw)) return host
+  if (/^[0-9.]+$/.test(raw) || raw.includes(':')) return undefined
+  const labels = raw.split('.')
+  return labels.every(label => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label)) ? host : undefined
 }
 
-function queryDraft(sql?: string): Record<string, unknown> | undefined {
-  return sql?.trim() ? { kind: 'query', sql } : undefined
+function aiImportBroker(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const match = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(value.trim())
+  if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535 || !aiImportHost(match[1])) return undefined
+  return `${match[1].toLowerCase()}:${Number(match[2])}`
 }
 
-export function registerAiTools(ctx: { tools: { register(tool: unknown): void } }, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, rules: RedactionRule[] = []): void {
+/** Validate the complete AI import batch before ConnectionService can create any row. */
+export function validateAiImportConnections(value: unknown): AiImportValidation {
+  if (!Array.isArray(value)) return { ok: false, errors: [{ index: 0, field: 'connections', code: 'missing', message: '请提供要导入的连接列表。' }] }
+  if (value.length > 50) return { ok: false, errors: [{ index: 50, field: 'connections', code: 'invalid', message: '单次最多导入 50 条。' }] }
+  const errors: AiImportConnectionError[] = []
+  const connections: Record<string, unknown>[] = []
+  const invalid = (index: number, field: string, code: 'invalid' | 'missing', message: string) => errors.push({ index, field, code, message })
+  for (let index = 0; index < value.length; index += 1) {
+    const item = value[index]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { invalid(index, 'connection', 'invalid', '连接信息必须是对象。'); continue }
+    const raw = item as Record<string, unknown>
+    const itemErrorsBefore = errors.length
+    for (const field of AI_IMPORT_CREDENTIAL_FIELDS) if (raw[field] !== undefined && raw[field] !== '' && raw[field] !== false) invalid(index, field, 'invalid', '导入不接收密码或凭据，请在连接时输入。')
+    for (const field of Object.keys(raw)) if (!AI_IMPORT_FIELDS.has(field) && !AI_IMPORT_CREDENTIAL_FIELDS.includes(field)) invalid(index, field, 'invalid', '包含不支持的导入字段。')
+    const dialect = raw.dialect
+    if (typeof dialect !== 'string' || !AI_IMPORT_DIALECTS.has(dialect)) { invalid(index, 'dialect', 'invalid', '不支持的数据库方言。'); continue }
+    if (raw.environment !== undefined && raw.environment !== '' && !['sit', 'uat', 'pvt'].includes(String(raw.environment))) invalid(index, 'environment', 'invalid', '环境必须是 sit、uat 或 pvt。')
+    if (dialect === 'kafka') {
+      if (!Array.isArray(raw.brokers) || raw.brokers.length < 1 || raw.brokers.length > 16) invalid(index, 'brokers', 'missing', '请填写 1 到 16 个 Broker 地址。')
+      else for (const broker of raw.brokers) if (!aiImportBroker(broker)) invalid(index, 'brokers', 'invalid', 'Broker 地址无效或指向元数据/未指定地址。')
+      if (raw.host !== undefined && !aiImportHost(raw.host)) invalid(index, 'host', 'invalid', '主机名或 IP 无效。')
+    } else {
+      if (!aiImportHost(raw.host)) invalid(index, 'host', raw.host === undefined || raw.host === '' ? 'missing' : 'invalid', '主机名或 IP 无效或指向元数据/未指定地址。')
+      if (!Number.isInteger(raw.port) || Number(raw.port) < 1 || Number(raw.port) > 65535) invalid(index, 'port', raw.port === undefined ? 'missing' : 'invalid', '端口必须是 1-65535 的整数。')
+    }
+    try {
+      const candidate = {
+        ...raw,
+        name: typeof raw.name === 'string' ? raw.name : '',
+        database: typeof raw.database === 'string' ? raw.database : '',
+        username: typeof raw.username === 'string' ? raw.username : '',
+      }
+      hostModules.get(dialect as DataSourceId).connection.validate(candidate, { passwordOptional: true })
+    }
+    catch (error) {
+      if (errors.length === itemErrorsBefore) invalid(index, 'connection', 'invalid', error instanceof Error ? error.message : '连接字段无效。')
+    }
+    connections.push({ ...raw })
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, connections }
+}
+
+/** 跳过项给出 field/code/expected，模型才能自助修正而不是只看到一句原因。 */
+function describeSkipped(item: ImportSkip, index: number) {
+  const message = String(item.message || '')
+  const matched = SKIP_FIELDS.find(([pattern]) => pattern.test(message))
+  return {
+    index,
+    name: item.name,
+    host: item.host,
+    ...(item.port === undefined ? {} : { port: item.port }),
+    username: item.username,
+    database: item.database,
+    field: matched?.[1] ?? 'connection',
+    code: /不能为空|缺失|请填写|请选择|需要|未提供/.test(message) ? 'missing' : 'invalid',
+    expected: matched?.[2] ?? message,
+    reason: item.reason,
+    message,
+  }
+}
+
+export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, rules: RedactionRule[] = []): void {
   const json = (value: unknown) => JSON.stringify(value)
-  const liveSummaries = (session: string) => service.list(session).filter(item =>
-    item.live && (item.dialect === 'mysql' || item.dialect === 'oracle')
+  const liveSummaries = () => service.list().filter(item =>
+    isSqlDataSourceId(item.dialect)
   ).map(item => {
     // 内部真相是执行文档；sharedQuery 只是公共兼容投影，不再读取。
     const document = item.workbench?.aiDocument
@@ -95,13 +212,14 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
       name: item.name,
       dialect: item.dialect,
       environment: item.environment,
+      live: item.live,
       database: item.database,
       version: item.version,
       controller: document?.controller || 'ai',
       sharedQueryRevision: document?.revision || 1,
     }
   })
-  const editorViews = (session: string) => workbenchEditorViews(service.snapshot(session))
+  const editorViews = () => workbenchEditorViews(service.snapshot())
   ctx.tools.register(defineTool({
     name: 'database_status',
     description: '先调本工具取 connectionId。查库用 database_*。当前 SQL 用 database_execute_sql action=read。',
@@ -116,35 +234,42 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
         if (!loaded) return json({ error: '未知 topic。', topics: databaseGuideTopics() })
         return json(loaded)
       }
-      await service.restoreRemembered(session)
-      const connections = liveSummaries(session)
+      const allConnections = liveSummaries()
+      const connections = allConnections.slice(0, MAX_STATUS_CONNECTIONS)
+      const suggestions = connections.length ? connections.flatMap(item => [
+        { tool: 'database_catalog', args: { connectionId: item.connectionId, generation: item.generation, kind: 'schemas' } },
+        { tool: 'database_execute_sql', args: { action: 'read', connectionId: item.connectionId, generation: item.generation } },
+        // 只有该连接确实有已发布经验时才建议检索，避免空库白调一次。
+        ...(service.templates.libraryCount(item.connectionId, item.dialect) > 0
+          ? [{ tool: 'database_templates', args: { action: 'search', connectionId: item.connectionId } }]
+          : []),
+      ]) : [
+        { tool: 'database_import_connections', args: { connections: [] } },
+        { tool: 'database_status', args: {}, note: '请用户在数据库工作台登录连接后重试。' },
+      ]
       return json({
         stage: 'ready',
         storageDegraded: service.storageDegraded || executions.storageDegraded,
-        capabilities: { sql: true, manualSqlDml: 'account privileges in all environments', aiSqlDml: 'SIT only' },
+        capabilities: { sql: true, manualSqlDml: 'account privileges in all environments', aiSqlDml: 'SIT: INSERT/UPDATE/DELETE and DDL all allowed; UAT/PVT readonly' },
         pluginVersion: PLUGIN_VERSION,
         conversationId: session,
-        defaultAccess: 'readonly',
+        defaultAccess: 'SIT writable (DML+DDL); UAT/PVT readonly',
         help: '当前 SQL、这个 SQL、看数据库里的 SQL 时，调用 database_execute_sql action=read。传工具名或 workflow 可加载用法。',
         templates: {
           published: service.templates.list().filter(item => !item.unpublished && !item.archived).length,
           tool: 'database_templates',
         },
-        next: connections.length ? connections.flatMap(item => [
-          { tool: 'database_catalog', args: { connectionId: item.connectionId, generation: item.generation, kind: 'schemas' } },
-          { tool: 'database_execute_sql', args: { action: 'read', connectionId: item.connectionId, generation: item.generation } },
-          { tool: 'database_templates', args: { action: 'search', connectionId: item.connectionId } },
-        ]) : [
-          { tool: 'database_import_connections', args: { connections: [] } },
-          '请用户在数据库工作台登录连接，然后调用 database_status',
-        ],
+        // 连接与 next 都设上限，避免多连接时把返回体撑成噪声墙。
+        next: suggestions.slice(0, MAX_STATUS_NEXT),
+        ...(suggestions.length > MAX_STATUS_NEXT ? { nextOmitted: suggestions.length - MAX_STATUS_NEXT } : {}),
+        ...(allConnections.length > connections.length ? { connectionsOmitted: allConnections.length - connections.length } : {}),
         connections,
       })
     },
-  }))
+  }), {kind:'local'})
   ctx.tools.register(defineTool({
     name: 'database_import_connections',
-    description: '登记主机，MySQL/Oracle/Redis/Kafka，不收密码不登录。',
+    description: '登记 MySQL/Oracle/OceanBase-Oracle/Redis/Kafka 主机，不校验连通性、不登录、不收密码；Nacos 不在导入范围。',
     parameters: {
       connections: {
         type: 'array',
@@ -154,10 +279,12 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
           additionalProperties: false,
           properties: {
             name: { type: 'string' },
-            dialect: { type: 'string', enum: ['mysql', 'oracle', 'redis', 'kafka'] },
+            dialect: { type: 'string', enum: ['mysql', 'oracle', 'oceanbase-oracle', 'redis', 'kafka'] },
             host: { type: 'string' },
             port: { type: 'integer' },
             database: { type: 'string' },
+            tenant: { type: 'string' },
+            cluster: { type: 'string' },
             oracleMode: { type: 'string', enum: ['service', 'sid'] },
             redisMode: { type: 'string', enum: ['standalone', 'sentinel', 'cluster'] },
             brokers: { type: 'array', items: { type: 'string' } },
@@ -180,7 +307,12 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
         const id = context.executionId
         context.markChecked()
         context.markRunning()
-        const result = service.importConnections(session, args.connections)
+        const validation = validateAiImportConnections(args.connections)
+        if (!validation.ok) {
+          const message = '连接边界校验失败，未导入任何连接。'
+          return { value: json({ executionId: id, created: [], skipped: [], errors: validation.errors, message }), message, conclusion: message }
+        }
+        const result = service.importConnections(validation.connections)
         const created = result.created.map(item => ({
           connectionId: item.id,
           name: item.name,
@@ -194,11 +326,23 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
           live: false,
           hasPassword: false,
         }))
+        const rawList = Array.isArray(args.connections) ? args.connections : []
+        const defaulted = created.filter(item => {
+          if (item.dialect !== 'kafka') return false
+          const raw = rawList.find(entry => entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === item.name)
+          return !!raw && ((raw as Record<string, unknown>).environment === undefined || (raw as Record<string, unknown>).environment === '')
+        })
         const message = `已登记 ${created.length} 条，跳过 ${result.skipped.length} 条。`
-        return { value: json({ executionId: id, created, skipped: result.skipped, message }), message, conclusion: message }
+        return { value: json({
+          executionId: id,
+          created,
+          skipped: result.skipped.map((item, index) => describeSkipped(item as ImportSkip, index)),
+          ...(defaulted.length ? { environmentNote: `${defaulted.length} 条未指定 environment，保持 unset（只读）。` } : {}),
+          message,
+        }), message, conclusion: message }
       })
     },
-  }))
+  }), {kind:'local'})
   ctx.tools.register(defineTool({
     name: 'database_catalog',
     description: '表/列/库结构，MySQL Oracle。勿用 SHOW TABLES 或 information_schema。',
@@ -210,11 +354,20 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
       table: { type: 'string' },
       search: { type: 'string' },
       offset: { type: 'integer' },
+      detailScope: {
+        type: 'string',
+        enum: ['full', 'keys', 'indexes', 'definition', 'storage', 'types'],
+        description: '只取一类详情，省返回体。definition=建表语句；storage=容量；indexes=索引。omit 时默认 full。',
+      },
+      brief: {
+        type: 'boolean',
+        description: '默认 true：kind=table 只回 name/type/nullable/columnKey/comment/defaultValue 与索引计数，并列出省略项。需要完整结构（精度/排序规则/DDL）传 false。',
+      },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(args: { connectionId?: string; generation?: string; kind?: string; schema?: string; table?: string; search?: string; offset?: number }, execution: ToolExecution) {
+    async execute(args: { connectionId?: string; generation?: string; kind?: string; schema?: string; table?: string; search?: string; offset?: number; detailScope?: string; brief?: boolean }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
-      const resolved = resolveSql(service, session, args.connectionId, args.generation)
+      const resolved = resolveSql(service, args.connectionId, args.generation)
       if (!resolved.ok) return json(resolved)
       const connection = resolved.connection
       const schema = args.schema || defaultMysqlSchema(connection)
@@ -223,7 +376,7 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
         ...(schema === undefined ? {} : { schema }),
       }, execution.signal, execution.callId, execution.rootCallId))
     },
-  }))
+  }), {kind:'connection',family:'sql'})
 
   const executeSqlTool = (name: string, description: string) => defineTool({
     name,
@@ -234,19 +387,38 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
       schema: { type: 'string', description: '执行必填。action=read 可不传。' },
       sql: { type: 'string', description: '要执行的语句。与 action=read 同时传入时执行本语句。' },
       action: { type: 'string', enum: ['read'], description: '只看工作台当前语句。有 sql 时仍执行。' },
-      purpose: { type: 'string', enum: ['verify', 'result'], description: 'verify 只回给模型；result 发布到工作台。' },
+      scope: { type: 'string', enum: ['sql', 'tabs'], description: 'action=read 时读什么：sql 工作台当前语句（默认），tabs 查询页页签。' },
+      publish: { type: 'string', enum: ['workbench', 'model'], description: 'workbench 把结果发布到工作台；model 只回给模型。只影响发布，不影响执行。' },
       limit: { type: 'integer' },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(args: { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; purpose?: string; limit?: number }, execution: ToolExecution) {
+    async execute(args: { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; scope?: string; publish?: string; limit?: number }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
       const sql = typeof args.sql === 'string' ? args.sql.trim() : ''
+      if (args.action === 'read' && args.scope === 'tabs') {
+        return await runLocalAiOperation(executions, execution, session, undefined, 'database_read_collab', {
+          title: '读取查询页页签',
+          reason: '用户可能已改过语句或接管控制权。',
+        }, async context => {
+          const id = context.executionId
+          context.markChecked()
+          context.markRunning()
+          const items = editorViews()
+          context.annotate({ sql: items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql, draft: queryDraft(items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql) })
+          const message = items.length ? `已读取 ${items.length} 个连接上的当前 SQL。` : '工作台还没有 SQL。'
+          return { message, conclusion: message, value: json({
+            executionId: id,
+            note: 'activeQuery 是查询页当前页签。aiQuery 是 AI Query。lastRun 无单元格。',
+            items,
+          }) }
+        })
+      }
       if (args.action === 'read' && !sql) {
-        const snap = service.snapshot(session)
-        const resolved = resolveSql(service, session, args.connectionId, args.generation, true, snap.lastActiveId)
+        const snap = service.snapshot()
+        const resolved = resolveSql(service, args.connectionId, args.generation, true, snap.lastActiveId)
         if (!resolved.ok) return json(resolved)
         const item = resolved.connection
-        const current = service.getSharedQuery(session, item.id)
+        const current = service.getSharedQuery(item.id)
         const text = typeof current.sql === 'string' ? current.sql.trim() : ''
         if (!text) {
           return json({
@@ -263,7 +435,7 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
           connectionId: item.id,
           generation: item.generation,
           name: item.name,
-          schema: current.schema || item.workbench?.schema || item.database,
+          schema: current.schema || item.workbench?.schema || defaultExecutionSchema(item),
           sql: current.sql || '',
           controller: current.controller || 'ai',
           revision: current.revision || 1,
@@ -274,26 +446,46 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
       if (!sql) throw new Error('看当前 SQL 请传 action=read；执行请提供 sql。')
       const listed = catalogInsteadOfSql(sql)
       if (listed) return json(listed)
-      const resolved = resolveSql(service, session, args.connectionId, args.generation)
+      const resolved = resolveSql(service, args.connectionId, args.generation)
       if (!resolved.ok) return json(resolved)
       const connection = resolved.connection
       if (typeof args.schema !== 'string' || args.schema === '') {
-        return json(aiConnectionHeal('sql', '执行 SQL 需要 schema。', [{
-          connectionId: connection.id,
-          generation: connection.generation,
-          name: connection.name,
-          dialect: connection.dialect,
-        }]))
+        // 以前这里复用 aiConnectionHeal，category 是 connection-missing —— 语义错了，
+        // 让人以为连接有问题。缺 schema 是参数问题，与连接无关。
+        return json({
+          ok: false,
+          category: 'validation',
+          code: 'SCHEMA_REQUIRED',
+          retryable: false,
+          error: '执行 SQL 需要 schema（库名）。',
+          message: '执行 SQL 需要 schema（库名）。',
+          missing: 'schema',
+          connections: [{
+            connectionId: connection.id,
+            generation: connection.generation,
+            name: connection.name,
+            dialect: connection.dialect,
+          }],
+          example: { connectionId: connection.id, generation: connection.generation, schema: '<库名>', sql: args.sql },
+          next: [{
+            tool: 'database_catalog',
+            args: { kind: 'schemas', connectionId: connection.id, generation: connection.generation },
+            note: '先取库名清单，再带上 schema 重试。',
+          }],
+        })
       }
-      const current = service.getSharedQuery(session, connection.id)
+      const current = service.getSharedQuery(connection.id)
+      const publish = args.publish === 'workbench' || args.publish === 'model' ? args.publish : undefined
+      const published = publish ? publish === 'workbench' : sharedQuerySurface(sql) === 'result'
       let outcome: Record<string, unknown>
-      try { outcome = await service.runSharedQuery(session, {
+      try { outcome = await service.runSharedQuery({
+        owner: session,
         connectionId: connection.id,
         generation: connection.generation,
         schema: args.schema,
         sql,
         revision: current.revision,
-        purpose: args.purpose === 'verify' || args.purpose === 'result' ? args.purpose : undefined,
+        purpose: publish === 'workbench' ? 'result' : publish === 'model' ? 'verify' : undefined,
         initiator: 'ai',
         callId: execution.callId,
         rootCallId: execution.rootCallId,
@@ -302,20 +494,33 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
         const receipt = caught as { steps?: Result['steps']; batch?: Result[]; effect?: string; phase?: string; executionId?: string; executionStatus?: string; message?: string }
         if (!receipt.steps) throw caught
         const statements = (receipt.batch || []).slice(0, 8).map(result => {
-          const data = { ...result, rows: result.rows.slice(0, 100) }
+          const data = { ...result, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(result.cellStates?{cellStates:result.cellStates.map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>nested)}))}:{}) }
           if (isWritableEnvironment(connection.environment)) return data
           const { rows: _rows, ...rest } = data
           return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: args.schema, connectionId: connection.id,
             columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules }) }
         })
-        return json({ ok: false, status: receipt.executionStatus || (receipt.effect === 'unknown' ? 'unknown' : 'failed'), executionId: receipt.executionId,
-          error: receipt.message, phase: receipt.phase, steps: receipt.steps, statements, help: '成功步骤已经提交，不得重复执行；未知步骤须先核验。' })
+        return json({
+          ok: false,
+          category: 'execution-failed',
+          code: 'PARTIAL_EXECUTION',
+          retryable: false,
+          status: receipt.executionStatus || (receipt.effect === 'unknown' ? 'unknown' : 'failed'),
+          executionId: receipt.executionId,
+          error: receipt.message || '多语句执行中断。',
+          message: receipt.message || '多语句执行中断。',
+          phase: receipt.phase,
+          steps: receipt.steps,
+          statements,
+          help: '成功步骤已经提交，不得重复执行；未知步骤须先核验。',
+          next: [{ tool: 'database_status', args: {}, note: '成功步骤已提交：先核验实际落库结果，不要重放整批语句。' }],
+        })
       }
       const model = outcome.model && typeof outcome.model === 'object' ? { ...outcome.model as Record<string, unknown> } : {}
       const tables = Array.isArray(outcome.tables) ? outcome.tables : []
       const sit = isWritableEnvironment(connection.environment)
       const redactRows = (sql: string, columns: string[], rows: (string | null)[][], truncated: boolean, elapsedMs: number) => redactQueryResult({
-        sql, tables, schema: args.schema, connectionId: connection.id, columns, rows: rows.slice(0, 100), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules,
+        sql, tables, schema: args.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules,
       })
       if (!sit && Array.isArray(model.rows) && outcome.result && typeof outcome.result === 'object') {
         const result = outcome.result as { columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
@@ -333,50 +538,58 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
           return { ...rest, ...redacted }
         })
       }
+      // 回执里的人称固定为“人工”，对 AI 调用方是误导，改写为 AI 口吻。
+      const aiText = (text: unknown) => typeof text === 'string'
+        ? text.replace(' · 人工直接提交 · 未发送 AI', ' · 由 AI 发起').replace(' · 未发送 AI', '')
+        : text
+      if ('message' in model) model.message = aiText(model.message)
+      if (Array.isArray(model.statements)) {
+        model.statements = model.statements.map(item => {
+          if (!item || typeof item !== 'object' || !('message' in item)) return item
+          const row = item as Record<string, unknown>
+          return { ...row, message: aiText(row.message) }
+        })
+      }
       return json({
         ok: true,
         status: 'succeeded',
+        executed: true,
+        published,
+        publish: publish || 'auto',
         sql: outcome.sql,
         tables,
         schema: args.schema,
         connectionId: connection.id,
         executionId: outcome.executionId,
         controlLost: !!outcome.controlLost,
+        initiator: 'ai',
         ...model,
       })
     },
   })
-  ctx.tools.register(executeSqlTool('database_execute_sql', '传入 sql 则执行，不要带 action。仅当用户说当前 SQL 时才 action=read。SIT 可写。'))
+  ctx.tools.register(executeSqlTool('database_execute_sql', '传入 sql 则执行，不要带 action。用户说当前 SQL 时用 action=read；scope=tabs 读查询页页签。SIT 可写，DML 与 DDL 都可执行。'), {kind:'connection',family:'sql',requiresConnection:(args:Record<string,unknown>)=>typeof args.sql==='string'&&!!args.sql.trim()})
 
   ctx.tools.register(defineTool({
     name: 'database_templates',
-    description: '经验库：libraries / search / get / cluster / propose / save。',
+    // 只读：经验的保存与整理由人在经验页完成，AI 只能查，避免未经审核的写法进入正式库。
+    description: '经验库（只读）：libraries / search / get / cluster。',
     parameters: {
-      action: { type: 'string', enum: ['libraries', 'search', 'get', 'cluster', 'propose', 'save'], required: true },
+      action: { type: 'string', enum: ['libraries', 'search', 'get', 'cluster'], required: true },
       query: { type: 'string' },
-      connectionId: { type: 'string', description: '来自 libraries 或 *_status。整理必填。' },
+      connectionId: { type: 'string', description: '来自 libraries 或 *_status。' },
       dialect: { type: 'string' },
       id: { type: 'string' },
-      sql: { type: 'string' },
-      title: { type: 'string' },
-      summary: { type: 'string' },
-      tags: { type: 'array', items: { type: 'string' } },
-      changes: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'propose：id、kind=update|archive、title、summary、tags、sql、archiveIds。' },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
     async execute(args: {
-      action?: string; query?: string; connectionId?: string; dialect?: string; id?: string; sql?: string
-      title?: string; summary?: string; tags?: string[]; changes?: unknown[]
+      action?: string; query?: string; connectionId?: string; dialect?: string; id?: string
     }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
       const action = args.action
-      if (action !== 'libraries' && action !== 'search' && action !== 'get' && action !== 'save' && action !== 'cluster' && action !== 'propose') {
-        throw new Error('action 须为 libraries、search、get、cluster、propose 或 save。')
+      if (action !== 'libraries' && action !== 'search' && action !== 'get' && action !== 'cluster') {
+        throw new Error('action 须为 libraries、search、get 或 cluster；经验库只读，保存与整理请在经验页完成。')
       }
-      const bind = (connectionId?: string) => {
-        const resolved = resolveKnowledge(service, session, connectionId)
-        return resolved
-      }
+      const bind = (connectionId?: string) => resolveKnowledge(service, connectionId)
       if (action === 'get') {
         if (!args.id) throw new Error('请提供 id。')
         const resolved = args.connectionId ? bind(args.connectionId) : undefined
@@ -418,71 +631,12 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
           const id = context.executionId
           context.markChecked()
           context.markRunning()
-          const libraries = service.list(session).flatMap(item => {
-            if (item.dialect !== 'mysql' && item.dialect !== 'oracle' && item.dialect !== 'redis' && item.dialect !== 'kafka') return []
+          const libraries = service.list().flatMap(item => {
+            if (!isSqlDataSourceId(item.dialect) && item.dialect !== 'redis' && item.dialect !== 'kafka') return []
             return [{ connectionId: item.id, name: item.name, dialect: item.dialect, count: service.templates.libraryCount(item.id, item.dialect), pending: !!service.templates.getTidy(item.id) }]
           })
           const message = libraries.length ? `共 ${libraries.length} 个经验库。` : '没有可整理的经验库。'
-          return { message, conclusion: message, value: json({ executionId: id, libraries, help: '请用户选择 connectionId，或全部。选定后再 cluster 和 propose。' }) }
-        })
-      }
-      if (action === 'propose') {
-        const resolved = bind(args.connectionId)
-        if (!resolved.ok) return json(resolved)
-        const connection = resolved.connection
-        return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
-          title: '提交经验整理，等待经验页审批',
-          reason: '提案先进入待审批，不改正式条目。',
-        }, async context => {
-          const id = context.executionId
-          context.markChecked()
-          context.markRunning()
-          const batch = service.templates.proposeTidy({ connectionId: connection.id, sourceId: connection.dialect, changes: args.changes })
-          const message = `已提交 ${batch.changes.length} 条整理，请到该连接经验页审批。`
-          return { message, conclusion: message, value: json({
-            executionId: id, pending: true, count: batch.changes.length,
-            executableChanged: batch.changes.filter(item => item.risk === 'executable-changed').length, message,
-          }) }
-        })
-      }
-      if (action === 'save') {
-        if (args.id) throw new Error('整理已有经验请用 propose，到经验页审批。')
-        if (!args.title || !args.sql) throw new Error('保存经验需要 title 和 sql。')
-        const resolved = bind(args.connectionId)
-        if (!resolved.ok) return json(resolved)
-        const connection = resolved.connection
-        const dialect = connection.dialect
-        if (isCommandKnowledge(dialect)) {
-          const sourceId = dialect
-          return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
-            sql: args.sql,
-            title: `保存经验“${clipName(args.title, 24)}”`,
-            reason: '将稳定可复用的命令写入经验库供后续检索。',
-          }, async context => {
-            const id = context.executionId
-            context.markChecked()
-            context.markRunning()
-            const saved = service.templates.publishKnowledge({
-              sourceId, connectionId: connection.id, text: args.sql || '', title: args.title, summary: args.summary, tags: args.tags,
-            })
-            const message = `已保存经验「${clipName(saved.title)}」。`
-            return { message, conclusion: message, value: json({ executionId: id, id: saved.id, title: saved.title, merged: false, version: saved.version, archiveGuard: saved.archiveGuard, message }) }
-          })
-        }
-        return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
-          sql: args.sql,
-          title: `保存 SQL 经验“${clipName(args.title, 24)}”`,
-          reason: '将稳定可复用的 SQL 写入经验库供后续检索。',
-        }, async context => {
-          const id = context.executionId
-          context.markChecked()
-          context.markRunning()
-          const saved = await service.templates.publishFromSql({
-            sql: args.sql || '', dialect, connectionId: connection.id,
-            title: args.title || '', summary: args.summary, tags: args.tags,
-          })
-          const message = saved.merged ? `已合并到已有经验「${clipName(saved.title)}」。` : `已保存经验「${clipName(saved.title)}」。`
-          return { message, conclusion: message, value: json({ executionId: id, id: saved.id, title: saved.title, merged: saved.merged, version: saved.version, archiveGuard: saved.archiveGuard, message }) }
+          return { message, conclusion: message, value: json({ executionId: id, libraries, help: '请用户选择 connectionId，或全部。选定后可用 cluster 查看结构相同的条目。' }) }
         })
       }
       if (action === 'cluster') {
@@ -540,31 +694,5 @@ export function registerAiTools(ctx: { tools: { register(tool: unknown): void } 
         return { message: `检索到 ${items.length} 条模板。`, conclusion: items.length ? `检索到 ${items.length} 条模板。` : '没有匹配的 SQL 经验。', value: json({ executionId: id, items }) }
       })
     },
-  }))
-
-  ctx.tools.register(defineTool({
-    name: 'database_read_collab',
-    description: '读取查询页页签。当前 SQL 用 database_execute_sql action=read。',
-    parameters: {},
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(_args: unknown, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      return await runLocalAiOperation(executions, execution, session, undefined, 'database_read_collab', {
-        title: '读取当前 AI Query，核对用户是否已改写或接管',
-        reason: '用户可能已改过语句或接管控制权。',
-      }, async context => {
-        const id = context.executionId
-        context.markChecked()
-        context.markRunning()
-        const items = editorViews(session)
-        context.annotate({ sql: items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql, draft: queryDraft(items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql) })
-        const message = items.length ? `已读取 ${items.length} 个连接上的当前 SQL。` : '工作台还没有 SQL。'
-        return { message, conclusion: message, value: json({
-          executionId: id,
-          note: 'activeQuery 是查询页当前页签。aiQuery 是 AI Query。lastRun 无单元格。',
-          items,
-        }) }
-      })
-    },
-  }))
+  }), {kind:'local'})
 }

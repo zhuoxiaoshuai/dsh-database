@@ -1,4 +1,4 @@
-import type { ParsedTemplateFeatures } from '../../sql-template-normalizer.ts'
+import type { TemplateParseResult } from '../../sql-template-normalizer.ts'
 import { classify, unique } from '../template-common.ts'
 
 function collectMysql(node: unknown, bags: { tables: string[]; columns: string[]; conditions: string[]; joins: string[]; aggregates: string[]; groupBy: string[]; orderBy: string[] }, inWhere = false): void {
@@ -13,6 +13,12 @@ function collectMysql(node: unknown, bags: { tables: string[]; columns: string[]
     for (const from of value.from as Record<string, unknown>[]) {
       if (typeof from.table === 'string') bags.tables.push(from.table)
       if (from.join) bags.joins.push(String(from.join).toUpperCase())
+    }
+  }
+  // INSERT/UPDATE 的目标表在 AST 的 table 字段里，不在 from 里；漏掉会让标题退化成“写入”两个字。
+  if (Array.isArray(value.table)) {
+    for (const target of value.table as Record<string, unknown>[]) {
+      if (typeof target.table === 'string') bags.tables.push(target.table)
     }
   }
   if (Array.isArray(value.groupby)) {
@@ -31,13 +37,14 @@ function collectMysql(node: unknown, bags: { tables: string[]; columns: string[]
   }
 }
 
-export async function parseTemplate(sql: string): Promise<ParsedTemplateFeatures | undefined> {
+export async function parseTemplate(sql: string): Promise<TemplateParseResult> {
   try {
     const { default: mod } = await import('node-sql-parser')
     const parser = new mod.Parser()
     const parsed = parser.astify(sql, { database: 'MySQL' })
     const list = Array.isArray(parsed) ? parsed : [parsed]
-    if (list.length !== 1 || !list[0]) return undefined
+    // 一条语句被解析成多段 AST 也算失败：模板特征需要唯一对应一条语句。
+    if (list.length !== 1 || !list[0]) return { failed: true, message: 'multiple statements' }
     const bags = { tables: [] as string[], columns: [] as string[], conditions: [] as string[], joins: [] as string[], aggregates: [] as string[], groupBy: [] as string[], orderBy: [] as string[] }
     collectMysql(list[0], bags)
     const operation = String((list[0] as { type?: string }).type || classify(sql)).toLowerCase()
@@ -51,8 +58,9 @@ export async function parseTemplate(sql: string): Promise<ParsedTemplateFeatures
       groupBy: unique(bags.groupBy),
       orderBy: unique(bags.orderBy),
     }
-  } catch {
-    return undefined
+  } catch (error) {
+    // 只留解析器原话，翻成人话由 shared/sql-parse-issue 统一做；位置由 Host 侧按语句定位。
+    return { failed: true, message: error instanceof Error ? error.message : String(error) }
   }
 }
 

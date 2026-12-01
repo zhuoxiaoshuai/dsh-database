@@ -1,20 +1,30 @@
-import { resolvePrimaryKeys } from '../../primary-keys.mjs'
+import { connectionFailure } from '../../connection-failure.mjs'
+import { METADATA_BUDGET_MS, OPTIONAL_METADATA_BUDGET_MS, sourceContext } from '../../source-runtime.mjs'
+import {oracleType} from '../../../shared/oracle-types.mjs'
+import { resolvePrimaryKeys } from '../../../shared/primary-keys.mjs'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { nativeErrorText } from '../../connect-error.mjs'
 import { boundedName, catalogOptions, checkCatalogAbort, normalizeConstraints, normalizeIndexes, numberish } from '../catalog-common.mjs'
 
-export function statement(input) {
-  const { offset, search } = catalogOptions(input)
-  if (input.kind === 'schemas') return { sql: "SELECT owner AS name, SUM(CASE WHEN object_type='TABLE' THEN 1 ELSE 0 END) AS tables, SUM(CASE WHEN object_type='VIEW' THEN 1 ELSE 0 END) AS views FROM all_objects WHERE COALESCE(INSTR(owner, :1),1)>0 GROUP BY owner ORDER BY owner OFFSET " + offset + ' ROWS FETCH NEXT 101 ROWS ONLY', params: [search.toUpperCase()] }
-  const schema = boundedName(input.schema)
-  if (input.kind === 'tables') return search
-    ? { sql: `SELECT o.object_name AS name,o.object_type AS kind,c.comments AS "comment",t.num_rows AS "estimatedRows",t.tablespace_name AS tablespace,t.last_analyzed AS "statisticsAt",o.created AS "createdAt",o.last_ddl_time AS "updatedAt" FROM all_objects o LEFT JOIN all_tables t ON t.owner=o.owner AND t.table_name=o.object_name LEFT JOIN all_tab_comments c ON c.owner=o.owner AND c.table_name=o.object_name WHERE o.owner=:1 AND o.object_type IN ('TABLE','VIEW') AND (COALESCE(INSTR(UPPER(o.object_name),UPPER(:2)),1)>0 OR EXISTS(SELECT 1 FROM all_tab_columns x WHERE x.owner=o.owner AND x.table_name=o.object_name AND INSTR(UPPER(x.column_name),UPPER(:3))>0)) ORDER BY o.object_name OFFSET ${offset} ROWS FETCH NEXT 101 ROWS ONLY`, params: [schema, search, search] }
-    : { sql: `SELECT o.object_name AS name,o.object_type AS kind,c.comments AS "comment",t.num_rows AS "estimatedRows",t.tablespace_name AS tablespace,t.last_analyzed AS "statisticsAt",o.created AS "createdAt",o.last_ddl_time AS "updatedAt" FROM all_objects o LEFT JOIN all_tables t ON t.owner=o.owner AND t.table_name=o.object_name LEFT JOIN all_tab_comments c ON c.owner=o.owner AND c.table_name=o.object_name WHERE o.owner=:1 AND o.object_type IN ('TABLE','VIEW') ORDER BY o.object_name OFFSET ${offset} ROWS FETCH NEXT 101 ROWS ONLY`, params: [schema] }
-  if (input.kind === 'schema') return { sql: "SELECT COUNT(*) AS objects FROM all_objects WHERE owner=:1 AND object_type IN ('TABLE','VIEW')", params: [schema] }
-  boundedName(input.table)
-  if (input.kind === 'indexes') throw new Error('不支持的目录操作。')
-  if (input.kind === 'table') return { sql: 'SELECT c.column_name AS name,c.data_type AS type,c.nullable,c.data_default AS "defaultValue",m.comments AS "comment",c.identity_column AS extra,c.data_precision AS precision,c.data_scale AS scale,c.char_length AS length FROM all_tab_columns c LEFT JOIN all_col_comments m ON m.owner=c.owner AND m.table_name=c.table_name AND m.column_name=c.column_name WHERE c.owner=:1 AND c.table_name=:2 ORDER BY c.column_id FETCH FIRST 501 ROWS ONLY', params: [schema, input.table] }
-  throw new Error('不支持的目录操作。')
+const sharedMetadata = new WeakMap()
+// ALL_TAB_COLUMNS 在所有版本都不提供 VIRTUAL_COLUMN，该列只存在于 ALL_TAB_COLS。
+// 连接级记录探测结果：false 表示该库字典不支持虚拟列标记，后续不再重复探测。
+const virtualColumnSupport = new WeakMap()
+const VIRTUAL_COLUMNS_SQL = 'SELECT column_name,virtual_column FROM all_tab_cols WHERE owner=:1 AND table_name=:2 ORDER BY column_id FETCH FIRST 501 ROWS ONLY'
+// 索引字典 SQL 与 catalog-statement.mjs 共用同一常量，避免两处文本漂移。
+
+import {statement, INDEXES_SQL} from './catalog-statement.mjs'
+export {statement}
+
+const keySection = (section, normalize) => {
+  if (section.status !== 'actual') return section
+  const truncated = section.values.length >= 501
+  return {
+    status: truncated ? 'partial' : 'actual',
+    values: normalize(section.values),
+    truncated,
+    ...(truncated ? { reason: '字典结果达到 501 行探测上限，索引或约束信息不完整。' } : {}),
+  }
 }
 
 export async function read(connection, input, signal) {
@@ -22,17 +32,49 @@ export async function read(connection, input, signal) {
   const request = statement(input)
   const collectedAt = new Date().toISOString()
   const schema = input.kind === 'schemas' ? '' : boundedName(input.schema)
-  const table = input.kind === 'table' ? boundedName(input.table) : ''
+  const table = ['table','columns','indexes','browse'].includes(input.kind) ? boundedName(input.table) : ''
+  const context=sourceContext(signal)
+  const expires = context?.deadline || Date.now() + METADATA_BUDGET_MS
+  const softExpires=Math.min(expires,context?.optionalDeadline || Date.now()+OPTIONAL_METADATA_BUDGET_MS)
+  let optionalMode=false
+  const remaining = () => {
+    checkCatalogAbort(signal)
+    const ms = (optionalMode?softExpires:expires) - Date.now()
+    if (ms <= 0) throw Object.assign(new Error('元数据读取预算已用完。'), {code:'METADATA_BUDGET'})
+    connection.callTimeout = Math.max(1, Math.min(DRIVER_TIMEOUTS.metadata, ms))
+    return ms
+  }
   const oldTimeout = connection.callTimeout
   connection.callTimeout = DRIVER_TIMEOUTS.metadata
   try {
     const query = async (text, params = []) => {
-      checkCatalogAbort(signal)
+      remaining()
       const oracle = (await import('oracledb')).default
-      const result = await connection.execute(text, params, { outFormat: oracle.OUT_FORMAT_OBJECT, maxRows: 501, fetchTypeHandler: meta => [oracle.DB_TYPE_NUMBER, oracle.DB_TYPE_DATE, oracle.DB_TYPE_TIMESTAMP, oracle.DB_TYPE_TIMESTAMP_TZ, oracle.DB_TYPE_TIMESTAMP_LTZ].includes(meta.dbType) ? { type: oracle.STRING } : undefined })
+      let result
+      try {result = await connection.execute(text, params, { outFormat: oracle.OUT_FORMAT_OBJECT, maxRows: 501, fetchTypeHandler: meta => [oracle.DB_TYPE_NUMBER, oracle.DB_TYPE_DATE, oracle.DB_TYPE_TIMESTAMP, oracle.DB_TYPE_TIMESTAMP_TZ, oracle.DB_TYPE_TIMESTAMP_LTZ].includes(meta.dbType) ? { type: oracle.STRING } : undefined })}catch(error){if(optionalMode && Date.now()>=softExpires && /DPI-1067|ORA-01013|call timeout/i.test(String(error?.code || error?.message)))throw Object.assign(new Error('可选详情读取预算已用完。'),{code:'METADATA_BUDGET'});throw error}
+      checkCatalogAbort(signal)
       return result.rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key.toLowerCase(), value])))
     }
-    const optional = async (text, params) => { try { return { status: 'actual', values: await query(text, params) } } catch (error) { return { status: 'unavailable', reason: nativeErrorText(error, '当前账号无权读取，或该版本不支持此项字典信息。') } } }
+    const reusable = async (text, params) => {
+      if (!/all_types|all_coll_types|v\$parameter|all_objects WHERE owner IN/i.test(text)) return query(text, params)
+      let cache = sharedMetadata.get(connection)
+      if (!cache) {cache = new Map(); sharedMetadata.set(connection, cache)}
+      const key = JSON.stringify([text, params])
+      const existing = cache.get(key)
+      if (!input.refresh && existing && Date.now() - existing.at < 60000) return structuredClone(existing.rows)
+      const rows = await query(text, params)
+      if (cache.size >= 100) cache.delete(cache.keys().next().value)
+      cache.set(key, {at:Date.now(), rows:structuredClone(rows)})
+      return rows
+    }
+    const optional = async (text, params) => {
+      try { optionalMode=true;remaining();return {status:'actual', values:await reusable(text, params)} }
+      catch (error) {
+        checkCatalogAbort(signal)
+        if (['network','authentication','configuration'].includes(connectionFailure(error))) throw error
+        return {status:'unavailable', reason:nativeErrorText(error, '当前账号无权读取，或该版本不支持此项字典信息。'), code:String(error?.code || '')}
+      } finally {optionalMode=false}
+    }
     if (input.kind === 'schemas') {
       const rows = await query(request.sql, request.params)
       return { items: rows.slice(0, 100), more: rows.length > 100, collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'ALL_OBJECTS · 当前账号可见 Schema 及表/视图数量' }
@@ -42,22 +84,58 @@ export async function read(connection, input, signal) {
       return { items: rows.slice(0, 100), more: rows.length > 100, collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'ALL_TABLES / ALL_OBJECTS · 最近统计行数' }
     }
     if (input.kind === 'schema') return { collectedAt, sql: request.sql, params: request.params, source: 'ALL_OBJECTS / DBA_SEGMENTS · 当前账号可见对象', estimated: true, summary: (await query(request.sql, request.params))[0], storage: await optional("SELECT s.tablespace_name,SUM(s.bytes) AS bytes FROM dba_segments s WHERE s.owner=:1 AND EXISTS (SELECT 1 FROM all_objects o WHERE o.owner=s.owner AND o.object_name=s.segment_name) GROUP BY s.tablespace_name", [schema]) }
-    if (input.kind !== 'table') throw new Error('不支持的目录操作。')
-    const columns = (await query(request.sql, request.params)).map(column => ({ ...column, precision: numberish(column.precision), scale: numberish(column.scale), length: numberish(column.length) }))
-    const indexes = await optional('SELECT i.index_name,i.uniqueness,i.index_type,c.column_name,c.column_position FROM all_indexes i LEFT JOIN all_ind_columns c ON c.index_owner=i.owner AND c.index_name=i.index_name WHERE i.table_owner=:1 AND i.table_name=:2 ORDER BY i.index_name,c.column_position FETCH FIRST 501 ROWS ONLY', [schema, table])
-    if (indexes.status === 'actual') indexes.values = normalizeIndexes(indexes.values)
-    const constraints = await optional('SELECT c.constraint_name,c.constraint_type,c.status,c.r_owner,c.r_constraint_name,c.delete_rule,c.search_condition_vc,k.column_name,k.position FROM all_constraints c LEFT JOIN all_cons_columns k ON k.owner=c.owner AND k.constraint_name=c.constraint_name WHERE c.owner=:1 AND c.table_name=:2 ORDER BY c.constraint_name,k.position FETCH FIRST 501 ROWS ONLY', [schema, table])
-    if (constraints.status === 'actual') constraints.values = normalizeConstraints(constraints.values)
-    const storage = await optional("SELECT segment_type,tablespace_name,SUM(bytes) AS bytes FROM dba_segments WHERE owner=:1 AND (segment_name=:2 OR segment_name IN (SELECT index_name FROM all_indexes WHERE table_owner=:3 AND table_name=:4)) GROUP BY segment_type,tablespace_name", [schema, table, schema, table])
+    if (input.kind === 'indexes') {
+      // 索引页签只查索引字典，避免复用列 SQL 产生多余的列查询。
+      const indexes = keySection(await optional(request.sql, request.params), normalizeIndexes)
+      return { indexes, collectedAt, sql: request.sql, params: request.params, source: 'ALL_INDEXES' }
+    }
+    if (!['table','columns','browse'].includes(input.kind)) throw new Error('不支持的目录操作。')
+    const columns = (await query(request.sql, request.params)).map(column => ({ ...column, precision: numberish(column.precision), scale: numberish(column.scale), length: numberish(column.length), byteLength:numberish(column.bytelength), charUsed:column.charused, characterSet:column.characterset, typeOwner:column.typeowner }))
+    // 仅表详情需要虚拟列标记（决定可编辑性）；补全只取名称/类型，不额外打库。
+    if (input.kind === 'table' && virtualColumnSupport.get(connection) !== false) {
+      const virtual = await optional(VIRTUAL_COLUMNS_SQL, [schema, table])
+      if (virtual.status === 'actual') {
+        virtualColumnSupport.set(connection, true)
+        for (const column of columns) {
+          const entry = virtual.values.find(item => item.column_name === column.name)
+          if (entry && ['YES','NO'].includes(entry.virtual_column)) column.virtualColumn = entry.virtual_column
+        }
+      } else if (virtual.code === 'ORA-00904' && /VIRTUAL_COLUMN|HIDDEN_COLUMN/i.test(virtual.reason)) {
+        // 能力探测结果：老版本字典无该列，退回不含虚拟列标记的 ALL_TAB_COLUMNS 结果。
+        virtualColumnSupport.set(connection, false)
+      }
+    }
+    if (input.kind === 'columns' || input.detailScope === 'columns') return {columns,collectedAt,source:'ALL_TAB_COLUMNS',sql:request.sql,params:request.params,truncated:columns.length>500}
+    const scope=input.kind==='browse'?'keys':input.detailScope || 'full'
+    const needsKeys=['full','keys','indexes'].includes(scope)
+    const indexes = needsKeys?keySection(await optional(INDEXES_SQL, [schema, table]), normalizeIndexes):{status:'omitted',values:[]}
+    const constraints = needsKeys?keySection(await optional('SELECT /*+ NO_PARALLEL */ c.constraint_name,c.constraint_type,c.status,c.r_owner,c.r_constraint_name,c.delete_rule,c.search_condition_vc,k.column_name,k.position FROM all_constraints c LEFT JOIN all_cons_columns k ON k.owner=c.owner AND k.constraint_name=c.constraint_name WHERE c.owner=:1 AND c.table_name=:2 ORDER BY c.constraint_name,k.position FETCH FIRST 501 ROWS ONLY', [schema, table]), normalizeConstraints):{status:'omitted',values:[]}
+    if(input.kind==='browse' || ['keys','indexes'].includes(input.detailScope))return {columns,indexes,constraints,primaryKeys:resolvePrimaryKeys('oracle',{columns,indexes,constraints}),collectedAt,source:'Oracle fields and keys',detailScope:input.detailScope || 'keys'}
+    const storage = ['full','storage'].includes(scope)?await optional("SELECT segment_type,tablespace_name,SUM(bytes) AS bytes FROM dba_segments WHERE owner=:1 AND (segment_name=:2 OR segment_name IN (SELECT index_name FROM all_indexes WHERE table_owner=:3 AND table_name=:4)) GROUP BY segment_type,tablespace_name", [schema, table, schema, table]):{status:'omitted',values:[]}
+    if(scope==='storage')return {columns,storage,collectedAt,source:'DBA_SEGMENTS',detailScope:scope}
     let definition = { status: 'unavailable', reason: '当前账号无权读取原始定义，或定义超过 200,000 字符显示上限。' }
     let lob
     try {
+      if(!['full','definition'].includes(scope))throw Object.assign(new Error('按需加载'),{code:'DETAIL_NOT_REQUESTED'})
+      optionalMode=true;remaining()
       const result = await connection.execute("SELECT DBMS_METADATA.GET_DDL('TABLE',:1,:2) FROM DUAL", [table, schema])
       lob = result.rows[0]?.[0]
       if (lob && lob.length <= 200000) definition = { status: 'actual', values: [{ ddl: await lob.getData(1, Math.max(1, lob.length)) }] }
-    } catch {} finally { if (lob) await lob.close().catch(() => {}) }
+    } catch (error) { checkCatalogAbort(signal); if (!(Date.now()>=softExpires && /DPI-1067|ORA-01013|call timeout/i.test(String(error?.code || error?.message))) && ['network','authentication','configuration'].includes(connectionFailure(error))) throw error } finally { optionalMode=false;if (lob) await lob.close().catch(() => {}) }
+    if(scope==='definition')return {columns,definition,collectedAt,source:'DBMS_METADATA',detailScope:scope}
+    const knownTypes=[...new Set(columns.filter(column=>column.typeOwner).map(column=>`${column.typeOwner}.${column.type}`))]
+    const typeContext={maxStringSize:'STANDARD',objectTypes:knownTypes,nestedTableTypes:[]}
+    const types=await optional("SELECT owner,type_name,typecode FROM all_types WHERE owner=:1 AND typecode IN ('OBJECT','COLLECTION') FETCH FIRST 501 ROWS ONLY",[schema])
+    if(types.status==='actual')typeContext.objectTypes=[...new Set([...knownTypes,...types.values.slice(0,500).map(type=>`${type.owner}.${type.type_name}`)])]
+    const collections=await optional("SELECT owner,type_name FROM all_coll_types WHERE owner=:1 AND coll_type='TABLE' FETCH FIRST 501 ROWS ONLY",[schema])
+    if(collections.status==='actual')typeContext.nestedTableTypes=collections.values.slice(0,500).map(type=>`${type.owner}.${type.type_name}`)
+    try {optionalMode=true;remaining();const result=await reusable("SELECT value FROM v$parameter WHERE name='max_string_size'");if(result[0]?.value==='EXTENDED')typeContext.maxStringSize='EXTENDED'}catch(error){checkCatalogAbort(signal);if(['network','authentication','configuration'].includes(connectionFailure(error)))throw error}finally{optionalMode=false}
+    const owners=[...new Set([schema,...columns.filter(column=>oracleType(column).kind==='object').map(column=>column.typeOwner).filter(Boolean)])]
+    const typeRevisions=await optional(`SELECT owner,object_name,last_ddl_time FROM all_objects WHERE owner IN (${owners.map((_,index)=>':'+(index+1)).join(',')}) AND object_type IN ('TYPE','TYPE BODY') ORDER BY owner,object_name,object_type FETCH FIRST 501 ROWS ONLY`,owners)
+    typeContext.typeRevisions=typeRevisions
+    if(typeRevisions.status!=='actual'||typeRevisions.values.length>500)for(const column of columns)if(column.typeOwner)column.typeMetadataComplete=false
     const primaryKeys = resolvePrimaryKeys('oracle', { columns, indexes, constraints })
-    return { columns, indexes, constraints, storage, definition, primaryKeys, collectedAt, sql: request.sql, params: request.params, source: 'ALL_TAB_COLUMNS / ALL_CONSTRAINTS / ALL_INDEXES', truncated: columns.length > 500 }
+    return { columns, indexes, constraints, storage, definition, primaryKeys, typeContext, collectedAt, sql: request.sql, params: request.params, source: 'ALL_TAB_COLUMNS / ALL_CONSTRAINTS / ALL_INDEXES', truncated: columns.length > 500 }
   } finally {
     connection.callTimeout = oldTimeout
   }

@@ -1,5 +1,7 @@
+import { KAFKA_READ_DEADLINE_MS } from './read-policy.mjs'
+import { trackSourceOperation } from '../../source-runtime.mjs'
 /** One deadline for metadata, coordination and reading. A late promise cannot resume the operation. */
-export function createKafkaOperationScope(signal, deadlineMs) {
+export function createKafkaOperationScope(signal, deadlineMs, resourceId) {
   const started = Date.now()
   let finish
   let reason = ''
@@ -15,7 +17,7 @@ export function createKafkaOperationScope(signal, deadlineMs) {
     get elapsedMs() { return Date.now() - started },
     settle,
     async race(work) {
-      const outcome = await Promise.race([Promise.resolve(work).then(value => ({ value })), done.then(value => ({ reason: value }))])
+      const outcome = await Promise.race([trackSourceOperation(signal, work, resourceId).then(value => ({ value })), done.then(value => ({ reason: value }))])
       return outcome.reason ? undefined : outcome.value
     },
     dispose() { clearTimeout(timer); signal?.removeEventListener('abort', onAbort) },
@@ -23,8 +25,8 @@ export function createKafkaOperationScope(signal, deadlineMs) {
 }
 
 /** Admin calls cannot be interrupted in KafkaJS. Discard late replies and never start a following call. */
-export async function withKafkaReadScope(signal, work, deadlineMs = 30000) {
-  const scope = createKafkaOperationScope(signal, deadlineMs)
+export async function withKafkaReadScope(signal, work, deadlineMs = KAFKA_READ_DEADLINE_MS) {
+  const scope = createKafkaOperationScope(signal, deadlineMs, 'admin')
   const check = () => {
     if (!scope.reason) return
     const error = new Error(scope.reason === 'cancelled' ? 'Kafka 读取已取消。' : 'Kafka 读取超过截止时间。')
@@ -33,7 +35,8 @@ export async function withKafkaReadScope(signal, work, deadlineMs = 30000) {
   }
   const read = async action => {
     check()
-    const result = await scope.race(action())
+    let result
+    try {result = await scope.race(action())} catch(error) {throw Object.assign(error,{resourceId:'admin'})}
     check()
     return result
   }

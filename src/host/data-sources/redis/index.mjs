@@ -1,19 +1,25 @@
 import { createClient, createCluster, createSentinel, RESP_TYPES } from 'redis'
 import { nativeErrorText } from '../../connect-error.mjs'
 import { redisRuntime } from './runtime.mjs'
+import { isBytesString } from '../../../shared/redis-bytes.ts'
 
 const MAX_BYTES = 1024 * 1024
 const PAGE = 100
+const MEMBER_PAGE = 256
+const ATOMIC_GEO_RENAME = "local added=redis.call('GEOADD',KEYS[1],ARGV[1],ARGV[2],ARGV[3]); if ARGV[4] ~= '' and ARGV[4] ~= ARGV[3] then redis.call('ZREM',KEYS[1],ARGV[4]) end; return added"
+const ATOMIC_HSET_RENAME_TTL = "local changed=redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); if ARGV[3] ~= '' and ARGV[3] ~= ARGV[1] then redis.call('HDEL',KEYS[1],ARGV[3]) end; if ARGV[4] ~= '' then redis.call('HEXPIRE',KEYS[1],ARGV[4],'FIELDS',1,ARGV[1]) end; return changed"
+const ATOMIC_MEMBER_RENAME = "local changed=redis.call(ARGV[1],KEYS[1],ARGV[2],ARGV[3]); if ARGV[4] ~= '' and ARGV[4] ~= ARGV[3] then redis.call(ARGV[5],KEYS[1],ARGV[4]) end; return changed"
+const ATOMIC_SADD_RENAME = "local changed=redis.call('SADD',KEYS[1],ARGV[1]); if ARGV[2] ~= '' and ARGV[2] ~= ARGV[1] then redis.call('SREM',KEYS[1],ARGV[2]) end; return changed"
+const ATOMIC_ZADD_RENAME = "local changed=redis.call('ZADD',KEYS[1],ARGV[1],ARGV[2]); if ARGV[3] ~= '' and ARGV[3] ~= ARGV[2] then redis.call('ZREM',KEYS[1],ARGV[3]) end; return changed"
+const ATOMIC_CREATE_KEY = "if redis.call('EXISTS',KEYS[1]) ~= 0 then return redis.error_reply('ERR target key already exists') end; return redis.call(ARGV[1],KEYS[1],unpack(ARGV,2))"
+const CREATE_ONLY_OPERATIONS = new Set(['set', 'hset', 'lpush', 'sadd', 'zadd'])
+const DB_NUMBER_RE = /^(0|[1-9]\d{0,4})$/
 const blobMapping = { [RESP_TYPES.BLOB_STRING]: Buffer }
 const text = value => Buffer.isBuffer(value) ? value.toString('utf8') : String(value ?? '')
 // Key 与成员名走字节通道：latin1 与字节 1:1，任意字节（含 Java 序列化前缀 AC ED 00 05）无损往返。
 // 注意：只有标识槽用 keyText；值仍用 text（UTF-8），否则中文值会变成乱码。
 const keyText = value => Buffer.isBuffer(value) ? value.toString('latin1') : String(value ?? '')
-const keyBytes = value => Buffer.from(value, 'latin1')
-const isBytes = value => {
-  for (let index = 0; index < value.length; index++) if (value.charCodeAt(index) > 0xff) return false
-  return true
-}
+const keyBytes = value => { if (typeof value !== 'string' || !isBytesString(value)) throw new Error('Redis 字节串编码无效。'); return Buffer.from(value, 'latin1') }
 const KEYLESS = new Set(['ACL', 'ASKING', 'AUTH', 'BGREWRITEAOF', 'BGSAVE', 'CLIENT', 'CLUSTER', 'COMMAND', 'CONFIG', 'DBSIZE', 'ECHO', 'FAILOVER', 'FLUSHALL', 'FLUSHDB', 'FUNCTION', 'HELLO', 'INFO', 'LASTSAVE', 'LATENCY', 'MODULE', 'MONITOR', 'PING', 'PSYNC', 'PUBSUB', 'READWRITE', 'READONLY', 'REPLICAOF', 'REPLCONF', 'RESET', 'ROLE', 'SAVE', 'SCAN', 'SCRIPT', 'SELECT', 'SENTINEL', 'SHUTDOWN', 'SLAVEOF', 'SLOWLOG', 'SWAPDB', 'SYNC', 'TIME', 'WAIT'])
 
 function redisModeOf(input) {
@@ -23,7 +29,7 @@ function redisModeOf(input) {
 }
 function assertRedisTarget(database, input = {}) {
   const mode = redisModeOf(input)
-  if (!/^(0|[1-9]\d{0,4})$/.test(String(database ?? '')) || Number(database) > 65535) throw new Error('Redis DB 编号必须为 0–65535。')
+  if (!DB_NUMBER_RE.test(String(database ?? '')) || Number(database) > 65535) throw new Error('Redis DB 编号必须为 0–65535。')
   if (mode === 'cluster' && String(database) !== '0') throw new Error('Redis 集群只使用 DB 0。')
   if (mode === 'sentinel' && (typeof input.sentinelMaster !== 'string' || input.sentinelMaster.length > 128 || !input.sentinelMaster.trim())) throw new Error('请填写 Master 名称。')
   return mode
@@ -37,13 +43,21 @@ function socketOptions(input) {
 function createOptions(input) {
   return { socket: { host: input.host, port: input.port, ...socketOptions(input) }, database: Number(input.database), ...authOptions(input) }
 }
-function routingKey(args) {
+export function routingKey(args) {
   const command = String(args[0] || '').toUpperCase()
   if (command === 'EVAL' || command === 'EVALSHA' || command === 'EVAL_RO' || command === 'EVALSHA_RO' || command === 'FCALL' || command === 'FCALL_RO') {
     const count = Number(args[2])
     return Number.isInteger(count) && count > 0 ? args[3] : undefined
   }
   const sub = String(args[1] || '').toUpperCase()
+  if (command === 'XREAD' || command === 'XREADGROUP') {
+    let index = command === 'XREADGROUP' ? 4 : 1
+    for (; index < args.length; index += 1) {
+      if (String(args[index] || '').toUpperCase() === 'STREAMS') return args[index + 1]
+    }
+    return undefined
+  }
+  if (command === 'XGROUP') return ['CREATE', 'SETID', 'DESTROY', 'CREATECONSUMER', 'DELCONSUMER'].includes(sub) ? args[2] : undefined
   if (command === 'MEMORY') return sub === 'USAGE' ? args[2] : undefined
   if (command === 'OBJECT') return sub && sub !== 'HELP' ? args[2] : undefined
   if (command === 'BITOP') return args[2]
@@ -116,8 +130,25 @@ async function open(input) {
         const child = await source.nodeClient(node)
         return { sendCommand: args => child.sendCommand(args, { typeMapping: blobMapping }) }
       },
+      withAbortSignal(signal) {
+        const scoped = source.withAbortSignal(signal)
+        return adapt(scoped, args => scoped.sendCommand(routingKey(args), undefined, args), {
+          redisMode: 'cluster',
+          get masters() { return scoped.masters },
+          async nodeClient(node) {
+            const child = await scoped.nodeClient(node)
+            return { sendCommand: args => child.sendCommand(args, { typeMapping: blobMapping }) }
+          },
+        })
+      },
     })
-    : adapt(source, args => source.sendCommand(undefined, args))
+    : adapt(source, args => source.sendCommand(undefined, args), {
+      redisMode: 'sentinel',
+      withAbortSignal(signal) {
+        const scoped = source.withAbortSignal(signal)
+        return adapt(scoped, args => scoped.sendCommand(undefined, args), { redisMode: 'sentinel' })
+      },
+    })
   const serverError = rememberServerError(source)
   try { await source.connect(); return client }
   catch (error) { await failConnect(source, error, serverError) }
@@ -193,7 +224,7 @@ async function scan(client, input) {
     const cursor = page.cursor !== '0' ? `${position.index}:${page.cursor}` : position.index + 1 < masters.length ? `${position.index + 1}:0` : '0'
     return { cursor, keys: [...new Set(names)], scanned: names.length, complete: cursor === '0' }
   }
-  const cursor = typeof input.cursor === 'string' && /^\d{1,30}$/.test(input.cursor) ? input.cursor : '0'
+  const cursor = numericCursor(input)
   const page = cursorReply(await send(client, ['SCAN', cursor, 'MATCH', match, 'COUNT', String(PAGE)]))
   const names = page.values.map(keyText)
   return { cursor: page.cursor, keys: [...new Set(names)], scanned: names.length, complete: page.cursor === '0' }
@@ -298,7 +329,7 @@ function infoLines(reply) {
 }
 function invalidEdit() { throw new Error('Key 编辑参数无效。') }
 // 字节串按字符数（即字节数）计，普通文本按 UTF-8 字节数计。
-function sizeOf(value) { return isBytes(value) ? value.length : Buffer.byteLength(value) }
+function sizeOf(value) { return isBytesString(value) ? value.length : Buffer.byteLength(value) }
 function bounded(value, max) {
   if (typeof value !== 'string' || sizeOf(value) > max) invalidEdit()
   return value
@@ -314,7 +345,7 @@ async function optionalCommand(client, args) {
 // 入口兜底：bytes 串原样使用；含 0xFF 以上码点说明是普通文本，按 UTF-8 折成字节串。
 function keyIdentity(value) {
   if (typeof value !== 'string' || !value) return ''
-  return isBytes(value) ? value : Buffer.from(value, 'utf8').toString('latin1')
+  return isBytesString(value) ? value : Buffer.from(value, 'utf8').toString('latin1')
 }
 async function key(client, input) {
   const name = keyIdentity(input.key)
@@ -332,7 +363,10 @@ async function key(client, input) {
 }
 async function mutateKey(client, name, operation, input) {
   const target = keyBytes(name)
-  // 标识槽（成员名/字段名/rename 目标）转字节；内容槽（值/分数/经纬度）保持文本。
+  // 所有字符串槽位都是 latin1 字节串（与读路径 cellText 对称），统一还原成 Buffer 再下发。
+  // 内容槽若按普通字符串下发，@redis/client 会按 UTF-8 再编码一次：中文值 6 字节会写成 12 字节，
+  // 而删除路径用 member(value) 却能匹配，形成「删除能匹配、编辑会写坏」。
+  // 分数、经纬度、偏移量、时间戳是数字字面量，不经过这里。
   const member = value => typeof value === 'string' ? keyBytes(value) : value
   if (operation === 'rename') {
     const next = bounded(input.value, 4096)
@@ -352,20 +386,24 @@ async function mutateKey(client, name, operation, input) {
   if (operation === 'xadd') {
     const entries = Array.isArray(input.entries) ? input.entries : (typeof input.field === 'string' && typeof input.value === 'string' ? [input.field, input.value] : undefined)
     if (!entries || entries.length < 2 || entries.length > 64 || entries.length % 2 || entries.some((item, index) => typeof item !== 'string' || (index % 2 === 0 && !item) || sizeOf(item) > 65536)) invalidEdit()
-    // 字段名是标识槽，值保持文本。
-    return { result: encodeReply(await send(client, ['XADD', target, '*', ...entries.map((item, index) => index % 2 === 0 ? member(item) : item)])) }
+    // 字段名与字段值都是字节串通道。
+    return { result: encodeReply(await send(client, ['XADD', target, '*', ...entries.map(item => member(item))])) }
   }
   if (operation === 'geoadd') {
     const spot = bounded(input.value, 4096)
+    const previous = typeof input.previous === 'string' && input.previous ? bounded(input.previous, 4096) : ''
     if (!spot || !Number.isFinite(Number(input.lon)) || !Number.isFinite(Number(input.lat))) invalidEdit()
+    if (previous && previous !== spot) {
+      const reply = await send(client, ['EVAL', ATOMIC_GEO_RENAME, '1', target, String(input.lon), String(input.lat), member(spot), member(previous)])
+      return { result: encodeReply(reply) }
+    }
     const reply = await send(client, ['GEOADD', target, String(input.lon), String(input.lat), member(spot)])
-    if (typeof input.previous === 'string' && input.previous && input.previous !== spot) await send(client, ['ZREM', target, member(bounded(input.previous, 4096))])
     return { result: encodeReply(reply) }
   }
   if (operation === 'tsadd') {
     const value = bounded(input.value, 65536)
     if (!/^\d{1,20}$/.test(String(input.timestamp ?? ''))) invalidEdit()
-    return { result: encodeReply(await send(client, ['TS.ADD', target, String(input.timestamp), value])) }
+    return { result: encodeReply(await send(client, ['TS.ADD', target, String(input.timestamp), member(value)])) }
   }
   if (operation === 'hexpire') {
     const field = bounded(input.field, 4096)
@@ -376,19 +414,38 @@ async function mutateKey(client, name, operation, input) {
   const value = input.value
   if (typeof value !== 'string' || sizeOf(value) > 65536) throw new Error('值超过 64 KiB。')
   const command = {
-    set: ['SET', target, value], hset: ['HSET', target, member(field), value], hdel: ['HDEL', target, member(field)],
-    lpush: ['LPUSH', target, value], lset: ['LSET', target, String(input.index), value], lrem: ['LREM', target, '1', member(value)],
+    set: ['SET', target, member(value)], hset: ['HSET', target, member(field), member(value)], hdel: ['HDEL', target, member(field)],
+    lpush: ['LPUSH', target, member(value)], lset: ['LSET', target, String(input.index), member(value)], lrem: ['LREM', target, '1', member(value)],
     sadd: ['SADD', target, member(value)], srem: ['SREM', target, member(value)],
     zadd: ['ZADD', target, String(input.score), member(value)], zrem: ['ZREM', target, member(value)],
     pfadd: ['PFADD', target, member(value)], bfadd: ['BF.ADD', target, member(value)], bfexists: ['BF.EXISTS', target, member(value)],
-    jsonset: ['JSON.SET', target, '$', value],
+    jsonset: ['JSON.SET', target, '$', member(value)],
   }[operation]
   if (!command || command.some(arg => typeof arg !== 'string' && !Buffer.isBuffer(arg)) || (['hset', 'hdel', 'hexpire'].includes(operation) && (typeof field !== 'string' || !field || sizeOf(field) > 4096)) || (operation === 'lset' && (!Number.isInteger(input.index) || input.index < 0)) || (operation === 'zadd' && !Number.isFinite(input.score))) invalidEdit()
   if (typeof input.previous === 'string' && input.previous && sizeOf(input.previous) > 4096) invalidEdit()
+  if (input.createOnly === true && CREATE_ONLY_OPERATIONS.has(operation)) {
+    try {
+      const reply = await send(client, ['EVAL', ATOMIC_CREATE_KEY, '1', target, command[0], ...command.slice(2)])
+      return { result: encodeReply(reply) }
+    } catch (error) {
+      if (/ERR target key already exists/.test(String(error?.message || ''))) throw new Error('目标 Key 已存在。')
+      throw error
+    }
+  }
+  const previous = typeof input.previous === 'string' && input.previous && input.previous !== (operation === 'hset' ? field : value) ? input.previous : ''
+  const seconds = operation === 'hset' && Number.isInteger(input.seconds) && input.seconds >= 1 && input.seconds <= 2147483647 ? input.seconds : undefined
+  if (operation === 'hset' && (previous || seconds !== undefined)) {
+    const reply = await send(client, ['EVAL', ATOMIC_HSET_RENAME_TTL, '1', target, member(field), member(value), previous ? member(previous) : '', seconds === undefined ? '' : String(seconds)])
+    return { result: encodeReply(reply) }
+  }
+  if ((operation === 'sadd' || operation === 'zadd') && previous) {
+    const script = operation === 'sadd' ? ATOMIC_SADD_RENAME : ATOMIC_ZADD_RENAME
+    const args = operation === 'sadd'
+      ? ['EVAL', script, '1', target, member(value), member(previous)]
+      : ['EVAL', script, '1', target, String(input.score), member(value), member(previous)]
+    return { result: encodeReply(await send(client, args)) }
+  }
   const reply = await send(client, command)
-  if (operation === 'hset' && typeof input.previous === 'string' && input.previous && input.previous !== field) await send(client, ['HDEL', target, member(input.previous)])
-  if ((operation === 'sadd' || operation === 'zadd') && typeof input.previous === 'string' && input.previous && input.previous !== value) await send(client, [operation === 'sadd' ? 'SREM' : 'ZREM', target, member(input.previous)])
-  if (operation === 'hset' && Number.isInteger(input.seconds) && input.seconds >= 1 && input.seconds <= 2147483647) await send(client, ['HEXPIRE', target, String(input.seconds), 'FIELDS', '1', member(field)])
   return { result: encodeReply(reply) }
 }
 async function readKey(client, name, input) {
@@ -414,18 +471,16 @@ async function readKey(client, name, input) {
 }
 async function readString(client, name, input, base, offset) {
   const target = keyBytes(name)
-  let encoding = ''
-  try { encoding = text(await send(client, ['OBJECT', 'ENCODING', target])).toLowerCase() } catch { encoding = '' }
-  if (input.bits === true && encoding !== 'hyperloglog') {
-    const head = await send(client, ['GETRANGE', target, '0', '15'])
+  if (input.bits === true) {
+    let encoding = ''
+    try { encoding = text(await send(client, ['OBJECT', 'ENCODING', target])).toLowerCase() } catch { encoding = '' }
+    const head = encoding === 'hyperloglog' ? undefined : await send(client, ['GETRANGE', target, '0', '15'])
     const count = await hyperLogLogCount(client, name, encoding, head)
     if (count !== undefined) return hyperLogLogResult(base, count)
     return readBitmap(client, name, base, offset)
   }
-  const raw = await send(client, ['GET', target])
-  const count = await hyperLogLogCount(client, name, encoding, raw)
-  if (count !== undefined) return hyperLogLogResult(base, count)
-  return { ...base, keyType: 'string', value: encodeReply(raw), more: false }
+  // TYPE 为 string 时一律按原始字符串返回：不按值内容猜类型、不做格式化。
+  return { ...base, keyType: 'string', value: encodeReply(await send(client, ['GET', target])), more: false }
 }
 async function hyperLogLogCount(client, name, encoding, raw) {
   if (encoding !== 'hyperloglog' && !looksLikeHyperLogLog(raw)) return undefined
@@ -471,37 +526,62 @@ async function readList(client, name, base, offset) {
     rows: items.map((item, index) => ({ id: String(offset + index + 1), cells: { index: String(offset + index), value: cellText(item) } })),
   }
 }
+// COUNT 只是 Redis 的工作提示，单次响应可能远超它；显示与增强命令都必须有独立硬上限。
+function memberChunks(name, members, overhead) {
+  const chunks = []
+  let chunk = [], bytes = keyBytes(name).length + 64
+  const maxCount = 256 - overhead
+  for (const member of members) {
+    const value = keyBytes(member)
+    if (chunk.length === maxCount || bytes + value.length > 65536) { chunks.push(chunk); chunk = []; bytes = keyBytes(name).length + 64 }
+    chunk.push(value); bytes += value.length
+  }
+  if (chunk.length) chunks.push(chunk)
+  return chunks
+}
 async function readMembers(client, name, type, base, cursor) {
   const op = type === 'hash' ? 'HSCAN' : type === 'set' ? 'SSCAN' : 'ZSCAN'
   const page = cursorReply(await send(client, [op, keyBytes(name), cursor, 'COUNT', String(PAGE)]))
+  const cap = type === 'set' ? MEMBER_PAGE : MEMBER_PAGE * 2
+  const truncated = page.values.length > cap
+  const values = page.values.slice(0, cap)
+  // 被截断的响应无法从原游标之后找回，必须显式标记不完整；只有非零游标才可继续续扫。
   const more = page.cursor !== '0'
   if (type === 'set') {
+    const value = encodeReply(new Set(values))
     return {
-      ...base, keyType: 'set', value: encodeReply(new Set(page.values)), cursor: page.cursor, more,
-      rows: page.values.map((item, index) => ({ id: String(index + 1), cells: { member: cellText(item) } })),
+      ...base, keyType: 'set', value, cursor: page.cursor, more, ...(truncated || value.truncated ? { truncated: true } : {}),
+      rows: values.map((item, index) => ({ id: String(index + 1), cells: { member: cellText(item) } })),
     }
   }
-  const pairs = Array.from({ length: Math.floor(page.values.length / 2) }, (_, index) => [page.values[index * 2], page.values[index * 2 + 1]])
+  const pairs = Array.from({ length: Math.floor(values.length / 2) }, (_, index) => [values[index * 2], values[index * 2 + 1]])
   if (type === 'hash') {
     const fields = pairs.map(pair => cellText(pair[0]))
     const ttls = await hashTtls(client, name, fields)
+    const value = encodeReply(new Map(pairs))
     return {
-      ...base, keyType: 'hash', value: encodeReply(new Map(pairs)), cursor: page.cursor, more,
+      ...base, keyType: 'hash', value, cursor: page.cursor, more, ...(truncated || value.truncated ? { truncated: true } : {}),
       rows: pairs.map((pair, index) => ({ id: String(index + 1), cells: { field: cellText(pair[0]), value: cellText(pair[1]), ttl: ttls[index] ?? '-1' } })),
     }
   }
   const geo = await geoRows(client, name, pairs)
+  const value = encodeReply(new Map(pairs))
   return {
-    ...base, keyType: geo ? 'geo' : 'zset', value: encodeReply(new Map(pairs)), cursor: page.cursor, more,
+    ...base, keyType: geo ? 'geo' : 'zset', value, cursor: page.cursor, more, ...(truncated || value.truncated ? { truncated: true } : {}),
     rows: geo ?? pairs.map((pair, index) => ({ id: String(index + 1), cells: { member: cellText(pair[0]), score: cellText(pair[1]) } })),
   }
 }
 async function hashTtls(client, name, fields) {
   if (!fields.length) return []
+  if (fields.some(field => keyBytes(name).length + 64 + keyBytes(field).length > 65536)) return fields.map(() => '-1')
+  const values = []
   try {
-    const reply = await send(client, ['HTTL', keyBytes(name), 'FIELDS', String(fields.length), ...fields.map(keyBytes)])
-    if (!Array.isArray(reply)) return fields.map(() => '-1')
-    return fields.map((_, index) => reply[index] === undefined ? '-1' : text(reply[index]))
+    for (const chunk of memberChunks(name, fields, 4)) {
+      const reply = await send(client, ['HTTL', keyBytes(name), 'FIELDS', String(chunk.length), ...chunk])
+      if (!Array.isArray(reply)) return fields.map(() => '-1')
+      values.push(...chunk.map((_, index) => reply[index] === undefined ? '-1' : text(reply[index])))
+    }
+    return values
   } catch (error) {
     if (commandMissing(error) || /参数无效/.test(String(error instanceof Error ? error.message : error))) return fields.map(() => '-1')
     throw error
@@ -509,21 +589,26 @@ async function hashTtls(client, name, fields) {
 }
 async function geoRows(client, name, pairs) {
   if (!pairs.length) return undefined
-  const target = keyBytes(name)
-  const member = cellText(pairs[0][0])
-  if (!member) return undefined
-  const score = Number(cellText(pairs[0][1]))
-  const probed = await optionalCommand(client, ['GEOPOS', target, keyBytes(member)])
-  if (probed === undefined) return undefined
-  const position = positionOf(probed)
-  if (!position || !isGeoScore(score, position[0], position[1])) return undefined
-  const members = pairs.map(pair => keyBytes(cellText(pair[0])))
-  const located = await send(client, ['GEOPOS', target, ...members])
-  const positions = Array.isArray(located) ? located : []
-  return pairs.map((pair, index) => {
-    const spot = Array.isArray(positions[index]) ? positions[index] : []
-    return { id: String(index + 1), cells: { member: cellText(pair[0]), lon: spot[0] == null ? '' : text(spot[0]), lat: spot[1] == null ? '' : text(spot[1]) } }
-  })
+  if (pairs.some(pair => keyBytes(name).length + 64 + keyBytes(cellText(pair[0])).length > 65536)) return undefined
+  const located = []
+  try {
+    for (const chunk of memberChunks(name, pairs.map(pair => cellText(pair[0])), 2)) {
+      const reply = await optionalCommand(client, ['GEOPOS', keyBytes(name), ...chunk])
+      if (reply === undefined || !Array.isArray(reply) || reply.length !== chunk.length) return undefined
+      located.push(...reply)
+    }
+  } catch (error) {
+    if (commandMissing(error)) return undefined
+    throw error
+  }
+  if (located.length !== pairs.length) return undefined
+  const rows = []
+  for (let index = 0; index < pairs.length; index += 1) {
+    const position = positionOf([located[index]])
+    if (!position || !isGeoScore(Number(cellText(pairs[index][1])), position[0], position[1])) return undefined
+    rows.push({ id: String(index + 1), cells: { member: cellText(pairs[index][0]), lon: text(located[index][0]), lat: text(located[index][1]) } })
+  }
+  return rows
 }
 async function readStream(client, name, base, cursor) {
   const start = cursor ? `(${cursor}` : '-'
@@ -595,7 +680,7 @@ async function databases(client, input) {
     return Array.from({ length: count }, (_, index) => String(index))
   } catch {
     const current = String(input?.database ?? '0')
-    return /^(0|[1-9]\d{0,4})$/.test(current) ? [current] : ['0']
+    return DB_NUMBER_RE.test(current) ? [current] : ['0']
   }
 }
 async function probe(client, input) {
@@ -606,16 +691,90 @@ async function probe(client, input) {
   return { version, database: String(input.database), databases: [] }
 }
 
+function commandEntries(value) {
+  if (value instanceof Map) return [...value]
+  if (Array.isArray(value)) return value.map((item, index) => [String(item?.[0] ?? index), item])
+  if (value && typeof value === 'object') return Object.entries(value)
+  return []
+}
+function clipped(value, max = 400) {
+  const result = text(value)
+  return result.length > max ? `${result.slice(0, max)}…` : result
+}
+function commandArguments(value, depth = 0) {
+  if (!Array.isArray(value) || depth > 4) return []
+  return value.slice(0, 64).flatMap(item => {
+    if (!item || typeof item !== 'object') return []
+    const row = {}
+    if (item.name !== undefined) row.name = clipped(item.name, 80)
+    if (item.type !== undefined) row.type = clipped(item.type, 40)
+    if (item.token !== undefined) row.token = clipped(item.token, 80)
+    if (item.display_text !== undefined) row.display = clipped(item.display_text, 80)
+    if (item.optional === true) row.optional = true
+    if (item.multiple === true) row.multiple = true
+    const children = commandArguments(item.arguments, depth + 1)
+    if (children.length) row.arguments = children
+    return row.name || row.token || children.length ? [row] : []
+  })
+}
+function commandDoc(name, doc) {
+  const row = { name }
+  if (!doc || typeof doc !== 'object') return row
+  if (doc.summary !== undefined) row.summary = clipped(doc.summary, 500)
+  if (doc.since !== undefined) row.since = clipped(doc.since, 40)
+  if (doc.group !== undefined) row.group = clipped(doc.group, 40)
+  if (doc.complexity !== undefined) row.complexity = clipped(doc.complexity, 300)
+  const args = commandArguments(doc.arguments)
+  if (args.length) row.arguments = args
+  const subcommands = commandEntries(doc.subcommands).slice(0, 64).flatMap(([sub, value]) => {
+    const key = String(sub).toUpperCase()
+    return value && typeof value === 'object' ? [[key, commandDoc(`${name} ${key}`, value)]] : []
+  })
+  if (subcommands.length) row.subcommands = Object.fromEntries(subcommands)
+  return row
+}
+function commandInfo(row) {
+  if (!Array.isArray(row)) return undefined
+  const name = text(row[0])
+  if (!name) return undefined
+  const result = { name: name.toUpperCase() }
+  if (Number.isInteger(row[1])) result.arity = row[1]
+  if (Array.isArray(row[2])) result.flags = row[2].map(item => text(item)).filter(Boolean).slice(0, 16)
+  for (const [offset, key] of [[3, 'firstKey'], [4, 'lastKey'], [5, 'step']]) if (Number.isInteger(row[offset])) result[key] = row[offset]
+  return result
+}
+/** Redis 7 COMMAND DOCS, with COMMAND INFO fallback for older servers or ACLs that deny DOCS. */
+export async function commandMetadata(client, input) {
+  const requested = typeof input?.command === 'string' && /^[A-Za-z][A-Za-z0-9._-]{0,127}$/.test(input.command) ? input.command : ''
+  try {
+    const docs = await send(client, requested ? ['COMMAND', 'DOCS', requested] : ['COMMAND', 'DOCS'])
+    const commands = {}
+    let count = 0
+    for (const [name, doc] of commandEntries(docs)) {
+      if (count >= 1024) break
+      const key = text(name).toLowerCase()
+      if (key) { commands[key] = commandDoc(key.toUpperCase(), doc); count += 1 }
+    }
+    if (Object.keys(commands).length) return { source: 'docs', commands }
+  } catch (error) {
+    const message = String(error?.message || error)
+    if (!/^(?:NOPERM\b|ERR\s+(?:(?:unknown (?:sub)?command|syntax error|unsupported)\b|ACL failure:\s*permission denied\b))/i.test(message)) throw error
+  }
+  const rows = await send(client, ['COMMAND'])
+  const commands = {}
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const doc = commandInfo(row)
+    if (doc) commands[doc.name.toLowerCase()] = doc
+  }
+  return { source: 'info', commands }
+}
+
 export const redisProvider = Object.freeze({
   id: 'redis', family: 'redis', capabilities: Object.freeze({ command: true, scan: true, key: true }),
   runtime: redisRuntime,
   connection: {
     validateTarget(database, input) { assertRedisTarget(database, input) },
-    fingerprintSuffix(_mode, input) {
-      const mode = input?.redisMode === 'sentinel' || input?.redisMode === 'cluster' ? input.redisMode : 'standalone'
-      return [input?.tls ? 'tls' : 'plain', input?.caPem || '', mode, ...(mode === 'sentinel' ? [String(input?.sentinelMaster || '').trim()] : [])]
-    },
   },
-  driver: { open, close, probe, databases, execute: send, scan, suggestKeys, key, revive: open, commandCredentials },
+  driver: { open, close, probe, databases, execute: send, scan, suggestKeys, key, commandMetadata, revive: open, commandCredentials },
   recovery: Object.freeze({ replayCommands: false, uncertainOnInterruption: true }),
 })

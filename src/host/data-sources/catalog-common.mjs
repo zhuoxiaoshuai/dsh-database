@@ -1,4 +1,28 @@
+import { SQL_CATALOG_MAX_OFFSET } from '../shared/limits.mjs'
 export const numberish = value => value == null || value === '' ? value : Number(value)
+
+const statNumber = value => value == null || value === '' ? null : Number.isFinite(Number(value)) ? Number(value) : null
+const statText = value => value == null ? null : String(value)
+/** 各方言统计列大小写/别名不同，统一在此归一，避免共享层感知方言差异。 */
+export function normalizeTableStatsRow(row) {
+  const pick = name => row[name] ?? row[name.toLowerCase()] ?? row[name.toUpperCase()]
+  return {
+    name: String(pick('name') ?? ''),
+    engine: statText(pick('engine')),
+    tablespace: statText(pick('tablespace')),
+    dataBytes: statNumber(pick('dataBytes')),
+    indexBytes: statNumber(pick('indexBytes')),
+    autoIncrement: statNumber(pick('autoIncrement')),
+    createdAt: statText(pick('createdAt')),
+    updatedAt: statText(pick('updatedAt')),
+    estimatedRows: statNumber(pick('estimatedRows')),
+    comment: statText(pick('comment')),
+    collation: statText(pick('collation')),
+  }
+}
+export function tableStatsReply(rows, source) {
+  return { items: (Array.isArray(rows) ? rows : []).map(normalizeTableStatsRow).filter(row => row.name), collectedAt: new Date().toISOString(), source }
+}
 
 export function boundedName(value) {
   if (typeof value !== 'string' || !value || value.length > 128 || value.includes('\0')) throw new Error('对象名称无效。')
@@ -7,7 +31,7 @@ export function boundedName(value) {
 
 export function catalogOptions(input) {
   const offset = Number(input.offset ?? 0)
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new Error('目录分页位置无效。')
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > SQL_CATALOG_MAX_OFFSET) throw new Error('目录分页位置无效。')
   return { offset, search: typeof input.search === 'string' ? input.search.slice(0, 64) : '' }
 }
 

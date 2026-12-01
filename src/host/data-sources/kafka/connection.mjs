@@ -1,3 +1,4 @@
+import {kafkaTarget} from '../../../shared/connection-rules.mjs'
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 
@@ -31,7 +32,7 @@ export function normalizeKafkaConfig(raw, options = {}) {
   if (saslMechanism !== 'none' && (!username || (!password && !raw.useSavedPassword && !options.passwordOptional))) throw new Error('SASL 需要用户名和密码。')
   if (caPem && (!tls || !/-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/.test(caPem))) throw new Error('自定义 CA 证书无效。')
   const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 80) : `Kafka · ${unique[0]}`
-  const environment = ['sit', 'uat', 'pvt'].includes(String(raw.environment || '').toLowerCase()) ? String(raw.environment).toLowerCase() : 'sit'
+  const environment = typeof raw.environment === 'string' ? raw.environment.trim().toLowerCase().slice(0, 16) : ''
   return { name, dialect: 'kafka', brokers: unique, tls, saslMechanism, username: saslMechanism === 'none' ? '' : username,
     password: saslMechanism === 'none' ? '' : password, caPem, environment,
     rememberPassword: raw.rememberPassword === true, useSavedPassword: raw.useSavedPassword === true }
@@ -40,7 +41,7 @@ export function normalizeKafkaConfig(raw, options = {}) {
 export function kafkaFingerprint(config) {
   const value = normalizeKafkaConfig(config, { passwordOptional: true })
   const caDigest = value.caPem ? kafkaCaDigest(value.caPem) : String(config.caDigest || '')
-  return ['kafka', ...value.brokers, String(value.tls), value.saslMechanism, value.username, caDigest].join('\0')
+  return [...kafkaTarget(value), caDigest].join('\0')
 }
 
 export const kafkaCaDigest = caPem => caPem ? createHash('sha256').update(caPem).digest('hex') : ''

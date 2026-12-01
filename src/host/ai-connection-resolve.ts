@@ -1,3 +1,4 @@
+import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
 import type { Connection, Dialect, SqlDialect } from '../shared/workbench.ts'
 
 /** Which tool family a call may bind to. SQL covers MySQL and Oracle. */
@@ -13,7 +14,11 @@ export interface AiConnectionSummary {
 /** Returned instead of a one-line throw so the model can retry with the live handles. */
 export interface AiConnectionHeal {
   ok: false
+  category: 'connection-missing'
+  code: 'connection-missing'
   error: string
+  retryable: true
+  next: { tool: string; args: Record<string, unknown> }[]
   connections: AiConnectionSummary[]
   help: string
 }
@@ -35,7 +40,7 @@ const STATUS_TOOL: Record<AiConnectionFamily, string> = {
 }
 
 function inFamily(connection: Connection, family: AiConnectionFamily): boolean {
-  if (family === 'sql') return connection.dialect === 'mysql' || connection.dialect === 'oracle'
+  if (family === 'sql') return isSqlDataSourceId(connection.dialect)
   return connection.dialect === family
 }
 
@@ -56,7 +61,11 @@ export function aiConnectionHeal(family: AiConnectionFamily, error: string, conn
   const status = STATUS_TOOL[family]
   return {
     ok: false,
+    category: 'connection-missing',
+    code: 'connection-missing',
     error,
+    retryable: true,
+    next: [{ tool: status, args: {} }],
     connections: connections.map(item => ({ ...item })),
     help: `先调用 ${status}，或把 connections 里的 connectionId 和 generation 填回本工具。`,
   }
@@ -83,10 +92,13 @@ export function resolveAiConnection<F extends AiConnectionFamily, Live extends b
   generation: unknown
   /** Templates may target a saved connection that is not logged in. Default true. */
   requireLive?: Live
+  /** 宿主路由层自动登录用：允许选中离线的 lastActive / 唯一候选（随后 ensureAiConnection 登录）。Default false。 */
+  allowOffline?: boolean
   /** Used only when connectionId is omitted. Ignored when it is not a live connection in this family. */
   lastActiveId?: unknown
 }): AiConnectionResolved<F, Live> {
   const requireLive = input.requireLive !== false
+  const allowOffline = input.allowOffline === true
   const familyAll = input.connections.filter(item => inFamily(item, input.family))
   const live = familyAll.filter(item => item.live === true)
   const listed = summaries(live)
@@ -103,7 +115,7 @@ export function resolveAiConnection<F extends AiConnectionFamily, Live extends b
 
   if (id === undefined) {
     const activeId = typeof input.lastActiveId === 'string' && input.lastActiveId !== '' ? input.lastActiveId : undefined
-    const active = activeId === undefined ? undefined : live.find(item => item.id === activeId)
+    const active = activeId === undefined ? undefined : (allowOffline ? familyAll : live).find(item => item.id === activeId)
     if (active !== undefined) {
       if (generation !== undefined && active.generation !== generation) return reject('generation 已过期。')
       return accept(active)
@@ -111,6 +123,11 @@ export function resolveAiConnection<F extends AiConnectionFamily, Live extends b
     if (live.length === 1) {
       const only = live[0]
       if (only === undefined) return reject('请先连接。')
+      if (generation !== undefined && only.generation !== generation) return reject('generation 已过期。')
+      return accept(only)
+    }
+    if (allowOffline && familyAll.length === 1) {
+      const only = familyAll[0]
       if (generation !== undefined && only.generation !== generation) return reject('generation 已过期。')
       return accept(only)
     }

@@ -1,13 +1,13 @@
-import { getDataSource } from './data-sources/sql-registry.mjs'
+import { getSqlRules } from './data-sources/sql-rules.mjs'
 import { aliasesOf, guard, splitStatements as splitCommonStatements, unverifiedStatement } from './data-sources/sql-policy-common.mjs'
 
 export function splitStatements(sql, dialect) {
-  return dialect ? getDataSource(dialect).policy.splitStatements(sql, dialect) : splitCommonStatements(sql)
+  return dialect ? getSqlRules(dialect).policy.splitStatements(sql, dialect) : splitCommonStatements(sql)
 }
 
 // Not the same helper as shared/workbench.ts's quoteIdentifier: that one only
 // quotes through the dialect capabilities. This is the Host entry that validates
-// the identifier first and then quotes through the registered source driver.
+// the identifier first and then uses the pure source quoting rule.
 export function quoteIdentifier(dialect, value, options = {}) {
   const {
     maxLength,
@@ -24,11 +24,11 @@ export function quoteIdentifier(dialect, value, options = {}) {
     || (rejectControls && (typeof value !== 'string' || /[\0-\x1f]/.test(value)))
     || (requireNonWhitespace && (typeof value !== 'string' || !value.trim()))
   ) throw new Error(errorMessage)
-  return getDataSource(dialect).driver.sql.quote(value)
+  return getSqlRules(dialect).quote(value)
 }
 
 export async function authorizeStatement(dialect, sql, schema) {
-  const policy = getDataSource(dialect).policy
+  const policy = getSqlRules(dialect).policy
   guard(sql, schema)
   const parts = splitStatements(sql, dialect)
   if (parts.length > 1) {
@@ -50,7 +50,7 @@ export async function authorizeStatement(dialect, sql, schema) {
     }
     return { kind: 'select', tables, references, aliases, sql: sqlText }
   }
-  const tables = new Set(), ctes = new Set(), references = [], aliases = new Set()
+  const references = [], aliases = new Set()
   const leading = sql.trim().replace(/^--[\s\S]*?\n/, '').trim()
   // EXPLAIN preserves its intent; only a fully authorized SELECT may run.
   if (/^EXPLAIN\s/i.test(leading)) {

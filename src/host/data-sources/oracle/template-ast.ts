@@ -1,3 +1,6 @@
+import type { TemplateParseResult } from '../../sql-template-normalizer.ts'
+import { visibleOracleCtes } from './sql-shared.mjs'
+import { parseOracleScript } from './parse-script.mjs'
 import { unique } from '../template-common.ts'
 
 type AntlrNode = {
@@ -5,22 +8,6 @@ type AntlrNode = {
   children?: AntlrNode[]
   parentCtx?: AntlrNode
   getText(): string
-}
-
-type AntlrRecognizer = {
-  removeErrorListeners(): void
-  addErrorListener(listener: unknown): void
-}
-
-export type OracleTemplateAst = {
-  operation: string
-  tables: string[]
-  columns: string[]
-  conditionColumns: string[]
-  joins: string[]
-  aggregates: string[]
-  groupBy: string[]
-  orderBy: string[]
 }
 
 const AGGREGATES = new Set([
@@ -90,23 +77,6 @@ function joinKind(node: AntlrNode): string {
   return tokens.join(' ').replace(/\s+/g, ' ').trim() || 'JOIN'
 }
 
-function collectVisibleCtes(node: AntlrNode): Set<string> {
-  const names = new Set<string>()
-  const collect = (current: AntlrNode) => {
-    if (current.constructor.name === 'Subquery_factoring_clauseContext') {
-      const name = current.children?.find(child => child.constructor.name === 'Query_nameContext')
-      if (name) names.add(normalizeOracleIdentifier(name.getText()))
-      return
-    }
-    for (const child of current.children || []) collect(child)
-  }
-  for (let ancestor = node.parentCtx; ancestor; ancestor = ancestor.parentCtx) {
-    for (const child of ancestor.children || []) {
-      if (child.constructor.name === 'With_clauseContext') collect(child)
-    }
-  }
-  return names
-}
 
 function collect(node: AntlrNode, bags: {
   tables: string[]
@@ -121,7 +91,7 @@ function collect(node: AntlrNode, bags: {
   if (kind === 'Tableview_nameContext') {
     const names = identifierParts(node.getText())
     const table = names.at(-1) || ''
-    if (table && table !== 'DUAL' && (names.length === 2 || !collectVisibleCtes(node).has(table))) bags.tables.push(table)
+    if (table && table !== 'DUAL' && (names.length === 2 || !visibleOracleCtes(node, normalizeOracleIdentifier).has(table))) bags.tables.push(table)
   }
   if (kind === 'Join_clauseContext') bags.joins.push(joinKind(node))
   if ((kind === 'Standard_functionContext' || kind === 'Numeric_functionContext')) {
@@ -149,30 +119,16 @@ function collect(node: AntlrNode, bags: {
   for (const child of node.children || []) collect(child, bags)
 }
 
-export async function collectOracleTemplateAst(sql: string): Promise<OracleTemplateAst | undefined> {
+export async function collectOracleTemplateAst(sql: string): Promise<TemplateParseResult> {
   try {
-    const { CharStream, CommonTokenStream } = await import('antlr4')
-    const { PlSqlLexer, PlSqlParser } = await import('@griffithswaite/ts-plsql-parser')
-    const lexer = new PlSqlLexer(new CharStream(sql)) as unknown as AntlrRecognizer
-    const tokens = new CommonTokenStream(lexer)
-    const parser = new PlSqlParser(tokens) as unknown as AntlrRecognizer & { sql_script(): { unit_statement_list(): AntlrNode[] } }
-    let invalid = false
-    const listener = {
-      syntaxError() { invalid = true },
-      reportAmbiguity() {},
-      reportAttemptingFullContext() {},
-      reportContextSensitivity() {},
+    const { units, invalid, error } = await parseOracleScript(sql) as unknown as {
+      units: AntlrNode[]; invalid: boolean; error?: { line?: number; column?: number; message?: string }
     }
-    lexer.removeErrorListeners()
-    lexer.addErrorListener(listener)
-    parser.removeErrorListeners()
-    parser.addErrorListener(listener)
-    const root = parser.sql_script()
-    const units = root.unit_statement_list()
-    if (invalid || units.length !== 1) return undefined
+    // 语法错或一条语句被拆成多个 unit：把 ANTLR 的第一条诊断交出去当原因。
+    if (invalid || units.length !== 1) return { failed: true, message: error?.message }
     const statement = units[0]?.children?.[0]?.children?.[0]
     const operation = OPERATIONS[statement?.constructor.name || '']
-    if (!statement || !operation) return undefined
+    if (!statement || !operation) return { failed: true, message: 'unsupported statement' }
     const bags = { tables: [] as string[], columns: [] as string[], conditions: [] as string[], joins: [] as string[], aggregates: [] as string[], groupBy: [] as string[], orderBy: [] as string[] }
     collect(statement, bags)
     const head = sql.trim().replace(/^\(+/, '').replace(/;+\s*$/, '')
@@ -186,7 +142,7 @@ export async function collectOracleTemplateAst(sql: string): Promise<OracleTempl
       groupBy: unique(bags.groupBy),
       orderBy: unique(bags.orderBy),
     }
-  } catch {
-    return undefined
+  } catch (error) {
+    return { failed: true, message: error instanceof Error ? error.message : String(error) }
   }
 }

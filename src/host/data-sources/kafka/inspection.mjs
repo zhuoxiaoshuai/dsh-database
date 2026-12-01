@@ -1,8 +1,9 @@
+import { KAFKA_PAGE_CURSOR_MAX, assertKafkaTopic, assertKafkaGroupId } from './command.mjs'
+import { KAFKA_READ_DEADLINE_MS } from './read-policy.mjs'
 import { describeKafkaGroup, describeKafkaGroupTopic, listKafkaTopics, listKafkaGroups } from './driver.mjs'
 import { visibleGroupIds, unionTopicNames, summarizePartitions } from './group.mjs'
-import { assertKafkaTopic, assertKafkaGroupId } from './command.mjs'
 import { withKafkaReadScope } from './operation-scope.mjs'
-import { kafkaFailureHealth, limitKafkaResult } from './result.mjs'
+import { kafkaFailureHealth, limitKafkaResult, interrupted } from './result.mjs'
 
 const caches = new WeakMap()
 export async function cachedKafkaInspection(runtime, key, refresh, signal, action) {
@@ -25,12 +26,11 @@ export async function cachedKafkaInspection(runtime, key, refresh, signal, actio
   return value
 }
 
-const interrupted = error => ['KafkaReadCancelled', 'KafkaReadDeadline'].includes(error?.name)
 const collected = () => new Date().toISOString()
 export async function describeKafkaCatalog(runtime, kind, input, signal) {
   return withKafkaReadScope(signal, async read => {
     const page = await read(() => kind === 'topics' ? listKafkaTopics(runtime, input, signal) : listKafkaGroups(runtime, input, signal))
-    const metadata = {}
+    const metadata = Object.create(null)
     if (!page[kind].length) return { ...page, metadata, collectedAt: collected() }
     try {
       if (kind === 'topics') {
@@ -54,10 +54,10 @@ export async function describeKafkaCatalog(runtime, kind, input, signal) {
     return { ...page, metadata, collectedAt: collected() }
   })
 }
-export async function describeKafkaTopicGroups(runtime, topic, input = {}, signal, deadlineMs = 30000) {
+export async function describeKafkaTopicGroups(runtime, topic, input = {}, signal, deadlineMs = KAFKA_READ_DEADLINE_MS) {
   assertKafkaTopic(topic)
   const raw = String(input.cursor ?? '0')
-  if (!/^(0|[1-9]\d*)$/.test(raw) || Number(raw) > 1000000) throw new Error('页游标无效。')
+  if (!/^(0|[1-9]\d*)$/.test(raw) || Number(raw) > KAFKA_PAGE_CURSOR_MAX) throw new Error('页游标无效。')
   const parentSignal = signal, controller = new AbortController(), cancel = () => controller.abort()
   parentSignal?.addEventListener('abort', cancel, { once: true })
   if (parentSignal?.aborted) cancel()
@@ -100,7 +100,7 @@ export async function describeKafkaTopicGroups(runtime, topic, input = {}, signa
   }, deadlineMs) } finally { cancel(); parentSignal?.removeEventListener('abort', cancel) }
 }
 
-export async function describeKafkaGroupSummary(runtime, groupId, signal, deadlineMs = 30000) {
+export async function describeKafkaGroupSummary(runtime, groupId, signal, deadlineMs = KAFKA_READ_DEADLINE_MS) {
   assertKafkaGroupId(groupId)
   const controller = new AbortController()
   const cancel = () => controller.abort()
@@ -133,8 +133,12 @@ export async function describeKafkaGroupSummary(runtime, groupId, signal, deadli
         }
       }))
       complete = complete && topics.length === names.length
+      // 活跃成员 = 在线且当前持有至少一个分区；分配信息解析失败的成员只计总数，不算活跃。
+      const memberCount = group.members.length
+      const activeMembers = group.members.filter(member => member.assignmentKnown !== false
+        && Object.values(member.assignment || {}).some(parts => parts?.length > 0)).length
       return { kind: 'group-summary', groupId, topics: topics.sort((a, b) => a.topic.localeCompare(b.topic)),
-        topicCount: names.length, ...summarizePartitions(partitions, complete), collectedAt: collected(),
+        topicCount: names.length, memberCount, activeMembers, ...summarizePartitions(partitions, complete), collectedAt: collected(),
         ...(!complete ? { warning: '消费汇总不完整；总 Lag 未知，已知小计不代表全部积压。' } : {}) }
     }, deadlineMs)
   } finally { cancel(); signal?.removeEventListener('abort', cancel) }

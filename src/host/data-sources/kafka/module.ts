@@ -5,7 +5,6 @@ import { kafkaKnowledge } from './knowledge.ts'
 import { kafkaExecution } from './execution.ts'
 import type { HostSourceModule } from '../module-types.ts'
 import type { KafkaConnectionInput, SourceConnectionSettings } from '../../../shared/workbench.ts'
-import { registerKafkaAiTools } from './ai-tools.ts'
 
 export const kafkaModule: HostSourceModule = {
   id: 'kafka', family: 'kafka', runtime: kafkaRuntime,
@@ -26,6 +25,5 @@ export const kafkaModule: HostSourceModule = {
       return { ...settings, caDigest: digest } as SourceConnectionSettings
     },
   },
-  ai: { key: 'kafka', register: registerKafkaAiTools },
   explorer: kafkaExplorer, knowledge: kafkaKnowledge, execution: { mode: 'standard-text', ...kafkaExecution },
 }

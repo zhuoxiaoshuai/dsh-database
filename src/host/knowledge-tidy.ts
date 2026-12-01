@@ -1,3 +1,4 @@
+import { KNOWLEDGE_TEXT_MAX_LENGTH, normalizeKnowledgeTags } from './knowledge-metadata.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
 import { randomUUID } from 'node:crypto'
 import type { KnowledgeTidyBatch, KnowledgeTidyChange, KnowledgeTidyRisk, KnowledgeTidySnapshot } from '../shared/knowledge.ts'
@@ -25,15 +26,9 @@ export type TidyProposal = {
   archiveIds?: string[]
 }
 
-const TEXT = 240
 
 function clip(value: unknown, fallback = ''): string {
-  return (typeof value === 'string' && value.trim() ? value : fallback).trim().slice(0, TEXT)
-}
-
-function clipTags(value: unknown, fallback: string[]): string[] {
-  const source = Array.isArray(value) ? value : fallback
-  return [...new Set(source.filter((item): item is string => typeof item === 'string' && !!item.trim()).map(item => item.trim().slice(0, 32)))].slice(0, 12)
+  return (typeof value === 'string' && value.trim() ? value : fallback).trim().slice(0, KNOWLEDGE_TEXT_MAX_LENGTH)
 }
 
 function parseIds(value: unknown): string[] {
@@ -98,7 +93,7 @@ export function buildTidyBatch(input: {
       after: {
         title: clip(proposal.title, current.title),
         summary: clip(proposal.summary, current.summary),
-        tags: clipTags(proposal.tags, current.tags),
+        tags: normalizeKnowledgeTags(proposal.tags, current.tags),
         text: prepared.text,
       },
       risk: prepared.risk,

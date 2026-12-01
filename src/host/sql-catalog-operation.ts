@@ -1,17 +1,51 @@
-import { catalogStatement, visibleCatalogSql } from './catalog.mjs'
-import { classifyOperationFailure } from '../shared/execution.ts'
+import { clipName, queryDraft } from './ai-tool-display.ts'
+import { visibleCatalogSql } from './data-sources/catalog-common.mjs'
+import { statement as mysqlStatement } from './data-sources/mysql/catalog-statement.mjs'
+import { statement as oracleStatement } from './data-sources/oracle/catalog-statement.mjs'
+import { statement as obStatement } from './data-sources/oceanbase-oracle/catalog-statement.mjs'
+const catalogStatement = (dialect: SqlDialect, input: CatalogRequest) => ({mysql:mysqlStatement,oracle:oracleStatement,'oceanbase-oracle':obStatement})[dialect](input)
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
+import { DEFAULT_QUERY_PAGE_SIZE } from '../shared/limits.ts'
+import { classifyOperationFailure } from '../shared/execution.ts'
 import { draftSelects, quoteIdentifier, type CatalogRequest, type CatalogResult, type Connection, type SqlDialect } from '../shared/workbench.ts'
-import type { OperationLifecycle, OperationMetadata, OperationStatus } from './operation-runtime.ts'
 
-export type CatalogToolInput = { kind?: string; schema?: string; table?: string; search?: string; offset?: number }
+/** 目录工具失败分类：语义接缝，测试直接 import，保持与 classifyOperationFailure 同步。 */
+export function catalogToolFailure(error: unknown, lifecycle: { aborted: boolean; dispatched: boolean }) {
+  return classifyOperationFailure(error, lifecycle)
+}
+import type { OperationMetadata } from './operation-runtime.ts'
+
+export type CatalogToolInput = {
+  kind?: string
+  schema?: string
+  table?: string
+  search?: string
+  offset?: number
+  /** 只取一类详情，透传给数据源层已有的按需查询分支。 */
+  detailScope?: string
+  /** 默认 true：kind=table 只回写 SQL 需要的列字段，其余给出省略清单。 */
+  brief?: boolean
+}
 export type CatalogToolOutcome = { value: Record<string, unknown>; status: 'succeeded' | 'failed'; message?: string; conclusion: string }
 const SYSTEM_SCHEMA = /^(information_schema|mysql|performance_schema|sys|sysaux|system)$/i
-const clipName = (value: unknown, max = 40) => {
-  const text = String(value || '').replace(/\s+/g, ' ').trim()
-  return text.length > max ? text.slice(0, max) + '…' : text
+
+/** 索引/约束压成「有多少、叫什么」；需要明细时用 detailScope 单独取。 */
+function summarizeCatalogSection(section: unknown): unknown {
+  if (!section || typeof section !== 'object') return section
+  const record = section as { status?: string; values?: unknown[]; reason?: string; truncated?: boolean }
+  if (!Array.isArray(record.values)) return section
+  const names = record.values
+    .slice(0, 20)
+    .map(item => (item && typeof item === 'object' ? (item as { name?: unknown }).name : undefined))
+    .filter((name): name is string => typeof name === 'string' && name !== '')
+  return {
+    status: record.status,
+    count: record.values.length,
+    names,
+    ...(record.reason ? { reason: record.reason } : {}),
+    ...(record.truncated ? { truncated: true } : {}),
+  }
 }
-const queryDraft = (sql?: string) => sql?.trim() ? { kind: 'query', sql } : undefined
 
 export function prepareCatalogTool(connection: Connection & { dialect: SqlDialect }, args: CatalogToolInput) {
   args = { ...args }
@@ -19,9 +53,12 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
   if (kind !== 'schemas' && kind !== 'tables' && kind !== 'table') throw new Error('kind 须为 schemas、tables 或 table。')
   if ((kind === 'tables' || kind === 'table') && !args.schema) throw new Error('请提供 schema。')
   if (kind === 'table' && !args.table) throw new Error('请提供 table。')
+  const scoped = typeof args.detailScope === 'string' && args.detailScope && args.detailScope !== 'full'
+    ? args.detailScope as CatalogRequest['detailScope']
+    : undefined
   const input: CatalogRequest = kind === 'schemas' ? { kind, offset: args.offset || 0 }
     : kind === 'tables' ? { kind, schema: args.schema || '', search: args.search, offset: args.offset || 0 }
-    : { kind, schema: args.schema || '', table: args.table || '' }
+    : { kind, schema: args.schema || '', table: args.table || '', ...(scoped ? { detailScope: scoped } : {}) }
   const title = kind === 'schemas' ? `列出 ${clipName(connection.name)} 的数据库，确认可见库和表数量`
     : kind === 'tables' ? (args.search ? `查找 ${clipName(args.schema)} 中匹配“${clipName(args.search, 24)}”的表，定位业务表` : `查找 ${clipName(args.schema)} 中的表，确认有哪些业务表`)
     : `查看 ${clipName(args.schema)}.${clipName(args.table)} 的结构，确认字段后再写查询`
@@ -43,7 +80,7 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     const rows = (result?.items || []).filter(item => !SYSTEM_SCHEMA.test(String(item.name || '')))
     if (!rows.length) return undefined
     const q = (name: string) => quoteIdentifier(dialect, name)
-    const limit = dialectCapabilities(dialect).pageClause(100, 0).replace(/^OFFSET 0 ROWS /, '')
+    const limit = dialectCapabilities(dialect).pageClause(DEFAULT_QUERY_PAGE_SIZE, 0).replace(/^OFFSET 0 ROWS /, '')
     const notes = rows.slice(0, 20).map(item => `-- ${item.name} · 基表 ${item.tables ?? '?'} · 视图 ${item.views ?? '?'}`).join('\n')
     return queryDraft(`${notes}\n\n-- 把「请填写表名」改成真实表名后，选中下面语句运行\nSELECT * FROM ${q(String(rows[0].name))}.${q('请填写表名')}\n${limit};`)
   }
@@ -54,23 +91,65 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
       let indexes = result.indexes
       if (dialectCapabilities(dialect).supportsShowIndex) indexes = (await catalog({ kind: 'indexes', schema: args.schema || '', table: args.table || '' })).indexes
       const columns = result.columns || []
-      return { status: 'succeeded', conclusion: Array.isArray(columns) ? `读取到 ${columns.length} 个字段。` : '已读取表结构。', value: {
-        columns, indexes, constraints: result.constraints, storage: result.storage, definition: result.definition,
-        source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql } }
+      const partial = [indexes, result.constraints].find(section => section?.status === 'partial' || section?.truncated === true)
+      const warning = partial ? '索引或约束结果达到探测上限，结构信息不完整。' : ''
+      const conclusion = `${Array.isArray(columns) ? `读取到 ${columns.length} 个字段。` : '已读取表结构。'}${warning}`
+      // 默认精简：写 SQL 只需要列名/类型/可空/键/注释，精度与 DDL 按需再取。
+      const brief = args.brief !== false && !scoped
+      if (!brief) {
+        return { status: 'succeeded', conclusion, value: {
+          columns, indexes, constraints: result.constraints, storage: result.storage, definition: result.definition,
+          source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql } }
+      }
+      const rows = Array.isArray(columns) ? columns as unknown as Record<string, unknown>[] : []
+      const omitted = [
+        ...(result.definition !== undefined ? ['definition'] : []),
+        ...(result.storage !== undefined ? ['storage'] : []),
+        ...['precision', 'scale', 'length', 'collation', 'extra'].filter(key => rows.some(column => column[key] !== undefined)),
+      ]
+      return { status: 'succeeded', conclusion, value: {
+        columns: rows.map(column => ({
+          name: column.name,
+          type: column.type,
+          nullable: column.nullable,
+          columnKey: column.columnKey,
+          comment: column.comment,
+          defaultValue: column.defaultValue,
+        })),
+        indexes: summarizeCatalogSection(indexes),
+        constraints: summarizeCatalogSection(result.constraints),
+        ...(omitted.length ? { omitted } : {}),
+        source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql,
+        next: [{
+          tool: 'database_catalog',
+          args: { kind: 'table', schema: args.schema, table: args.table, detailScope: 'definition' },
+          note: '需要建表语句或 DDL 细节时再取；要完整列字段传 brief=false。',
+        }],
+      } }
     }
     const names = (result.items || []).map(item => String(item.name || '')).filter(Boolean)
     annotate({ sql, params: statement.params, draft: draftFor(result), ...(kind === 'tables' ? { tables: names } : {}) })
     const bags = [result, result.indexes, result.constraints, result.definition, result.storage] as { status?: string; reason?: string }[]
     const unavailable = bags.find(item => item?.status === 'unavailable')?.reason
-    if (unavailable) return { status: 'failed', message: unavailable, conclusion: `${kind === 'schemas' ? '无法列出数据库' : '无法查找表'}：${unavailable}`, value: { unavailable: true, reason: unavailable, sql } }
+    if (unavailable) return {
+      status: 'failed',
+      message: unavailable,
+      conclusion: `${kind === 'schemas' ? '无法列出数据库' : '无法查找表'}：${unavailable}`,
+      // 顶层带 ok:false 才能进统一失败信封：以前只有 {unavailable, reason}，字段集合与其它失败形状不一致。
+      value: {
+        ok: false,
+        category: 'execution-failed',
+        code: 'CATALOG_UNAVAILABLE',
+        retryable: false,
+        unavailable: true,
+        reason: unavailable,
+        sql,
+        next: [{ tool: 'database_catalog', args: { kind: 'schemas' }, note: '目录探测不可用：先确认连接在线，再重试。' }],
+      },
+    }
     const count = (result.items || []).length
     return { status: 'succeeded', conclusion: kind === 'schemas' ? (count ? `列出 ${count} 个数据库。` : '没有可见数据库。')
       : (names.length ? `查询成功，返回 ${names.length} 张表，可继续查下一个库。` : '查询成功，未找到匹配的表。'),
     value: { items: result.items || [], more: !!result.more, ...(kind === 'tables' ? { estimated: true } : {}), source: result.source, collectedAt: result.collectedAt, sql } }
   } }
-}
-
-/** Retain the directory tool's SQL interruption and public error semantics. */
-export function catalogToolFailure(error: unknown, lifecycle: OperationLifecycle): { status: OperationStatus; message: string; event?: 'timeout' | 'disconnect' } {
-  return classifyOperationFailure(error, lifecycle)
 }

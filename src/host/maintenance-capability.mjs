@@ -1,43 +1,23 @@
+import { unavailableMaintenanceCapability as unavailable } from '../shared/maintenance-capability.mjs'
 import { randomUUID } from 'node:crypto'
-import { resolvePrimaryKeys } from './primary-keys.mjs'
+import { resolvePrimaryKeys } from '../shared/primary-keys.mjs'
 import { getDataSource } from './data-sources/sql-registry.mjs'
+import { getSqlDialect } from './dialects/registry.mjs'
 import { isBinaryColumnType } from './cell-value.mjs'
+import { isGeneratedColumn, isHiddenColumn, viewColumnAllows } from '../shared/column-write-policy.mjs'
+import { skipRegion } from '../shared/sql-lex.ts'
+import { comparableColumn } from './dml-plan.mjs'
 
 const systemSchemas = new Set(['mysql', 'information_schema', 'performance_schema', 'sys', 'sysaux', 'system', 'xdb', 'outln'])
 
-const unavailable = (source, reason) => ({
-  source, canEnable: false, canInsert: false, canUpdate: false, canDelete: false,
-  reason, insertReason: reason, updateReason: reason, deleteReason: reason,
-  primaryKeys: [], resultPrimaryKeys: [], identityColumns: [], columns: [],
-})
 
-function withoutRegions(sql) {
+function withoutRegions(sql, dialect, markLiterals = false) {
   let out = '', i = 0
   while (i < sql.length) {
-    if (sql.startsWith('--', i)) {
-      const end = sql.indexOf('\n', i)
-      out += ' '.repeat((end < 0 ? sql.length : end) - i)
-      i = end < 0 ? sql.length : end
-      continue
-    }
-    if (sql.startsWith('/*', i)) {
-      const end = sql.indexOf('*/', i + 2)
-      const stop = end < 0 ? sql.length : end + 2
-      out += ' '.repeat(stop - i); i = stop; continue
-    }
-    const quote = sql[i]
-    if (quote === "'" || quote === '"' || quote === '`') {
-      let j = i + 1
-      while (j < sql.length) {
-        if (sql[j] === quote) {
-          if (sql[j + 1] === quote) { j += 2; continue }
-          j += 1; break
-        }
-        if (sql[j] === '\\' && quote === "'") j += 2
-        else j += 1
-      }
-      out += quote === "'" ? ' '.repeat(j - i) : sql.slice(i, j)
-      i = j; continue
+    const region = skipRegion(sql, i, dialect)
+    if (region.kind) {
+      out += region.kind === 'quotedIdent' ? sql.slice(i, region.index) : markLiterals && region.kind === 'string' ? '?' : ' '.repeat(region.index - i)
+      i = region.index; continue
     }
     out += sql[i++]
   }
@@ -104,27 +84,24 @@ const unquote = value => {
   return value
 }
 
-export async function analyzeQueryMaintenance(dialect, sql, resultColumns = []) {
-  const cleaned = withoutRegions(String(sql || '')).trim().replace(/;\s*$/, '')
+export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], { resultOrigin = false } = {}) {
+  const source = String(sql || '')
+  let statements
+  try { statements = getDataSource(dialect).policy.splitStatements(source, dialect) } catch { return unavailable('query', '无法识别查询语句。') }
+  if (!statements.length) return unavailable('query', '没有可分析的查询。')
+  if (statements.length !== 1) return unavailable('query', '只能维护单条有效 SELECT 结果。')
+  const cleaned = withoutRegions(statements[0], dialect, resultOrigin).trim()
   if (!cleaned) return unavailable('query', '没有可分析的查询。')
   if (/^WITH\b/i.test(cleaned)) return unavailable('query', 'CTE 查询结果统一只读。')
   if (!/^SELECT\b/i.test(cleaned)) return unavailable('query', '只有单条 SELECT 结果可以维护。')
   const outer = maskNested(cleaned)
+  if (resultOrigin && (/\b(?:EXCEPT|SELECT)\b/i.test(cleaned.slice(6)) || (dialect === 'mysql' && sql.includes('/*!')))) return unavailable('query', '结果来源不明确。')
   if (/\b(?:UNION|INTERSECT|MINUS)\b/i.test(outer)) return unavailable('query', '集合查询结果来源不唯一。')
   if (/\bJOIN\b/i.test(outer)) return unavailable('query', 'JOIN 结果来自多张表。')
-  if (/\bDISTINCT\b/i.test(outer)) return unavailable('query', 'DISTINCT 结果可能合并多条记录。')
   if (/\bGROUP\s+BY\b|\bHAVING\b/i.test(outer) || topLevelCall(cleaned, ['AVG', 'COUNT', 'GROUP_CONCAT', 'LISTAGG', 'MAX', 'MIN', 'STDDEV', 'SUM', 'VARIANCE'])) {
     return unavailable('query', '聚合结果不是原始记录。')
   }
   if (topLevelCall(cleaned, ['OVER'])) return unavailable('query', '窗口函数结果不可维护。')
-
-  // Parse once with the authoritative dialect parser. Text extraction below deliberately
-  // accepts only a tiny direct-column subset after syntax validity is established.
-  try {
-    if (!await getDataSource(dialect).policy.validateMaintenanceSelect(sql)) return unavailable('query', '只能维护单条有效 SELECT 结果。')
-  } catch {
-    return unavailable('query', '只能维护单条有效 SELECT 结果。')
-  }
 
   const fromAt = topLevelIndex(cleaned, 'FROM', 6)
   if (fromAt < 0) return unavailable('query', '无法确定结果来源表。')
@@ -132,22 +109,28 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = []) 
     .map(word => topLevelIndex(cleaned, word, fromAt + 4)).filter(index => index >= 0)
   const fromEnd = tailWords.length ? Math.min(...tailWords) : cleaned.length
   const fromText = cleaned.slice(fromAt + 4, fromEnd).trim()
+    .replace(/\s+(?:USE|FORCE|IGNORE)\s+(?:KEY|INDEX)(?:\s+FOR\s+(?:JOIN|ORDER\s+BY|GROUP\s+BY))?\s*\([^)]*\)/gi, '')
+    .replace(/\s+PARTITION\s*\([^)]*\)/gi, '')
+    .trim()
   if (fromText.includes(',')) return unavailable('query', '查询涉及多个基础表。')
   if (/^\(/.test(fromText) || /\bSELECT\b/i.test(fromText)) return unavailable('query', '派生表结果统一只读。')
   const tableMatch = fromText.match(new RegExp(`^(${ident})(?:\\s*\\.\\s*(${ident}))?(?:\\s+(?:AS\\s+)?(${ident}))?$`, 'i'))
   if (!tableMatch) return unavailable('query', '来源不是可确认的单一基础表。')
-  const schema = tableMatch[2] ? unquote(tableMatch[1]) : undefined
-  const table = unquote(tableMatch[2] || tableMatch[1])
+  const identifier = value => resultOrigin && dialect !== 'mysql' && !value.startsWith('"') ? value.toUpperCase() : unquote(value)
+  const schema = tableMatch[2] ? identifier(tableMatch[1]) : undefined
+  const table = identifier(tableMatch[2] || tableMatch[1])
   const alias = tableMatch[3] ? unquote(tableMatch[3]) : undefined
   if (schema && systemSchemas.has(schema.toLowerCase())) return unavailable('query', '系统表统一只读。')
 
-  const projections = splitTopLevel(cleaned.slice(6, fromAt))
+  // DISTINCT/ALL 只影响行去重，不改变列来源；先剥离修饰再映射真实字段。
+  const projections = splitTopLevel(cleaned.slice(6, fromAt).trim().replace(/^(?:DISTINCTROW|DISTINCT|ALL)\b/i, '').trim())
   const columns = []
   let hasExpression = false
   for (let index = 0; index < projections.length; index++) {
     const part = projections[index]
     const star = part.match(new RegExp(`^(?:(${ident})\\s*\\.\\s*)?\\*$`, 'i'))
     if (star) {
+      if (resultOrigin && projections.length !== 1) return unavailable('query', '无法对应混合通配符。')
       if (star[1] && ![alias, table].filter(Boolean).some(name => name.toLowerCase() === unquote(star[1]).toLowerCase())) {
         return unavailable('query', '通配符不属于目标基础表。')
       }
@@ -161,7 +144,11 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = []) 
       columns.push({ resultColumn, editable: false, reason: '计算表达式不可编辑。' })
       continue
     }
-    columns.push({ resultColumn, sourceColumn: unquote(direct[2]), editable: true })
+    if (resultOrigin && (projections.length !== resultColumns.length
+      || (dialect !== 'mysql' && resultColumn !== identifier(direct[3] || direct[2])))) {
+      return unavailable('query', '无法对应原始字段。')
+    }
+    columns.push({ resultColumn, sourceColumn: identifier(direct[2]), editable: true })
   }
   const counts = new Map()
   for (const column of columns) counts.set(column.resultColumn.toLowerCase(), (counts.get(column.resultColumn.toLowerCase()) || 0) + 1)
@@ -177,35 +164,65 @@ export function finalizeMaintenanceCapability({
 }) {
   const primaryKeys = resolvePrimaryKeys(dialect, metadata || {})
   const rawColumns = metadata?.columns || []
-  const identityColumns = rawColumns.filter(column => /auto_increment|generated|virtual/i.test(String(column.extra || '')) || String(column.extra) === 'YES').map(column => String(column.name))
+  const identityColumns = rawColumns.filter(isGeneratedColumn).map(column => String(column.name))
   const known = new Map(rawColumns.map(column => [String(column.name).toLowerCase(), String(column.name)]))
+  const rawOf = sourceColumn => rawColumns.find(item => String(item.name).toLowerCase() === String(sourceColumn).toLowerCase())
+  const typePolicy = rawColumn => getSqlDialect(dialect).columnCapabilities?.(rawColumn)
+  const writableSource = rawColumn => !rawColumn || (typePolicy(rawColumn)?.writable ?? true)
   const columns = (shape?.columns || rawColumns.map(column => ({ resultColumn: String(column.name), sourceColumn: String(column.name), editable: true }))).map(column => {
     const sourceColumn = column.sourceColumn ? known.get(column.sourceColumn.toLowerCase()) : undefined
     if (!sourceColumn) return { ...column, editable: false, reason: column.reason || '不是目标表的真实字段。' }
-    if (isBinaryColumnType(rawColumns.find(item => String(item.name).toLowerCase() === sourceColumn.toLowerCase())?.type)) return { ...column, sourceColumn, editable: false, reason: '二进制字段只支持查看。' }
-    if (primaryKeys.some(key => key.toLowerCase() === sourceColumn.toLowerCase())) return { ...column, sourceColumn, editable: false, reason: '主键第一版不允许直接修改。' }
-    if (identityColumns.some(key => key.toLowerCase() === sourceColumn.toLowerCase())) return { ...column, sourceColumn, editable: false, reason: '自增或生成列不可修改。' }
+    const rawColumn = rawOf(sourceColumn)
+    const policy = typePolicy(rawColumn)
+    if (policy && !policy.writable) return {...column,sourceColumn,editable:false,reason:policy.reason}
+    if (!policy && isBinaryColumnType(rawColumn?.type)) return { ...column, sourceColumn, editable: false, reason: '二进制字段只支持查看。' }
+    if (!viewColumnAllows(metadata, sourceColumn, 'update')) return { ...column, sourceColumn, editable: false, reason: '该视图列不可更新。' }
+    if (isGeneratedColumn(rawColumn)) return { ...column, sourceColumn, editable: false, reason: /auto_increment/i.test(String(rawColumn?.extra || '')) ? '自增列不可修改。' : '生成列不可修改。' }
     return { ...column, sourceColumn }
   })
   const resultPrimaryKeys = primaryKeys.map(key => columns.find(column => column.sourceColumn?.toLowerCase() === key.toLowerCase())?.resultColumn).filter(Boolean)
   const completeKey = primaryKeys.length > 0 && resultPrimaryKeys.length === primaryKeys.length
   const directInsert = source === 'table' || !shape?.hasExpression
-  const canUpdate = !!privileges.update && completeKey && columns.some(column => column.editable)
-  // Maintenance is an all-or-nothing editing mode. If an existing row cannot be
-  // safely updated, do not expose insert-only maintenance with incomplete fields.
-  const canInsert = canUpdate && !!privileges.insert && directInsert
-  const canDelete = canUpdate && !!privileges.delete && completeKey
-  const reason = canUpdate ? '' : !primaryKeys.length
-    ? '目标表没有主键，无法安全修改记录。'
-    : !completeKey ? '结果未包含完整主键，无法定位真实记录。'
-      : !columns.some(column => column.editable) ? '结果中没有可编辑的真实字段。'
-        : '账号没有目标表的 UPDATE 权限。'
+  const directColumns = columns.filter(column => column.sourceColumn)
+  // 有完整主键，或结果中至少有一个可参与等值比较的真实字段，即可定位记录。
+  const locatable = completeKey || directColumns.some(column => {
+    const rawColumn = rawOf(column.sourceColumn)
+    return !!rawColumn && comparableColumn(dialect, rawColumn)
+  })
+  const canUpdate = privileges.update === true && locatable && columns.some(column => column.editable)
+  // 新增与修改解耦：没有主键也能新增，但生成列、隐藏列和视图不可插入列仍然排除。
+  const insertable = columns.filter(column => {
+    const raw = rawOf(column.sourceColumn)
+    return !!column.sourceColumn && !isGeneratedColumn(raw) && !isHiddenColumn(raw) && writableSource(raw) && viewColumnAllows(metadata, column.sourceColumn, 'insert')
+  })
+  const canInsert = privileges.insert === true && directInsert && insertable.length > 0
+  const canDelete = privileges.delete === true && locatable
+  const keyReason = directColumns.length
+    ? '结果中没有可比较的原始字段，无法定位记录。'
+    : '结果中没有可定位真实记录的字段。'
+  const updateReason = canUpdate ? undefined
+    : privileges.update === 'unknown' ? '无法确认账号是否具有目标表的 UPDATE 权限，暂不开放修改。'
+      : privileges.update !== true ? '账号没有目标表的 UPDATE 权限。'
+        : !locatable ? keyReason
+          : '结果中没有可写入的真实字段。'
+  const deleteReason = canDelete ? undefined
+    : privileges.delete === 'unknown' ? '无法确认账号是否具有目标表的 DELETE 权限，暂不开放删除。'
+      : privileges.delete !== true ? '账号没有目标表的 DELETE 权限。'
+        : keyReason
+  const reason = canUpdate || canInsert || canDelete ? ''
+    : [privileges.insert, privileges.update, privileges.delete].includes('unknown') ? '无法确认目标表的写入权限，暂不开放维护。'
+      : privileges.insert !== true && privileges.update !== true && privileges.delete !== true ? '账号没有目标表的写入权限。'
+        : shape?.hasExpression ? '包含计算列的查询结果不开放新增。'
+          : !locatable ? keyReason
+            : '结果中没有可写入的真实字段。'
   return {
-    id: randomUUID(), source, schema, table, canEnable: canUpdate,
+    id: randomUUID(), source, schema, table, canEnable: canUpdate || canInsert || canDelete,
     canInsert, canUpdate, canDelete, reason,
-    insertReason: canInsert ? undefined : !canUpdate ? reason : shape?.hasExpression ? '包含计算列的查询结果不开放新增。' : '账号没有 INSERT 权限。',
-    updateReason: canUpdate ? undefined : !completeKey ? '结果未包含完整主键。' : '没有可编辑真实字段或 UPDATE 权限。',
-    deleteReason: canDelete ? undefined : !completeKey ? '结果未包含完整主键。' : '账号没有 DELETE 权限。',
+    insertReason: canInsert ? undefined : privileges.insert === 'unknown' ? '无法确认账号是否具有目标表的 INSERT 权限，暂不开放新增。' : privileges.insert !== true ? '账号没有 INSERT 权限。' : shape?.hasExpression ? '包含计算列的查询结果不开放新增。' : '结果中没有可新增的真实字段（生成列、隐藏列或视图不可插入列已排除）。',
+    updateReason,
+    deleteReason,
     primaryKeys, resultPrimaryKeys, identityColumns, columns,
+    insertColumns: insertable.map(column => column.sourceColumn),
+    updateColumns: columns.filter(column => column.editable).map(column => column.sourceColumn),
   }
 }

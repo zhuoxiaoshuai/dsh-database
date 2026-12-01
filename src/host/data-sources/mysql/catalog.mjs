@@ -1,10 +1,19 @@
-import { resolvePrimaryKeys } from '../../primary-keys.mjs'
+import {sourceContext,METADATA_BUDGET_MS} from '../../source-runtime.mjs'
+import { resolvePrimaryKeys } from '../../../shared/primary-keys.mjs'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
-import { boundedName, catalogOptions, checkCatalogAbort, normalizeIndexes, numberish, pageRows } from '../catalog-common.mjs'
-import { sql as mysqlSql } from './driver.mjs'
-
-const ident = value => mysqlSql.quote(boundedName(value))
+import { boundedName, catalogOptions, checkCatalogAbort, normalizeIndexes, normalizeTableStatsRow, numberish, pageRows, tableStatsReply } from '../catalog-common.mjs'
+import { canFallbackToShow, isConnectionLostError, isPermissionError, retryPdTimeout } from './transient.mjs'
+import {statement, tableStatsStatement, likeLiteral, ident} from './catalog-statement.mjs'
+export {statement}
 const tableLists = new WeakMap()
+/** 能力探测结果按连接缓存；重连后连接对象被替换，缓存随之失效。 */
+const capabilityCache = new WeakMap()
+/** SHOW TABLE STATUS 的标准字段 → 统计字段；缺哪项就只把那一项回退字典。 */
+const STATUS_FIELDS = {
+  engine: 'Engine', estimatedRows: 'Rows', comment: 'Comment', collation: 'Collation',
+  autoIncrement: 'Auto_increment', createdAt: 'Create_time', updatedAt: 'Update_time',
+  dataBytes: 'Data_length', indexBytes: 'Index_length',
+}
 
 function cachedTables(connection, schema, refresh) {
   let bySchema = tableLists.get(connection)
@@ -17,7 +26,9 @@ const databaseName = row => String(row.Database ?? row.SCHEMA_NAME ?? row.name ?
 const tableRow = row => {
   const type = String(row.Table_type ?? row.TABLE_TYPE ?? row.kind ?? '')
   const name = String(row.name ?? Object.entries(row).find(([key]) => key !== 'Table_type' && key !== 'TABLE_TYPE')?.[1] ?? '')
-  return { name, kind: /view/i.test(type) ? 'VIEW' : 'BASE TABLE' }
+  // SHOW FULL TABLES 不返回注释；补空串，避免 UI 拿到 undefined。
+  const comment = String(row.comment ?? row.TABLE_COMMENT ?? '')
+  return { ...row, name, kind: type, comment, ...( /view/i.test(type) ? { comment: comment === 'VIEW' ? '' : comment, dataBytes: null } : {}) }
 }
 const columnRow = row => ({
   name: row.Field ?? row.COLUMN_NAME ?? row.name,
@@ -30,47 +41,246 @@ const columnRow = row => ({
   key: row.Key ?? row.COLUMN_KEY ?? row.key,
   collation: row.Collation ?? row.collation,
 })
+/** SHOW TABLE STATUS 行 → 统计字段；视图的 Comment 是 'VIEW'，不当作真实注释。 */
+const statusRow = row => ({
+  name: String(row.Name ?? ''),
+  engine: row.Engine ?? null,
+  comment: /^VIEW$/i.test(String(row.Comment || '')) ? '' : String(row.Comment ?? ''),
+  dataBytes: numberish(row.Data_length),
+  indexBytes: numberish(row.Index_length),
+  autoIncrement: numberish(row.Auto_increment),
+  createdAt: row.Create_time ?? null,
+  updatedAt: row.Update_time ?? null,
+  estimatedRows: numberish(row.Rows),
+  collation: row.Collation ?? null,
+})
 
-export function statement(input) {
-  catalogOptions(input)
-  if (input.kind === 'schemas') return { sql: 'SHOW DATABASES', params: [] }
+function fieldNames(result) {
+  const [rows, fields] = Array.isArray(result) ? result : [[], []]
+  if (Array.isArray(fields) && fields.length) return fields.map(field => String(field?.name || '')).filter(Boolean)
+  const first = Array.isArray(rows) ? rows[0] : undefined
+  return first && typeof first === 'object' ? Object.keys(first) : []
+}
+
+// 只有明确的不支持/语法错误才缓存为 false；其余失败留给下一次读取重试。
+const UNSUPPORTED_SHOW_ERRNOS = new Set([1064, 1235]) // ER_PARSE_ERROR, ER_NOT_SUPPORTED_YET
+const UNSUPPORTED_SHOW_CODES = new Set(['ER_PARSE_ERROR', 'ER_NOT_SUPPORTED_YET'])
+function isUnsupportedShowError(error) {
+  if (!error || typeof error !== 'object' || error.cancelled) return false
+  return UNSUPPORTED_SHOW_ERRNOS.has(Number(error.errno)) || UNSUPPORTED_SHOW_CODES.has(String(error.code || ''))
+}
+
+/**
+ * 每条连接探测一次：SHOW FULL TABLES 是否可用；统计字段单独懒探测。
+ * 探测在首次目录请求时执行（不拖慢建连），结果按连接缓存；重连换连接对象即重置。
+ */
+async function capability(connection, schema, signal, refresh = false) {
+  checkCatalogAbort(signal)
+  const cached = capabilityCache.get(connection)
+  if (cached?.showTablesProbed && !(refresh && cached.showTables)) return cached
+  const result = cached ?? { showTables: false, showStatus: false, statusFields: null, dictionary: true, statusProbed: false, showTablesProbed: false }
+  // mysql2 的 connection.query 是回调 API，返回 Query 而不是 Promise：必须走 promise() 包装，
+  // 否则探测永远“成功”且结果为空，还会在首屏多丢两条无人接收的查询。
+  const promise = typeof connection.promise === 'function' ? connection.promise() : connection
+  try {
+    const reply = await promise.query({ sql: `SHOW FULL TABLES FROM ${ident(schema)}`, timeout: DRIVER_TIMEOUTS.metadata })
+    checkCatalogAbort(signal)
+    result.showTables = true
+    const names = fieldNames(reply)
+    const rawRows = Array.isArray(reply) ? reply[0] || [] : []
+    const rows = names.length && rawRows.some(Array.isArray)
+      ? rawRows.map(row => Object.fromEntries(names.map((name, index) => [name, row[index]])))
+      : rawRows
+    result.tableSnapshot = { schema, rows, sql: `SHOW FULL TABLES FROM ${ident(schema)}`, at: Date.now() }
+  } catch (error) {
+    checkCatalogAbort(signal)
+    if (!isUnsupportedShowError(error)) throw error
+    result.showTables = false
+    result.tableSnapshot = undefined
+  }
+  result.showTablesProbed = true
+  capabilityCache.set(connection, result)
+  return result
+}
+
+/** 统计字段探测：只在表统计/存储详情需要时执行，首屏不为它多付一次 SHOW TABLE STATUS。 */
+async function statusCapability(connection, schema, signal) {
+  const result = await capability(connection, schema, signal)
+  if (result.statusProbed) return result
+  const promise = typeof connection.promise === 'function' ? connection.promise() : connection
+  try {
+    // 统计跑在查询池会话上（openQuery 默认 rowsAsArray:true），必须显式要对象行，否则按字段名取值的映射拿不到任何列。
+    const reply = await promise.query({ sql: `SHOW TABLE STATUS FROM ${ident(schema)}`, timeout: DRIVER_TIMEOUTS.tableStatsShow, rowsAsArray: false })
+    result.showStatus = true
+    const names = fieldNames(reply)
+    result.statusFields = names.length ? new Set(names) : null
+    // 探测这次全库 SHOW 的结果留给紧接着的统计读取复用一次：同一批不再扫第二遍全库。
+    result.statusSnapshot = { schema, rows: Array.isArray(reply) ? reply[0] || [] : [], at: Date.now() }
+  } catch { result.showStatus = false }
+  result.statusProbed = true
+  return result
+}
+
+/**
+ * 取探测留下的全库快照（一次性）：同库、且在有效期内才复用。
+ * 用完即弃，后续统计仍读最新数据，不拿旧快照冒充新数据。
+ */
+const STATUS_SNAPSHOT_TTL_MS = 5_000
+function takeStatusSnapshot(supported, schema) {
+  const snapshot = supported.statusSnapshot
+  supported.statusSnapshot = undefined
+  if (!snapshot || snapshot.schema !== schema || Date.now() - snapshot.at > STATUS_SNAPSHOT_TTL_MS) return undefined
+  return snapshot.rows
+}
+
+function takeTableSnapshot(supported, schema) {
+  const snapshot = supported.tableSnapshot
+  supported.tableSnapshot = undefined
+  if (!snapshot || snapshot.schema !== schema || Date.now() - snapshot.at > STATUS_SNAPSHOT_TTL_MS) return undefined
+  return snapshot
+}
+
+/** 后台表统计：SHOW TABLE STATUS 为主；缺字段/不可用时只回退缺的那一项。 */
+export async function tableStats(connection, input, signal) {
+  checkCatalogAbort(signal)
   const schema = boundedName(input.schema)
-  if (input.kind === 'tables') return { sql: `SHOW FULL TABLES FROM ${ident(schema)}`, params: [] }
-  if (input.kind === 'schema') return { sql: 'SELECT COUNT(*) AS objects,SUM(DATA_LENGTH) AS dataBytes,SUM(INDEX_LENGTH) AS indexBytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=?', params: [schema] }
-  const table = boundedName(input.table)
-  if (input.kind === 'indexes') return { sql: `SHOW INDEX FROM ${ident(schema)}.${ident(table)}`, params: [] }
-  if (input.kind === 'table') return { sql: `SHOW FULL COLUMNS FROM ${ident(schema)}.${ident(table)}`, params: [] }
-  throw new Error('不支持的目录操作。')
+  const requested = (Array.isArray(input.tables) ? input.tables : []).map(boundedName).filter(Boolean)
+  if (!requested.length) throw new Error('缺少统计表名。')
+  const supported = await statusCapability(connection, schema, signal)
+  const promise = typeof connection.promise === 'function' ? connection.promise() : connection
+  const probedRows = takeStatusSnapshot(supported, schema)
+  if (supported.showStatus) {
+    try {
+      // 探测刚扫过同一个库时直接复用，省掉一次全库扫描；否则才新读。
+      const rows = probedRows ?? (await retryPdTimeout(() => promise.query({ sql: `SHOW TABLE STATUS FROM ${ident(schema)}`, timeout: DRIVER_TIMEOUTS.tableStatsShow, rowsAsArray: false })))[0]
+      checkCatalogAbort(signal)
+      const wanted = new Set(requested.map(name => name.toLowerCase()))
+      const items = (rows || []).map(statusRow).filter(row => row.name && wanted.has(row.name.toLowerCase()))
+      return tableStatsReply(await fillMissingFields(promise, schema, supported, items, signal), 'SHOW TABLE STATUS · 当前库')
+    } catch (error) {
+      // 取消/权限/连接中断如实上报；全库 SHOW 超时属"这条慢路径不可用"，降级到只查指定表的字典，避免整批统计全丢。
+      if (error?.cancelled || isPermissionError(error) || isConnectionLostError(error)) throw error
+      supported.showStatus = false
+    }
+  }
+  // SHOW TABLE STATUS 不可用：只有字典还可用时才回退；失败一次就熔断，后续不再发请求。
+  if (!supported.dictionary) return tableStatsReply([], '统计不可用 · 字典已熔断')
+  const request = tableStatsStatement({ schema, tables: requested })
+  try {
+    const rows = (await retryPdTimeout(() => promise.execute({ sql: request.sql, timeout: DRIVER_TIMEOUTS.fallback, rowsAsArray: false }, request.params)))[0]
+    checkCatalogAbort(signal)
+    return tableStatsReply(rows, 'information_schema.TABLES · SHOW 不可用回退')
+  } catch (error) {
+    if (error?.cancelled || isPermissionError(error)) throw error
+    supported.dictionary = false
+    return tableStatsReply([], '统计不可用 · 字典不可用')
+  }
+}
+
+/** SHOW TABLE STATUS 缺哪些字段，就只把这些字段回退到字典；失败则熔断字典。 */
+async function fillMissingFields(promise, schema, supported, items, signal) {
+  if (!supported.statusFields || !items.length) return items
+  const missing = Object.entries(STATUS_FIELDS).filter(([, column]) => !supported.statusFields.has(column)).map(([field]) => field)
+  if (!missing.length || !supported.dictionary) return items
+  try {
+    const request = tableStatsStatement({ schema, tables: items.map(item => item.name) })
+    const rows = (await retryPdTimeout(() => promise.execute({ sql: request.sql, timeout: DRIVER_TIMEOUTS.fallback, rowsAsArray: false }, request.params)))[0]
+    checkCatalogAbort(signal)
+    const extra = new Map((rows || []).map(row => [String(row.name || '').toLowerCase(), normalizeTableStatsRow(row)]))
+    return items.map(item => {
+      const fallback = extra.get(item.name.toLowerCase())
+      if (!fallback) return item
+      const merged = { ...item }
+      for (const field of missing) if (fallback[field] != null) merged[field] = fallback[field]
+      return merged
+    })
+  } catch (error) {
+    if (error?.cancelled || isPermissionError(error)) throw error
+    supported.dictionary = false
+    return items
+  }
 }
 
 export async function read(connection, input, signal) {
   checkCatalogAbort(signal)
-  const request = statement(input)
-  const collectedAt = new Date().toISOString()
-  const offset = Number(input.offset ?? 0)
+  const context=sourceContext(signal),deadline=context?.deadline || Date.now()+METADATA_BUDGET_MS
+  let collectedAt = new Date().toISOString()
+  const { offset } = catalogOptions(input)
   const search = typeof input.search === 'string' ? input.search.slice(0, 128) : ''
-  const query = async (text, params = []) => {
+  // PD server timeout 是 TiDB 侧的瞬时错误（语句未执行），重试一次即可；重试用尽后由上层决定是否降级。
+  const query = (text, params = []) => retryPdTimeout(async () => {
     checkCatalogAbort(signal)
+    const timeout=Math.min(DRIVER_TIMEOUTS.metadata,deadline-Date.now());if(timeout<=0)throw Object.assign(new Error('目录读取超过期限。'),{code:'ETIMEDOUT'})
     const result = params.length
-      ? await connection.execute({ sql: text, timeout: DRIVER_TIMEOUTS.metadata }, params)
-      : await connection.query({ sql: text, timeout: DRIVER_TIMEOUTS.metadata })
+      ? await connection.execute({ sql: text, timeout }, params)
+      : await connection.query({ sql: text, timeout })
     return result[0]
+  })
+  if(input.kind==='table'&&['indexes','definition','storage'].includes(input.detailScope)){
+    const {schema,table,detailScope}=input
+    const base={collectedAt,source:'MySQL · 按需详情',detailScope}
+    try {
+      if(Date.now()>=(context?.optionalDeadline || deadline))return {...base,[detailScope]:{status:'unavailable',reason:'可选详情读取预算已用完。'}}
+      if(detailScope==='indexes')return {...base,indexes:{status:'actual',values:normalizeIndexes(await query(`SHOW INDEX FROM ${ident(schema)}.${ident(table)}`))}}
+      if(detailScope==='definition'){const rows=await query(`SHOW CREATE TABLE ${ident(schema)}.${ident(table)}`);return {...base,definition:{status:'actual',values:rows.map(row=>({ddl:Object.values(row)[1]}))}}}
+      if(detailScope==='storage'){
+        const supported = await statusCapability(connection, schema, signal)
+        const viaShowStatus = async () => {
+          const rows = await query(`SHOW TABLE STATUS FROM ${ident(schema)} LIKE ${likeLiteral(table)}`)
+          return {...base,storage:{status:'actual',values:rows.map(row=>({ENGINE:row.Engine,DATA_LENGTH:row.Data_length,INDEX_LENGTH:row.Index_length}))}}
+        }
+        if (supported.showStatus) return await viaShowStatus()
+        // SHOW TABLE STATUS 不可用：只有字典还可用时才回退；否则如实标为未知。
+        if (!supported.dictionary) return {...base,storage:{status:'unavailable',reason:'该数据库不支持 SHOW TABLE STATUS，统计保持未知。'}}
+        try {
+          return {...base,storage:{status:'actual',values:await query('SELECT ENGINE,DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?',[schema,table])}}
+        } catch (error) {
+          if (!canFallbackToShow(error)) throw error
+          supported.dictionary = false
+          return {...base,storage:{status:'unavailable',reason:'该数据库不支持 SHOW TABLE STATUS，统计保持未知。'}}
+        }
+      }
+      return {...base,storage:{status:'unavailable',reason:'可选详情读取失败。'}}
+    }catch(error){if(['ER_TABLEACCESS_DENIED_ERROR','ER_DBACCESS_DENIED_ERROR','ER_NO_SUCH_TABLE'].includes(error.code))return {...base,[detailScope]:{status:'unavailable',reason:'当前账号无权读取或对象不可用。'}};throw error}
   }
   if (input.kind === 'schemas') {
+    const request = statement(input)
     const mapped = (await query(request.sql, request.params)).map(row => ({ name: databaseName(row) })).filter(row => row.name)
     return { ...pageRows(mapped, offset, search, row => String(row.name || '')), collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'SHOW DATABASES · 当前账号可见库名' }
   }
   if (input.kind === 'tables') {
     const schema = boundedName(input.schema)
     const cache = cachedTables(connection, schema, input.refresh)
-    let mapped = cache.get(schema)
-    if (!mapped) {
-      mapped = (await query(request.sql, request.params)).map(tableRow).filter(row => row.name)
-      cache.set(schema, mapped)
+    let snapshot = cache.get(schema)
+    if (!snapshot) {
+      const supported = await capability(connection, schema, signal, input.refresh)
+      const probed = supported.showTables ? takeTableSnapshot(supported, schema) : undefined
+      const request = statement({ ...input, showTables: supported.showTables })
+      const rows = (probed?.rows ?? (await query(request.sql, request.params))).map(tableRow).filter(row => row.name)
+      checkCatalogAbort(signal)
+      collectedAt = new Date().toISOString()
+      snapshot = {
+        rows: rows.map(row => ({ ...row, collectedAt })),
+        collectedAt,
+        sql: probed?.sql ?? request.sql,
+        params: request.params,
+        source: supported.showTables ? 'SHOW FULL TABLES · 能力探测主路径' : 'information_schema.TABLES · SHOW 不可用回退',
+      }
+      cache.set(schema, snapshot)
     }
-    return { ...pageRows(mapped, offset, search, row => String(row.name || '')), collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'SHOW FULL TABLES · 当前库 Tables/Views' }
+    return { ...pageRows(snapshot.rows, offset, search, row => row.name), collectedAt: snapshot.collectedAt, estimated: true, sql: snapshot.sql, params: snapshot.params, source: snapshot.source }
   }
-  if (input.kind === 'schema') return { collectedAt, sql: request.sql, params: request.params, source: 'information_schema.TABLES · 仅当前库', estimated: true, summary: (await query(request.sql, request.params))[0] }
+  if (input.kind === 'schema') {
+    const schema = boundedName(input.schema)
+    const supported = await capability(connection, schema, signal, input.refresh)
+    const probed = supported.showTables ? takeTableSnapshot(supported, schema) : undefined
+    const request = statement({ ...input, showTables: supported.showTables })
+    const rows = probed?.rows ?? (await query(request.sql, request.params))
+    // SHOW FULL TABLES 只能给出对象数，体积列保持 null（UI 显示“未知”而不是 0）。
+    const summary = supported.showTables ? { objects: rows.length, dataBytes: null, indexBytes: null } : rows[0]
+    return { collectedAt, sql: probed?.sql ?? request.sql, params: request.params, source: supported.showTables ? 'SHOW FULL TABLES · 能力探测主路径' : 'information_schema.TABLES · SHOW 不可用回退', estimated: true, summary }
+  }
+  const request = statement(input)
   if (input.kind === 'indexes') {
     const values = normalizeIndexes(await query(request.sql, request.params))
     return { indexes: { status: 'actual', values }, collectedAt, sql: request.sql, params: request.params, source: 'SHOW INDEX' }

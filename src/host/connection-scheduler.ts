@@ -17,19 +17,30 @@ export class ConnectionScheduler {
   private timeoutMs: number
   private blocked: (key: string) => boolean
   private prioritizeManual: boolean
+  private queueKind?: 'catalog' | 'data'
   constructor(perConnection: number, total: number, backgroundPerConnection: number, backgroundTotal: number,
-    timeoutMs = 30_000, blocked: (key: string) => boolean = () => false, prioritizeManual = false) {
+    timeoutMs = 30_000, blocked: (key: string) => boolean = () => false, prioritizeManual = false,
+    queueKind?: 'catalog' | 'data') {
     this.perConnection = perConnection; this.total = total; this.backgroundPerConnection = backgroundPerConnection
     this.backgroundTotal = backgroundTotal; this.timeoutMs = timeoutMs; this.blocked = blocked
     this.prioritizeManual = prioritizeManual
+    this.queueKind = queueKind
   }
   active(key: string): number { return this.#active.get(key) || 0 }
   acquire(key: string, lane: Lane = 'manual', signal?: AbortSignal): Promise<{ release(): void; queueMs: number }> {
     if (this.#closed) return Promise.reject(new Error('连接服务已关闭。'))
     if (signal?.aborted) return Promise.reject(Object.assign(new Error('请求已取消。'), { cancelled: true, code: 'request_cancelled' }))
+    if (this.#waiting.length >= 512 || this.#waiting.filter(claim => claim.key === key).length >= 32) {
+      return Promise.reject(Object.assign(new Error('连接请求队列已达上限，请稍后再试。'), {code:'connection_busy',effect:'none',phase:'check',connectionId:key}))
+    }
     return new Promise((resolve, reject) => {
       const abort = () => remove(Object.assign(new Error('请求已取消。'), { cancelled: true, code: 'request_cancelled' }))
-      const timer = setTimeout(() => remove(Object.assign(new Error('连接排队已满，请稍后再试。'), { code: 'connection_busy' })), this.timeoutMs)
+      const timer = setTimeout(() => {
+        const kind = this.queueKind
+        const label = kind === 'catalog' ? '目录' : '数据'
+        const details = kind ? {stage: `${kind}-queue`, queueMs: Date.now() - claim.started, effect: 'none', phase: 'check', connectionId: key} : {}
+        remove(Object.assign(new Error(kind ? `${label}读取排队超时，请求尚未派发。` : '连接排队已满，请稍后再试。'), { code: 'connection_busy', ...details }))
+      }, this.timeoutMs)
       const claim: Claim = { key, lane, resolve, reject, started: Date.now(), cleanup: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort) } }
       const remove = (error: Error) => { const index = this.#waiting.indexOf(claim); if (index < 0) return; this.#waiting.splice(index, 1); claim.cleanup(); reject(error); this.drain() }
       signal?.addEventListener('abort', abort, { once: true })
@@ -69,7 +80,8 @@ export class ConnectionScheduler {
   }
   cancel(key: string): void {
     for (const claim of this.#waiting.filter(claim => claim.key === key)) {
-      this.#waiting.splice(this.#waiting.indexOf(claim), 1); claim.cleanup(); claim.reject(Object.assign(new Error('连接已变化，请刷新。'), { code: 'connection_stale' }))
+      // 排队请求尚未执行即被连接变化连坐：与代次过期不同，可直接重试原操作。
+      this.#waiting.splice(this.#waiting.indexOf(claim), 1); claim.cleanup(); claim.reject(Object.assign(new Error('排队请求已中断，请重试。'), { code: 'queue_drained' }))
     }
   }
   close(): void { this.#closed = true; for (const claim of this.#waiting.splice(0)) { claim.cleanup(); claim.reject(new Error('连接服务已关闭。')) } }

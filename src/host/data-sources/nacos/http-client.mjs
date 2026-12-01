@@ -1,4 +1,5 @@
 import { nacosEndpoint } from '../../../shared/data-sources/nacos-endpoints.mjs'
+import { anySignal } from '../../../shared/abort-signal.ts'
 import {request as httpsRequest} from 'node:https'
 import {getCACertificates} from 'node:tls'
 import {Readable} from 'node:stream'
@@ -24,8 +25,9 @@ const error = (code, message) => new NacosError(code, message)
 export class NacosHttpClient {
   constructor(input, options = {}) {
     this.input = input; this.base = nacosEndpoint(input); this.fetch = options.fetch || (input.protocol==='https' ? systemHttpsFetch() : globalThis.fetch)
-    this.timeoutMs = options.timeoutMs ?? 8000; this.token = ''; this.refreshing = undefined
+    this.pending=new Set();this.controller=new AbortController();this.timeoutMs = options.timeoutMs ?? 8000; this.token = ''; this.refreshing = undefined
   }
+  async close() {this.controller.abort();this.token='';await Promise.allSettled([...this.pending]);await this.refreshing?.catch(()=>{})}
   async login(signal) {
     if (signal?.aborted) throw error('cancelled', 'Nacos 请求已取消。')
     if (!this.input.password) return
@@ -43,13 +45,18 @@ export class NacosHttpClient {
       if(signal.aborted) abort()
     })
   }
-  async request(path, options = {}) {
+  async retryAfterLogin(path, options) {
+    await this.login(options.signal)
+    return this.request(path, { ...options, retried: true })
+  }
+  request(path,options={}) {const promise=this.performRequest(path,options);this.pending.add(promise);void promise.then(()=>this.pending.delete(promise),()=>this.pending.delete(promise));return promise}
+  async performRequest(path, options = {}) {
     if (!/^\/v[12]\//.test(path) || path.includes('..') || path.includes('?')) throw error('invalid', 'Nacos 接口路径无效。')
     const method = options.method || 'GET', url = new URL(this.base + path)
     for (const [key, value] of Object.entries(options.query || {})) if (value !== undefined) url.searchParams.set(key, String(value))
     if (this.token && !options.login) url.searchParams.set('accessToken', this.token)
     const timeout = AbortSignal.timeout(this.timeoutMs)
-    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+    const signal = anySignal([this.controller.signal,timeout,options.signal])
     let response
     try {
       response = await this.fetch(url, {method, redirect: 'manual', signal,
@@ -63,8 +70,7 @@ export class NacosHttpClient {
       throw error('redirect', 'Nacos 不允许重定向，请检查连接地址。')
     }
     if (response.status === 401 && method === 'GET' && !options.login && !options.retried && this.input.password) {
-      await response.body?.cancel(); await this.login(options.signal)
-      return this.request(path, {...options, retried: true})
+      await response.body?.cancel(); return this.retryAfterLogin(path, options)
     }
     const reader = response.body?.getReader(); let text = '', size = 0
     if (reader) {
@@ -80,7 +86,7 @@ export class NacosHttpClient {
       if(response.ok){if(options.text)return text;throw error('response','Nacos 返回无效响应。')}
     }
     const expired = [text.trim(),data?.message].some(value=>typeof value==='string' && /^(?:token expired!?|expired token!?)$/i.test(value))
-    if(response.status===403 && expired && method==='GET' && !options.login && !options.retried && this.input.password){await this.login(options.signal);return this.request(path,{...options,retried:true})}
+    if(response.status===403 && expired && method==='GET' && !options.login && !options.retried && this.input.password)return this.retryAfterLogin(path,options)
     if(!response.ok){
       const code=response.status===401 || expired?'authentication':response.status===403?'permission':response.status===404?'not-found':response.status===409 || data?.code===20005?'conflict':response.status===405?'unsupported':response.status===400?'invalid':'remote'
       throw error(code,code==='conflict'?'配置版本冲突，请重新读取并查看差异。':`${options.login?'Nacos 登录失败':'Nacos 请求失败'}（HTTP ${response.status}）。`)

@@ -5,7 +5,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDirectRun } from './host/is-direct-run.ts'
-import { readFile } from 'node:fs/promises'
+import { defaultAssetsDir } from './host/assets.ts'
+export { defaultAssetsDir }
+import { localWorkbenchHandler } from './host/local-workbench-http.ts'
 import { ConnectionService } from './host/connection-service.ts'
 import { connectionApi } from './host/connection-api.ts'
 import { ExecutionStore } from './host/execution-store.ts'
@@ -39,12 +41,6 @@ export function defaultWorkerUrl(): URL {
   return new URL('./host/connection-worker.mjs', import.meta.url)
 }
 
-export function defaultAssetsDir(): string {
-  const bundled = fileURLToPath(new URL('./preview/', import.meta.url))
-  if (existsSync(join(bundled, 'index.html'))) return bundled
-  return fileURLToPath(new URL('../lib/preview/', import.meta.url))
-}
-
 export interface StandaloneOptions {
   port?: number
   root?: string
@@ -68,38 +64,14 @@ export async function startStandalone(options: StandaloneOptions = {}): Promise<
   const workerUrl = options.workerUrl ?? defaultWorkerUrl()
   const assetsDir = options.assetsDir ?? defaultAssetsDir()
   const executions = new ExecutionStore(root)
-  const service = new ConnectionService(() => true, root, workerUrl, undefined, executions)
+  const service = new ConnectionService({ sessionValid: () => true, storageDirectory: root, workerUrl, executions, warmOptions: { enabled: true } })
   const token = randomBytes(32).toString('hex')
-  const server = createServer(async (req, res) => {
-    const address = server.address()
-    const actualPort = address && typeof address !== 'string' ? address.port : port
-    const host = `127.0.0.1:${actualPort}`
-    const cookieName = `db_standalone_${actualPort}`
-    if (req.headers.host !== host) { res.writeHead(403); res.end(); return }
-    const path = new URL(req.url || '/', `http://${host}`).pathname
-    if (path === '/api/database/connections') {
-      const authenticated = (req.headers.cookie || '').split(';').some(value => value.trim() === `${cookieName}=${token}`)
-      if (!authenticated || (req.method === 'POST' && req.headers.origin !== `http://${host}`)) {
-        res.writeHead(403, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: '请从本地工作台页面发起连接。' }))
-        return
-      }
-      await connectionApi(service, executions, STANDALONE_OWNER, req, res)
-      return
-    }
-    const route = STATIC_FILES[path as keyof typeof STATIC_FILES]
-    if (!route || req.method !== 'GET') { res.writeHead(404); res.end(); return }
-    try {
-      const body = await readFile(join(assetsDir, route[0]))
-      res.writeHead(200, {
-        'Content-Type': `${route[1]}; charset=utf-8`,
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-        ...(path === '/' ? { 'Set-Cookie': `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/` } : {}),
-      })
-      res.end(body)
-    } catch { res.writeHead(503); res.end('Run npm run build first') }
-  })
+  const server: Server = createServer(localWorkbenchHandler({
+    endpoint: () => { const address = server.address(); const actualPort = address && typeof address !== 'string' ? address.port : port
+      return { host: `127.0.0.1:${actualPort}`, cookie: `db_standalone_${actualPort}` } },
+    token, assets: assetsDir, routes: STATIC_FILES,
+    api: (req, res) => connectionApi(service, executions, STANDALONE_OWNER, req, res),
+  }))
   try {
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error)
@@ -119,14 +91,17 @@ export async function startStandalone(options: StandaloneOptions = {}): Promise<
     throw new Error('监听失败。')
   }
   const url = `http://127.0.0.1:${address.port}/`
+  let closing: Promise<void> | undefined
   return {
     server,
     url,
     root,
     port: address.port,
-    async close() {
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-      await service.dispose()
+    close() {
+      return closing ??= Promise.all([
+        new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+        service.dispose().finally(() => server.closeAllConnections()),
+      ]).then(() => {})
     },
   }
 }

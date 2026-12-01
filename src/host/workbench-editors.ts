@@ -1,5 +1,7 @@
+import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
 import type { DatabaseWorkspaceSnapshot } from '../shared/workbench.ts'
-import { projectedLastRun } from './saved-connections.ts'
+import { defaultExecutionSchema } from '../shared/workbench.ts'
+import { projectedLastRun } from './workbench-projection.ts'
 
 export type WorkbenchEditorView = {
   connectionId: string
@@ -20,12 +22,12 @@ export function workbenchEditorViews(snap: DatabaseWorkspaceSnapshot): Workbench
     const active = tabs.find(tab => tab.id === activeId) || tabs[0]
     // 内部真相是执行文档；与公共投影一致，只有 SQL 文档进入编辑器视图的 aiQuery。
     const document = item.workbench?.aiDocument
-    const sql = document && (document.sourceId === 'mysql' || document.sourceId === 'oracle') ? document : undefined
+    const sql = document && (isSqlDataSourceId(document.sourceId)) ? document : undefined
     return {
       connectionId: item.id,
       name: item.name,
       live: !!item.live,
-      schema: sql?.context.schema || item.workbench?.schema || item.database,
+      schema: sql?.context.schema || item.workbench?.schema || defaultExecutionSchema(item),
       current: item.id === snap.lastActiveId,
       activeQuery: active?.sql ? { name: active.name, sql: active.sql } : undefined,
       queries: tabs.filter(tab => tab.sql).map(tab => ({ name: tab.name, sql: tab.sql, active: tab.id === active?.id })),
