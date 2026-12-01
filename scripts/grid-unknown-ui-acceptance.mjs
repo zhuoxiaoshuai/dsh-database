@@ -77,7 +77,6 @@ try {
         await page.getByRole('button', { name: '上一页', exact: true }).click()
         await page.getByText('第 1 页', { exact: false }).first().waitFor()
       }
-      await page.getByRole('button', { name: '开启维护', exact: true }).click()
       for (const index of [0,1]) {
         await page.locator('td[data-row="' + index + '"][data-col="1"]').dblclick()
         await page.getByLabel('编辑 value', { exact: true }).fill('changed-' + index)
@@ -85,9 +84,8 @@ try {
       }
       if (kind === 'object') await page.getByRole('button', { name: '保存', exact: true }).click()
       else {
-        // 「保存修改」在 SQL 结果页脚是「更多维护操作」菜单项（main-v2#L1374）。
-        await page.getByRole('button', { name: '更多维护操作', exact: true }).click()
-        await page.getByRole('menuitem', { name: '保存修改', exact: true }).click()
+        // 「保存修改」已直出为 row-save（定位只用冻结锚点 data-db-action）。
+        await page.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').click()
       }
       await page.getByRole('dialog', { name: '确认提交' }).getByRole('button', { name: '提交修改', exact: true }).click()
       await page.getByLabel('未知写入核验').waitFor()
@@ -99,17 +97,18 @@ try {
         assert.equal(await page.evaluate(() => window.reads.length), readCount)
       }
       await page.evaluate(() => { window.failRead = true })
-      await page.getByRole('button', { name: '丢弃旧草稿并刷新', exact: true }).click()
+      // 这里点的是「未知写入核验」提示条里的撤销按钮，不是页脚 row-discard（页脚同名且已在首次丢弃后置灰）。
+      const bannerDiscard = () => page.getByLabel('未知写入核验').getByRole('button', { name: '丢弃旧草稿并刷新', exact: true })
+      await bannerDiscard().click()
       await page.getByText('fresh read failed', { exact: false }).first().waitFor()
       assert.equal(await page.getByLabel('未知写入核验').count(), 1)
       assert.equal(await page.getByLabel('编辑 value', { exact: true }).count(), 0)
       assert.equal(await page.evaluate(() => window.writes), 2)
-      await page.getByRole('button', { name: '丢弃旧草稿并刷新', exact: true }).click()
+      await bannerDiscard().click()
       await page.getByLabel('未知写入核验').waitFor({ state: 'detached' })
       assert.equal(await page.evaluate(() => window.writes), 2)
       const reads = await page.evaluate(() => window.reads)
       assert.equal(reads.at(-1).target, 'app'); assert.match(reads.at(-1).sql, /^SELECT/i)
-      await page.getByRole('button', { name: '开启维护', exact: true }).click()
       await page.locator('td[data-row="1"][data-col="1"]').dblclick()
       await page.getByLabel('编辑 value', { exact: true }).waitFor()
       checks.push(kind + ': committed first item, uncertain second frozen, failed verification stays frozen, new successful read permits new editing, no replay')

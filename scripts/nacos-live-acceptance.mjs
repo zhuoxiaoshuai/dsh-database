@@ -7,13 +7,17 @@ import {resolve,join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {ConnectionService} from '../src/host/connection-service.ts'
 import {ExecutionStore} from '../src/host/execution-store.ts'
+import {extractNacosVersion} from './lib/acceptance-gates.mjs'
 const port=Number(process.env.NACOS_TEST_PORT);if(!port)throw Error('NACOS_TEST_PORT must point at a dedicated Nacos 2.4.3 test container')
+const fixtureId=process.env.NACOS_FIXTURE_ID;if(!fixtureId)throw Error('NACOS_FIXTURE_ID must identify the dedicated Nacos fixture')
 const root=resolve('artifacts/nacos-live');await mkdir(root,{recursive:true});const directory=await mkdtemp(join(root,'run-'))
 const base=`http://127.0.0.1:${port}/nacos`, namespace='dsh-p0-'+Date.now(), password='dsh-test-password', secondNamespace='dsh-p0-other-'+Date.now(), group='G',dataId='app.yaml',checks=[]
 let token=''
 async function http(path,method='GET',params={}){const url=new URL(base+path);if(token)url.searchParams.set('accessToken',token);if(method==='GET'||method==='DELETE')for(const[k,v]of Object.entries(params))url.searchParams.set(k,v)
  const res=await fetch(url,{method,headers:{'content-type':'application/x-www-form-urlencoded'},body:['GET','DELETE'].includes(method)?undefined:new URLSearchParams(params)});const text=await res.text();if(!res.ok)throw Object.assign(Error('bootstrap HTTP '+res.status+' '+path),{initializationRequired:res.status===500&&/^caused: User nacos not found;?\s*$/.test(text)});try{return JSON.parse(text)}catch{return text}}
 let logged;try{logged=await http('/v1/auth/login','POST',{username:'nacos',password:'nacos'})}catch(error){if(!error.initializationRequired)throw error;await http('/v1/auth/users/admin','POST',{password:'nacos'});logged=await http('/v1/auth/login','POST',{username:'nacos',password:'nacos'})}token=logged.accessToken;assert.ok(token)
+let serverState,serverVersion
+try{serverState=await http('/v1/console/server/state');serverVersion=extractNacosVersion(serverState)}catch(error){const result={status:'FAIL',expectedVersion:'2.4.3',actualVersion:serverState?.version,fixture:fixtureId,error:error.message};await writeFile(join(directory,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));throw error}
 await http('/v1/console/namespaces','POST',{customNamespaceId:namespace,namespaceName:namespace,namespaceDesc:'DSH P0 isolated acceptance'})
 for(const[username,role,action]of [['dsh-reader','dsh-p0-read','r'],['dsh-writer','dsh-p0-write','rw']]){try{await http('/v1/auth/users','POST',{username,password})}catch{};await http('/v1/auth/roles','POST',{username,role});await http('/v1/auth/permissions','POST',{role,resource:namespace+':*:*',action})}
 await http('/v1/console/namespaces','POST',{customNamespaceId:secondNamespace,namespaceName:secondNamespace})
@@ -64,5 +68,5 @@ try{
  for(const environment of ['uat','pvt']){const c=await service.open(settings('dsh-writer',environment),false);await assert.rejects(request(c,'nacos-preview',{...target,kind:'delete',expectedMd5:changed.md5},'ai'),/SIT/);const manual=await request(c,'nacos-preview',{...target,kind:'update',type:'yaml',expectedMd5:changed.md5,content:changed.content});assert.ok(manual.previewToken);await request(c,'nacos-write',{...target,kind:'update',type:'yaml',expectedMd5:changed.md5,content:changed.content,previewToken:manual.previewToken});checks.push(environment+' human preview and AI write refusal')}
  const deletion={...target,kind:'delete',expectedMd5:changed.md5},del=await request(writer,'nacos-preview',deletion);await request(writer,'nacos-write',{...deletion,previewToken:del.previewToken});await assert.rejects(request(writer,'nacos-config',target),e=>e.category==='not-found');checks.push('confirmed baseline delete')
  assert.ok(!JSON.stringify(executions.list('test')).includes('keep-private'));assert.ok(!JSON.stringify(executions.list('test')).includes('keep-format-private'));checks.push('operation history excludes config body')
- const result={status:'PASS',version:'2.4.3',namespace,checks};await writeFile(join(directory,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result))
+ const result={status:'PASS',version:serverVersion,expectedVersion:'2.4.3',fixture:fixtureId,namespace,checks};await writeFile(join(directory,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result))
 }finally{await service.dispose();if(proxy)await new Promise(ok=>proxy.close(ok));await executions.dispose?.();await http('/v1/ns/instance','DELETE',{namespaceId:namespace,groupName:group,serviceName:'app',ip:'127.0.0.1',port:'8080',ephemeral:'false'}).catch(()=>{});await http('/v1/console/namespaces','DELETE',{namespaceId:namespace}).catch(()=>{});await http('/v1/console/namespaces','DELETE',{namespaceId:secondNamespace}).catch(()=>{})}

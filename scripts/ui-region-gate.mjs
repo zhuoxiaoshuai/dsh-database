@@ -11,7 +11,7 @@
 import { launchBrowser } from './lib/browser.mjs'
 import { startFixtureServer } from './lib/fixture-server.mjs'
 import { applyProbeSabotage, prepareProbeSabotage } from './lib/probe-sabotage.mjs'
-import { ACTIVATE_FAILURE_TEXT, formatOcclusion, overlapArea, summarizeOcclusion, TOAST_BOTTOM_OFFSET, TOAST_BOTTOM_TOLERANCE_PX, TOAST_FIXED_TARGETS, TOAST_GRID_TARGET, OCCLUSION_TOLERANCE_PX2 } from './lib/acceptance-shared.mjs'
+import { ACTIVATE_FAILURE_TEXT, BENIGN_CONSOLE_ERROR_PATTERNS, formatOcclusion, isApprovedConsoleNoise, overlapArea, runtimeFailureItems, summarizeOcclusion, TOAST_BOTTOM_OFFSET, TOAST_BOTTOM_TOLERANCE_PX, TOAST_FIXED_TARGETS, TOAST_GRID_TARGET, OCCLUSION_TOLERANCE_PX2 } from './lib/acceptance-shared.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -19,6 +19,8 @@ import { build } from 'esbuild'
 const REGIONS_FILE = '.trae/documents/ui-verification/regions.json'
 const outdir = resolve('artifacts/ui/ui-gate')
 const SQL_TEXT = 'SELECT order_id, customer, amount, status, created_at, channel, note, payload FROM business.records LIMIT 20'
+/** 维护能力提示所在的「结果页脚」容器（LA-02.2）；两处维护探针共用。 */
+const FOOT = '.db-query-result-foot'
 /** 反向验证注入项（不设时为正常闸门运行）。 */
 const SABOTAGE = process.env.UI_GATE_SABOTAGE || ''
 /** 反向验证提速：只跑指定 id（逗号分隔）。未设置时照常跑全量。 */
@@ -141,9 +143,15 @@ await writeFile(resolve(outdir, 'index.html'), '<!doctype html><html><head><meta
 const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 page.setDefaultTimeout(10000)
-const pageErrors = []
-page.on('pageerror', error => pageErrors.push(error.message))
-page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()) })
+// 页面异常与未批准的 console.error 都是运行时诊断，必须区分来源：
+// pageerror 是未捕获异常，永不豁免；console.error 只有命中显式白名单的精确全文才可豁免。
+const runtimeDiagnostics = []
+page.on('pageerror', error => runtimeDiagnostics.push({ kind: 'pageerror', text: error.message }))
+page.on('console', message => {
+  if (message.type() !== 'error') return
+  const text = message.text()
+  runtimeDiagnostics.push({ kind: 'console.error', text, approved: isApprovedConsoleNoise(text, BENIGN_CONSOLE_ERROR_PATTERNS) })
+})
 
 async function settled() {
   await page.evaluate(() => window.fixture.installSourceCss())
@@ -317,21 +325,12 @@ const PROBES = {
     return { pass, detail: `输入=${typed} 退格后="${cleared}" 计数=${count} Esc后条=${barGone ? '已卸载' : '仍在'} 焦点回网格=${focusOnGrid}` }
   },
   async editCell() {
-    // 维护开关点击可能被同帧重渲染吞掉：重试到文案变成「关闭维护」为止，再双击可编辑单元格。
-    const toggle = page.locator('button:has-text("维护")').first()
-    if (!await toggle.count()) return { pass: false, detail: '未找到「开启维护」入口' }
-    let label = ''
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await toggle.click({ timeout: 3000 }).catch(() => {})
-      await page.waitForTimeout(700)
-      label = (await page.locator('button:has-text("维护")').first().innerText().catch(() => '')).trim()
-      if (/关闭维护/.test(label)) break
-    }
+    // 维护入口已删除：双击进编辑时自动惰性重绑，不再需要先点开关。
     const cell = page.locator('.db-query-result-grid tbody td').nth(1)
     await cell.dblclick({ timeout: 3000 }).catch(() => {})
     await page.waitForTimeout(300)
     const editors = await page.locator('.db-query-result-grid input, .db-query-result-grid textarea, .db-query-result-grid [contenteditable="true"]').count()
-    return { pass: editors > 0, detail: `维护态="${label}" 可编辑元素 ${editors} 个` }
+    return { pass: editors > 0, detail: `双击后自动重绑维护，可编辑元素 ${editors} 个` }
   },
   async toggleRetain() {
     const button = page.locator('.db-sql-keep-result').first()
@@ -342,22 +341,17 @@ const PROBES = {
     return { pass: before !== after, detail: `aria-pressed ${before} → ${after}` }
   },
   async maintenanceBlocked() {
-    // 裁决：不可维护只加 aria-disabled（不用原生 disabled）；title 原因可读，点击仍给出原因。
+    // 裁决：入口已删除，不可维护只渲染「不可维护：<原因>」，原因同时挂在 title 上供读数。
     await prepareBlockedMaintenance()
-    const toggle = page.locator('.db-maintenance-toggle').first()
-    if (!await toggle.count()) return { pass: false, detail: '不可维护态未渲染' }
-    const state = await toggle.evaluate(node => ({
-      ariaDisabled: node.getAttribute('aria-disabled'),
-      title: node.getAttribute('title'),
-      label: (node.textContent || '').trim(),
+    const reason = page.locator(`${FOOT} .db-maintenance-reason`).first()
+    if (!await reason.count()) return { pass: false, detail: '不可维护态未渲染' }
+    const state = await reason.evaluate(node => ({
+      title: node.parentElement?.getAttribute('title') || '',
+      label: (node.parentElement?.textContent || '').trim(),
     }))
-    // aria-disabled 会被 Playwright 判成不可点击：用 force 走真实 onClick，验证「仍给出原因」。
-    await toggle.click({ force: true }).catch(() => {})
-    await page.waitForTimeout(300)
-    const hint = (await page.locator('.db-query-result-hint').first().innerText().catch(() => '')).trim()
-    const pass = state.ariaDisabled === 'true' && state.label.startsWith('不可维护') && !!state.title && hint === state.title
+    const pass = state.label.startsWith('不可维护') && !!state.title && state.label === `不可维护：${state.title}`
     await page.evaluate(() => { window.__blockMaintenance = false })
-    return { pass, detail: `aria-disabled=${state.ariaDisabled} label=${state.label} title=${JSON.stringify(state.title)} 点击提示=${JSON.stringify(hint)}` }
+    return { pass, detail: `label=${state.label} title=${JSON.stringify(state.title)}` }
   },
 }
 
@@ -486,27 +480,17 @@ async function openGridSearch() {
   await page.waitForTimeout(250)
 }
 
-/** 构造「不可维护」态：capability 只在「关闭维护」或重跑查询时刷新，点单元格不会刷新。 */
+/** 构造「不可维护」态：capability 只在重跑查询时刷新，置位后重跑一次触发 detectEditable。 */
 async function prepareBlockedMaintenance() {
-  // 标记必须先置位：关闭维护会触发 detectEditable，此时返回的才是 canEnable=false。
   await page.evaluate(() => { window.__blockMaintenance = true })
-  const toggle = page.locator('.db-maintenance-toggle').first()
-  const blocked = page.locator('.db-maintenance-toggle').filter({ hasText: '不可维护' }).first()
-  const label = (await toggle.innerText().catch(() => '')).trim()
-  if (/关闭维护/.test(label)) {
-    await toggle.click({ force: true }).catch(() => {})
-    await blocked.waitFor({ timeout: 5000 }).catch(() => {})
-  }
-  // 维护本来就是关闭态时没有刷新入口：重跑一次查询触发 detectEditable。
-  if (!(await blocked.count())) {
-    const editor = page.locator('[aria-label="SQL 编辑器"]')
-    if (await editor.count()) {
-      await editor.click({ timeout: 5000 }).catch(() => {})
-      await page.keyboard.press('Control+A')
-      await page.keyboard.type(SQL_TEXT)
-      await page.keyboard.press('Control+Enter')
-      await page.waitForTimeout(1500)
-    }
+  const blocked = page.locator(`${FOOT} .db-maintenance-reason`).first()
+  const editor = page.locator('[aria-label="SQL 编辑器"]')
+  if (await editor.count()) {
+    await editor.click({ timeout: 5000 }).catch(() => {})
+    await page.keyboard.press('Control+A')
+    await page.keyboard.type(SQL_TEXT)
+    await page.keyboard.press('Control+Enter')
+    await page.waitForTimeout(1500)
   }
   await blocked.waitFor({ timeout: 5000 }).catch(() => {})
   await page.waitForTimeout(150)
@@ -608,11 +592,27 @@ try {
     existence: 'fail',
     geometry: 'n/a',
     behavior: 'n/a',
-    geometryDetail: (error instanceof Error ? error.message.split('\n')[0] : String(error)) + ' | CALLS:' + executeCalls + ' | ERR:' + pageErrors.slice(0, 3).join(' / ') + ' | TEXT:' + snapshot.replace(/\s+/g, ' ').slice(0, 200),
+    geometryDetail: (error instanceof Error ? error.message.split('\n')[0] : String(error)) + ' | CALLS:' + executeCalls + ' | ERR:' + runtimeDiagnostics.slice(0, 3).map(item => item.text).join(' / ') + ' | TEXT:' + snapshot.replace(/\s+/g, ' ').slice(0, 200),
     behaviorDetail: '',
   })
 } finally {
   await browser.close()
+}
+
+// 页面运行时异常与未批准的 console.error 各自成为一条失败项：报告、退出码与 CI 阻断同源，
+// 不允许再出现「报告里有错误但退出码仍为 0」。
+const runtimeFailures = runtimeFailureItems(runtimeDiagnostics, { region: 'RUNTIME' })
+for (const item of runtimeFailures) {
+  results.push({
+    id: item.id,
+    name: item.name,
+    selector: '',
+    existence: 'fail',
+    geometry: 'n/a',
+    behavior: 'n/a',
+    geometryDetail: item.reason,
+    behaviorDetail: '',
+  })
 }
 
 const failed = results.filter(row => [row.existence, row.geometry, row.behavior].includes('fail'))
@@ -628,6 +628,7 @@ const summary = {
     fail: failed.length,
   },
   failed: failed.map(row => row.id),
+  pageErrorCount: runtimeDiagnostics.length,
   results,
 }
 await writeFile(resolve(outdir, 'gate-summary.json'), JSON.stringify(summary, null, 2))

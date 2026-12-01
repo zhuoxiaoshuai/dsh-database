@@ -12,7 +12,7 @@
  */
 import { launchBrowser } from './lib/browser.mjs'
 import { startFixtureServer } from './lib/fixture-server.mjs'
-import { ACTIVATE_FAILURE_TEXT, clearKeepPass, escClosePass, formatOcclusion, overlapArea, summarizeOcclusion, TOAST_OCCLUSION_TARGETS } from './lib/acceptance-shared.mjs'
+import { ACTIVATE_FAILURE_TEXT, BENIGN_CONSOLE_ERROR_PATTERNS, clearKeepPass, escClosePass, formatOcclusion, isApprovedConsoleNoise, overlapArea, runtimeFailureItems, summarizeOcclusion, TOAST_OCCLUSION_TARGETS } from './lib/acceptance-shared.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -154,16 +154,22 @@ await build({
   entryNames: 'fixture',
   assetNames: 'fixture',
 })
-await writeFile(resolve(outdir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
+await writeFile(resolve(outdir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
 
 const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 page.setDefaultTimeout(10000)
 const pageErrors = []
-page.on('pageerror', error => pageErrors.push(error.message))
+const runtimeDiagnostics = []
+const recordRuntimeIssue = (kind, text, step = 'boot', url = '') => {
+  pageErrors.push(text)
+  runtimeDiagnostics.push({ kind, text, step, url, approved: kind === 'console.error' && isApprovedConsoleNoise(text, BENIGN_CONSOLE_ERROR_PATTERNS) })
+}
+page.on('pageerror', error => recordRuntimeIssue('pageerror', error.message))
 page.on('console', async message => {
   if (message.type() !== 'error') return
   const step = await page.evaluate(() => window.__step || 'boot').catch(() => 'boot')
+  const url = message.location().url
   const parts = []
   for (const arg of message.args()) {
     try {
@@ -171,7 +177,7 @@ page.on('console', async message => {
       if (text) parts.push(text)
     } catch { /* 句柄不可序列化时退回文本 */ }
   }
-  pageErrors.push(`[${step}] ${parts.join(' | ') || message.text()}`)
+  recordRuntimeIssue('console.error', `[${step}] ${parts.join(' | ') || message.text()}`, step, url)
 })
 const mark = name => page.evaluate(value => { window.__step = value }, name)
 
@@ -399,8 +405,10 @@ async function assertNoOverlap(id, aSelector, bSelector, reason) {
   record(id, area > 1 ? 'fail' : 'pass', area > 1 ? `相交面积 ${Math.round(area)}px²` : '不相交', { a, b })
 }
 
+let fixtureServer
 try {
-  await page.goto(`http://127.0.0.1:${(await startFixtureServer(outdir)).address().port}/`)
+  fixtureServer = await startFixtureServer(outdir)
+  await page.goto(`http://127.0.0.1:${fixtureServer.address().port}/`)
   await mark('boot')
 
   await page.locator('[data-conversation="whole-page"]').waitFor()
@@ -448,16 +456,12 @@ try {
     await page.waitForTimeout(200)
     const reopened = await page.locator('.db-grid-search-input').isVisible().catch(() => false)
     record('BHV-05a', escClosePass({ visible: visibleAfterEsc, value: cleared, onGrid, reopened }) ? 'pass' : 'fail', `Esc 关闭=${!visibleAfterEsc} 值=${JSON.stringify(cleared)} 焦点回网格=${onGrid} 重开=${reopened}`)
-    // B13b：清除按钮只清空、不关闭、焦点留在输入框（三项 AND）。
-    const clearInput = page.locator('.db-grid-search-input')
-    await clearInput.fill('1000')
-    await page.waitForTimeout(200)
-    await page.locator('.db-grid-search-hint').first().click()
-    await page.waitForTimeout(250)
-    const visibleAfterClear = await page.locator('.db-query-result-search-slot .db-grid-search').isVisible().catch(() => false)
-    const valueAfterClear = await page.locator('.db-grid-search-input').inputValue().catch(() => null)
-    const focusInInput = await page.evaluate(() => !!document.activeElement?.classList.contains('db-grid-search-input'))
-    record('BHV-05b', clearKeepPass({ visible: visibleAfterClear, value: valueAfterClear, focusInInput }) ? 'pass' : 'fail', `清除 关闭=${!visibleAfterClear} 值=${JSON.stringify(valueAfterClear)} 焦点在输入框=${focusInInput}`)
+    // B13b：条尾「Esc 清除」提示已按用户 2026-11-15 裁决删除（清除按钮随之退役）；
+    // 改为守护替代形态：条内无 .db-grid-search-hint，关闭钮常驻且在条尾。
+    const hintCount = await page.locator('.db-grid-search-hint').count()
+    const closeVisible = await page.locator('.db-grid-search > button[aria-label="关闭查找"]').first().isVisible().catch(() => false)
+    const barVisible = await page.locator('.db-query-result-search-slot .db-grid-search').isVisible().catch(() => false)
+    record('BHV-05b', barVisible && closeVisible && hintCount === 0 ? 'pass' : 'fail', `提示元素=${hintCount} 关闭钮可见=${closeVisible} 查找条可见=${barVisible}`)
     if (await page.locator('.db-grid-search-input').isVisible().catch(() => false)) await page.keyboard.press('Escape')
     await settle()
   } else {
@@ -692,9 +696,13 @@ try {
 } catch (error) {
   record('RUN', 'fail', `验收流程中断：${error instanceof Error ? error.message : String(error)}`)
 } finally {
-  await browser.close()
+  try { await browser.close() } finally {
+    if (fixtureServer) await new Promise(resolveClose => fixtureServer.close(resolveClose))
+  }
 }
 
+// 页面运行异常与未批准 console.error 必须进入失败项和退出码，不能只留在诊断字段。
+checks.push(...runtimeFailureItems(runtimeDiagnostics).map(item => ({ ...item, detail: item.reason })))
 const failed = checks.filter(item => item.status === 'fail')
 const summary = {
   status: failed.length ? 'FAIL' : 'PAGE_PASS',
@@ -704,6 +712,7 @@ const summary = {
   checks,
   counts: { pass: checks.filter(item => item.status === 'pass').length, fail: failed.length, skip: checks.filter(item => item.status === 'skip').length },
   pageErrors,
+  runtimeDiagnostics,
 }
 await writeFile(resolve(outdir, 'summary.json'), JSON.stringify(summary, null, 2))
 console.log(JSON.stringify({ status: summary.status, counts: summary.counts, screenshots, pageErrors }, null, 2))

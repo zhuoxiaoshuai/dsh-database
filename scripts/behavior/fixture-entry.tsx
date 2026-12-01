@@ -152,18 +152,6 @@ window.__behavior = {
       focused: document.activeElement === input,
     }
   },
-  maintenanceToggle: () => {
-    const button = document.querySelector('.db-maintenance-toggle')
-    if (!button) return null
-    const reason = button.querySelector('.db-maintenance-reason')
-    return {
-      ariaDisabled: button.getAttribute('aria-disabled'),
-      ariaPressed: button.getAttribute('aria-pressed'),
-      label: (button.textContent || '').trim(),
-      title: button.getAttribute('title'),
-      reasonVisible: reason ? reason.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : false,
-    }
-  },
 }
 
 window.fixture = {

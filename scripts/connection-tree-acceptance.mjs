@@ -22,7 +22,7 @@ await build({
       import './src/client/style.css'
 
       const conn = (id, name, folderId) => ({
-        id, name, dialect: 'mysql', environment: 'sit', database: 'app', live: false,
+        id, name, dialect: 'mysql', environment: 'sit', database: 'app', live: true,
         ...(folderId ? { folderId } : {}),
       })
       const initialFolders = [
@@ -41,6 +41,9 @@ await build({
       function Fixture() {
         const [connections, setConnections] = useState(initialConnections)
         const [folders, setFolders] = useState(initialFolders)
+        const [expandedIds, setExpandedIds] = useState([])
+        const [calls, setCalls] = useState([])
+        const toggleExpanded = id => setExpandedIds(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id])
         return <div className="db-workbench" style={{ height: '100%' }}>
           <div style={{ width: 320, height: '100%', overflow: 'auto', borderRight: '1px solid #ddd' }}>
             <ConnectionTreeList
@@ -48,27 +51,32 @@ await build({
               folders={folders}
               activeId="c1"
               search=""
-              onAddConnection={() => undefined}
+              onAddConnection={folderId => setCalls(list => [...list, { addConnection: folderId || '' }])}
+              onDeleteMany={selection => setCalls(list => [...list, { delete: selection }])}
+              onCollapseAll={() => setExpandedIds([])}
               onArrange={(nextConnections, nextFolders) => {
                 setConnections(nextConnections)
                 setFolders(nextFolders)
                 return true
               }}
-              renderConnection={(item, drag, depth) => <ConnectionTreeBranch
+              renderConnection={(item, drag, depth, picked, togglePick) => <ConnectionTreeBranch
                 key={item.id}
                 item={item}
                 depth={depth}
                 drag={drag}
+                picked={picked}
+                onTogglePick={togglePick}
                 selected={item.id === 'c1'}
                 connecting={false}
                 treeBusy={false}
                 search=""
                 catalogRoot=""
-                expanded={false}
+                sourceTree={expandedIds.includes(item.id) ? <div data-fixture-source={item.id} style={{ height: 20 }} /> : undefined}
+                expanded={expandedIds.includes(item.id)}
                 onPick={() => undefined}
                 onConnect={() => undefined}
                 onEdit={() => undefined}
-                onToggleExpanded={() => undefined}
+                onToggleExpanded={() => toggleExpanded(item.id)}
                 onRefresh={() => undefined}
                 onFilter={() => undefined}
                 onActivateRoot={() => undefined}
@@ -80,6 +88,7 @@ await build({
           <output id="state" hidden>{JSON.stringify({
             folders: folders.map(folder => ({ id: folder.id, name: folder.name, parentId: folder.parentId || '' })),
             connections: connections.map(connection => ({ id: connection.id, folderId: connection.folderId || '' })),
+            calls,
           })}</output>
         </div>
       }
@@ -118,20 +127,28 @@ const folderBox = async label => {
   return box
 }
 const state = async () => JSON.parse(await page.locator('#state').textContent())
+/** 行内按下点：X 落在图标列右侧（避开行首多选槽 14px 与箭头 14px），保证起拖而不是点控件。 */
+const GRAB_X = 84
 const press = async (box, offset = 6) => {
-  await page.mouse.move(box.x + 40, box.y + offset)
+  await page.mouse.move(box.x + GRAB_X, box.y + offset)
   await page.mouse.down()
 }
 const lift = async (box, offset = 6, distance = 8) => {
-  await page.mouse.move(box.x + 40, box.y + offset + 3)
+  await page.mouse.move(box.x + GRAB_X, box.y + offset + 3)
   assert.equal(await page.locator('[data-drag-card]').count(), 0, '3px 位移不得拿起')
-  await page.mouse.move(box.x + 40, box.y + offset + distance)
+  await page.mouse.move(box.x + GRAB_X, box.y + offset + distance)
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
   assert.equal(await page.locator('[data-drag-card]').count(), 1, '4px 后必须立即拿起（禁止长按等待）')
+}
+/** 树默认全折叠；除「默认折叠」用例外，其余用例先一键展开，保持原有可操作性。 */
+const openAll = async () => {
+  const toggle = page.getByRole('button', { name: '展开全部' })
+  if (await toggle.count()) await toggle.click()
 }
 const reset = async () => {
   await page.reload()
   await page.locator('.db-conn-tree').waitFor()
+  await openAll()
 }
 
 try {
@@ -164,8 +181,14 @@ try {
     const draft = page.locator('[data-inline-edit]')
     await draft.waitFor()
     const draftBox = await draft.boundingBox()
-    const parent = await folderBox('生产库')
-    assert.ok(Math.abs((draftBox.x - parent.x) - 14) <= 1, `子级草稿缩进应为 14px（实际 ${draftBox.x - parent.x}）`)
+    // 缩进由行内 padding-left 表达（树轨样式），按内容起点比较，避免把外层分支盒子当成内容起点。
+    const indent = await page.evaluate(() => {
+      const draftRow = document.querySelector('[data-inline-edit] > .db-tree-row')
+      const folderRow = document.querySelector('[data-tree-kind="folder"][data-tree-id="f1"] > .db-tree-folder > .db-tree-row')
+      const contentLeft = node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft)
+      return draftRow && folderRow ? contentLeft(draftRow) - contentLeft(folderRow) : NaN
+    })
+    assert.ok(Math.abs(indent - 18) <= 1, `子级草稿缩进应为 18px（实际 ${indent}）`)
     const first = await rowBox('c2')
     assert.ok(Math.abs((draftBox.y + draftBox.height) - first.y) <= 1, '子级草稿应紧贴第一个连接上方')
     await page.getByLabel('文件夹名称').press('Escape')
@@ -180,6 +203,65 @@ try {
     await page.getByLabel('文件夹名称').fill('临时归档')
     await page.keyboard.press('Tab')
     await folderRow('临时归档').locator(':scope > .db-tree-folder > .db-tree-row').waitFor()
+  })
+
+  // 3.5 默认全折叠 + 一键展开/折叠（只到「连接」这一层，不展开目录子树）
+  await wait('默认全折叠，一键展开/折叠到连接层', async () => {
+    await page.reload()
+    await page.locator('.db-conn-tree').waitFor()
+    assert.equal(await page.getByLabel('展开 生产库').getAttribute('aria-expanded'), 'false', '文件夹默认折叠')
+    assert.equal(await page.locator('[data-fixture-source]').count(), 0, '连接子树默认折叠')
+    assert.equal(await rowOf('c2').count(), 0, '折叠文件夹内的连接不可见')
+    assert.equal(await page.getByRole('button', { name: '展开全部' }).count(), 1, '默认显示「展开全部」')
+    await openAll()
+    assert.equal(await page.getByLabel('折叠 生产库').getAttribute('aria-expanded'), 'true', '一键展开后文件夹打开')
+    await rowOf('c4').waitFor()
+    assert.equal(await page.locator('[data-fixture-source]').count(), 0, '一键展开不展开连接的目录子树')
+    await page.getByRole('button', { name: '折叠全部' }).click()
+    await page.waitForFunction(() => !document.querySelector('[data-tree-kind="folder"][data-tree-id="f1"] [aria-expanded="true"]'), null, { timeout: 4000 })
+    assert.equal(await rowOf('c2').count(), 0, '一键折叠后子树收起')
+    assert.equal(await page.getByRole('button', { name: '展开全部' }).count(), 1)
+  })
+
+  // 3.6 文件夹「+」小菜单：新建子连接带上 folderId
+  await wait('文件夹 + 菜单新建子连接', async () => {
+    await reset()
+    await folderRow('生产库').hover()
+    await page.getByLabel('在 生产库 中新建').click()
+    assert.equal(await page.locator('[role="menuitem"]').count(), 2, '「+」菜单只提供新建子连接/新建子文件夹')
+    await page.getByRole('menuitem', { name: '新建子连接' }).click()
+    await page.waitForFunction(() => (JSON.parse(document.getElementById('state').textContent).calls || []).some(call => call.addConnection === 'f1'), null, { timeout: 4000 })
+  })
+
+  // 3.7 行首复选框多选：连接 + 文件夹混合，支持全选后一次批量删除
+  await wait('复选框多选连接与文件夹并批量删除', async () => {
+    await reset()
+    await rowOf('c0').hover()
+    await page.locator('[data-connection-id="c0"] .db-tree-pick input').check()
+    const folderOwnRow = page.locator('[data-tree-kind="folder"][data-tree-id="f3"] > .db-tree-folder > .db-tree-row')
+    await folderOwnRow.hover()
+    await folderOwnRow.locator('.db-tree-pick input').check()
+    const bar = page.locator('.db-tree-selection')
+    await bar.waitFor()
+    assert.equal(await bar.getByRole('button', { name: '移动到文件夹' }).count(), 0, '批量条不再提供移动')
+    await bar.locator('.db-tree-selection-pick input').check()
+    await bar.getByRole('button', { name: '删除' }).click()
+    await page.waitForFunction(() => (JSON.parse(document.getElementById('state').textContent).calls || []).some(call => call.delete), null, { timeout: 4000 })
+    const called = (await state()).calls.find(call => call.delete).delete
+    assert.deepEqual(called, { connections: ['c0', 'c1', 'c2', 'c3', 'c4', 'c5'], folders: ['f1', 'f2', 'f3'] }, '全选应覆盖全部连接与文件夹')
+    assert.equal(await page.locator('.db-tree-selection').count(), 0, '删除后清空选中')
+  })
+
+  // 3.8 连接行：单击不展开，双击展开/收起（拖拽另行验证）
+  await wait('双击连接行展开收起', async () => {
+    await page.reload()
+    await page.locator('.db-conn-tree').waitFor()
+    await rowOf('c0').click()
+    assert.equal(await page.locator('[data-fixture-source="c0"]').count(), 0, '单击不得展开连接子树')
+    await rowOf('c0').dblclick()
+    await page.locator('[data-fixture-source="c0"]').waitFor()
+    await rowOf('c0').dblclick()
+    await page.locator('[data-fixture-source="c0"]').waitFor({ state: 'detached' })
   })
 
   // 4. 4px 拿起、源行隐藏、扁插线、按拿起后布局命中、落位
@@ -234,9 +316,9 @@ try {
   // 7. 右键不启拖
   await wait('右键不启拖只弹菜单', async () => {
     const source = await rowBox('c0')
-    await page.mouse.move(source.x + 40, source.y + 8)
+    await page.mouse.move(source.x + GRAB_X, source.y + 8)
     await page.mouse.down({ button: 'right' })
-    await page.mouse.move(source.x + 60, source.y + 30)
+    await page.mouse.move(source.x + GRAB_X + 20, source.y + 30)
     assert.equal(await page.locator('[data-drag-card]').count(), 0, '右键不得进入拖拽')
     assert.notEqual(await page.locator('[data-connection-id="c0"]').evaluate(node => getComputedStyle(node).display), 'none')
     await page.mouse.up({ button: 'right' })
@@ -265,7 +347,7 @@ try {
     await press(source)
     await lift(source)
     const folder = await folderBox('生产库')
-    await page.mouse.move(folder.x + 40, folder.y + folder.height / 2)
+    await page.mouse.move(folder.x + GRAB_X, folder.y + folder.height / 2)
     await page.locator('[data-tree-drop-line]').waitFor()
     assert.equal(await page.locator('.db-conn-tree').getAttribute('data-drop-kind'), 'folder')
     assert.equal(await page.locator('.db-conn-tree').getAttribute('data-drop-id'), 'f1')
@@ -280,7 +362,7 @@ try {
     })
     const line = await page.locator('[data-tree-drop-line]').boundingBox()
     const root = await page.locator('.db-conn-tree').boundingBox()
-    assert.ok(Math.abs((line.x - root.x) - 18) <= 1, `子级插线缩进应为 18px（实际 ${line.x - root.x}）`)
+    assert.ok(Math.abs((line.x - root.x) - 22) <= 1, `子级插线缩进应为 22px（实际 ${line.x - root.x}）`)
     await page.mouse.up()
     await page.waitForFunction(() => {
       const current = JSON.parse(document.getElementById('state').textContent)
@@ -318,7 +400,7 @@ try {
       '被拖文件夹必须连同子树从布局中隐藏',
     )
     const target = await folderBox('生产库')
-    await page.mouse.move(target.x + 40, target.y + target.height / 2)
+    await page.mouse.move(target.x + GRAB_X, target.y + target.height / 2)
     await page.locator('[data-tree-drop-line]').waitFor()
     assert.equal(await page.locator('.db-conn-tree').getAttribute('data-drop-kind'), 'folder')
     assert.equal(await page.locator('.db-conn-tree').getAttribute('data-drop-id'), 'f1')
@@ -356,7 +438,7 @@ try {
     await press(source)
     await lift(source)
     const target = await folderBox('生产库')
-    await page.mouse.move(target.x + 40, target.y + 3)
+    await page.mouse.move(target.x + GRAB_X, target.y + 3)
     await page.locator('[data-tree-drop-line]').waitFor()
     assert.equal(await page.locator('.db-conn-tree').getAttribute('data-drop-kind'), 'folder')
     assert.equal(await page.locator('.db-conn-tree').getAttribute('data-drop-id'), 'f1')

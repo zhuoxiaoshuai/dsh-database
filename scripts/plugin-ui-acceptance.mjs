@@ -42,7 +42,7 @@ await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   const cache=new SchemaCache(bridge.catalog);
   const record={events:[],dialect:'mysql',initiator:'user',type:'query',operation:'SELECT',executionId:'one',sourceId:'mysql',title:'执行记录',connectionId:'mysql',generation:'g1',connectionName:'mysql',status:'succeeded',createdAt:new Date().toISOString(),sql:'SELECT 1'};
   function App(){const theme=useWorkbenchTheme();const [dialect,setSource]=useState(initialSource),[form,setForm]=useState(false),[layout,setLayout]=useState('shell'),[key,setKey]=useState(''),[version,setVersion]=useState(0);source=dialect;
-    window.fixture={calls,setSource,setForm,setLayout,setLive:live=>{connections[dialect]={...connections[dialect],live};setVersion(value=>value+1)},setResult:()=>setKey(String(Date.now())),setTheme:setWorkbenchTheme,custom:()=>{const base=workbenchThemes['mist-green'];workbenchThemes.test={...base,shared:{...base.shared,'--db-radius-control':'11px','--db-radius-panel':'12px','--db-radius-overlay':'14px','--db-border-width':'2px'},light:{...base.light,'--db-accent':'#536E87','--db-shadow':'0 2px 12px #536E8740'},dark:{...base.dark}};setWorkbenchTheme({paletteId:'test',mode:'light'})}};
+    window.fixture={calls,setSource,setForm,setLayout,setLive:live=>{connections[dialect]={...connections[dialect],live};setVersion(value=>value+1)},setResult:()=>setKey(String(Date.now())),setTheme:setWorkbenchTheme,custom:()=>{const base=workbenchThemes['mist-green'];workbenchThemes.test={...base,shared:{...base.shared,'--db-radius-control':'11px','--db-radius-panel':'12px','--db-radius-overlay':'14px','--db-border-width':'2px'},light:{...base.light,'--db-accent':'#1A5FA8','--db-shadow':'0 2px 12px #1A5FA840'},dark:{...base.dark}};setWorkbenchTheme({paletteId:'test',mode:'light'})}};
     return <div className={'db-workbench'+(theme.dark?' db-dark':'')} {...theme.attributes} style={theme.style} data-instance="main">
     {layout==='shell'&&<WorkbenchShell key={dialect} bridge={bridge} conversationId="fixture" connection={connections[dialect]} connections={Object.values(connections)} folders={scenario==='long'?[{id:'environment',name:'多层文件夹 / 测试环境'},{id:'nested',parentId:'environment',name:'第二层 / '+('长名称'.repeat(10))}]:[]} onPick={id=>setSource(id)} onAdd={()=>setForm(true)} onEdit={()=>setForm(true)}/>}
     {layout==='contract'&&<div className="db-source-workspace" style={{padding:16}}>
@@ -88,21 +88,36 @@ try{
   }
   for(const dialect of ['redis','kafka']){
     await resize(1200);await page.evaluate(d=>window.fixture.setSource(d),dialect)
-    await root.locator('.db-search-tree:visible').waitFor()
-    if(dialect==='redis')await root.locator('.db-tree-label[title="db0"]').click()
-    if(dialect==='redis')await root.locator('button[title="sample:key"]').click();else await root.getByRole('button',{name:'orders',exact:true}).click()
-    const heading=root.locator('.db-resource-heading:visible h3');await heading.waitFor()
+    const heading=root.locator('.db-resource-heading:visible h3')
+    if(dialect==='redis'){
+      await root.locator('.db-search-tree:visible').waitFor()
+      await root.locator('button[data-title="sample:key"]').click()
+      await heading.waitFor()
+    }else{
+      await heading.filter({hasText:'Topic 列表'}).waitFor()
+      const topic=root.locator('.db-table tbody tr').filter({hasText:'orders'})
+      await topic.dblclick();await heading.filter({hasText:'orders'}).waitFor()
+      await root.getByRole('button',{name:'展开 kafka',exact:true}).click()
+      await root.locator('.db-object-sidebar .db-tree-label[data-title="orders"]').waitFor()
+    }
+    await page.waitForTimeout(250)
     const text=await heading.textContent(),calls=await page.evaluate(()=>window.fixture.calls.length)
     await page.evaluate(()=>window.fixture.setLive(false));await page.waitForTimeout(80)
     assert.equal(await heading.textContent(),text)
     await page.evaluate(()=>window.fixture.setLive(true));await page.waitForTimeout(80)
     assert.equal(await heading.textContent(),text)
-    await root.getByRole('button',{name:dialect==='redis'?'收起 Key 列表':'收起 Topic 列表',exact:true}).click()
-    await root.getByRole('button',{name:dialect==='redis'?'打开 Key 列表':'打开 Topic 列表',exact:true}).first().click()
+    if(dialect==='redis'){
+      await root.getByRole('button',{name:'收起 Key 列表',exact:true}).click()
+      await root.getByRole('button',{name:'打开 Key 列表',exact:true}).first().click()
+    }
     await resize(944);await theme('dark')
-    assert.equal(await page.evaluate(()=>window.fixture.calls.length),calls,'layout and same-generation live projection must not read again')
+    assert.equal(await page.evaluate(()=>window.fixture.calls.length),calls,dialect+' layout and same-generation live projection must not read again: '+JSON.stringify(await page.evaluate(start=>window.fixture.calls.slice(start),calls)))
+    if(dialect==='kafka'){
+      await root.getByRole('button',{name:'返回列表',exact:true}).click();await heading.filter({hasText:'Topic 列表'}).waitFor()
+      await root.locator('.db-table tbody tr').filter({hasText:'orders'}).dblclick();await heading.filter({hasText:'orders'}).waitFor()
+    }
   }
-  checks.push('Redis and Kafka retain selected content through same-generation offline/online, collapse, resize and theme without extra reads')
+  checks.push('Redis and Kafka retain selected content through same-generation offline/online, resize and theme without extra reads; list/detail navigation stays usable')
   for(const dialect of ['mysql','oracle','oceanbase-oracle','redis','kafka','nacos']){
     await page.evaluate(d=>window.fixture.setSource(d),dialect);await resize(944)
     await root.evaluate(el=>{el.style.zoom='1.5';el.style.width='629px'})
@@ -151,14 +166,14 @@ try{
   assert.equal(await root.getByLabel('测试筛选').inputValue(),'draft')
   assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c==='disabled'||c==='busy')),false)
   checks.push('source-independent public heading, priority, disabled reason, busy, danger overflow, keyboard and focus restoration; long title, filters and metrics at four widths and both themes')
-  await layout('shell');await resize(768);await page.evaluate(()=>window.fixture.setForm(true));const dialog=root.getByRole('dialog',{name:'新建数据库连接'})
+  await layout('shell');await resize(768);await page.evaluate(()=>window.fixture.setForm(true));const dialog=page.getByRole('dialog',{name:'新建数据库连接'});await dialog.waitFor()
   for(const dialect of ['MySQL','Oracle','Redis','Kafka','Nacos']){
     await dialog.getByRole('button',{name:dialect,exact:true}).click();await dialog.getByRole('button',{name:'连接',exact:true}).waitFor();assert.equal(await dialog.locator('.db-primary').count(),1)
     for(const width of [420,768,944,1200]){await resize(width);for(const mode of ['light','dark']){await theme(mode);await overflow();assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);await root.screenshot({path:resolve(out,`connection-${dialect}-${width}-${mode}.png`),animations:'disabled'})}}
     if(['Redis','Kafka','Nacos'].includes(dialect)){assert.equal(await dialog.locator('details').getAttribute('open'),null);await dialog.locator('summary').click();assert.notEqual(await dialog.locator('details').getAttribute('open'),null)}
     assert.equal(await dialog.locator('.db-connection-form-nav').count(),0,'导航行已并入标题栏')
     assert.equal(await dialog.locator('.db-dialog-badge').innerText(),dialect,'类型徽章与标题同行')
-    assert.equal(await dialog.locator('.db-dialog-heading').evaluate(el=>Math.round(el.getBoundingClientRect().height)),31,'标题栏仍是一行 31px（v4 定稿）')
+    assert.equal(await dialog.locator('.db-dialog-heading').evaluate(el=>Math.round(el.getBoundingClientRect().height)),44,'连接弹窗标题栏 44px（exec 对齐定稿）')
     assert.equal(await dialog.locator('.db-dialog-heading .db-dialog-context').count(),0,'标题只占一行')
     await dialog.getByRole('button',{name:'返回选择连接类型'}).click()
   }
@@ -170,7 +185,6 @@ try{
     statePage.on('pageerror',e=>errors.push(e.message))
     await statePage.goto(`http://127.0.0.1:${server.address().port}/?source=${source}&scenario=${scenario}`)
     const stateRoot=statePage.locator('[data-instance=main]');await stateRoot.locator('.db-task-strip').waitFor()
-    if(source==='redis'&&!['offline','long'].includes(scenario)){const database=stateRoot.locator('.db-tree-label[title="db0"]');if(await database.count())await database.click()}
     if(scenario==='error')await statePage.getByText('受控读取失败，保留当前工作区',{exact:false}).first().waitFor({state:'attached'})
     for(const width of [420,768,944,1200])for(const mode of ['light','dark']){
       await stateRoot.evaluate((el,w)=>el.style.width=w+'px',width)

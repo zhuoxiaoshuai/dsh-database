@@ -43,7 +43,7 @@ const packOutput = await command(process.execPath, [npmCli, 'pack', '--json', '-
 const jsonStart = Math.max(packOutput.lastIndexOf('\n['), packOutput.startsWith('[') ? 0 : -1)
 if (jsonStart < 0) throw new Error(`npm pack did not return JSON: ${packOutput.slice(-1000)}`)
 const [packed] = JSON.parse(packOutput.slice(jsonStart).trim())
-for (const file of packed.files) assert.ok(/^(?:lib\/data-sources\/oceanbase-oracle\/(?:licenses\/)?[a-zA-Z0-9_.-]+\.(?:jar|txt|md)|lib\/shared\/(?:[a-z-]+\/)*[a-z-]+\.mjs|docs\/[a-zA-Z0-9_./-]+\.md|dsh-database\.cmd|lib\/(?:launch|serve|runtime-[a-zA-Z0-9_-]+)\.js|lib\/preview\/[a-zA-Z0-9_./-]+)$/.test(file.path) || /^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
+for (const file of packed.files) assert.ok(/^(?:lib\/data-sources\/oceanbase-oracle\/(?:licenses\/)?[a-zA-Z0-9_.-]+\.(?:jar|txt|md)|lib\/shared\/(?:[a-z-]+\/)*[a-z-]+\.mjs|docs\/[a-zA-Z0-9_./-]+\.md|dsh-database\.cmd|lib\/(?:launch|serve|runtime-[a-zA-Z0-9_-]+)\.js|lib\/client\.js\.map|lib\/preview\/[a-zA-Z0-9_./-]+)$/.test(file.path) || /^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
 const tarball = join(run, packed.filename)
 await mkdir(profile, { recursive: true })
 // Thin mode uses pure JS; explicitly decline the driver's optional native installation check.

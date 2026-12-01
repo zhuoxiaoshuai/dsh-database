@@ -29,13 +29,13 @@ async function readFoot(page) {
       scrollW: el.scrollWidth, clientW: el.clientWidth, scrollH: el.scrollHeight, clientH: el.clientHeight,
       ariaPressed: el.getAttribute('aria-pressed'), ariaDisabled: el.getAttribute('aria-disabled'), box: box(el),
     } : null
-    const buttons = [...(actions?.querySelectorAll('button') || [])].map(el => ({ ...field(el), name: el.getAttribute('aria-label') || el.textContent?.trim() || '' }))
+    const buttons = [...(actions?.querySelectorAll('button') || [])].map(el => ({ ...field(el), action: el.getAttribute('data-db-action'), name: el.getAttribute('aria-label') || el.textContent?.trim() || '' }))
     const footStyle = style(foot)
     return {
       foot: { ...box(foot), bg: footStyle?.backgroundColor, borderTopColor: footStyle?.borderTopColor, borderTopWidth: footStyle?.borderTopWidth, paddingLeft: footStyle?.paddingLeft, paddingRight: footStyle?.paddingRight, flexWrap: footStyle?.flexWrap, scrollW: foot?.scrollWidth, clientW: foot?.clientWidth, scrollH: foot?.scrollHeight, clientH: foot?.clientHeight, color: footStyle?.color, fontSize: footStyle?.fontSize },
       summary: field(document.querySelector('.db-query-result-summary')),
       hint: field(document.querySelector('.db-sql-foot-hint')),
-      maint: field(document.querySelector('.db-maintenance-toggle')),
+      maint: field(document.querySelector('.db-maintenance-reason')?.parentElement),
       actions: { box: box(actions), scrollW: actions?.scrollWidth, clientW: actions?.clientWidth },
       buttons,
     }
@@ -65,18 +65,19 @@ async function editCell(page, row, column, label, value) {
 }
 
 async function enableMaintenance(page) {
-  await page.waitForFunction(() => document.querySelector('.db-maintenance-toggle')?.textContent?.includes('开启维护'), null, { timeout: 15000 })
-  await page.locator('.db-maintenance-toggle').click()
-  await page.waitForFunction(() => document.querySelector('.db-maintenance-toggle')?.textContent?.includes('关闭维护'), null, { timeout: 15000 })
+  // 维护入口已删除：能力检查完成后 td[data-editable="true"] 自然出现，写入时按需惰性重绑。
+  await page.waitForSelector('.db-query-result-grid td[data-editable="true"]', { timeout: 15000 })
   return page.evaluate(() => {
-    const el = document.querySelector('.db-maintenance-toggle')
-    const style = getComputedStyle(el)
-    return { text: el.textContent.trim(), visibleText: el.innerText.trim(), color: style.color, bg: style.backgroundColor, ariaPressed: el.getAttribute('aria-pressed'), scrollW: el.scrollWidth, clientW: el.clientWidth }
+    const reason = document.querySelector('.db-maintenance-reason')
+    if (!reason) return { text: '', visibleText: '', color: null, bg: null, scrollW: 0, clientW: 0 }
+    const host = reason.parentElement
+    const style = getComputedStyle(reason)
+    return { text: host.textContent.trim(), visibleText: reason.innerText.trim(), color: style.color, bg: style.backgroundColor, scrollW: reason.scrollWidth, clientW: reason.clientWidth }
   })
 }
 
 async function submitSave(page) {
-  // 保存修改是「更多维护操作」菜单项（main-v2#L1374），不再直出在页脚。
+  // 四个维护动作已直出页脚；定位只用冻结锚点 data-db-action，不依赖会变的 aria-label / 会被 tooltip 搬走的 title。
   await clickAction(page, '保存修改')
   await page.getByRole('dialog').waitFor()
   const dialog = (await page.getByRole('dialog').innerText()) || ''
@@ -85,12 +86,12 @@ async function submitSave(page) {
   return dialog
 }
 
+const ACTION_BY_NAME = { 新增: 'row-add', 删除: 'row-delete', 保存修改: 'row-save', 撤销修改: 'row-discard' }
+
 async function clickAction(page, name) {
-  const direct = page.getByRole('button', { name, exact: true })
-  if (await direct.count() && await direct.first().isVisible()) { await direct.first().click(); return 'direct' }
-  await page.getByRole('button', { name: '更多维护操作' }).click()
-  await page.getByRole('menuitem', { name, exact: true }).click()
-  return 'menu'
+  const action = ACTION_BY_NAME[name]
+  await page.locator(`.db-query-result-foot .db-query-result-actions [data-db-action="${action}"]`).click()
+  return 'direct'
 }
 
 async function runUpdate(page) {
@@ -98,15 +99,11 @@ async function runUpdate(page) {
   await page.locator('td[data-row="0"][data-col="3"].is-cell-changed').waitFor()
   // 主按钮只在有未保存修改时可用；禁用→启用的底色有过渡，等稳定后再取实色。
   await page.waitForTimeout(300)
-  // 保存修改已收进「更多维护操作」菜单，菜单项只在展开时才有盒子，故先展开再取色。
-  await page.getByRole('button', { name: '更多维护操作' }).click()
-  await page.getByRole('menu').waitFor()
-  const saveColors = await page.getByRole('menuitem', { name: '保存修改', exact: true }).evaluate(node => {
+  // 「保存修改」已直出，直接读 row-save 的实色即可（菜单已移除，无展开这步）。
+  const saveColors = await page.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').evaluate(node => {
     const style = getComputedStyle(node)
     return { bg: style.backgroundColor, color: style.color, fg: style.webkitTextFillColor, weight: style.fontWeight }
   })
-  await page.keyboard.press('Escape')
-  await page.getByRole('menu').waitFor({ state: 'detached' })
   const tabs = await readTabOrder(page)
   const before = await readState(page)
   await clickAction(page, '保存修改')
@@ -143,28 +140,17 @@ async function runInsert(page) {
   }
 }
 
-async function runMenu(page) {
+async function runDeleteConfirm(page) {
+  // ⋯ 维护菜单已移除，但「删除行」仍需二次确认：改为直点 row-delete 验证弹窗与取消不产生 preview。
   await page.locator('td[data-row="1"][data-col="1"]').click()
-  await page.getByRole('button', { name: '更多维护操作' }).click()
-  await page.getByRole('menu').waitFor()
-  const items = await page.getByRole('menuitem').evaluateAll(nodes => nodes.map(node => ({ name: node.textContent?.trim() || '', disabled: node.getAttribute('aria-disabled') })))
-  await page.keyboard.press('Escape')
-  await page.getByRole('menu').waitFor({ state: 'detached' })
-  const escapeClosed = true
-  await page.getByRole('button', { name: '更多维护操作' }).click()
-  await page.getByRole('menu').waitFor()
-  await page.mouse.click(4, 4)
-  await page.getByRole('menu').waitFor({ state: 'detached' })
-  const outsideClosed = true
   const before = (await readState(page)).previews
-  await page.getByRole('button', { name: '更多维护操作' }).click()
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  await clickAction(page, '删除')
   await page.getByRole('dialog').waitFor()
   const deleteDialog = true
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   const after = (await readState(page)).previews
-  return { items, escapeClosed, outsideClosed, deleteDialog, deleteNoPreview: before === after }
+  return { deleteDialog, deleteNoPreview: before === after }
 }
 
 async function scanTruncated(page) {
@@ -175,7 +161,7 @@ async function scanTruncated(page) {
 }
 
 async function readTabOrder(page) {
-  await page.locator('.db-maintenance-toggle').focus()
+  await page.locator('.db-query-result-foot button').first().focus()
   const names = []
   for (let index = 0; index < 8; index += 1) {
     await page.keyboard.press('Tab')
@@ -195,19 +181,16 @@ async function measureMain(browser, { port, width, theme }) {
     const initial = await readFoot(page)
     const csv = await download(page, 'CSV').catch(error => ({ error: String(error) }))
     const json = await download(page, 'JSON').catch(error => ({ error: String(error) }))
-    // hover 口径：未开启维护（aria-pressed 未置位）时量悬停底色；开启态按设计由 accent/tint 覆盖（见 C04）。
-    await page.locator('.db-maintenance-toggle').hover()
-    await page.waitForTimeout(200)
-    const hoverBg = await page.evaluate(() => getComputedStyle(document.querySelector('.db-maintenance-toggle')).backgroundColor)
-    const enabled = await enableMaintenance(page)
+    // 维护入口已删除：等能力检查完成（可编辑列出现）后再执行写操作，写入时按需惰性重绑。
+    await enableMaintenance(page)
     const calls = (await readState(page)).calls
     const update = await runUpdate(page)
     const insert = await runInsert(page)
-    const menu = await runMenu(page)
+    const remove = await runDeleteConfirm(page)
     const after = await readFoot(page)
     const scan = await scanTruncated(page)
     const evidence = await shot(page, evidenceDir('GA-09'), evidenceRel('GA-09'), `GA-09-${width}-${theme}.png`)
-    return { initial, enabled, calls, csv, json, update, insert, menu, hoverBg, after, scan, evidence, errors }
+    return { initial, calls, csv, json, update, insert, remove, after, scan, evidence, errors }
   } finally {
     await page.close()
   }
@@ -216,12 +199,21 @@ async function measureMain(browser, { port, width, theme }) {
 async function measureNoCap(browser, { port, width, theme }) {
   const { page, errors } = await openResultPage(browser, { port, width, theme, cap: 'no' })
   try {
-    await page.waitForFunction(() => document.querySelector('.db-maintenance-toggle')?.textContent?.includes('不可维护'), null, { timeout: 15000 })
-    const maint = await bookField(page, '.db-maintenance-toggle')
-    // 「不可维护」按用户裁决只加 aria-disabled（保留 title 与点击看原因），Playwright 会按语义判为不可点，需 force 走真实 onClick。
-    await page.locator('.db-maintenance-toggle').click({ force: true })
-    await page.locator('.db-query-result-hint').waitFor({ state: 'attached' })
-    const hint = await bookField(page, '.db-query-result-hint')
+    await page.waitForFunction(() => (document.querySelector('.db-maintenance-reason')?.parentElement?.textContent || '').includes('不可维护'), null, { timeout: 15000 })
+    const maint = await page.evaluate(() => {
+      const reason = document.querySelector('.db-maintenance-reason')
+      if (!reason) return null
+      const host = reason.parentElement
+      return {
+        display: getComputedStyle(host).display,
+        visibleText: host.innerText.trim(),
+        text: host.textContent.trim(),
+        title: host.getAttribute('title'),
+        scrollW: host.scrollWidth,
+        clientW: host.clientWidth,
+      }
+    })
+    const hint = maint
     const evidence = await shot(page, evidenceDir('GA-09'), evidenceRel('GA-09'), `GA-09-${width}-${theme}-nomaint.png`)
     return { maint, hint, evidence, errors }
   } finally {
@@ -276,25 +268,20 @@ export async function verifyGa09({ browser, port }) {
       const ok = hint === null
       return { key: key(c), value: hint === null ? '不存在' : `${hint.display} · ${JSON.stringify(hint.visibleText)}`, diff: ok ? 0 : '页脚多出设计外说明', ok }
     }), evidence }),
-    makeItem({ id: 'GA-09-L05', item: '维护状态短词完整（开启/关闭）', design: { value: '开启维护 → 关闭维护', source: SRC.maint }, rows: combos.map(c => {
-      const start = c.main.initial.maint, enabled = c.main.enabled
-      const ok = start?.visibleText === '开启维护' && enabled.visibleText === '关闭维护' && start.scrollW <= start.clientW + 1 && enabled.scrollW <= enabled.clientW + 1
-      return { key: key(c), value: `${start?.visibleText} → ${enabled.visibleText}`, diff: ok ? 0 : '文案/裁切异常', ok }
-    }), evidence }),
+    // GA-09-L05「维护状态短词完整（开启/关闭）」随入口删除而作废：功能已移除，断言废止。
     makeItem({ id: 'GA-09-L06', item: '不可维护原因宽档完整（窄档整段隐藏）', design: { value: '不切半句', source: SRC.reason }, rows: combos.map(c => {
       const maint = c.noCap.maint
       const wide = c.width === 1440
       const ok = wide ? maint.scrollW <= maint.clientW + 1 : maint.visibleText === '不可维护' && maint.scrollW <= maint.clientW + 1
       return { key: key(c), value: `${maint.visibleText} (${maint.scrollW}/${maint.clientW})`, diff: ok ? 0 : wide ? '原因被 168px 截断' : '短词被截断', ok }
     }), evidence }),
-    makeItem({ id: 'GA-09-L07', item: '维护动作只走一个入口（新增/删除/保存修改/撤销修改在菜单内）', design: { value: '菜单：新增/删除/保存修改/撤销修改 + ⋯；CSV/JSON 仅结果头', source: `${SRC.actions} + main-v2#L1372-1374 + 2026-11-14 裁决（一处功能一个入口）` }, rows: combos.map(c => {
-      const missing = ['保存修改', '新增'].filter(label => !reachable(c, label))
-      const leaked = ['CSV', 'JSON'].filter(label => reachable(c, label))
-      const hasMore = c.main.after.buttons.some(button => button.name === '更多维护操作' && button.display !== 'none')
+    makeItem({ id: 'GA-09-L07', item: '维护动作直出四按钮齐备且顺序固定，导出只在结果头', design: { value: 'row-add → row-delete → row-save → row-discard；CSV/JSON 仅结果头', source: `${SRC.actions} + 2026-11-15 冻结契约（data-db-action）` }, rows: combos.map(c => {
+      const actions = c.main.after.buttons.filter(button => button.action).map(button => button.action)
+      const order = actions.join(',')
+      const leaked = c.main.after.buttons.filter(button => button.display !== 'none' && ['CSV', 'JSON'].includes(button.name)).map(button => button.name)
       const clipped = c.main.after.foot.scrollW > c.main.after.foot.clientW + 1
-      const ok = missing.length === 0 && leaked.length === 0 && hasMore && !clipped
-      const direct = c.main.after.buttons.filter(button => button.display !== 'none' && ['保存修改', '新增', 'CSV', 'JSON'].includes(button.name)).map(button => button.name)
-      return { key: key(c), value: `direct ${direct.join(',')} / menu ${c.main.menu.items.map(item => item.name).join(',')} / foot ${c.main.after.foot.scrollW}/${c.main.after.foot.clientW}`, diff: ok ? 0 : `缺失 ${missing.join(',') || '无'} / 页脚重复导出 ${leaked.join(',') || '无'} / 更多 ${hasMore} / 裁切 ${clipped}`, ok }
+      const ok = order === 'row-add,row-delete,row-save,row-discard' && leaked.length === 0 && !clipped
+      return { key: key(c), value: `actions ${order || '（无）'} / 页脚重复导出 ${leaked.join(',') || '无'} / foot ${c.main.after.foot.scrollW}/${c.main.after.foot.clientW}`, diff: ok ? 0 : `顺序/齐备 ${order} / 页脚重复导出 ${leaked.join(',') || '无'} / 裁切 ${clipped}`, ok }
     }), evidence }),
     makeItem({ id: 'GA-09-L08', item: '窄档无半句 ellipsis 截断', design: { value: '0 处截断', source: SRC.reason }, rows: combos.map(c => {
       const list = c.main.scan
@@ -309,16 +296,9 @@ export async function verifyGa09({ browser, port }) {
       return { ...row, ok: row.ok && c.main.initial.foot.borderTopWidth === '1px' }
     }), evidence }),
     makeItem({ id: 'GA-09-C03', item: '摘要文字色 --db-muted', design: { value: '--db-muted', source: SRC.summary }, rows: combos.map(c => colorRow(c, c.main.initial.summary.color, DESIGN[c.theme].muted)), evidence }),
-    makeItem({ id: 'GA-09-C04', item: '维护启用态 aria-pressed + accent/tint', design: { value: 'aria-pressed=true / --db-accent / --db-tint', source: SRC.maint }, rows: combos.map(c => {
-      const enabled = c.main.enabled
-      const ok = enabled.ariaPressed === 'true' && sameColor(enabled.color, DESIGN[c.theme].accent) && sameColor(enabled.bg, DESIGN[c.theme].tint)
-      return { key: key(c), value: `aria-pressed=${enabled.ariaPressed} / ${enabled.color} / ${enabled.bg}`, diff: ok ? 0 : '无启用态强调色', ok }
-    }), evidence }),
-    makeItem({ id: 'GA-09-C05', item: '「保存修改」菜单项 accent 强调', design: { value: 'accent 文字 + 600', source: 'main-v2#L276（.maint-item.primary）+ #L1374（保存修改在维护菜单内）' }, rows: combos.map(c => {
-      const save = c.main.update.saveColors
-      const ok = !!save && sameColor(save.color ?? save.fg, DESIGN[c.theme].accent) && String(save.weight) === '600'
-      return { key: key(c), value: `${save?.color ?? save?.fg} / w${save?.weight}`, diff: ok ? 0 : '菜单项缺 accent 强调', ok }
-    }), evidence }),
+    // GA-09-C04「维护启用态 aria-pressed + accent/tint」随入口删除而作废：功能已移除，断言废止。
+    // GA-09-C05「保存修改菜单项 accent 强调」随 ⋯ 菜单移除而作废：菜单项已不存在，直出按钮的强调色不在本轮冻结契约内。
+    // 原文保留：item「「保存修改」菜单项 accent 强调」/ design「accent 文字 + 600（main-v2#L276 .maint-item.primary + #L1374）」。
   ]
   const fn = [
     makeItem({ id: 'GA-09-F01', item: '保存修改派发 update 并落库', design: { value: 'preview update → execute → 回读', source: 'execute-dml.ts#L22-L47' }, rows: combos.map(c => {
@@ -345,25 +325,14 @@ export async function verifyGa09({ browser, port }) {
       const ok = !json.error && String(json.name).endsWith('.json') && Array.isArray(parsed?.rows) && parsed.rows.length === 40 && String(parsed.rows[0]?.[0]) === '1' && (parsed.columns || []).includes('customer_name')
       return { key: key(c), value: json.error ? json.error : `${json.name} · ${Array.isArray(parsed?.rows) ? parsed.rows.length : 'invalid'} 行`, diff: ok ? 0 : '未下载/内容异常', ok }
     }), evidence }),
-    makeItem({ id: 'GA-09-F05', item: '⋯ 菜单可用且无冗余项', design: { value: '仅 新增/删除/撤销修改', source: SRC.actions }, rows: combos.map(c => {
-      const menu = c.main.menu
-      const allowed = ['新增', '删除', '保存修改', '撤销修改']
-      const extra = menu.items.filter(item => !allowed.includes(item.name)).map(item => item.name)
-      const remove = menu.items.find(item => item.name === '删除')
-      const undo = menu.items.find(item => item.name === '撤销修改')
-      const ok = extra.length === 0 && remove && remove.disabled !== 'true' && undo && undo.disabled === 'true' && menu.deleteDialog && menu.deleteNoPreview
-      return { key: key(c), value: `${menu.items.map(item => `${item.name}${item.disabled === 'true' ? '(禁用)' : ''}`).join(',')} · 删除弹窗 ${menu.deleteDialog}`, diff: ok ? 0 : `冗余 ${extra.join(',') || '无'} / 删除 ${remove?.disabled} / 撤销 ${undo?.disabled}`, ok }
+    makeItem({ id: 'GA-09-F05', item: '直出四个维护动作齐备，删除仍二次确认', design: { value: 'row-add/row-delete/row-save/row-discard 常驻；点删除出确认框、Esc 取消不产生 preview', source: `${SRC.actions} + 2026-11-15 冻结契约（data-db-action）` }, rows: combos.map(c => {
+      const actions = c.main.after.buttons.filter(button => button.action).map(button => button.action)
+      const complete = ['row-add', 'row-delete', 'row-save', 'row-discard'].every(action => actions.includes(action))
+      const ok = complete && c.main.remove.deleteDialog && c.main.remove.deleteNoPreview
+      return { key: key(c), value: `${actions.join(',') || '（无）'} · 删除弹窗 ${c.main.remove.deleteDialog}`, diff: ok ? 0 : `缺项 ${complete ? '无' : '有'} / 删除弹窗 ${c.main.remove.deleteDialog} / 取消产生 preview ${!c.main.remove.deleteNoPreview}`, ok }
     }), evidence }),
-    makeItem({ id: 'GA-09-F06', item: '维护开关真实切换', design: { value: 'enable true/false', source: SRC.maint }, rows: combos.map(c => {
-      const ok = c.main.initial.maint?.visibleText === '开启维护' && c.main.enabled.visibleText === '关闭维护' && c.main.calls.includes('enable')
-      return { key: key(c), value: `${c.main.initial.maint?.visibleText} → ${c.main.enabled.visibleText} · ${c.main.calls.filter(call => call === 'enable').length} 次 enable`, diff: ok ? 0 : '未切换', ok }
-    }), evidence }),
-    makeItem({ id: 'GA-09-F07', item: '不可维护点击有可见提示（窄档按设计整段省略）', design: { value: '宽档可见全文；窄档可整段隐藏', source: SRC.reason }, rows: combos.map(c => {
-      const hint = c.noCap.hint
-      const wide = c.width === 1440
-      const ok = wide ? hint?.display !== 'none' && hint?.visibleText === REASON : hint?.display === 'none' || hint?.visibleText === REASON
-      return { key: key(c), value: `${hint?.display} · ${JSON.stringify(hint?.visibleText)}`, diff: ok ? 0 : wide ? '宽档无可见反馈（仅 title）' : '窄档半句截断', ok }
-    }), evidence }),
+    // GA-09-F06「维护开关真实切换」随入口删除而作废：功能已移除，断言废止（无开启/关闭两态可量）。
+    // GA-09-F07「不可维护点击有可见提示」随入口删除而作废：功能已移除，无点击目标；可见性由 L06 覆盖。
     makeItem({ id: 'GA-09-F08', item: '行数/耗时与实际结果一致', design: { value: '共 40/41 行 · 42 ms', source: SRC.summary }, rows: combos.map(c => {
       const ok = c.main.initial.summary?.visibleText === '共 40 行 · 42 ms' && c.main.insert.summary === '共 41 行 · 42 ms'
       return { key: key(c), value: `${c.main.initial.summary?.visibleText} → ${c.main.insert.summary}`, diff: ok ? 0 : '数值不一致', ok }
@@ -390,20 +359,18 @@ export async function verifyGa09({ browser, port }) {
       const ok = c.main.insert.op?.kind === 'insert'
       return { key: key(c), value: `${c.main.insert.where} · ${c.main.insert.op?.kind}`, diff: ok ? 0 : '未产生草稿/未提交', ok }
     }), evidence }),
-    makeItem({ id: 'GA-09-I04', item: '⋯ 菜单 Esc / 外部点击关闭', design: { value: '可关闭', source: 'menu.tsx#L26-L29' }, rows: combos.map(c => {
-      const menu = c.main.menu
-      const ok = menu.escapeClosed && menu.outsideClosed
-      return { key: key(c), value: `Esc ${menu.escapeClosed} / outside ${menu.outsideClosed}`, diff: ok ? 0 : '未关闭', ok }
-    }), evidence }),
-    makeItem({ id: 'GA-09-I05', item: '维护按钮 hover 底色 --db-hover（未开启维护时）', design: { value: '--db-hover', source: 'ui-redesign-main-v2.html#L149（开启态由 L265 accent/tint 覆盖，见 C04）' }, rows: combos.map(c => colorRow(c, c.main.hoverBg, DESIGN[c.theme].hover)), evidence }),
-    makeItem({ id: 'GA-09-I06', item: '页脚按钮键盘 Tab 可达（导出动作在结果头）', design: { value: '维护 → ⋯（更多维护操作）', source: '键盘可达性（任务口径）+ 2026-11-14 裁决：CSV/JSON 只在结果头' }, rows: combos.map(c => {
+    // GA-09-I04「⋯ 菜单 Esc / 外部点击关闭」随 ⋯ 菜单移除而作废：菜单已不存在，断言废止。
+    // 原文保留：item「⋯ 菜单 Esc / 外部点击关闭」/ design「可关闭（menu.tsx#L26-L29）」。
+    // GA-09-I05「维护按钮 hover 底色」随入口删除而作废：功能已移除，断言废止。
+    makeItem({ id: 'GA-09-I06', item: '页脚维护动作键盘 Tab 可达（导出动作在结果头）', design: { value: 'row-add/row-delete/row-save/row-discard', source: '键盘可达性（任务口径）+ 2026-11-15 冻结契约：CSV/JSON 只在结果头' }, rows: combos.map(c => {
       const tabs = c.main.update.tabs
-      // 保存修改已收进「更多维护操作」菜单（main-v2#L1374），Tab 只到菜单入口；菜单项展开后走方向键。
-      const ok = tabs.includes('更多维护操作') && !tabs.includes('CSV') && !tabs.includes('JSON')
+      const actions = ['新增行', '删除行', '保存修改', '撤销修改']
+      // 四个动作已直出：Tab 必须能到至少一个可用动作（禁用按钮不可聚焦），且不得在页脚重复导出 CSV/JSON。
+      const ok = tabs.some(label => actions.includes(label)) && !tabs.includes('CSV') && !tabs.includes('JSON')
       return { key: key(c), value: tabs.filter(Boolean).join(' → '), diff: ok ? 0 : 'Tab 顺序缺失或仍在页脚重复导出', ok }
     }), evidence }),
     makeItem({ id: 'GA-09-I07', item: '窄档不可维护 title 可读（替代反馈）', design: { value: 'title=原因全文', source: SRC.reason }, rows: combos.map(c => {
-      const ok = c.noCap.maint?.title === REASON && c.main.initial.maint?.title === null
+      const ok = c.noCap.maint?.title === REASON && c.main.initial.maint === null
       return { key: key(c), value: c.noCap.maint?.title ?? null, diff: ok ? 0 : 'title 缺失/异常', ok }
     }), evidence }),
   ]
@@ -411,7 +378,7 @@ export async function verifyGa09({ browser, port }) {
   return {
     region: 'GA-09', title: '结果页脚', viewports: VIEWPORTS, themes: THEMES,
     dimensions,
-    regionVerdict: Object.values(dimensions).some(section => section.verdict === 'FAIL') ? 'FAIL' : 'PASS',
+    regionVerdict: Object.values(dimensions).some(section => section.verdict === 'FAIL') ? 'FAIL' : Object.values(dimensions).some(section => section.verdict === 'PASS') ? 'PASS' : 'N/A',
     evidence,
     entry: 'node scripts/region-ga08-09/index.mjs --region GA-09',
     pageErrors: errors,

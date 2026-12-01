@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const rulesVersion = 2
+const tarCommand = process.platform === 'win32'
+  ? join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'tar.exe')
+  : 'tar'
+const rulesVersion = 3
 const digest = value => createHash('sha256').update(value).digest('hex')
 const args = process.argv.slice(2)
 if (args.length !== 2 || args[0] !== '--out') throw new Error('Usage: npm run pack:standalone-runtime -- --out <directory>')
@@ -69,9 +72,9 @@ if (await validCache()) {
     await copyFile(join(root, 'package.json'), join(stage, 'package.json'))
     await copyFile(join(root, 'package-lock.json'), join(stage, 'package-lock.json'))
     const npmCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    // The production-only standalone archive intentionally omits the optional
-    // DSH Host peer graph; keep that isolated install independent of Host peers.
-    run(process.execPath, [npmCli, 'ci', '--omit=dev', '--legacy-peer-deps', '--ignore-scripts', '--no-audit', '--no-fund', process.env.DSH_PACK_OFFLINE === '1' ? '--offline' : '--prefer-offline', '--loglevel=error'])
+    // Keep the production archive independent of Host peers using npm's
+    // supported peer omission, without bypassing dependency resolution.
+    run(process.execPath, [npmCli, 'ci', '--omit=dev', '--omit=peer', '--ignore-scripts', '--no-audit', '--no-fund', process.env.DSH_PACK_OFFLINE === '1' ? '--offline' : '--prefer-offline', '--loglevel=error'])
     let beforeBytes = 0, afterBytes = 0
     const files = []
     async function walk(directory) {
@@ -106,7 +109,7 @@ if (await validCache()) {
     await writeFile(join(stage, '.runtime-verify.cjs'), `const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{createRequire}=require('node:module');\ntry{const root=__dirname,m=JSON.parse(fs.readFileSync(path.join(root,'.runtime-manifest.json')));if(m.schemaVersion!==1||m.platform!==process.platform||m.arch!==process.arch||Number(process.versions.node.split('.')[0])<m.nodeMajor)throw Error('Runtime platform/Node mismatch');for(const f of m.files){if(!f.path.startsWith('node_modules/')||f.path.split('/').includes('..'))throw Error('Invalid runtime path');const hash=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,f.path))).digest('hex');if(hash!==f.sha256)throw Error('Runtime file changed: '+f.path)}const req=createRequire(path.join(root,'package.json'));for(const name of m.dependencies)req.resolve(name)}catch(e){console.error(e.message);process.exitCode=1}\n`)
     await mkdir(cache, { recursive: true })
     const pending = join(stage, 'standalone-modules.tgz')
-    run('tar', ['-czf', pending, '-C', stage, 'node_modules', '.runtime-manifest.json', '.runtime-verify.cjs'])
+    run(tarCommand, ['-czf', pending, '-C', stage, 'node_modules', '.runtime-manifest.json', '.runtime-verify.cjs'])
     const receipt = { fingerprint, rulesVersion, beforeBytes, afterBytes, compressedBytes: (await stat(pending)).size, sha256: digest(await readFile(pending)) }
     const published = `${archive}.${randomUUID()}.tmp`
     await copyFile(pending, published)

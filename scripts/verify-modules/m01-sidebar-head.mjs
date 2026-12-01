@@ -53,6 +53,13 @@ export const checks = [
   {
     id: 'V1',
     dim: 'layout',
+    mutation: '标题行 26 → 32，head 高度读数必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-head{height:26px;',
+      replace: '.db-connection-search-toolbar .db-sidebar-head{height:32px;',
+      description: '标题行 height 26→32（m01-10.css:17）',
+    },
     expected: '标题行 26 + 搜索行 24，且搜索行在标题行下方',
     designRef: 'main-v2 L110 .side-head{height:26px}；L115 .side-search{height:24px}',
     async run({ page }) {
@@ -71,6 +78,13 @@ export const checks = [
   {
     id: 'V2',
     dim: 'layout',
+    mutation: '工具条容器 flex-direction 改 row（工具行与搜索行同排），separate 必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-sidebar-toolbar.db-connection-search-toolbar{display:flex;flex-direction:column;',
+      replace: '.db-sidebar-toolbar.db-connection-search-toolbar{display:flex;flex-direction:row;',
+      description: '两行纵向布局改横排（m01-10.css:16）',
+    },
     expected: '搜索框独占一行，纵向不与工具按钮同排（搜索行顶 ≥ 工具行底）',
     designRef: 'main-v2 L115-119',
     async run({ page }) {
@@ -89,6 +103,13 @@ export const checks = [
   {
     id: 'V3',
     dim: 'layout',
+    mutation: '搜索行左右外边距 7 → 20，宽度读数必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-search{display:flex;flex:none;min-width:0;margin:0 7px 5px}',
+      replace: '.db-connection-search-toolbar .db-sidebar-search{display:flex;flex:none;min-width:0;margin:0 20px 5px}',
+      description: '搜索行 margin 7→20（m01-10.css:22）',
+    },
     expected: '搜索框宽 = 内容列宽 − 14（±2）',
     designRef: 'main-v2 L115 margin:0 7px 5px；design-measure.json#MAIN/sidebar/.side-search（195×24）',
     async run({ page }) {
@@ -106,6 +127,13 @@ export const checks = [
   {
     id: 'V4',
     dim: 'layout',
+    mutation: '搜索框 gap 5 → 9，gap 读数必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-search>.db-catalog-search{flex:1;min-width:0;height:24px;padding:0 6px;gap:5px;',
+      replace: '.db-connection-search-toolbar .db-sidebar-search>.db-catalog-search{flex:1;min-width:0;height:24px;padding:0 6px;gap:9px;',
+      description: '搜索框 column-gap 5→9（m01-10.css:23）',
+    },
     expected: '搜索框 1px 边、padding 0 6、gap 5',
     designRef: 'main-v2 L115-116',
     async run({ page }) {
@@ -123,6 +151,13 @@ export const checks = [
   {
     id: 'V5',
     dim: 'layout',
+    mutation: '工具按钮 20 → 26，按钮尺寸读数必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-tools>.db-icon-button{width:20px;height:20px;min-width:20px;min-height:20px}',
+      replace: '.db-connection-search-toolbar .db-sidebar-tools>.db-icon-button{width:26px;height:26px;min-width:26px;min-height:26px}',
+      description: '工具按钮 20→26（m01-10.css:21）',
+    },
     expected: '放大镜 12×12、工具按钮 20×20、工具图标 13×13、清空按钮命中区 24×24（图标 10）',
     designRef: 'main-v2 L113-114 / L119；清空命中区为设计缺省（无障碍 ≥24，Leader 裁决 2026-11-15）',
     async run({ page }) {
@@ -155,23 +190,38 @@ export const checks = [
   {
     id: 'V6',
     dim: 'layout',
-    expected: '标题「我的连接」10px / 700 / 字距 .7',
-    designRef: 'main-v2 L111',
+    mutation: '标题字号 12 → 10，字号读数必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-title{font-size:12px;font-weight:600;letter-spacing:0;',
+      replace: '.db-connection-search-toolbar .db-sidebar-title{font-size:10px;font-weight:600;letter-spacing:0;',
+      description: '标题 font-size 12→10（m01-10.css:19）',
+    },
+    expected: '标题「我的连接 · N」12px / 600 / 字距 0',
+    designRef: '用户要求：连接树对齐 exec（标题 12/600，带连接数）',
     async run({ page }) {
       const m = await page.evaluate(([HEAD_]) => {
         const el = document.querySelector(`${HEAD_} .db-sidebar-title`)
         if (!el) return null
         const style = getComputedStyle(el)
-        return { text: el.textContent.trim(), size: parseFloat(style.fontSize), weight: parseFloat(style.fontWeight), spacing: parseFloat(style.letterSpacing) }
+        // Chrome 把 letter-spacing:0 序列化成 normal；这里统一成 0 再判，避免 NaN。
+        return { text: el.textContent.trim(), size: parseFloat(style.fontSize), weight: parseFloat(style.fontWeight), spacing: style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing) }
       }, [HEAD])
       if (!m) return ok(false, null, '标题元素存在')
-      const pass = m.text === '我的连接' && Math.abs(m.size - 10) <= 0.5 && m.weight >= 700 && Math.abs(m.spacing - 0.7) <= 0.1
-      return ok(pass, m, { text: '我的连接', size: 10, weight: 700, spacing: 0.7 })
+      const pass = m.text.startsWith('我的连接') && Math.abs(m.size - 12) <= 0.5 && m.weight >= 600 && Math.abs(m.spacing) <= 0.1
+      return ok(pass, m, { text: '我的连接 · N', size: 12, weight: 600, spacing: 0 })
     },
   },
   {
     id: 'V7',
     dim: 'layout',
+    mutation: '工具组右外边距 -80px（挤出标题行右边界），toolsOut 必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-tools{display:flex;align-items:center;gap:0;flex:none}',
+      replace: '.db-connection-search-toolbar .db-sidebar-tools{display:flex;align-items:center;gap:0;flex:none;margin-right:-80px}',
+      description: '工具组外扩 80px 出标题行（m01-10.css:20）',
+    },
     expected: '575 窄栏下头部不换行、不横向溢出、按钮不出框',
     designRef: 'main-v2 L110 / L115（R-M12 判据）',
     async run({ page }) {
@@ -200,6 +250,13 @@ export const checks = [
   {
     id: 'C1',
     dim: 'color',
+    mutation: '输入文本色 --db-text → --db-muted，颜色比对必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-search-toolbar .db-sidebar-search>.db-catalog-search input{border:0;background:none;outline:0;padding:0;font-size:12px;color:var(--db-text)}',
+      replace: '.db-connection-search-toolbar .db-sidebar-search>.db-catalog-search input{border:0;background:none;outline:0;padding:0;font-size:12px;color:var(--db-muted)}',
+      description: '输入文本色换 token（m01-10.css:25）',
+    },
     expected: '输入文本 --db-text、占位 --db-placeholder、边框 --db-line、底色 --db-panel',
     designRef: 'main-v2 L115-117',
     async run({ page }) {
@@ -230,6 +287,13 @@ export const checks = [
   {
     id: 'C2',
     dim: 'color',
+    mutation: '工具条底边 0 → 1px --db-line，toolbarBottom 必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-sidebar-toolbar.db-connection-search-toolbar{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;border-bottom:0;min-width:0}',
+      replace: '.db-sidebar-toolbar.db-connection-search-toolbar{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;border-bottom:1px solid var(--db-line);min-width:0}',
+      description: '工具条补回底边（m01-10.css:16）',
+    },
     expected: '搜索行底无分隔线（工具条不再自带 border-bottom，下方节点也无上边线）',
     designRef: 'main-v2 L115-116（搜索框自带 1px 边，行底不再叠分隔线）',
     async run({ page }) {
@@ -266,6 +330,13 @@ export const checks = [
   {
     id: 'V8',
     dim: 'layout',
+    mutation: '关闭按钮 top 1 → 20（压到搜索行），overlap 必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-connection-drawer-close{position:absolute;right:4px;top:1px;z-index:2}',
+      replace: '.db-connection-drawer-close{position:absolute;right:4px;top:20px;z-index:2}',
+      description: '关闭按钮下移 19px 侵入搜索行（m01-02.css:3）',
+    },
     expected: '窄抽屉（is-connection-compact）关闭按钮与搜索行命中区不重叠',
     designRef: '设计缺省（Leader 裁决：不重叠为硬要求）；关闭按钮 24、top 1，搜索行顶 ≥ 关闭按钮底',
     async run({ page }) {
@@ -288,6 +359,13 @@ export const checks = [
   {
     id: 'F1',
     dim: 'function',
+    mutation: '清空按钮回写 onChange(value)（值不清空），cleared.value 必须变红',
+    mutate: {
+      file: 'src/client/workspace/parts/controls/search-field.tsx',
+      find: 'onClick={()=>{onChange(resetValue);input.current?.focus()}}',
+      replace: 'onClick={()=>{onChange(value);input.current?.focus()}}',
+      description: '清空回调回写当前值（search-field.tsx:17）',
+    },
     expected: '受控生效：输入后回显并出现清空按钮，点清空后回空且按钮消失（清空走 onChange(resetValue)，无 onClear 形参）',
     designRef: 'main-v2 L115-119；偏差见文件头「已知偏差 1」',
     async run({ page }) {
@@ -317,6 +395,13 @@ export const checks = [
   {
     id: 'F2',
     dim: 'function',
+    mutation: '命中数提示条 display:flex → none，visible 必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-conn-search-notice{display:flex;flex-wrap:wrap;',
+      replace: '.db-conn-search-notice{display:none;flex-wrap:wrap;',
+      description: '提示条不渲染（m01-07.css:2）',
+    },
     expected: '无匹配时空态文案可见（命中数提示条显示 0 条，非空白）',
     designRef: 'main-v2 L120 .search-notice（搜索结果提示条）',
     async run({ page }) {
@@ -336,6 +421,13 @@ export const checks = [
   {
     id: 'I1',
     dim: 'interaction',
+    mutation: '清空后不再 focus 输入框，activeElement 读数必须变红',
+    mutate: {
+      file: 'src/client/workspace/parts/controls/search-field.tsx',
+      find: 'onClick={()=>{onChange(resetValue);input.current?.focus()}}',
+      replace: 'onClick={()=>{onChange(resetValue)}}',
+      description: '删掉清空后的 focus 回填（search-field.tsx:17）',
+    },
     expected: '点清空(x) 后焦点仍在输入框',
     designRef: 'E §2 I1（期望 activeElement = input）',
     async run({ page }) {
@@ -351,6 +443,13 @@ export const checks = [
   {
     id: 'I2',
     dim: 'interaction',
+    mutation: 'Esc 守卫恒真（Esc 不再清空），value 读数必须变红',
+    mutate: {
+      file: 'src/client/workspace/parts/controls/search-field.tsx',
+      find: "if(event.key!=='Escape'||!value||value===resetValue)return",
+      replace: "if(event.key!=='Escape'||true)return",
+      description: 'Esc 分支提前返回（search-field.tsx:10）',
+    },
     expected: 'Esc 清空且焦点回到树容器（.db-object-sidebar 内）',
     designRef: 'E §2 I2（activeElement 在树容器）',
     async run({ page }) {
@@ -368,6 +467,13 @@ export const checks = [
   {
     id: 'I3',
     dim: 'interaction',
+    mutation: '新建连接按钮去掉 onClick，.db-dialog 必须不出现',
+    mutate: {
+      file: 'src/client/workspace/shell/connection-tree-toolbar.tsx',
+      find: 'aria-label="新建连接" title="新建连接" onClick={onAddConnection}',
+      replace: 'aria-label="新建连接" title="新建连接"',
+      description: '解绑新建连接的点击（connection-tree-toolbar.tsx:23）',
+    },
     expected: '新建连接按钮打开弹窗（.db-dialog 出现）',
     designRef: 'E §2 I3；main-v2 L113 工具按钮',
     async run({ page }) {

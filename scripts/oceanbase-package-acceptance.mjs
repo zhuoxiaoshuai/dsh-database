@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { resolve, join, dirname, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { standaloneRuntimeFingerprint, validateStandaloneRuntimeManifest } from './lib/acceptance-gates.mjs'
 
 const workspace=resolve('.'),out=resolve('artifacts/oceanbase')
 await mkdir(out,{recursive:true})
@@ -19,10 +20,15 @@ const isolated=await mkdtemp(join(tmpdir(),'DSH OB 中文 package '))
 if(!resolve(isolated).startsWith(resolve(tmpdir())+sep)||resolve(isolated).startsWith(workspace+sep))throw new Error('Package verification must be outside the development tree')
 const report={status:'FAIL',scope:'isolated npm installation and offline standalone/JDBC packaging',liveOceanBase:'NOT_RUN',installedDsh:'NOT_RUN',checks:[]}
 try{
+  const packageJson=JSON.parse(await readFile(join(workspace,'package.json'),'utf8'))
+  const lock=JSON.parse(await readFile(join(workspace,'package-lock.json'),'utf8'))
+  const runtimeManifest=JSON.parse(run('tar.exe',['-xOf',runtime,'.runtime-manifest.json'],workspace))
+  assert.equal(validateStandaloneRuntimeManifest(runtimeManifest,packageJson,lock),true,'Standalone runtime manifest does not match current lock/platform')
+  report.runtimeManifest={fingerprint:runtimeManifest.fingerprint,expectedFingerprint:standaloneRuntimeFingerprint(packageJson,lock),rulesVersion:runtimeManifest.rulesVersion}
   const normal=join(isolated,'normal');await mkdir(normal)
   await writeFile(join(normal,'package.json'),'{"private":true}')
   const installMode=process.env.DSH_OB_PACKAGE_OFFLINE==='1'?'--offline':'--prefer-offline'
-  run(process.execPath,[npm,'install',tarball,'--omit=dev','--ignore-scripts','--legacy-peer-deps',installMode,'--no-audit','--no-fund'],normal,{...process.env,NODE_PATH:''})
+  run(process.execPath,[npm,'install',tarball,'--omit=dev','--ignore-scripts',installMode,'--no-audit','--no-fund'],normal,{...process.env,NODE_PATH:''})
   report.npmInstallMode=installMode
   const installed=join(normal,'node_modules','dsh-database')
   const standalone=join(isolated,'standalone');await mkdir(standalone)

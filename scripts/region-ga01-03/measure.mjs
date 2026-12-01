@@ -14,14 +14,6 @@ export function getBox(page, selector) {
   }, selector)
 }
 
-/** 取全部匹配元素的布局盒与文本，按文档顺序。 */
-export function getBoxes(page, selector) {
-  return page.evaluate(sel => Array.from(document.querySelectorAll(sel)).map(el => {
-    const r = el.getBoundingClientRect()
-    return { text: (el.textContent || '').trim(), x: r.x, y: r.y, width: r.width, height: r.height }
-  }), selector)
-}
-
 /** 读取计算样式（可指定伪元素）。 */
 export function getStyles(page, selector, props, pseudo = '') {
   return page.evaluate(({ sel, props, pseudo }) => {

@@ -5,21 +5,34 @@ on:
   push:
     branches: [main, codex/nacos-p0-shared-framework]
 
+env:
+  # style-ownership compares the real PR/push range plus any working-tree changes.
+  DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
 jobs:
   check:
     # The suite verifies Windows behaviours (DPAPI storage, cmd shims) and is run on Windows.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      # The dev dependency tree had an upstream peer conflict; it is resolved by aligning @deepseek-ai/cordis to 4.0.5.
+      # The dev dependency tree had an upstream peer conflict; it is resolved by aligning @deepseek-ai/cordis to 4.2.0-alpha.1.
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       - run: npm run check
+      # 执行目标不变量（2026-12-01）：SQL 执行目标只能由 executionTargetSchema 解析。
+      # 任何入口把连接的 database / Oracle 的 Service Name 直接当目标下发，都会被这里拦下。
+      - run: npm run target:check:strict
+      # params:check / anchors:check stay out of the blocking CI path until the
+      # pre-existing ledger drift is migrated: frozen.json currently has two stale
+      # design hashes, and anchors --baseline still reports added mismatches.
+      # After migration, anchors:check:migration provides no-new-mismatch gating.
       - run: npm pack --dry-run
       - run: npm run test:package-closure
 
@@ -28,14 +41,31 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: npx playwright install chromium
+      # CSS 生成链必须先于一切样式断言：顺序 freshness → owner → build → tests。
+      # 把 freshness 放在 build 之后等于恒真（分片与 style.css 同源同错）。
+      - run: npm run style:freshness
+      - run: npm run style:owner
+      - run: npm run style:build
+      - run: git diff --exit-code -- src/client/style.css src/client/style-css.ts src/client/theme.css src/client/styles/manifest.json
       - run: npm run test:plugin-ui
       - run: npm run test:public-ui
       - run: npm run test:grid-copy
       - run: npm run test:theme-ui
       - run: npm run test:ui
+      - run: npm run test:queries-tree
+      - run: npm run test:queries-approval
+      # 样式闸门必须全量运行：子集运行只输出 PARTIAL 并以非零退出，不能当通过。
+      # 本地全量实测约 22 秒（31 条路由 × 4 个视口/主题组合，含 400px 窄视口）；超时给 10 分钟吸收 Chromium 冷启动抖动。
+      - run: npm run test:style-gate
+        timeout-minutes: 10
+      # 行为套件：交互维的唯一数据源。失败信息含具体 item id（如 GA08-R1），与 region 矩阵同源。
+      - run: npm run test:behavior
+        timeout-minutes: 10

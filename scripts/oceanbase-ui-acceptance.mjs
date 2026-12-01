@@ -29,10 +29,14 @@ createRoot(document.getElementById('app')).render(<App/>);
 await writeFile(join(run,'index.html'),'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>html,body,#app,.db-workbench{height:100%;margin:0}</style><div id="app"></div><script type="module" src="/fixture.js"></script>')
 const oldHome=process.env.DSH_HOME;process.env.DSH_HOME=join(run,'home')
 const routes=new Map(),{registerDatabase}=await import(pathToFileURL(join(run,'host.mjs')).href)
-const registration=registerDatabase({sessions:{get:id=>id==='owner'?{id}:undefined},connection:{requestRejection:req=>req.headers.cookie==='dsh-ob-test=1'?undefined:401},webServer:{register:r=>{routes.set(r.path,r);return()=>routes.delete(r.path)}},tools:{register(){}},on:()=>()=>{}},pathToFileURL(join(run,'worker.mjs')))
+const registration=registerDatabase({sessions:{get:id=>id==='owner'?{id}:undefined},connection:{admit:req=>req.headers.cookie==='dsh-ob-test=1'?{peer:{principal:{kind:'owner'}}}:{rejection:401}},webServer:{register:r=>{routes.set(r.path,r);return()=>routes.delete(r.path)}},tools:{register(){}},on:()=>()=>{}},pathToFileURL(join(run,'worker.mjs')))
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://fixture').pathname
-  if(routes.has(path)){routes.get(path).handler(req,res);return}
+  if(routes.has(path)){
+    const route=routes.get(path)
+    if(route.auth===undefined&&req.headers.cookie!=='dsh-ob-test=1'){res.writeHead(401);res.end();return}
+    route.handler(req,res,{principal:{kind:'owner'}});return
+  }
   const file=path==='/fixture.js'?'fixture.js':path==='/fixture.css'?'fixture.css':'index.html'
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(await readFile(join(run,file)))
 })

@@ -55,7 +55,7 @@ function App() {
         onMenu={() => undefined}
         onQueries={scope => { window.lastScope = scope }}
         onNewQuery={() => undefined}
-        onKnowledge={() => undefined}
+        onKnowledge={(id, action) => { window.lastKnowledge = { id, action } }}
       />
     </div>
     <div id="list" style={{ height: '50%', overflow: 'auto' }}>
@@ -84,16 +84,17 @@ try {
   await page.goto(`http://127.0.0.1:${port}/`)
 
   for (const name of ['app', 'report', 'empty']) await page.getByRole('button', { name: `展开 ${name}`, exact: true }).click()
-  // 每个库内再展开自己的「查询」分组（empty 没有分组）。
+  // 查询分组常驻：空库也渲染自己的「查询」分组，展开后提示还没有查询。
   const groups = page.locator('.db-schema-node .db-queries-node')
-  assert.equal(await groups.count(), 2, '只有有查询的库才渲染查询分组')
-  for (let index = 0; index < 2; index += 1) await groups.nth(index).getByRole('button', { name: '展开查询', exact: true }).click()
+  assert.equal(await groups.count(), 3, '每个库都渲染查询分组（含空库）')
+  for (let index = 0; index < 3; index += 1) await groups.nth(index).getByRole('button', { name: '展开查询', exact: true }).click()
 
   const state = await page.evaluate(() => {
     const readGroup = group => ({
       label: group.querySelector(':scope > .db-tree-row .db-tree-label')?.textContent?.trim(),
       notes: [...group.querySelectorAll(':scope > .db-tree-row .db-tree-note')].map(node => node.textContent.trim()),
       entries: [...group.querySelectorAll('.db-query-node .db-tree-label')].map(node => node.textContent.trim()),
+      hint: group.querySelector('.db-tree-hint')?.textContent?.trim() || null,
     })
     const schemas = [...document.querySelectorAll('.db-schema-node')].map(node => ({
       label: node.querySelector(':scope > .db-tree-row .db-tree-label')?.textContent?.trim(),
@@ -116,7 +117,9 @@ try {
   assert.equal(app.groups[0].label, '查询', '分组标题应为「查询」')
   assert.deepEqual(app.groups[0].entries, ['app 订单'], 'app 分组只能出现 app 库的查询')
   assert.deepEqual(report.groups[0].entries, ['report 汇总'], 'report 分组只能出现 report 库的查询')
-  assert.equal(empty.groups.length, 0, '没有查询的库不渲染「查询 0」空分组')
+  assert.equal(empty.groups.length, 1, '没有查询的库也渲染「查询」分组')
+  assert.deepEqual(empty.groups[0].entries, [], '空库的查询分组不能出现任何条目')
+  assert.equal(empty.groups[0].hint, '还没有查询', '空分组展开后应提示还没有查询')
   assert.ok(app.groups[0].notes.includes('未归属 1'), '当前库提示存在未归属历史条目')
   assert.ok(!app.groups[0].entries.includes('旧查询'), '历史未归属条目不能出现在任何库的树节点里')
 
@@ -133,8 +136,13 @@ try {
   await page.locator('.db-schema-node .db-queries-node').first().locator(':scope > .db-tree-row .db-tree-label').click()
   assert.deepEqual(await page.evaluate(() => window.lastScope), { schema: 'app' }, '点库内查询分组应打开该库作用域列表')
 
+  // 已保存查询支持删除：查询项右键菜单提供「删除…」，触发 archive 动作。
+  await page.locator('.db-query-node > .db-tree-row').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '删除…', exact: true }).click()
+  assert.deepEqual(await page.evaluate(() => window.lastKnowledge), { id: 'q-app', action: 'archive' }, '查询项右键「删除…」应触发删除动作')
+
   assert.deepEqual(pageErrors, [], '渲染不应抛错')
-  console.log('PASS 连接级无查询节点；库内查询互不串库；空库不渲染空分组；历史条目靠「未归属」筛选暴露')
+  console.log('PASS 连接级无查询节点；库内查询互不串库；空库保留空分组并提示还没有查询；查询项支持删除；历史条目靠「未归属」筛选暴露')
   console.log(JSON.stringify(state.schemas, null, 2))
 } finally {
   await browser.close()

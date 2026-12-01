@@ -18,25 +18,25 @@ const REGION_META = {
 
 const DESIGN = {
   'GA-06': {
-    panel: { light: '#FBFCFB', dark: '#202823' },
-    surface: { light: '#FFFFFF', dark: '#27312B' },
-    line: { light: '#DCE4DF', dark: '#354239' },
-    text: { light: '#26352F', dark: '#E0E8E2' },
-    muted: { light: '#596A61', dark: '#A7B6AC' },
-    accent: { light: '#496C5D', dark: '#94B6A2' },
-    ok: { light: '#3E7056', dark: '#9BBAA4' },
-    hover: { light: '#E8EEEB', dark: '#2E3A32' },
+    panel: { light: '#FFFFFF', dark: '#22272F' },
+    surface: { light: '#FFFFFF', dark: '#272D36' },
+    line: { light: '#D7DEE7', dark: '#414954' },
+    text: { light: '#283546', dark: '#FFFFFF' },
+    muted: { light: '#5F6B78', dark: '#D7DEE8' },
+    accent: { light: '#2563EB', dark: '#6BAAFF' },
+    ok: { light: '#1F7A45', dark: '#7BDD8A' },
+    hover: { light: '#EDF2F7', dark: '#343B46' },
   },
   'GA-07': {
-    panel: { light: '#FBFCFB', dark: '#202823' },
-    line: { light: '#DCE4DF', dark: '#354239' },
-    lineStrong: { light: '#C3CFC8', dark: '#47594D' },
-    text: { light: '#26352F', dark: '#E0E8E2' },
-    muted: { light: '#596A61', dark: '#A7B6AC' },
-    placeholder: { light: '#6E7F75', dark: '#92A399' },
-    accent: { light: '#496C5D', dark: '#94B6A2' },
-    rowSel: { light: '#CCDED4', dark: '#405D4C' },
-    hover: { light: '#E8EEEB', dark: '#2E3A32' },
+    panel: { light: '#FFFFFF', dark: '#22272F' },
+    line: { light: '#D7DEE7', dark: '#414954' },
+    lineStrong: { light: '#B9C4D2', dark: '#616B79' },
+    text: { light: '#283546', dark: '#FFFFFF' },
+    muted: { light: '#5F6B78', dark: '#D7DEE8' },
+    placeholder: { light: '#7C8896', dark: '#C4CEDB' },
+    accent: { light: '#2563EB', dark: '#6BAAFF' },
+    rowSel: { light: '#EAF1FD', dark: '#2F3E56' },
+    hover: { light: '#EDF2F7', dark: '#343B46' },
   },
 }
 
@@ -602,9 +602,10 @@ function buildGa06(collected) {
     numericItem('GA-06-L08', '结果头左内边距', 0, 'main-v2.html#L223（.res-head 无 padding）', Object.fromEntries(widths.map(width => [width, light(width).head.paddingLeft])), 0.5, 'regions/GA-06/1440-light-head.png', '实现额外加了 10px，使第一个页签文字相对设计右移 10px。'),
     stateItem('GA-06-L09', '成功 chip 规格', '12px / padding 6 / gap 4', 'main-v2.html#L232', Object.fromEntries(widths.map(width => { const chip = light(width).chip; return [width, chip ? { fontSize: chip.fontSize, padding: `${chip.paddingLeft}/${chip.paddingRight}`, gap: chip.gap } : null] })), widths.every(width => { const chip = light(width).chip; return chip && chip.fontSize === 12 && chip.paddingLeft === 6 && chip.paddingRight === 6 && chip.gap === 4 }), 'regions/GA-06/1440-light-head.png'),
     numericItem('GA-06-L10', 'chip 与末页签间距', 0, 'main-v2.html#L223 + #L232（.res-head 无 gap）', Object.fromEntries(widths.map(width => { const data = light(width); const last = data.tabs[data.tabs.length - 1]; return [width, data.chip.box.x - (last.box.x + last.box.width)] })), 0.5, 'regions/GA-06/1440-light-head.png', '实现头部 gap:4px，使 chip 相对设计右移 4px。'),
-    // 定序裁决（2026-11-15）：前四项沿用设计 spec-v2#L511「收起结果 / 复制 / 导出 CSV / 导出 JSON」的书写顺序；
-    // 「删除结果」是我方新增需求、设计稿无位次，因其为危险操作置于最末。按 aria-label 序列精确比对，不做集合比对。
-    stateItem('GA-06-L11', '右侧动作序列精确匹配 5 个 23×23 图标', '收起结果 → 复制 → CSV → JSON → 删除结果（按 aria-label 精确判序；另一处口径为「复制 → CSV → JSON → 收起结果 → 删除结果」（2026-11-15 前真机与实现顺序），与 spec-v2#L511 不一致，若采用需整体改）', 'spec-v2#L511（收起结果/复制/CSV/JSON 顺序）+ main-v2#L230-L231；「删除结果」为用户新增需求、设计无位次，因危险操作置末', Object.fromEntries(widths.map(width => [width, { headActions: light(width).headButtons.map(button => button.label), footActions: light(width).footButtons.map(button => button.label), sizes: light(width).headButtons.map(button => `${Math.round(button.box.width)}x${Math.round(button.box.height)}`), footBox: light(width).footBox }])), widths.every(width => { const buttons = light(width).headButtons; const expected = ['收起', '复制', 'CSV', 'JSON', '删除']; const norm = label => String(label || '').replace(/结果$/, ''); const labels = buttons.map(button => norm(button.label)); return labels.length === expected.length && expected.every((label, index) => labels[index] === label) && buttons.every(button => !!button.label && Math.round(button.box.width) === 23 && Math.round(button.box.height) === 23) }), 'regions/GA-06/1440-light-head.png', '判序依据：前四项取设计 spec-v2#L511 顺序，新增「删除结果」因属危险操作固定在最末；集合比对会漏掉动作串位，已驳回。'),
+    // 定序裁决（2026-11-15 修订）：动作组按设计 main-v2#L873-880 不含删除项，删除入口只在结果页签的 × 上。
+    // 主项沿用设计 spec-v2#L511「收起结果 / 复制 / 导出 CSV / 导出 JSON」顺序；按 aria-label 序列精确比对，不做集合比对。
+    // 窄档 CSV/JSON 可收进「更多导出」（D3），故白名单允许该菜单项出现，但数量必须等于白名单命中数、且显式排除「删除」。
+    stateItem('GA-06-L11', '右侧动作序列精确匹配 4 个 23×23 图标（不含删除）', '收起结果 → 复制 → CSV → JSON（按 aria-label 精确判序）；并显式断言不含「删除结果」', 'spec-v2#L511（收起结果/复制/CSV/JSON 顺序）+ main-v2#L873-880（动作组不含删除项）', Object.fromEntries(widths.map(width => [width, { headActions: light(width).headButtons.map(button => button.label), footActions: light(width).footButtons.map(button => button.label), sizes: light(width).headButtons.map(button => `${Math.round(button.box.width)}x${Math.round(button.box.height)}`), footBox: light(width).footBox }])), widths.every(width => { const buttons = light(width).headButtons; const main = ['收起', '复制', 'CSV', 'JSON']; const optional = ['更多导出']; const allowed = [...main, ...optional]; const norm = label => String(label || '').replace(/结果$/, ''); const labels = buttons.map(button => norm(button.label)); const hits = allowed.filter(label => labels.includes(label)); return labels.length === hits.length && main.every((label, index) => labels[index] === label) && !labels.includes('删除') && buttons.every(button => !!button.label && Math.round(button.box.width) === 23 && Math.round(button.box.height) === 23) }), 'regions/GA-06/1440-light-head.png', '判序依据：主项取设计 spec-v2#L511 顺序；数量不硬编码，按白名单命中数比对；「删除结果」不在白名单内并单独断言不存在。集合比对会漏掉动作串位，已驳回。'),
     stateItem('GA-06-L12', '页签顺序', '消息 → 摘要 → 结果', 'main-v2.html#L782-L784', Object.fromEntries(widths.map(width => [width, tabsOf(width).map(tab => tab.label).join(' → ')])), widths.every(width => tabsOf(width).map(tab => tab.label).join('|') === '消息|摘要|结果'), 'regions/GA-06/1440-light-head.png', '设计稿标记顺序为消息→摘要→结果；任务口径仅列出三个页签未强调顺序，按设计稿判红，留 Leader 裁决。'),
     stateItem('GA-06-L13', '摘要页签存在', '存在（新增需求）', 'main-v2.html#L783 + #L1238', Object.fromEntries(widths.map(width => [width, tabsOf(width).some(tab => tab.label === '摘要')])), widths.every(width => tabsOf(width).some(tab => tab.label === '摘要')), 'regions/GA-06/1440-light-head.png'),
   ]
@@ -863,7 +864,10 @@ async function main() {
       }
     }
     const failed = regions.some(region => payloads[region].regionVerdict !== 'PASS')
-    process.exitCode = failed ? 1 : 0
+    // 页面运行时异常决定退出码：报告里有错误就不能退出 0。
+    const runtimeErrors = regions.reduce((total, region) => total + (payloads[region].notes?.pageErrors?.length ?? 0), 0)
+    if (runtimeErrors) console.warn(`[region-ga06-07] 页面运行时错误 ${runtimeErrors} 条，验收不通过。`)
+    process.exitCode = failed || runtimeErrors > 0 ? 1 : 0
   } finally {
     await context.close().catch(() => {})
     await browser.close().catch(() => {})

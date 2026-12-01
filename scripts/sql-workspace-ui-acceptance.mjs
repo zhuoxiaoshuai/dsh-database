@@ -11,6 +11,7 @@ import { ExecutionStore } from '../src/host/execution-store.ts'
 import { registerAiTools } from '../src/host/ai-tools.ts'
 
 const root = resolve('artifacts/ui/sql-workspace')
+const focus = process.env.DSH_UI_FOCUS || ''
 await mkdir(root, { recursive: true })
 const run = await mkdtemp(join(root, 'run-'))
 // Render records produced by the actual tool/service lifecycle with a controlled Worker.
@@ -63,7 +64,8 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
     browse: async () => result,
     execute: async (_connection, sql, signal) => {
       calls.push(sql)
-      if (window.deferQuery) { window.deferQuery = false; return new Promise((resolve, reject) => { window.pendingQuery = { resolve, reject } }) }
+      window.fixtureQueryCalls = (window.fixtureQueryCalls || 0) + 1
+      if (window.deferQuery || window.deferQueryAfter === window.fixtureQueryCalls) { window.deferQuery = false; window.deferQueryAfter = undefined; return new Promise((resolve, reject) => { window.pendingQuery = { resolve, reject } }) }
       if (window.rejectBeforeDispatch) { window.rejectBeforeDispatch = false; throw Object.assign(new Error('fixture rejected before dispatch'), { effect: 'none', phase: 'check' }) }
       // 写语句回执带 affectedRows，供逐项回执渲染「影响 N 行」。
       if (/^\\s*(insert|update|delete)\\b/i.test(sql)) return { ...result, columns: [], rows: [], affectedRows: 2, message: '执行完成' }
@@ -80,9 +82,16 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
       if (sql.includes('SLOW')) await new Promise((done, reject) => { const timer = setTimeout(done, 3000); signal?.addEventListener('abort', () => { clearTimeout(timer); window.stoppedQueries = (window.stoppedQueries || 0) + 1; reject(Object.assign(new Error('执行已取消。'), { effect: 'unknown', phase: 'execute', cancelled: true })) }, { once: true }) })
       return { ...result, ...(batch.length > 1 ? { batch } : {}) }
     },
-    executeManual: (connection, sql, signal) => window.transportStop
-      ? transport.executeManual(connection, sql, signal)
-      : bridge.execute(connection, sql, signal),
+    executeManual: (connection, sql, signal, options) => {
+      // 自动分页夹具：返回 paged 结果并记录每次请求的 page，验证页脚翻页真的把页码带到 Host。
+      if (window.manualPaging) {
+        ;(window.manualPageCalls ||= []).push(options?.page ?? 0)
+        const page = options?.page ?? 0
+        return Promise.resolve({ ...result, rows: [[String(page + 1), 'fixture paged value']], paged: true, page,
+          truncated: window.manualPaging === 'more', message: '第 ' + (page + 1) + ' 页 · 每页 500 行 · 顺序由数据库决定，建议加 ORDER BY' })
+      }
+      return window.transportStop ? transport.executeManual(connection, sql, signal, options) : bridge.execute(connection, sql, signal)
+    },
     maintenance: async (_connection, request) => request.kind === 'enable' ? { enabled: request.enabled } : { canEnable: false, reason: 'fixture readonly result', columns: [], resultPrimaryKeys: [], identityColumns: [] },
     templates: async (action, body) => {
       if (action === 'template-search') return { items: items.filter(item => !body.query || item.title.includes(body.query)) }
@@ -102,6 +111,7 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
       }
       if (action === 'template-publish') {
         publications.push(body)
+        if (window.deferPublish) { window.deferPublish = false; await new Promise(resolve => { window.pendingPublish = resolve }) }
         // 合并/新版本/变体不改写被合并的条目本身：变体作为新条目落库，避免后续按标题定位串到旧条目。
         const item = body.publishAction === 'newVersion' && body.targetId
           ? (() => { const old = items.find(x => x.id === body.targetId); return { id: body.targetId, title: body.title, schema: old?.schema || body.schema, summary: body.summary || old?.summary || '', tags: Array.isArray(body.tags) ? body.tags : old?.tags || [], dialect: sourceId, version: (old?.version || body.expectedVersion || 0) + 1, originalSql: body.sql } })()
@@ -212,7 +222,7 @@ try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
     page.on('pageerror', error => errors.push(error.message))
     try {
-      await page.goto(`http://127.0.0.1:${server.address().port}/?source=${source}`)
+      await page.goto(`http://127.0.0.1:${server.address().port}/?source=${source}${focus ? '&focus=' + focus : ''}`)
       await page.getByRole('tab', { name: '原查询', exact: true }).waitFor()
       const editor = () => page.locator('.db-tab-body:not([hidden]) .cm-content:visible').first()
       const fillEditor = async text => { await editor().click(); await page.keyboard.press('Control+A'); await page.keyboard.insertText(text) }
@@ -256,6 +266,64 @@ try {
       const selectionFormat = async () => { await page.locator('.db-tab-body:not([hidden])').getByRole('button', { name: '格式化选中', exact: true }).click() }
       const undo = async () => { await editor().focus(); await page.keyboard.press('Control+z') }
       const redo = async () => { await editor().focus(); await page.keyboard.press('Control+y') }
+      if (focus === 'b56') {
+        const body = page.locator('.db-tab-body:not([hidden])')
+        const run = body.getByRole('button', { name: '运行', exact: true }).first()
+        await fillEditor('select 1')
+        await run.click()
+        await page.waitForFunction(() => !document.querySelector('.db-tab-body:not([hidden]) button.db-primary')?.disabled)
+        await body.getByRole('button', { name: '保留上次结果：已关闭', exact: true }).click()
+        await fillEditor('select 2; select 3')
+        await page.evaluate(() => { window.deferQueryAfter = window.fixtureQueryCalls + 1 })
+        await run.click()
+        await page.waitForFunction(() => !!window.pendingQuery)
+        assert.equal(await body.locator('.rtab-close').first().isDisabled(), true, 'running results cannot be closed')
+        await page.evaluate(() => { window.pendingQuery.resolve({ columns: [], rows: [], elapsedMs: 1, batch: [{ columns: [], rows: [] }, { columns: [], rows: [] }] }); window.pendingQuery = null })
+        await page.waitForFunction(() => !document.querySelector('.db-tab-body:not([hidden]) button.db-primary')?.disabled && document.querySelectorAll('.db-tab-body:not([hidden]) .rtab-close').length >= 2)
+        assert.equal(await body.locator('.rtab-close').first().isEnabled(), true, 'normal completion re-enables result closing')
+        await fillEditor('select 4')
+        await run.click()
+        await page.waitForFunction(() => !document.querySelector('.db-tab-body:not([hidden]) button.db-primary')?.disabled)
+        checks.push(`${source}: running archived result close disabled; completion re-enables closing and releases the execution lock`)
+        continue
+      }
+      if (focus === 'b44') {
+        await openQueries()
+        await queryRow('经验 A').dblclick()
+        await page.waitForFunction(() => document.querySelector('[role="tab"][aria-selected="true"] .db-task-title')?.textContent === '经验 A')
+        assert.equal(await editor().innerText(), 'SELECT 10')
+        await fillEditor('SELECT 11')
+        await page.keyboard.press('Control+s')
+        await page.waitForFunction(() => window.lastPublishResult?.version === 2)
+        await page.getByLabel('有未保存修改', { exact: true }).waitFor({ state: 'detached' })
+        await fillEditor('SELECT 12')
+        await page.evaluate(() => { window.deferPublish = true })
+        await page.keyboard.press('Control+s')
+        await page.waitForFunction(() => !!window.pendingPublish)
+        const publicationsDuringSave = await page.evaluate(() => window.fixture.publications.length)
+        await page.keyboard.press('Control+s')
+        assert.equal(await page.evaluate(() => window.fixture.publications.length), publicationsDuringSave)
+        await fillEditor('SELECT 92')
+        await page.getByLabel('条目标题', { exact: true }).fill('保存期间新标题')
+        await page.locator('.db-knowledge-tab-meta summary').click()
+        await page.getByLabel('条目简介', { exact: true }).fill('保存期间新简介')
+        await page.getByLabel('条目标签', { exact: true }).fill('new, draft')
+        await page.evaluate(() => { window.pendingPublish(); window.pendingPublish = null })
+        await page.waitForFunction(() => window.lastPublishResult?.version === 3)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert.equal(await editor().innerText(), 'SELECT 92')
+        assert.equal(await page.getByLabel('条目标题', { exact: true }).inputValue(), '保存期间新标题')
+        assert.equal(await page.getByLabel('条目简介', { exact: true }).inputValue(), '保存期间新简介')
+        assert.equal(await page.getByLabel('条目标签', { exact: true }).inputValue(), 'new, draft')
+        assert.equal(await page.getByLabel('有未保存修改', { exact: true }).count(), 1)
+        assert.equal(await page.locator('[role="tab"][aria-selected="true"] .db-task-title').innerText(), '保存期间新标题')
+        await page.keyboard.press('Control+s')
+        await page.waitForFunction(() => window.lastPublishResult?.version === 4)
+        await page.getByLabel('有未保存修改', { exact: true }).waitFor({ state: 'detached' })
+        assert.equal(await page.evaluate(() => window.fixture.publications.at(-1).sql), 'SELECT 92')
+        checks.push('late save receipt preserves newer SQL, title, summary, tags and dirty state; consecutive save captures them')
+        continue
+      }
       await checkStructureClose()
       const duplicated = 'SELECT * FROM t WHERE code IN (A001 A002);\nSELECT * FROM t WHERE code IN (A001 A002);'
       const valueFrom = duplicated.lastIndexOf('A001'), valueTo = valueFrom + 9
@@ -694,6 +762,34 @@ try {
       assert.equal(await page.getByRole('dialog', { name: '保存到查询' }).count(), 0)
       assert.equal((await page.evaluate(() => window.fixture.inspect())).documentCalls > 0, true)
       assert.equal((await page.evaluate(() => window.fixture.inspect())).maxWaiters, 1)
+      await page.getByLabel('有未保存修改', { exact: true }).waitFor({ state: 'detached' })
+
+      await page.evaluate(() => { window.deferPublish = true })
+      await page.keyboard.press('Control+s')
+      await page.waitForFunction(() => !!window.pendingPublish)
+      const publicationsDuringSave = await page.evaluate(() => window.fixture.publications.length)
+      await page.keyboard.press('Control+s')
+      assert.equal(await page.evaluate(() => window.fixture.publications.length), publicationsDuringSave)
+      await fillEditor('SELECT 92')
+      await page.getByLabel('条目标题', { exact: true }).fill('保存期间新标题')
+      await page.locator('.db-knowledge-tab-meta summary').click()
+      await page.getByLabel('条目简介', { exact: true }).fill('保存期间新简介')
+      await page.getByLabel('条目标签', { exact: true }).fill('new, draft')
+      await page.evaluate(() => { window.pendingPublish(); window.pendingPublish = null })
+      await page.waitForFunction(() => window.lastPublishResult?.version === 3)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(await editor().innerText(), 'SELECT 92')
+      assert.equal(await page.getByLabel('条目标题', { exact: true }).inputValue(), '保存期间新标题')
+      assert.equal(await page.getByLabel('条目简介', { exact: true }).inputValue(), '保存期间新简介')
+      assert.equal(await page.getByLabel('条目标签', { exact: true }).inputValue(), 'new, draft')
+      assert.equal(await page.getByLabel('有未保存修改', { exact: true }).count(), 1)
+      assert.equal(await page.locator('[role="tab"][aria-selected="true"] .db-task-title').innerText(), '保存期间新标题')
+      await page.keyboard.press('Control+s')
+      await page.waitForFunction(() => window.lastPublishResult?.version === 4)
+      await page.getByLabel('有未保存修改', { exact: true }).waitFor({ state: 'detached' })
+      assert.equal(await page.evaluate(() => window.fixture.publications.at(-1).sql), 'SELECT 92')
+      checks.push('late save receipt preserves newer SQL, title, summary, tags and dirty state; consecutive save captures them')
+
       // 查询入口：打开列表命中已有绑定页签，只聚焦不新建；双击列表行同样打开查询。
       // 保存时所在库是 OTHER（上面切换过），列表也要切到该库才能看到这条。
       await openQueries('OTHER')
@@ -868,7 +964,29 @@ try {
       await page.evaluate(() => window.fixture.remount())
       await page.getByRole('tab', { name: '原查询', exact: true }).click()
       assert.equal(await editor().innerText(), 'SELECT 100')
-      checks.push(`${source}: production standard mount, restored/dynamic tabs, close/reopen draft, native script unknown/no auto replay, explicit whole-script rerun and before-dispatch retry, stop, object identity, AI control and late replies; selection format/list conversion in both SQL pages, real duplicate offsets, reverse selection, undo/redo, whitespace/region/multiple-selection boundaries, pending-save conflict before apply and Host rejection retaining draft; verified history apply while pending/failing save, missing target fallback, unknown navigation/no replay, partial receipts and storage retry without execution; canonical document protocol, SQL format preserving control, list conversion and undo taking user control, pending/failed saves, explicit retry, late format reply and atomic schema/text; SQL knowledge queries list/bound tab focus and late failure, single active subscription, widths/themes; stop receipts via the real connection bridge (in-flight fetch abort → every step unknown) and pre-dispatch host failure (failed + skipped) plus ok/affectedRows, unknown receipt survives switching to the queries approval and back; merge initiated from a SQL tab rebinds that tab to the result without rebuilding the editor, and the merge panel's skip exit publishes a library-scoped new entry`)
+      if (source === 'mysql') {
+        // 单表 select * 被 Host 自动分页时，页脚必须给出可用的翻页入口：不能只显示第 1 页 500 行。
+        await fillEditor('SELECT * FROM demo')
+        await page.evaluate(() => { window.manualPaging = 'more'; window.manualPageCalls = [] })
+        const pagedBody = page.locator('.db-tab-body:not([hidden])')
+        await pagedBody.getByRole('button', { name: '运行', exact: true }).first().click()
+        await pagedBody.getByRole('button', { name: '下一页', exact: true }).waitFor()
+        assert.match(await pagedBody.locator('.db-sql-result-foot').innerText(), /本页 1 行 · 第 1 页/, 'paged summary reports the current page, not a total')
+        assert.match(await pagedBody.innerText(), /第 1 页 · 每页 500 行/, 'pager states the page size in the footer')
+        assert.equal(await pagedBody.getByRole('button', { name: '上一页', exact: true }).isDisabled(), true, 'first page cannot go back')
+        await pagedBody.getByRole('button', { name: '下一页', exact: true }).click()
+        await page.waitForFunction(() => (window.manualPageCalls || []).includes(1))
+        await page.waitForFunction(() => document.querySelector('.db-tab-body:not([hidden]) .db-sql-result-foot')?.textContent?.includes('第 2 页'))
+        await page.evaluate(() => { window.manualPaging = 'last' })
+        await pagedBody.getByRole('button', { name: '下一页', exact: true }).click()
+        await page.waitForFunction(() => (window.manualPageCalls || []).includes(2))
+        await page.waitForFunction(() => document.querySelector('.db-tab-body:not([hidden]) .db-sql-result-foot')?.textContent?.includes('第 3 页'))
+        assert.equal(await pagedBody.getByRole('button', { name: '下一页', exact: true }).isDisabled(), true, 'last page disables next')
+        await pagedBody.getByRole('button', { name: '上一页', exact: true }).click()
+        await page.waitForFunction(() => (window.manualPageCalls || []).filter(page => page === 1).length === 2)
+        await page.evaluate(() => { window.manualPaging = false })
+      }
+      checks.push(`${source}: production standard mount, restored/dynamic tabs, close/reopen draft, native script unknown/no auto replay, explicit whole-script rerun and before-dispatch retry, stop, object identity, AI control and late replies; selection format/list conversion in both SQL pages, real duplicate offsets, reverse selection, undo/redo, whitespace/region/multiple-selection boundaries, pending-save conflict before apply and Host rejection retaining draft; verified history apply while pending/failing save, missing target fallback, unknown navigation/no replay, partial receipts and storage retry without execution; canonical document protocol, SQL format preserving control, list conversion and undo taking user control, pending/failed saves, explicit retry, late format reply and atomic schema/text; SQL knowledge queries list/bound tab focus and late failure, single active subscription, widths/themes; stop receipts via the real connection bridge (in-flight fetch abort → every step unknown) and pre-dispatch host failure (failed + skipped) plus ok/affectedRows, unknown receipt survives switching to the queries approval and back; merge initiated from a SQL tab rebinds that tab to the result without rebuilding the editor, and the merge panel's skip exit publishes a library-scoped new entry; auto-paged single-table select star exposes working prev/next paging that carries the page index to the host`)
     } catch (error) {
       await page.screenshot({ path: join(run, `${source}-failed.png`) })
       await writeFile(join(run, 'failure.json'), JSON.stringify({ status: 'FAIL', source, message: error.message, pageErrors: errors, visible: await page.locator('body').innerText() }, null, 2))

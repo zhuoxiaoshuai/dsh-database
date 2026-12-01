@@ -122,8 +122,8 @@ try {
   const verifyReadTools = async (connection, config) => {
     const document = service.getExecutionDocument(owner, connection.id)
     const before = new Set(executions.list(owner).map(item => item.executionId))
-    const scan = JSON.parse(await ai('redis_keys', { connectionId: connection.id, generation: connection.generation, match: 'dsh:test:*' }))
-    const read = JSON.parse(await ai('redis_value', { connectionId: connection.id, generation: connection.generation, key: config.tls ? 'dsh:tls:test' : 'dsh:test:string' }))
+    const scan = JSON.parse(await ai('redis_key', { action: 'scan', connectionId: connection.id, generation: connection.generation, match: 'dsh:test:*' }))
+    const read = JSON.parse(await ai('redis_key', { action: 'read', connectionId: connection.id, generation: connection.generation, key: config.tls ? 'dsh:tls:test' : 'dsh:test:string' }))
     assert.ok(Array.isArray(scan.keys)); assert.equal(read.keyType, 'string')
     assert.equal(scan.executionStatus, undefined); assert.equal(read.executionStatus, undefined)
     const records = executions.list(owner).filter(item => !before.has(item.executionId))
@@ -149,10 +149,10 @@ try {
       proxy = await service.open({ ...config, name: 'Redis owned read relay', port: relay.address().port }, false)
       hold = true
       const abort = new AbortController()
-      const pending = ai('redis_keys', { connectionId: proxy.id, generation: proxy.generation }, abort.signal)
+      const pending = ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation }, abort.signal)
       const rejected = assert.rejects(pending)
       await until(() => buffered.length > 0)
-      const pendingValue = ai('redis_value', { connectionId: proxy.id, generation: proxy.generation, key: config.tls ? 'dsh:tls:test' : 'dsh:test:string' })
+      const pendingValue = ai('redis_key', { action: 'read', connectionId: proxy.id, generation: proxy.generation, key: config.tls ? 'dsh:tls:test' : 'dsh:test:string' })
       abort.abort(); await rejected
       assert.equal(executions.list(owner).find(item => item.connectionId === proxy.id && item.operation === 'redis_keys').status, 'cancelled')
       hold = false
@@ -161,10 +161,10 @@ try {
       assert.ok(Array.isArray((await service.redisRequest(owner, proxy.id, proxy.generation, 'redis-scan', { cursor: '0' })).keys))
       const beforeQueue = new Set(executions.list(owner).map(item => item.executionId))
       hold = true
-      const blockers = Array.from({ length: 3 }, () => ai('redis_keys', { connectionId: proxy.id, generation: proxy.generation }))
+      const blockers = Array.from({ length: 3 }, () => ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation }))
       await until(() => executions.list(owner).filter(item => !beforeQueue.has(item.executionId) && item.status === 'running').length === 3)
       const queuedAbort = new AbortController()
-      const queued = ai('redis_value', { connectionId: proxy.id, generation: proxy.generation, key: 'dsh:test:string' }, queuedAbort.signal)
+      const queued = ai('redis_key', { action: 'read', connectionId: proxy.id, generation: proxy.generation, key: 'dsh:test:string' }, queuedAbort.signal)
       const queuedRejected = assert.rejects(queued)
       const queuedRecord = executions.list(owner).find(item => !beforeQueue.has(item.executionId) && item.operation === 'redis_value')
       assert.equal(queuedRecord.status, 'checking')
@@ -176,7 +176,7 @@ try {
       assert.equal(queuedFinished.status, 'cancelled')
       assert.equal(queuedFinished.events.filter(event => event.kind === 'dispatched').length, 0)
       hold = true
-      const interrupted = ai('redis_keys', { connectionId: proxy.id, generation: proxy.generation })
+      const interrupted = ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation })
       const failed = assert.rejects(interrupted)
       await until(() => buffered.length > 0)
       for (const pair of pairs) { pair.front.destroy(); pair.back.destroy() }
@@ -192,10 +192,10 @@ try {
   }
   await verifyReadTools(connected, input)
   assert.ok(JSON.parse(await ai('redis_status', {})).connections.some(item => item.connectionId === connected.id))
-  assert.ok(Array.isArray(JSON.parse(await ai('redis_keys', { connectionId: connected.id, generation: connected.generation, cursor: '0', match: 'dsh:test:*' })).keys))
-  assert.equal(JSON.parse(await ai('redis_value', { connectionId: connected.id, generation: connected.generation, key: 'dsh:test:string' })).keyType, 'string')
+  assert.ok(Array.isArray(JSON.parse(await ai('redis_key', { action: 'scan', connectionId: connected.id, generation: connected.generation, cursor: '0', match: 'dsh:test:*' })).keys))
+  assert.equal(JSON.parse(await ai('redis_key', { action: 'read', connectionId: connected.id, generation: connected.generation, key: 'dsh:test:string' })).keyType, 'string')
   service.controlExecutionDocument(owner, connected.id, 'user', 'user-takeover', connected.generation, service.getExecutionDocument(owner, connected.id).revision)
-  await assert.rejects(ai('redis_keys', { connectionId: connected.id, generation: connected.generation, cursor: '0' }), /接管/)
+  await assert.rejects(ai('redis_key', { action: 'scan', connectionId: connected.id, generation: connected.generation, cursor: '0' }), /接管/)
   service.controlExecutionDocument(owner, connected.id, 'ai', undefined, connected.generation, service.getExecutionDocument(owner, connected.id).revision)
   const documentBefore = service.getExecutionDocument(owner, connected.id)
   await ai('redis_execute', { connectionId: connected.id, generation: connected.generation, command: 'PING' })
@@ -208,7 +208,7 @@ try {
   assert.equal((await command(pvt, 'PING')).result.value, 'PONG')
   for (const other of [uat, pvt]) {
     await assert.rejects(ai('redis_execute', { connectionId: other.id, generation: other.generation, command: 'PING' }), /不开放/)
-    assert.ok(Array.isArray(JSON.parse(await ai('redis_keys', { connectionId: other.id, generation: other.generation, cursor: '0' })).keys))
+    assert.ok(Array.isArray(JSON.parse(await ai('redis_key', { action: 'scan', connectionId: other.id, generation: other.generation, cursor: '0' })).keys))
   }
   const aclPassword = `dsh-${randomUUID()}`
   await command(connected, `ACL SETUSER dsh_accept on >${aclPassword} +@all ~*`)
@@ -224,9 +224,9 @@ try {
   try {
     const restricted = await service.open({ ...input, name: 'Restricted Redis', username: 'dsh_scan_denied', password: 'scan-denied' }, false)
     await assert.rejects(service.redisRequest(owner, restricted.id, restricted.generation, 'redis-key-suggest', { prefix: 'dsh:test:' }), /NOPERM|permission|允许|权限/i)
-    for (const name of ['redis_keys', 'redis_value']) {
+    for (const [action, extra] of [['scan', {}], ['read', { key: 'dsh:test:string' }]]) {
       const before = new Set(executions.list(owner).map(item => item.executionId))
-      await assert.rejects(ai(name, { connectionId: restricted.id, generation: restricted.generation, key: 'dsh:test:string' }), /NOPERM|permission|允许|权限/i)
+      await assert.rejects(ai('redis_key', { action, connectionId: restricted.id, generation: restricted.generation, ...extra }), /NOPERM|permission|允许|权限/i)
       const records = executions.list(owner).filter(item => !before.has(item.executionId))
       assert.equal(records.length, 1); assert.equal(records[0].status, 'failed')
       assert.ok(!JSON.stringify(records).includes('dsh:test:string'))

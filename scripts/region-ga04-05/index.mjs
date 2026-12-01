@@ -25,8 +25,8 @@ const TOL = 1 // 布局容差：像素取整误差，超过 1px 判红
 
 /** 设计令牌（main-v2 L10–L14 / L32–L36，与 theme.css 同值）。 */
 const TOKEN = {
-  light: { panel: '#FBFCFB', surface: '#FFFFFF', nav: '#EEF2F0', text: '#26352F', muted: '#596A61', placeholder: '#6E7F75', placeholderNarrow: '#6E7F75', line: '#DCE4DF', lineStrong: '#C3CFC8', accent: '#496C5D', onAccent: '#FFFFFF', warn: '#866329', warnTint: '#F4EDDD', selection: '#CCDED4', hover: '#E8EEEB' },
-  dark: { panel: '#202823', surface: '#27312B', nav: '#242E28', text: '#E0E8E2', muted: '#A7B6AC', placeholder: '#92A399', placeholderNarrow: '#92A399', line: '#354239', lineStrong: '#47594D', accent: '#94B6A2', onAccent: '#18251D', warn: '#CDB687', warnTint: '#3A3323', selection: '#405D4C', hover: '#2E3A32' },
+  light: { panel: '#FFFFFF', surface: '#FFFFFF', nav: '#E8EEF4', text: '#283546', muted: '#5F6B78', placeholder: '#7C8896', placeholderNarrow: '#7C8896', line: '#D7DEE7', lineStrong: '#B9C4D2', accent: '#2563EB', onAccent: '#FFFFFF', warn: '#9A4A08', warnTint: '#F7EDE1', selection: '#EAF1FD', hover: '#EDF2F7' },
+  dark: { panel: '#22272F', surface: '#272D36', nav: '#2C323B', text: '#FFFFFF', muted: '#D7DEE8', placeholder: '#C4CEDB', placeholderNarrow: '#C4CEDB', line: '#414954', lineStrong: '#616B79', accent: '#6BAAFF', onAccent: '#131820', warn: '#F0B75E', warnTint: '#453821', selection: '#2F3E56', hover: '#343B46' },
 }
 
 const round = value => Math.round(value * 10) / 10
@@ -289,7 +289,15 @@ async function measureFindPanel() {
     const selected = document.querySelector('.cm-searchMatch-selected')
     const editorRect = rect(editor)
     const surfaceRect = rect(surface)
-    const rows = [...new Set([...search.children].filter(child => child.getBoundingClientRect().height > 0).map(child => Math.round(child.getBoundingClientRect().top)))].sort((a, b) => a - b)
+    // 行数按垂直中心聚类：同一行内输入框 20 高、按钮 19 高，顶边差 0.5px 会被 round 放大成 2 行。
+    // 中心差 ≤8 视为同一行（.findbar 契约是单行 26 条，见 main-v2 L441）。
+    const centers = [...search.children]
+      .filter(child => child.getBoundingClientRect().height > 0)
+      .map(child => { const box = child.getBoundingClientRect(); return box.top + box.height / 2 })
+      .sort((a, b) => a - b)
+    let rows = 0
+    let lastCenter = -Infinity
+    for (const center of centers) { if (center - lastCenter > 8) { rows += 1; lastCenter = center } }
     return {
       present: true,
       surfaceRect,
@@ -300,7 +308,7 @@ async function measureFindPanel() {
       overflowLeft: round(editorRect.x - surfaceRect.x),
       searchRect: rect(search),
       searchStyles: styles(search, ['padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'gap', 'flex-wrap']),
-      rows: rows.length,
+      rows,
       searchInput: searchInput ? { rect: rect(searchInput), styles: styles(searchInput, ['height', 'font-size', 'border-top-color', 'border-top-width', 'background-color']) } : null,
       replaceInput: replaceInput ? { rect: rect(replaceInput), styles: styles(replaceInput, ['height', 'font-size']) } : null,
       buttons: buttons.map(button => ({ text: (button.innerText || '').trim(), rect: rect(button), height: round(rect(button).h), styles: styles(button, ['font-size', 'border-top-color', 'background-color']) })),
@@ -650,18 +658,18 @@ async function ga05Function(width, height) {
   const docLines = (await editorText()).split('\n').length
   out.lineNumbers = { pass: gutterInfo.max === docLines && lineInfo.scrollTop > 0, detail: `文档 ${docLines} 行；滚到底后可见行号末项 ${gutterInfo.last}（${gutterInfo.count} 个，已排除隐藏量测元素）` }
 
-  // 横向滚动：超长单行。
+  // 自动换行：超长单行折行显示，不产生横向滚动。
   await focusEditor()
   await page.keyboard.insertText('SELECT ' + 'customer_name, '.repeat(40) + '1')
   await page.waitForTimeout(300)
-  const hscroll = await page.evaluate(() => {
+  const wrap = await page.evaluate(() => {
     const scroller = document.querySelector('.db-editor .cm-scroller')
-    const before = scroller.scrollLeft
     scroller.scrollLeft = 240
-    return { before, after: scroller.scrollLeft, scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth }
+    const heights = [...document.querySelectorAll('.db-editor .cm-line')].map(element => element.getBoundingClientRect().height)
+    return { scrollLeft: scroller.scrollLeft, scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth, maxLineHeight: Math.max(...heights) }
   })
   await page.waitForTimeout(100)
-  out.hScroll = { pass: hscroll.after > 0 && hscroll.scrollWidth > hscroll.clientWidth + 10, detail: `scrollWidth ${hscroll.scrollWidth} / client ${hscroll.clientWidth}，scrollLeft ${hscroll.before}→${hscroll.after}` }
+  out.wrap = { pass: wrap.scrollLeft === 0 && wrap.scrollWidth <= wrap.clientWidth + 1 && wrap.maxLineHeight > 30, detail: `scrollWidth ${wrap.scrollWidth} / client ${wrap.clientWidth}，scrollLeft 回弹到 ${wrap.scrollLeft}，最长行高 ${wrap.maxLineHeight}px` }
 
   // 纵向滚动：60 行。
   await focusEditor()
@@ -727,10 +735,21 @@ async function ga05Function(width, height) {
   const closed = await page.locator('.cm-panels').count()
   out.escape = { pass: closed === 0, detail: `Esc 后面板 ${closed} 个` }
 
-  // 替换：Ctrl+Alt+R → 全部替换真实改写文档。
+  // 替换：窄档（编辑区 ≤900）按设计隐藏替换控件（main-v2 L1838–1842 @container db-find），
+  // 功能段统一在宽档验证；布局段仍按各档原样测（见 buildGa05）。
+  let replaceBand = width
+  const containerWidth = () => page.evaluate(() => document.querySelector('.db-editor')?.clientWidth ?? 0)
+  if (await containerWidth() <= 900) {
+    await remount(1440, 900); await setTheme('light')
+    replaceBand = 1440
+  }
+  const bandWidth = await containerWidth()
+  // Ctrl+Alt+R 是设计注明的替换入口（main-v2 L759）；CM6 无「替换开关」控件，
+  // 替换框在宽档常驻，先等可见再填，避免对 display:none 的元素调用 fill。
   await page.locator('.db-editor .cm-content').click()
   await page.keyboard.press('Control+Alt+r')
   await page.locator('.cm-panels').waitFor()
+  await page.locator('.cm-search input[name="replace"]').waitFor({ state: 'visible', timeout: 4000 })
   await page.locator('.cm-search input[name="search"]').fill('customer_name')
   await page.locator('.cm-search input[name="replace"]').fill('buyer_name')
   await page.keyboard.press('End')
@@ -739,12 +758,15 @@ async function ga05Function(width, height) {
   try {
     await page.locator('.cm-search button[name="replaceAll"]').click({ timeout: 3000 })
   } catch (error) {
-    blocked = '「全部替换」按钮被左侧连接栏遮挡，无法真实点击'
+    blocked = '「全部替换」按钮被遮挡，无法真实点击'
   }
   await page.waitForTimeout(300)
   const replaced = await editorText()
   const buyerCount = (replaced.match(/buyer_name/g) || []).length
-  out.replace = { pass: !blocked && buyerCount === expectedHits && !replaced.includes('customer_name'), detail: blocked || `替换后 buyer_name ${buyerCount} 处（原 ${expectedHits} 处），残留 customer_name ${replaced.includes('customer_name')}` }
+  out.replace = {
+    pass: !blocked && bandWidth > 900 && buyerCount === expectedHits && !replaced.includes('customer_name'),
+    detail: `${blocked || `替换后 buyer_name ${buyerCount} 处（原 ${expectedHits} 处），残留 customer_name ${replaced.includes('customer_name')}`}；执行档 ${replaceBand}（编辑区 ${bandWidth}px）`,
+  }
   await page.keyboard.press('Escape')
 
   // Ctrl+Enter 从编辑器执行。
@@ -980,28 +1002,37 @@ function buildGa05(base, fn, interaction) {
     return [width, panel ? Boolean(getter(panel)) : null]
   }))
 
-  layout.push(layoutItem({ id: 'GA-05-L01', item: '行号栏宽度', design: design(38, 32), source: 'main-v2.html#L210 / narrow-v2.html#L146', measured: per(snap => snap?.editor?.gutterWidth) }))
-  layout.push(layoutItem({ id: 'GA-05-L02', item: '正文起点（相对编辑区左边）', design: design(48, 40), source: 'main-v2.html#L210,L212（38 + padding 10）/ narrow-v2.html#L146,L148（32 + 8）', measured: per(snap => snap?.editor?.firstLine?.textLeft) }))
-  layout.push(layoutItem({ id: 'GA-05-L03', item: '正文行高', design: design(20, 20), source: 'main-v2.html#L212 / narrow-v2.html#L148', measured: per(snap => snap?.editor?.firstLine?.styles?.['line-height']) }))
-  layout.push(layoutItem({ id: 'GA-05-L04', item: '正文字号', design: design(12, 11), source: 'main-v2.html#L212 / narrow-v2.html#L148', measured: per(snap => snap?.editor?.firstLine?.styles?.['font-size']) }))
-  layout.push(layoutItem({ id: 'GA-05-L05', item: '编辑区高度（默认布局）', design: design(252, 186), source: 'main-v2.html#L209 / narrow-v2.html#L145', measured: per(snap => snap?.editor?.rect?.h), note: '设计固定 252/186；实测由上下分栏 flex 比例决定（可拖拽）。' }))
-  layout.push(layoutItem({ id: 'GA-05-L06', item: '查找面板宽度', design: design(326, 300), source: 'main-v2.html#L430 / narrow-v2.html#L251', measured: perPanel(panel => panel.surfaceRect?.w) }))
-  layout.push(layoutItem({ id: 'GA-05-L07', item: '查找面板距顶', design: design(6, 5), source: 'main-v2.html#L430 / narrow-v2.html#L251', measured: perPanel(panel => panel.offsetTop) }))
-  layout.push(layoutItem({ id: 'GA-05-L08', item: '查找面板距右', design: design(10, 6), source: 'main-v2.html#L430 / narrow-v2.html#L251', measured: perPanel(panel => panel.offsetRight) }))
-  layout.push(layoutItem({ id: 'GA-05-L09', item: '查找输入高度', design: design(20, 19), source: 'main-v2.html#L434–436 / narrow-v2.html#L253–254', measured: perPanel(panel => panel.searchInput?.rect?.h) }))
-  layout.push(layoutItem({ id: 'GA-05-L10', item: '查找按钮高度', design: design(19, 18), source: 'main-v2.html#L437 / narrow-v2.html#L255', measured: perPanel(panel => panel.buttons?.[0]?.height) }))
-  layout.push(layoutItem({ id: 'GA-05-L11', item: '查找面板行数（设计：输入/替换/快捷键 3 行）', design: design(3, 3), source: 'main-v2.html#L761–773（两行控件 + 一行快捷键）/ narrow-v2.html#L252–256', measured: perPanel(panel => panel.rows), tol: 0 }))
-  layout.push(boolItem({ id: 'GA-05-L12', item: '查找命中计数（设计「1 / 2」）', design: '面板内显示 当前/总数', source: 'main-v2.html#L762（fb-count）', measured: perPanelFlag(panel => panel.countElement), note: 'CodeMirror 原生查找面板不渲染命中计数。' }))
-  layout.push(boolItem({ id: 'GA-05-L13', item: '面板快捷键提示行', design: '面板底部显示 Ctrl+F / Enter / Esc 提示', source: '真机裁定（偏差 D14）', measured: perPanelFlag(panel => panel.footText), note: '实测面板底部提示为「Ctrl+F 查找 · Enter 下一个 · Esc 关闭」。' }))
-  layout.push(layoutItem({ id: 'GA-05-L14', item: '查找面板超出编辑区右边的量', design: design(0, 0), source: 'main-v2.html#L430 / narrow-v2.html#L251', measured: perPanel(panel => Math.max(0, panel.overflowRight ?? 0)), tol: 0 }))
-  layout.push(layoutItem({ id: 'GA-05-L15', item: '查找面板超出编辑区左边的量', design: design(0, 0), source: 'main-v2.html#L430 / narrow-v2.html#L251', measured: perPanel(panel => Math.max(0, panel.overflowLeft ?? 0)), tol: 0, note: '窄视口下 326px 面板以 right 定位，左侧溢出到连接栏上方，导致面板内左侧按钮被遮挡。' }))
+  layout.push(layoutItem({ id: 'GA-05-L01', item: '行号栏宽度', design: design(38, 38), source: 'main-v2.html#L214 / narrow-v2.html#L165（两稿 .gutter 均 38）；navicat 真机约 35 逻辑 px（52 物理 @150%），口径未闭环，仅参考不参与判定', measured: per(snap => snap?.editor?.gutterWidth) }))
+  layout.push(layoutItem({ id: 'GA-05-L02', item: '正文起点（相对编辑区左边）', design: design(48, 48), source: 'main-v2.html#L214,L216（38 + padding 10）/ narrow-v2.html#L165,L167（38 + 10）', measured: per(snap => snap?.editor?.firstLine?.textLeft) }))
+  layout.push(layoutItem({ id: 'GA-05-L03', item: '正文行高', design: design(20, 20), source: 'main-v2.html#L216 / narrow-v2.html#L167（.code line-height:20px）', measured: per(snap => snap?.editor?.firstLine?.styles?.['line-height']) }))
+  layout.push(layoutItem({ id: 'GA-05-L04', item: '正文字号', design: design(12, 12), source: 'main-v2.html#L216 / narrow-v2.html#L167（.code font-size:12px）', measured: per(snap => snap?.editor?.firstLine?.styles?.['font-size']) }))
+  layout.push(layoutItem({ id: 'GA-05-L05', item: '编辑区高度（默认布局）', design: design(252, 186), source: 'main-v2.html#L213 / narrow-v2.html#L164（.editor{height}）', measured: per(snap => snap?.editor?.rect?.h), note: '设计固定 252/186；实测由上下分栏 flex 比例决定（可拖拽）。' }))
+  // L06/L07 判据作废：旧 .cm-find 右上浮层已在 v4.3 删除（narrow-v2 L298–299、spec-v2 L724），
+  // 新契约是 main-v2 L441–446 的 .findbar 26px 整行条 —— 宽度随编辑区、位置由布局决定，均无固定设计值。
+  const voided = Object.fromEntries(WIDTHS.map(width => [width, null]))
+  layout.push(layoutItem({ id: 'GA-05-L06', item: '查找面板宽度', design: voided, source: '判据作废（留痕）：旧 .cm-find 右上浮层已在 v4.3 删除（narrow-v2.html#L298–299、spec-v2 L724）；新契约 main-v2.html#L441–446 .findbar 26px 整行条，宽度随编辑区无固定设计值，断言待重写', measured: voided }))
+  layout.push(layoutItem({ id: 'GA-05-L07', item: '查找面板距顶', design: voided, source: '判据作废（留痕）：同上；整行条贴编辑器底部，距顶由布局决定无固定设计值，断言待重写', measured: voided }))
+  layout.push(layoutItem({ id: 'GA-05-L08', item: '查找面板距右', design: design(0, 0), source: 'main-v2.html#L441（.findbar 整行条，padding 0 8px，左右缘贴编辑区 → 距右 0）', measured: perPanel(panel => panel.offsetRight) }))
+  layout.push(layoutItem({ id: 'GA-05-L09', item: '查找输入高度', design: design(20, 20), source: 'main-v2.html#L443（.fb-field{height:20px}，整行条内输入框同高）', measured: perPanel(panel => panel.searchInput?.rect?.h) }))
+  layout.push(layoutItem({ id: 'GA-05-L10', item: '查找按钮高度', design: design(19, 19), source: 'main-v2.html#L448（.fb-btn 19×19）/ L483（.fb-act{height:19px}）', measured: perPanel(panel => panel.buttons?.[0]?.height) }))
+  layout.push(layoutItem({ id: 'GA-05-L11', item: '查找条行数（设计单行 26px）', design: design(1, 1), source: 'main-v2.html#L441（.findbar{height:26px;display:flex;align-items:center} 单行条）/ L480（.cm-findbar{flex:none}）', measured: perPanel(panel => panel.rows), tol: 0 }))
+  layout.push(boolItem({ id: 'GA-05-L12', item: '查找命中计数（设计「1 / 2」）', design: '面板内显示 当前/总数', source: 'main-v2.html#L447（.fb-count{min-width:34px;text-align:right}）；示例「1 / 2」见 main-v2.html#L850（.cm-findbar 内 .fb-count）', measured: perPanelFlag(panel => panel.countElement), note: '计数由 editor.tsx syncSearchPanel 注入 .db-cm-search-count（CM 原生不渲染）。' }))
+  layout.push(boolItem({
+    id: 'GA-05-L13', item: '面板快捷键提示行（窄档按设计隐藏）',
+    design: '宽档条尾显示查找/下一个/Esc 提示；窄档隐藏',
+    source: 'main-v2.html#L452（.fb-hint{margin-left:auto}）/ L858（提示文案）；窄档隐藏见 L1838–1842 @container db-find',
+    measured: { ...perPanelFlag(panel => panel.footText), 1024: null, 640: null },
+    note: '实测条尾提示为「Ctrl+F 查找 · Enter 下一个 · Esc 清空」；1024/640 按设计不显示。',
+  }))
+  layout.push(layoutItem({ id: 'GA-05-L14', item: '查找条超出编辑区右边的量', design: design(0, 0), source: 'main-v2.html#L441（.findbar{position:relative;flex:none}，整行随编辑器、不脱离文档流）/ L480', measured: perPanel(panel => Math.max(0, panel.overflowRight ?? 0)), tol: 0 }))
+  layout.push(layoutItem({ id: 'GA-05-L15', item: '查找条超出编辑区左边的量', design: design(0, 0), source: 'main-v2.html#L441（.findbar{position:relative;flex:none}）/ L480；窄档隐藏替换区见 L1838–1842 @container db-find', measured: perPanel(panel => Math.max(0, panel.overflowLeft ?? 0)), tol: 0 }))
   layout.push(boolItem({ id: 'GA-05-L16', item: '当前行高亮', design: '设计未定义活动行高亮（L425–426 的 .cur 为当前查找命中）', source: 'main-v2.html#L425–426', measured: Object.fromEntries(WIDTHS.map(width => [width, null])), note: '设计稿未定义活动行高亮，判定 N/A；实测无 .cm-activeLine。' }))
 
   const color = []
   const colorAt = getter => Object.fromEntries(WIDTHS.map(width => [width, Object.fromEntries(THEMES.map(theme => [theme, getter(snapshots[width][theme], width, theme)]))]))
   const panelColorAt = getter => Object.fromEntries(WIDTHS.map(width => [width, Object.fromEntries(THEMES.map(theme => [theme, getter(panels[width]?.[theme] || {})]))]))
   color.push(tokenColorItem({ id: 'GA-05-C01', item: '正文颜色', tokenKey: 'text', source: 'main-v2.html#L212', measured: colorAt(snap => snap?.editor?.firstLine?.styles?.color) }))
-  color.push(tokenColorItem({ id: 'GA-05-C02', item: '行号颜色', tokenKey: 'placeholder', narrowTokenKey: 'placeholderNarrow', source: 'main-v2.html#L12（--db-placeholder #6E7F75）/ #L34 深色 #92A399（期望值原为旧实现值 #5F7167，按裁决 2026-11-14 更正）', measured: colorAt(snap => snap?.editor?.gutterNumber?.styles?.color) }))
+  color.push(tokenColorItem({ id: 'GA-05-C02', item: '行号颜色', tokenKey: 'placeholder', narrowTokenKey: 'placeholderNarrow', source: 'main-v2.html#L12（--db-placeholder #7C8896）/ 深色 #C4CEDB（2026-11-18 提亮）', measured: colorAt(snap => snap?.editor?.gutterNumber?.styles?.color) }))
   color.push(tokenColorItem({ id: 'GA-05-C03', item: '行号栏底色', tokenKey: 'panel', source: 'main-v2.html#L210', measured: colorAt(snap => snap?.editor?.gutterStyles?.['background-color']) }))
   color.push(tokenColorItem({ id: 'GA-05-C04', item: '查找命中底色', tokenKey: 'warnTint', source: 'main-v2.html#L425', measured: panelColorAt(panel => panel.matchStyles?.['background-color']) }))
   color.push(tokenColorItem({ id: 'GA-05-C05', item: '查找面板底色', tokenKey: 'panel', source: 'main-v2.html#L431', measured: panelColorAt(panel => panel.surfaceStyles?.['background-color']) }))
@@ -1027,7 +1058,7 @@ function buildGa05(base, fn, interaction) {
   const fnDetail = name => Object.fromEntries(WIDTHS.map(width => [width, fn[width]?.[name]?.detail ?? '—']))
   fnItems.push(boolItem({ id: 'GA-05-F01', item: '键盘输入进入文档', design: '真实键入后文档更新', source: 'main-v2.html#L745–758（编辑器）', measured: fnAt('type'), details: fnDetail('type') }))
   fnItems.push(boolItem({ id: 'GA-05-F02', item: '行号随行数增长', design: '30 行文档行号到 30', source: 'main-v2.html#L745（gutter）', measured: fnAt('lineNumbers'), details: fnDetail('lineNumbers') }))
-  fnItems.push(boolItem({ id: 'GA-05-F03', item: '横向滚动', design: '超长单行可横向滚动', source: 'main-v2.html#L212（white-space:pre）', measured: fnAt('hScroll') }))
+  fnItems.push(boolItem({ id: 'GA-05-F03', item: '自动换行（无横向滚动）', design: '超长单行折行显示，不产生横向滚动', source: '用户需求（2026-11-24）：SQL 编辑器取消横向滚动改为自动换行', measured: fnAt('wrap'), details: fnDetail('wrap') }))
   fnItems.push(boolItem({ id: 'GA-05-F04', item: '纵向滚动', design: '超出一屏可纵向滚动', source: 'narrow-v2.html#L145（overflow:hidden + 内滚）', measured: fnAt('vScroll') }))
   fnItems.push(boolItem({ id: 'GA-05-F05', item: 'Tab / Shift+Tab 缩进', design: 'Tab 缩进、Shift+Tab 反缩进（编辑器通用能力）', source: 'main-v2.html#L208–212（编辑器区域；设计未显式定义缩进键）', measured: fnAt('tabIndent'), details: fnDetail('tabIndent') }))
   fnItems.push(boolItem({ id: 'GA-05-F06', item: 'Ctrl+Alt+F 打开查找并高亮', design: '设计注明用 Ctrl+Alt+F', source: 'main-v2.html#L759', measured: fnAt('find'), details: fnDetail('find') }))
@@ -1165,7 +1196,10 @@ for (const target of targets) {
   await writeFile(resolve(OUT, target + '.json'), JSON.stringify(report, null, 2) + '\n')
   await writeFile(resolve(OUT, target + '.md'), markdown(report, generatedAt, hashBefore) + '\n')
   console.log(`[${target}] ${report.regionVerdict} → ${resolve(OUT, target + '.json')}`)
-  if (report.regionVerdict === 'FAIL') process.exitCode = 1
+  // 页面运行时异常决定退出码：报告里有错误就不能退出 0。
+  const runtimeErrors = report.notes?.pageErrors?.length ?? 0
+  if (runtimeErrors) console.warn(`[${target}] 页面运行时错误 ${runtimeErrors} 条，验收不通过。`)
+  if (report.regionVerdict === 'FAIL' || runtimeErrors > 0) process.exitCode = 1
 }
 
 const hashAfter = await styleHash()

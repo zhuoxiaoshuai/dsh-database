@@ -35,10 +35,17 @@ export function createRecorder({ region, title, entry, viewports, themes }) {
       const verdicts = dimension.items.map(item => item.verdict)
       dimension.verdict = verdicts.includes('FAIL') ? 'FAIL' : verdicts.some(item => item === 'PASS') ? 'PASS' : 'N/A'
     }
-    const regionVerdict = Object.values(dimensions).some(dimension => dimension.verdict === 'FAIL') ? 'FAIL' : 'PASS'
+    const verdicts = Object.values(dimensions).map(dimension => dimension.verdict)
+    // 零检查或全部 N/A 是未执行，不得汇总成 PASS；部分 N/A 不遮盖已经取得的 PASS/FAIL。
+    const regionVerdict = verdicts.includes('FAIL') ? 'FAIL' : verdicts.includes('PASS') ? 'PASS' : 'N/A'
     return { region, title, viewports, themes, dimensions, regionVerdict, evidence: [], entry }
   }
   return { add, notApplicable, result, dimensions }
+}
+
+/** 区域独立入口：只有明确的 PASS 才退出 0，N/A 与 FAIL 都必须阻断。 */
+export function regionExitCode(verdicts) {
+  return verdicts.length > 0 && verdicts.every(verdict => verdict === 'PASS') ? 0 : 1
 }
 
 function mergeItems(items) {

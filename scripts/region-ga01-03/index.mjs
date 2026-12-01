@@ -11,7 +11,7 @@ import { createReadStream } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
-import { createRecorder, writeCard } from './report.mjs'
+import { createRecorder, regionExitCode, writeCard } from './report.mjs'
 import { shotElement, shotPage, waitStable } from './measure.mjs'
 import { measureGa01 } from './ga01.mjs'
 import { measureGa02, prepareTree } from './ga02.mjs'
@@ -22,7 +22,7 @@ const BUILD = resolve(ROOT, 'node_modules/.cache/region-ga01-03')
 const OUT = resolve(ROOT, '.trae/documents/ui-verification/regions')
 const VIEWPORTS = [1440, 1024, 640]
 const THEMES = ['light', 'dark']
-const BG = { light: '#F4F6F5', dark: '#181E1B' }
+const BG = { light: '#F6F8FA', dark: '#171C24' }
 const REGIONS = {
   'GA-01': { title: '应用外框', measure: measureGa01 },
   'GA-02': { title: '左树', measure: measureGa02 },
@@ -63,26 +63,34 @@ async function bundle() {
   await writeFile(join(BUILD, 'index.html'), '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>html,body,#app{height:100%;margin:0;overflow:hidden}</style></head><body><div id="app"></div><script type="module" src="./fixture.js"></script></body></html>', 'utf8')
 }
 
-function serve() {
+function createFixtureServer() {
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8' }
-  const server = createServer((request, response) => {
+  return createServer((request, response) => {
     const name = request.url === '/' ? 'index.html' : decodeURIComponent((request.url || '/').split('?')[0].slice(1))
     const file = join(BUILD, name)
     response.setHeader('Content-Type', types[name.endsWith('.js') ? '.js' : '.html'])
     createReadStream(file).on('error', () => { response.statusCode = 404; response.end('missing') }).pipe(response)
   })
-  return new Promise(done => server.listen(0, '127.0.0.1', () => done({ server, url: `http://127.0.0.1:${server.address().port}/` })))
+}
+
+function serve(server) {
+  return new Promise((resolve,reject) => {
+    server.once('error',reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error',reject)
+      resolve({ url: `http://127.0.0.1:${server.address().port}/` })
+    })
+  })
 }
 
 async function main() {
   const regions = parseRegions()
-  await bundle()
-  const { server, url } = await serve()
-  const browser = await chromium.launch({ headless: true })
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
-  const page = await context.newPage()
+  let server
+  let browser
+  let context
+  let page
+  let url
   const pageErrors = []
-  page.on('pageerror', error => { if (pageErrors.length < 8) pageErrors.push(String(error.message || error)) })
 
   const recorders = Object.fromEntries(regions.map(region => [region, createRecorder({
     region, title: REGIONS[region].title, viewports: VIEWPORTS, themes: THEMES,
@@ -105,6 +113,14 @@ async function main() {
   }
 
   try {
+    await bundle()
+    server = createFixtureServer()
+    const served = await serve(server)
+    url = served.url
+    browser = await chromium.launch({ headless: true })
+    context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+    page = await context.newPage()
+    page.on('pageerror', error => { if (pageErrors.length < 8) pageErrors.push(String(error.message || error)) })
     await page.goto(url, { waitUntil: 'load' })
     await page.waitForSelector('.db-workbench')
     for (const viewport of VIEWPORTS) {
@@ -132,8 +148,10 @@ async function main() {
       }
     }
   } finally {
-    await browser.close()
-    server.close()
+    if (page) await page.close()
+    if (context) await context.close()
+    if (browser) await browser.close()
+    if (server) await new Promise(done => server.close(done))
   }
 
   const summary = []
@@ -148,7 +166,7 @@ async function main() {
 
   console.table(summary.map(row => ({ 区域: row.region, 结论: row.verdict, 布局: row.dims.layout, 颜色: row.dims.color, 功能: row.dims.function, 交互: row.dims.interaction })))
   if (pageErrors.length) console.warn(`页面运行时错误 ${pageErrors.length} 条：\n${pageErrors.join('\n')}`)
-  process.exitCode = summary.some(row => row.verdict === 'FAIL') ? 1 : 0
+  process.exitCode = regionExitCode(summary.map(row => row.verdict))
 }
 
 main().catch(error => {

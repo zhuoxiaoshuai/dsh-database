@@ -4,8 +4,8 @@
 import { getStyles, normalizeColors, hexToRgba, colorDiff, firstColor, shadowSpread, diffOf, round } from './measure.mjs'
 
 const TOKENS = {
-  light: { nav: '#EEF2F0', panel: '#FBFCFB', hover: '#E8EEEB', rowSel: '#CCDED4', accent: '#496C5D', text: '#26352F', muted: '#596A61', ok: '#3E7056', warn: '#866329', info: '#536E87' },
-  dark: { nav: '#242E28', panel: '#202823', hover: '#2E3A32', rowSel: '#405D4C', accent: '#94B6A2', text: '#E0E8E2', muted: '#A7B6AC', ok: '#9BBAA4', warn: '#CDB687', info: '#A1B6CB' },
+  light: { nav: '#E8EEF4', panel: '#FFFFFF', hover: '#EDF2F7', rowSel: '#EAF1FD', selLine: '#C2D3F9', accent: '#2563EB', text: '#283546', muted: '#5F6B78', ok: '#1F7A45', warn: '#9A4A08', info: '#1A5FA8' },
+  dark: { nav: '#2C323B', panel: '#22272F', hover: '#343B46', rowSel: '#2F3E56', selLine: '#364C69', accent: '#6BAAFF', text: '#FFFFFF', muted: '#D7DEE8', ok: '#7BDD8A', warn: '#F0B75E', info: '#79BCF2' },
 }
 
 /** 读取元素计算色并用 canvas 归一化，避免 color-mix 等函数无法直接比较。 */
@@ -20,7 +20,7 @@ export async function measureTreeColors(page, { record, key, sidebarShot }) {
   const theme = key.endsWith('dark') ? 'dark' : 'light'
   const tokens = TOKENS[theme]
   const rows = [
-    ['GA-02-C01', '左栏底色', '.db-object-sidebar', 'background-color', tokens.nav, 'main-v2#L109（--db-nav）'],
+    ['GA-02-C01', '左栏底色', '.db-object-sidebar', 'background-color', tokens.panel, '用户要求：背景白、选中蓝（面板底 --db-panel）'],
     ['GA-02-C02', '选中行底色', '.db-tree-conn>.db-tree-row.is-selected', 'background-color', tokens.rowSel, 'main-v2#L128（--db-row-sel）'],
     ['GA-02-C03', '节点文字色', '.db-tree-conn>.db-tree-row .db-tree-label', 'color', tokens.text, 'main-v2#L126（--db-text）'],
     ['GA-02-C04', '表图标色', '.db-tree-icon-table', 'color', tokens.muted, 'main-v2#L133 / L657（node-ic muted；仅选中行 accent）'],
@@ -41,13 +41,15 @@ export async function measureTreeColors(page, { record, key, sidebarShot }) {
 
   const shadow = await getStyles(page, '.db-tree-conn>.db-tree-row.is-selected', ['box-shadow'])
   const [indicator] = await normalizeColors(page, [firstColor(shadow?.['box-shadow'])])
-  const indicatorDiff = colorDiff(indicator, hexToRgba(tokens.accent))
+  const indicatorDiff = colorDiff(indicator, hexToRgba(tokens.selLine))
+  // exec 对齐后选中态改为整圈 1px 描边：computed 顺序是 offset-x/offset-y/blur/spread，取第 4 个长度。
+  const shadowSpreadValue = parseFloat((String(shadow?.['box-shadow'] || '').match(/[\d.]+px/g) || [])[3] || 'NaN')
   record.add('color', {
-    id: 'GA-02-C09', item: '选中条左侧 2px 指示条',
-    designValue: `2px ${tokens.accent}`, designSource: 'main-v2#L128（box-shadow inset 2px 0 0 --db-accent）',
+    id: 'GA-02-C09', item: '选中行整圈 1px 柔和描边',
+    designValue: `1px ${tokens.selLine}`, designSource: '用户要求：选中遮罩减淡（accent 28% + panel）',
     measured: { [key]: shadow?.['box-shadow'] || '无' },
     diff: Number.isNaN(indicatorDiff) ? null : indicatorDiff,
-    verdict: shadowSpread(shadow?.['box-shadow']) === 2 && indicatorDiff <= 1 ? 'PASS' : 'FAIL', evidence: sidebarShot,
+    verdict: shadowSpreadValue === 1 && indicatorDiff <= 1 ? 'PASS' : 'FAIL', evidence: sidebarShot,
   })
 
   // 行底色有 140ms 过渡（style.css#L1304–L1308），必须等过渡结束再读，否则会读到起始透明色。

@@ -12,8 +12,8 @@ export const VIEWPORTS = [1440, 1024, 640, 575]
 /** 设计稿 token（与 src/client/workspace/parts/theme/theme-tokens.ts 对齐） */
 // 与 src/client/workspace/parts/theme/theme-tokens.ts 的 mist-green 实际取值一致（手抄易错，改这里前先核对源文件）。
 export const TOKENS = {
-  light: { nav: '#EEF2F0', panel: '#FBFCFB', surface: '#FFFFFF', line: '#DCE4DF', tint: '#E8EFEB', accent: '#496C5D', hover: '#E8EEEB', muted: '#596A61', text: '#26352F' },
-  dark: { nav: '#242E28', panel: '#202823', surface: '#27312B', line: '#354239', tint: '#2C3B31', accent: '#94B6A2', hover: '#2E3A32', muted: '#A7B6AC', text: '#E0E8E2' },
+  light: { nav: '#E8EEF4', panel: '#FFFFFF', surface: '#FFFFFF', line: '#D7DEE7', tint: '#E6EEFC', accent: '#2563EB', hover: '#EDF2F7', muted: '#5F6B78', text: '#283546' },
+  dark: { nav: '#2C323B', panel: '#22272F', surface: '#272D36', line: '#414954', tint: '#2A3A50', accent: '#6BAAFF', hover: '#343B46', muted: '#D7DEE8', text: '#FFFFFF' },
 }
 
 export function hexToRgb(hex) {
@@ -120,7 +120,7 @@ export async function runSql(page, sql) {
 }
 
 export async function enableMaintenance(page) {
-  await page.locator('button', { hasText: '开启维护' }).first().click()
+  // 维护入口已删除：能力检查完成后 td[data-editable="true"] 自然出现，写入时按需惰性重绑。
   await page.waitForSelector('.db-query-result-grid td[data-editable="true"]')
   await settle(page, 200)
 }

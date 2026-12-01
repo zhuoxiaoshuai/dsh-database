@@ -11,7 +11,8 @@ await mkdir('lib/preview', { recursive: true })
 await mkdir('lib/shared', { recursive: true })
 await mkdir('lib/dialects', { recursive: true })
 import { emitRuntime, verifyHostBoundary } from './runtime-output-map.mjs'
-const css = await readFile('src/client/theme.css', 'utf8') + (await readFile('src/client/style.css', 'utf8')).replace("@import './theme.css';", '')
+import { embeddedDatabaseCss } from './lib/css-freshness.mjs'
+const css = embeddedDatabaseCss(await readFile('src/client/theme.css', 'utf8'), await readFile('src/client/style.css', 'utf8'))
 const pkg = JSON.parse(await readFile('package.json', 'utf8'))
 function outputClosure(result, entryPoint) {
   const outputs = result.metafile.outputs
@@ -44,7 +45,7 @@ function verifyStandaloneDependencies(result, entryPoint) {
 const runtime = await build({
   entryPoints: { index: 'src/index.ts', serve: 'src/serve.ts' }, bundle: true, splitting: true,
   platform: 'node', format: 'esm', packages: 'external', outdir: 'lib',
-  chunkNames: 'runtime-[hash]', define: { __PLUGIN_VERSION__: JSON.stringify(pkg.version) }, metafile: true,
+  chunkNames: 'runtime-[hash]', define: { __PLUGIN_VERSION__: JSON.stringify(pkg.version) }, metafile: true, sourcemap: true,
 })
 verifyStandaloneDependencies(runtime, 'src/serve.ts')
 verifyHostBoundary(runtime.metafile)
@@ -52,10 +53,23 @@ await emitRuntime({write:true})
 await import('./build-ob-jdbc.mjs')
 // 发布产物一律走生产模式并压缩：不设 NODE_ENV 时 esbuild 会打包 react-dom.development.js（约 890 KB），
 // 压缩能把两个浏览器包各减掉一半以上。
-const browserBuild = { platform: 'browser', bundle: true, minify: true, define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'dataurl' } }
-await build({ ...browserBuild, entryPoints: ['src/client/index.tsx'], format: 'cjs', external: ['react', 'react-dom', 'react/jsx-runtime'], outfile: 'lib/client.js' })
-const client = await readFile('lib/client.js', 'utf8')
-await writeFile('lib/client.js', `window.__ModuleLoader__.load({id:"dsh-database",factory:(require)=>{var module={exports:{}};var exports=module.exports;\n${client}\nreturn module.exports;}});\n`)
+// target 固定到较老的 Chromium：内网仍有旧版浏览器，默认 esnext 会把 ?.、??、class 字段等
+// 原样输出，旧浏览器在解析阶段就整包失败，窗口页表现为白屏。
+const browserBuild = { platform: 'browser', bundle: true, minify: true, target: ['chrome80'], define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.png': 'dataurl' } }
+// 与官方 clientBundle 一致：平台模块只经 ModuleLoader require，私有依赖内联；
+// CJS 的 module/exports 在 factory 内创建，产物不得残留顶层 ESM import/export。
+const platformModules = [
+  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
+  'zod', '@tanstack/react-virtual', '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+]
+await build({
+  ...browserBuild, entryPoints: ['src/client/index.tsx'], format: 'cjs',
+  external: platformModules, outfile: 'lib/client.js', sourcemap: true,
+  banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;` },
+  footer: { js: 'return module.exports; } });' },
+})
 await build({ ...browserBuild, entryPoints: ['preview/index.tsx'], format: 'esm', outfile: 'lib/preview/preview.js' })
 await copyFile('preview/index.html', 'lib/preview/index.html')
 await writeFile('lib/preview/preview.css', css)

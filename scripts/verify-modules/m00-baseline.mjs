@@ -49,6 +49,7 @@ function changedSinceBaseline() {
 const checks = [
   {
     id: 'V1',
+    migrationOnly: true,
     dim: 'css-equivalence',
     designRef: 'B 文档 F3①',
     expected: '分片按 ranges 拼接后与冻结件逐字节等价（sha256 相同）',
@@ -72,18 +73,37 @@ const checks = [
     id: 'V2',
     dim: 'css-ranges',
     designRef: 'B 文档 §1.1',
-    expected: 'ranges 连续、无洞、无重叠覆盖冻结件 [1,末行]',
+    mutation: 'manifest 第 2 片 start 5 → 6（制造区间漂移），ranges 覆盖必须变红',
+    mutate: {
+      file: 'src/client/styles/manifest.json',
+      find: '"start": 5,',
+      replace: '"start": 6,',
+      description: '分片区间声明偏移 1 行（manifest.json:15）',
+    },
+    expected: 'ranges 的 start/end 与分片实际落位一致（连续、无洞、无重叠，body 行数 = 分片实际行数）',
     async run() {
       const manifest = readManifest(ROOT)
-      const frozen = readFileSync(path.join(ROOT, manifest.frozen), 'utf8')
-      const problems = checkRangeCoverage(manifest, frozen.split('\n').length)
-      return { pass: problems.length === 0, actual: problems.length === 0 ? `ranges=${manifest.ranges.length} 覆盖 1-${frozen.split('\n').length}` : problems.slice(0, 5).join('; ') }
+      const problems = checkRangeCoverage(manifest, ROOT)
+      return {
+        pass: problems.length === 0,
+        actual:
+          problems.length === 0
+            ? `ranges=${manifest.ranges.length} 逐片 start/end/span 一致`
+            : `${problems.length}/${manifest.ranges.length} 片不符：${problems.slice(0, 3).join('; ')}`,
+      }
     },
   },
   {
     id: 'V3',
     dim: 'css-freshness',
     designRef: 'B 文档 F3②',
+    mutation: '手改 style.css 一处（搜索框 24 → 25），新鲜度必须变红',
+    mutate: {
+      file: 'src/client/style.css',
+      find: '.db-sidebar-toolbar .db-catalog-search{height:24px}',
+      replace: '.db-sidebar-toolbar .db-catalog-search{height:25px}',
+      description: '绕过 style:build 直接改生成物（style.css:1890）',
+    },
     expected: '磁盘 style.css 与当前分片拼接一致（未手改生成物）',
     async run() {
       const result = checkFreshness(ROOT)
@@ -92,6 +112,7 @@ const checks = [
   },
   {
     id: 'V4',
+    migrationOnly: true,
     dim: 'visual-regression',
     designRef: 'baseline/computed-style.json（32 路由 × 4 上下文 × 26 锚点）',
     expected: '迁移前后计算样式与 DOM 签名差异 0 项',

@@ -15,15 +15,14 @@ export async function installedSqlText({ api, input, originalConnection, schema 
       const note = async () => { const response = await call('query', 'SELECT note FROM text_flow WHERE id=1'); assert.equal(response.status, 200, response.body.error); return response.body.rows[0][0] }
       for (const action of ['query', 'manual-query', 'source-execute']) {
         const count = (await items()).length, marker = `${environment}_${action}`
-        const allowed = true
         const updated = await call(action, `UPDATE text_flow SET note='${marker}' WHERE id=1`)
-        assert.equal(updated.status, allowed ? 200 : 400, updated.body.error)
-        if (allowed) { assert.equal(updated.body.affectedRows, 1); assert.equal(updated.body.executionId, undefined); assert.equal(updated.body.executionStatus, undefined) }
-        assert.equal(await note(), allowed ? marker : before)
+        assert.equal(updated.status, 200, updated.body.error)
+        assert.equal(updated.body.affectedRows, 1); assert.equal(updated.body.executionId, undefined); assert.equal(updated.body.executionStatus, undefined)
+        assert.equal(await note(), marker)
         const partial = `part_${marker}`
         const batch = await call(action, `UPDATE text_flow SET note='${partial}' WHERE id=1; DROP TABLE text_flow`)
         assert.equal(batch.status, 400)
-        assert.equal(await note(), allowed ? marker : before, 'whole-batch authorization must prevent an earlier write when a later statement is invalid')
+        assert.equal(await note(), marker, 'whole-batch authorization must prevent an earlier write when a later statement is invalid')
         assert.equal((await items()).length, count, 'ordinary and standard manual text must create no records')
       }
       const sql = `UPDATE text_flow SET note='shared_${environment}' WHERE id=1`

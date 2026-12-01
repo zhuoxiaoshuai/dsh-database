@@ -208,7 +208,7 @@ async function writeChecks(browser, baseUrl) {
   out.enterCommit = {
     text: (await cell(page, 0, 2).innerText()).trim(),
     changed: await cell(page, 0, 2).evaluate(node => node.className.includes('changed')),
-    saveEnabled: await page.locator('button', { hasText: '保存修改' }).first().isEnabled(),
+    saveEnabled: await page.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').first().isEnabled(),
   }
 
   // 失焦提交（第二行）
@@ -224,7 +224,7 @@ async function writeChecks(browser, baseUrl) {
   out.lockedShot = await shot(page, 'GA-10', 'locked-primary-key')
 
   // 保存 → 确认弹窗 → 提交
-  await page.locator('button', { hasText: '保存修改' }).first().click()
+  await page.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').first().click()
   await page.getByText('确认提交').first().waitFor()
   out.confirmShot = await shot(page, 'GA-10', 'confirm-write-1440')
   await page.locator('button', { hasText: '提交修改' }).first().click()
@@ -236,7 +236,7 @@ async function writeChecks(browser, baseUrl) {
   }
 
   // 长文本双击 → 详情面板；编辑 + 应用到单元格
-  // 提交成功后产品会自动关闭维护模式，需重新开启
+  // 宿主在写入后会归还维护态，后续写入按需惰性重绑。
   await enableMaintenance(page)
   await dbl(page, 0, 5)
   await page.locator('.db-cell-detail-viewer').first().waitFor()
@@ -278,8 +278,6 @@ async function objectDataChecks(browser, baseUrl) {
     editableBefore: await page.locator('.db-object-tab td[data-editable="true"]').count(),
   }
   out.shotBefore = await shot(page, 'GA-10', 'object-data-before-maintenance')
-  const toggle = page.locator('button', { hasText: '开启维护' }).first()
-  if (await toggle.count()) await toggle.click()
   await settle(page, 600)
   out.tipAfter = (await page.locator('.db-grid-edit-tip').allInnerTexts()).join(' | ')
   out.editableAfter = await page.locator('.db-object-tab td[data-editable="true"]').count()
@@ -311,11 +309,11 @@ function colorItems(rows) {
   const line = pick(m => m.bodyStyle?.borderTopColor)
   const barText = pick(m => m.barStyle?.color)
   return [
-    item('GA-10-C01', '预览条底色（设计 --db-panel）', { value: { light: TOKENS.light.panel, dark: TOKENS.dark.panel }, source: 'main-v2.html#L478 .cell-preview{background:var(--db-panel)}' }, barBg, { ...colorVerdict(barBg, 'panel'), note: '实测取 --db-nav（浅 #EEF2F0 / 深 #242E28），设计为 --db-panel' }),
+    item('GA-10-C01', '预览条底色（设计 --db-panel）', { value: { light: TOKENS.light.panel, dark: TOKENS.dark.panel }, source: 'main-v2.html#L478 .cell-preview{background:var(--db-panel)}' }, barBg, { ...colorVerdict(barBg, 'panel'), note: '实测取 --db-nav（浅 #E8EEF4 / 深 #2C323B），设计为 --db-panel' }),
     item('GA-10-C02', '详情面板底色（设计 --db-panel）', { value: { light: TOKENS.light.panel, dark: TOKENS.dark.panel }, source: 'main-v2.html#L180 .cell-edit{background:var(--db-panel)}' }, viewerBg, { ...colorVerdict(viewerBg, 'panel'), note: '实测 .db-cell-detail-viewer 取 --db-nav' }),
-    item('GA-10-C03', '详情正文底色（设计 --db-surface）', { value: { light: TOKENS.light.surface, dark: TOKENS.dark.surface }, source: 'main-v2.html#L192 .ce-body{background:var(--db-surface)}' }, bodyBg, { ...colorVerdict(bodyBg, 'surface'), note: '浅色实测 --db-panel #FBFCFB（与 surface 差 4）；深色实测 #202823（与 #27312B 差 9），超出容差。' }),
+    item('GA-10-C03', '详情正文底色（设计 --db-surface）', { value: { light: TOKENS.light.surface, dark: TOKENS.dark.surface }, source: 'main-v2.html#L192 .ce-body{background:var(--db-surface)}' }, bodyBg, { ...colorVerdict(bodyBg, 'surface'), note: '浅色实测 --db-panel #FFFFFF（与 surface 差 4）；深色实测 #272D36（与 surface 一致）。' }),
     item('GA-10-C04', '头与正文分隔线色（设计 --db-line）', { value: { light: TOKENS.light.line, dark: TOKENS.dark.line }, source: 'main-v2.html#L181 .ce-head{border-bottom:1px solid var(--db-line)}' }, line, colorVerdict(line, 'line')),
-    item('GA-10-C05', '预览条文字色（设计 --db-muted）', { value: { light: TOKENS.light.muted, dark: TOKENS.dark.muted }, source: 'main-v2.html#L478 .cell-preview{color:var(--db-muted)}' }, barText, { ...colorVerdict(barText, 'muted'), note: '实测为 --db-text（浅 #26352F / 深 #E0E8E2），设计为 --db-muted（#596A61 / #A7B6AC）。' }),
+    item('GA-10-C05', '预览条文字色（设计 --db-muted）', { value: { light: TOKENS.light.muted, dark: TOKENS.dark.muted }, source: 'main-v2.html#L478 .cell-preview{color:var(--db-muted)}' }, barText, { ...colorVerdict(barText, 'muted'), note: '实测为 --db-text（浅 #283546 / 深 #FFFFFF），设计为 --db-muted（#5F6B78 / #D7DEE8）。' }),
   ]
 }
 

@@ -5,8 +5,8 @@
 import { getBox, getStyles, normalizeColors, hexToRgba, colorDiff, diffOf, waitStable, round } from './measure.mjs'
 
 const TOKENS = {
-  light: { panel: '#FBFCFB', nav: '#EEF2F0', hover: '#E8EEEB', lineStrong: '#C3CFC8', accent: '#496C5D', text: '#26352F', muted: '#596A61', warn: '#866329' },
-  dark: { panel: '#202823', nav: '#242E28', hover: '#2E3A32', lineStrong: '#47594D', accent: '#94B6A2', text: '#E0E8E2', muted: '#A7B6AC', warn: '#CDB687' },
+  light: { panel: '#FFFFFF', nav: '#E8EEF4', hover: '#EDF2F7', lineStrong: '#B9C4D2', accent: '#2563EB', text: '#283546', muted: '#5F6B78', warn: '#9A4A08' },
+  dark: { panel: '#22272F', nav: '#2C323B', hover: '#343B46', lineStrong: '#616B79', accent: '#6BAAFF', text: '#FFFFFF', muted: '#D7DEE8', warn: '#F0B75E' },
 }
 
 const TAB_SOURCE = {

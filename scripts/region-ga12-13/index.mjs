@@ -25,20 +25,20 @@ const THEMES = ['light', 'dark']
 
 const TOKENS = {
   light: {
-    text: 'rgb(38, 53, 47)', muted: 'rgb(89, 106, 97)', line: 'rgb(220, 228, 223)',
-    panel: 'rgb(251, 252, 251)', overlay: 'rgb(255, 255, 255)', nav: 'rgb(238, 242, 240)',
-    tint: 'rgb(232, 239, 235)', accent: 'rgb(73, 108, 93)', onAccent: 'rgb(255, 255, 255)',
-    diffAdd: 'rgb(225, 237, 229)', diffRemove: 'rgb(242, 227, 227)',
-    diffAddText: 'rgb(49, 94, 67)', diffRemoveText: 'rgb(147, 70, 70)',
-    warn: 'rgb(134, 99, 41)', error: 'rgb(163, 79, 79)', controlLine: 'rgb(129, 148, 138)',
+    text: 'rgb(40, 53, 70)', muted: 'rgb(95, 107, 120)', line: 'rgb(215, 222, 231)',
+    panel: 'rgb(255, 255, 255)', overlay: 'rgb(255, 255, 255)', nav: 'rgb(232, 238, 244)',
+    tint: 'rgb(230, 238, 252)', accent: 'rgb(37, 99, 235)', onAccent: 'rgb(255, 255, 255)',
+    diffAdd: 'rgb(230, 242, 234)', diffRemove: 'rgb(251, 233, 231)',
+    diffAddText: 'rgb(22, 101, 52)', diffRemoveText: 'rgb(153, 27, 27)',
+    warn: 'rgb(154, 74, 8)', error: 'rgb(180, 35, 24)', controlLine: 'rgb(124, 139, 157)',
   },
   dark: {
-    text: 'rgb(224, 232, 226)', muted: 'rgb(167, 182, 172)', line: 'rgb(53, 66, 57)',
-    panel: 'rgb(32, 40, 35)', overlay: 'rgb(39, 49, 43)', nav: 'rgb(36, 46, 40)',
-    tint: 'rgb(44, 59, 49)', accent: 'rgb(148, 182, 162)', onAccent: 'rgb(24, 37, 29)',
-    diffAdd: 'rgb(44, 68, 52)', diffRemove: 'rgb(73, 51, 51)',
-    diffAddText: 'rgb(178, 210, 188)', diffRemoveText: 'rgb(224, 177, 177)',
-    warn: 'rgb(205, 182, 135)', error: 'rgb(215, 161, 161)', controlLine: 'rgb(113, 138, 122)',
+    text: 'rgb(255, 255, 255)', muted: 'rgb(215, 222, 232)', line: 'rgb(65, 73, 84)',
+    panel: 'rgb(34, 39, 47)', overlay: 'rgb(34, 39, 47)', nav: 'rgb(44, 50, 59)',
+    tint: 'rgb(42, 58, 80)', accent: 'rgb(107, 170, 255)', onAccent: 'rgb(19, 24, 32)',
+    diffAdd: 'rgb(31, 58, 40)', diffRemove: 'rgb(69, 40, 40)',
+    diffAddText: 'rgb(163, 242, 174)', diffRemoveText: 'rgb(255, 208, 200)',
+    warn: 'rgb(240, 183, 94)', error: 'rgb(255, 180, 169)', controlLine: 'rgb(166, 177, 190)',
   },
 }
 
@@ -475,22 +475,22 @@ async function runGa12(browser, base) {
   layout.push(makeItem('GA-12-L12', 'toast 位置与尺寸（现状记录）', { value: '设计稿未定义 toast 尺寸（01-registry §8.1 空白区，仅约束不遮挡命令条）', source: '01-region-registry.md#§8.1' }, toastSizeMeasured, 'N/A', evidence.find(item => item.includes('toast-1024-light')), { note: '设计稿无 toast 尺寸标准，本项只记录实测矩形与相交面积，不设尺寸阈值。' }))
 
   const mergeColorPass = Object.values(mergeValues).every(theme => theme.light.bg === TOKENS.light.overlay && theme.dark.bg === TOKENS.dark.overlay)
-  color.push(makeItem('GA-12-C01', '弹窗底色', { value: 'light #FFFFFF / dark #27312B', source: 'ui-redesign-main-v2.html#L14/L27；theme-tokens.ts overlay' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { light: theme.light.bg, dark: theme.dark.bg }])), mergeColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-dark'))))
+  color.push(makeItem('GA-12-C01', '弹窗底色', { value: 'light #FFFFFF / dark #22272F', source: 'ui-redesign-main-v2.html#L14/L27；theme-tokens.ts overlay' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { light: theme.light.bg, dark: theme.dark.bg }])), mergeColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-dark'))))
 
   const headingColorPass = Object.values(mergeValues).every(theme => theme.light.headingColor === TOKENS.light.text && theme.dark.headingColor === TOKENS.dark.text)
-  color.push(makeItem('GA-12-C02', '标题/上下文文字色', { value: 'text #26352F / #E0E8E2；muted #596A61 / #A7B6AC', source: 'theme-tokens.ts text / muted' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { heading: { light: theme.light.headingColor, dark: theme.dark.headingColor }, context: { light: theme.light.contextColor, dark: theme.dark.contextColor } }])), headingColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-light'))))
+  color.push(makeItem('GA-12-C02', '标题/上下文文字色', { value: 'text #283546 / #FFFFFF；muted #5F6B78 / #D7DEE8', source: 'theme-tokens.ts text / muted' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { heading: { light: theme.light.headingColor, dark: theme.dark.headingColor }, context: { light: theme.light.contextColor, dark: theme.dark.contextColor } }])), headingColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-light'))))
 
   const footerLinePass = Object.values(mergeValues).every(theme => theme.light.footerBorder === TOKENS.light.line && theme.dark.footerBorder === TOKENS.dark.line)
-  color.push(makeItem('GA-12-C03', '页脚分隔线色', { value: 'line #DCE4DF / #354239', source: 'theme-tokens.ts line' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { light: theme.light.footerBorder, dark: theme.dark.footerBorder }])), footerLinePass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-dark'))))
+  color.push(makeItem('GA-12-C03', '页脚分隔线色', { value: 'line #D7DEE7 / #414954', source: 'theme-tokens.ts line' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { light: theme.light.footerBorder, dark: theme.dark.footerBorder }])), footerLinePass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-dark'))))
 
   const primaryPass = Object.values(mergeValues).every(theme => theme.light.saveBg === TOKENS.light.accent && theme.light.saveColor === TOKENS.light.onAccent && theme.dark.saveBg === TOKENS.dark.accent && theme.dark.saveColor === TOKENS.dark.onAccent)
-  color.push(makeItem('GA-12-C04', '主按钮底色/文字色', { value: 'accent #496C5D + onAccent #FFFFFF（深色 #94B6A2 / #18251D）', source: 'ui-redesign-main-v2.html#L15-16；theme-tokens.ts' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { light: { bg: theme.light.saveBg, color: theme.light.saveColor }, dark: { bg: theme.dark.saveBg, color: theme.dark.saveColor } }])), primaryPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-light'))))
+  color.push(makeItem('GA-12-C04', '主按钮底色/文字色', { value: 'accent #2563EB + onAccent #FFFFFF（深色 #6BAAFF / #131820）', source: 'ui-redesign-main-v2.html#L15-16；theme-tokens.ts' }, Object.fromEntries(Object.entries(mergeValues).map(([key, theme]) => [key, { light: { bg: theme.light.saveBg, color: theme.light.saveColor }, dark: { bg: theme.dark.saveBg, color: theme.dark.saveColor } }])), primaryPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('merge-1440-light'))))
 
   const noticeBgPass = Object.values(noticeValues).every(theme => theme.light.bg === TOKENS.light.tint && theme.dark.bg === TOKENS.dark.tint)
-  color.push(makeItem('GA-12-C05', 'notice 横幅底色', { value: 'tint #E8EFEB / #2C3B31', source: 'design-measure.json#.search-notice；ui-redesign-main-v2.html#L120' }, Object.fromEntries(Object.entries(noticeValues).map(([key, theme]) => [key, { light: theme.light.bg, dark: theme.dark.bg }])), noticeBgPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('notice-1440-light')), { diff: { light: 'nav rgb(238,242,240) vs tint rgb(232,239,235)', dark: 'nav rgb(36,46,40) vs tint rgb(44,59,49)' } }))
+  color.push(makeItem('GA-12-C05', 'notice 横幅底色', { value: 'tint #E6EEFC / #2A3A50', source: 'design-measure.json#.search-notice；ui-redesign-main-v2.html#L120' }, Object.fromEntries(Object.entries(noticeValues).map(([key, theme]) => [key, { light: theme.light.bg, dark: theme.dark.bg }])), noticeBgPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('notice-1440-light')), { diff: { light: 'nav rgb(238,242,240) vs tint rgb(232,239,235)', dark: 'nav rgb(36,46,40) vs tint rgb(44,59,49)' } }))
 
   const noticeTextPass = Object.values(noticeValues).every(theme => theme.light.color === TOKENS.light.muted && theme.dark.color === TOKENS.dark.muted)
-  color.push(makeItem('GA-12-C06', 'notice 横幅文字色/字号', { value: 'muted #596A61 / 12px', source: 'design-measure.json#.search-notice；ui-redesign-main-v2.html#L120' }, Object.fromEntries(Object.entries(noticeValues).map(([key, theme]) => [key, { light: { color: theme.light.color, fontSize: theme.light.fontSize }, dark: { color: theme.dark.color, fontSize: theme.dark.fontSize } }])), noticeTextPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('notice-1440-light'))))
+  color.push(makeItem('GA-12-C06', 'notice 横幅文字色/字号', { value: 'muted #5F6B78 / 12px', source: 'design-measure.json#.search-notice；ui-redesign-main-v2.html#L120' }, Object.fromEntries(Object.entries(noticeValues).map(([key, theme]) => [key, { light: { color: theme.light.color, fontSize: theme.light.fontSize }, dark: { color: theme.dark.color, fontSize: theme.dark.fontSize } }])), noticeTextPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('notice-1440-light'))))
 
   const toastColorPass = Object.values(toastValues).every(theme => theme.light.closeVisible && theme.light.toast)
   color.push(makeItem('GA-12-C07', 'toast 语义色（记录）', { value: '错误态文字使用 --db-error；背景/描边由 color-mix 派生，设计稿未定稿', source: '01-region-registry.md#§8.1 语义建议（final 标准未定稿）' }, Object.fromEntries(Object.entries(toastValues).map(([key, theme]) => [key, { light: theme.light.color, dark: theme.dark.color, closeVisible: theme.light.closeVisible }])), 'N/A', evidence.find(item => item.includes('toast-1024-light')), { note: `关闭按钮存在：${toastColorPass}；toast 尺寸由 L12 记录，颜色仅作现状记录，不计入四维结论。` }))
@@ -695,8 +695,8 @@ async function runGa13(browser, base) {
   const treeRowPass = Object.values(treeValues).every(theme => theme.light.rowHeights.every(height => near(height, 20)))
   layout.push(makeItem('GA-13-L01', '树行高度', { value: 20, source: 'ui-redesign-main-v2.html#L25 --row-tree:20px / L125' }, Object.fromEntries(Object.entries(treeValues).map(([key, theme]) => [key, theme.light.rowHeights])), treeRowPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tree-1440-light'))))
 
-  const treeStructurePass = Object.values(treeValues).every(theme => theme.light.connectionLevelGroups === 0 && theme.light.groups === 2 && theme.light.schemas.find(item => item.label === 'empty')?.queries.length === 0 && theme.light.schemas.filter(item => item.label === 'app' || item.label === 'report').every(item => item.groupIndent > item.schemaIndent))
-  layout.push(makeItem('GA-13-L02', '连接→库→查询层级', { value: '连接级无查询分组；app/report 各 1 组；empty 不渲染空组；组内边距大于库行', source: 'GA-13 验收口径 + connection-tree.tsx L189-198；style.css#L1615-1625' }, Object.fromEntries(Object.entries(treeValues).map(([key, theme]) => [key, { connectionLevelGroups: theme.light.connectionLevelGroups, groups: theme.light.groups, schemas: theme.light.schemas }])), treeStructurePass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tree-1440-dark'))))
+  const treeStructurePass = Object.values(treeValues).every(theme => theme.light.connectionLevelGroups === 0 && theme.light.groups === 3 && theme.light.schemas.find(item => item.label === 'empty')?.queries.length === 0 && theme.light.schemas.filter(item => item.label === 'app' || item.label === 'report').every(item => item.groupIndent > item.schemaIndent))
+  layout.push(makeItem('GA-13-L02', '连接→库→查询层级', { value: '连接级无查询分组；app/report/empty 各 1 组（空库保留空分组）；组内边距大于库行', source: 'GA-13 验收口径 + connection-tree.tsx L189-198；style.css#L1615-1625' }, Object.fromEntries(Object.entries(treeValues).map(([key, theme]) => [key, { connectionLevelGroups: theme.light.connectionLevelGroups, groups: theme.light.groups, schemas: theme.light.schemas }])), treeStructurePass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tree-1440-dark'))))
 
   const headingPass = Object.values(tabValues).every(theme => theme.light.headingSize === '16px' && Number(theme.light.headingWeight) >= 650)
   layout.push(makeItem('GA-13-L03', '查询列表标题刻度', { value: '16px / 650', source: '项目已落地页级标题刻度（A 批次）；GA-13 验收口径' }, Object.fromEntries(Object.entries(tabValues).map(([key, theme]) => [key, { size: theme.light.headingSize, weight: theme.light.headingWeight }])), headingPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tabs-1440-light'))))
@@ -720,16 +720,16 @@ async function runGa13(browser, base) {
   layout.push(makeItem('GA-13-L08', '审阅差异区高度与页脚可见', { value: '差异区 ≥120；640px 下页脚仍在视口内', source: 'GA-13 验收口径（差异区、通过/驳回可操作）' }, Object.fromEntries(Object.entries(reviewValues).map(([key, theme]) => [key, { diffH: theme.light.review.diffH, footerVisible: theme.light.review.footerVisible }])), diffPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('approval-640-light'))))
 
   const headingColorPass = Object.values(tabValues).every(theme => theme.light.headingColor === TOKENS.light.text && theme.dark.headingColor === TOKENS.dark.text)
-  color.push(makeItem('GA-13-C01', '列表标题/元信息文字色', { value: 'text #26352F；muted #596A61（深色 #E0E8E2 / #A7B6AC）', source: 'theme-tokens.ts text / muted' }, Object.fromEntries(Object.entries(tabValues).map(([key, theme]) => [key, { heading: { light: theme.light.headingColor, dark: theme.dark.headingColor } }])), headingColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tabs-1440-light'))))
+  color.push(makeItem('GA-13-C01', '列表标题/元信息文字色', { value: 'text #283546；muted #5F6B78（深色 #FFFFFF / #D7DEE8）', source: 'theme-tokens.ts text / muted' }, Object.fromEntries(Object.entries(tabValues).map(([key, theme]) => [key, { heading: { light: theme.light.headingColor, dark: theme.dark.headingColor } }])), headingColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tabs-1440-light'))))
 
   const tabsColorPass = Object.values(tabValues).every(theme => theme.light.activeBg === TOKENS.light.panel && theme.dark.activeBg === TOKENS.dark.panel && theme.light.activeColor === TOKENS.light.text)
   color.push(makeItem('GA-13-C02', '页签选中底色/文字色/下划线', { value: 'panel 底 + text 字 + accent 2px 下划线', source: 'ui-redesign-main-v2.html#L94-95；theme-tokens.ts' }, Object.fromEntries(Object.entries(tabValues).map(([key, theme]) => [key, { light: { bg: theme.light.activeBg, color: theme.light.activeColor, underline: theme.light.underlineBg }, dark: { bg: theme.dark.activeBg, color: theme.dark.activeColor, underline: theme.dark.underlineBg } }])), tabsColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tabs-1440-light'))))
 
   const primaryPassApproval = Object.values(reviewValues).every(theme => theme.light.banner?.banner?.primaryBg === TOKENS.light.accent && theme.light.banner?.banner?.primaryColor === TOKENS.light.onAccent && theme.dark.banner?.banner?.primaryBg === TOKENS.dark.accent)
-  color.push(makeItem('GA-13-C03', '审批动作按钮颜色', { value: '全部通过 accent #496C5D + onAccent #FFF（深色 #94B6A2 / #18251D）；全部驳回为文本动作（设计稿未定义横幅次要按钮样式，仅记录）', source: 'ui-redesign-main-v2.html#L15-16 / L147-149；theme-tokens.ts' }, Object.fromEntries(Object.entries(reviewValues).map(([key, theme]) => [key, { light: { bg: theme.light.banner?.banner?.primaryBg, color: theme.light.banner?.banner?.primaryColor, secondary: theme.light.banner?.banner?.secondary }, dark: { bg: theme.dark.banner?.banner?.primaryBg, secondary: theme.dark.banner?.banner?.secondary } }])), primaryPassApproval ? 'PASS' : 'FAIL', evidence.find(item => item.includes('approval-1440-dark')), { note: '「全部驳回」实测为无边框透明按钮（border-width 0），与设计 .btn 默认 1px 描边不同；因设计稿未定义审批横幅次要动作，此项只记录，不计入颜色判定。' }))
+  color.push(makeItem('GA-13-C03', '审批动作按钮颜色', { value: '全部通过 accent #2563EB + onAccent #FFF（深色 #6BAAFF / #131820）；全部驳回为文本动作（设计稿未定义横幅次要按钮样式，仅记录）', source: 'ui-redesign-main-v2.html#L15-16 / L147-149；theme-tokens.ts' }, Object.fromEntries(Object.entries(reviewValues).map(([key, theme]) => [key, { light: { bg: theme.light.banner?.banner?.primaryBg, color: theme.light.banner?.banner?.primaryColor, secondary: theme.light.banner?.banner?.secondary }, dark: { bg: theme.dark.banner?.banner?.primaryBg, secondary: theme.dark.banner?.banner?.secondary } }])), primaryPassApproval ? 'PASS' : 'FAIL', evidence.find(item => item.includes('approval-1440-dark')), { note: '「全部驳回」实测为无边框透明按钮（border-width 0），与设计 .btn 默认 1px 描边不同；因设计稿未定义审批横幅次要动作，此项只记录，不计入颜色判定。' }))
 
   const diffColorPass = Object.values(reviewValues).every(theme => theme.light.review.deletedBg === TOKENS.light.diffRemove && theme.light.review.insertedBg === TOKENS.light.diffAdd && theme.dark.review.deletedBg === TOKENS.dark.diffRemove && theme.dark.review.insertedBg === TOKENS.dark.diffAdd)
-  color.push(makeItem('GA-13-C04', '差异区新增/删除底色', { value: 'add #E1EDE5 / #2C4434；remove #F2E3E3 / #493333', source: 'theme-tokens.ts diffAdd / diffRemove' }, Object.fromEntries(Object.entries(reviewValues).map(([key, theme]) => [key, { light: { add: theme.light.review.insertedBg, remove: theme.light.review.deletedBg }, dark: { add: theme.dark.review.insertedBg, remove: theme.dark.review.deletedBg } }])), diffColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('approval-1440-dark'))))
+  color.push(makeItem('GA-13-C04', '差异区新增/删除底色', { value: 'add #E6F2EA / #1F3A28；remove #FBE9E7 / #452828', source: 'theme-tokens.ts diffAdd / diffRemove' }, Object.fromEntries(Object.entries(reviewValues).map(([key, theme]) => [key, { light: { add: theme.light.review.insertedBg, remove: theme.light.review.deletedBg }, dark: { add: theme.dark.review.insertedBg, remove: theme.dark.review.deletedBg } }])), diffColorPass ? 'PASS' : 'FAIL', evidence.find(item => item.includes('approval-1440-dark'))))
 
   // ---- 功能：树
   {
@@ -738,8 +738,8 @@ async function runGa13(browser, base) {
     await settle(page, '#tree .db-tree-row')
     await expandSchemas(page)
     const tree = await measureTree(page)
-    const structureOk = tree.connectionLevelGroups === 0 && tree.groups === 2 && tree.schemas.find(item => item.label === 'empty')?.queries.length === 0 && tree.schemas.find(item => item.label === 'app')?.queries.includes('app 订单') && tree.schemas.find(item => item.label === 'report')?.queries.includes('report 汇总') && !tree.schemas.find(item => item.label === 'app')?.queries.includes('report 汇总')
-    fn.push(makeItem('GA-13-F01', '树层级/库内隔离/空库不渲染空组', { value: '连接级 0 组；app 仅 app 查询；report 仅 report 查询；empty 无组', source: 'GA-13 验收口径 + connection-tree.tsx L189-198' }, { groups: tree.groups, connectionLevelGroups: tree.connectionLevelGroups, schemas: tree.schemas.map(item => ({ label: item.label, queries: item.queries })) }, structureOk ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tree-1440-light'))))
+    const structureOk = tree.connectionLevelGroups === 0 && tree.groups === 3 && tree.schemas.find(item => item.label === 'empty')?.queries.length === 0 && tree.schemas.find(item => item.label === 'app')?.queries.includes('app 订单') && tree.schemas.find(item => item.label === 'report')?.queries.includes('report 汇总') && !tree.schemas.find(item => item.label === 'app')?.queries.includes('report 汇总')
+    fn.push(makeItem('GA-13-F01', '树层级/库内隔离/空库保留空组', { value: '连接级 0 组；app 仅 app 查询；report 仅 report 查询；empty 无条目但保留分组', source: 'GA-13 验收口径 + connection-tree.tsx L189-198' }, { groups: tree.groups, connectionLevelGroups: tree.connectionLevelGroups, schemas: tree.schemas.map(item => ({ label: item.label, queries: item.queries })) }, structureOk ? 'PASS' : 'FAIL', evidence.find(item => item.includes('tree-1440-light'))))
 
     await page.locator('#tree .db-schema-node').filter({ hasText: 'app' }).locator('.db-queries-node > .db-tree-row').first().click()
     const scope = await page.evaluate(() => window.fixture.lastScope)

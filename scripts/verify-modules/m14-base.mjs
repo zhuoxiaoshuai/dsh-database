@@ -18,10 +18,15 @@
  * - 页级标题：设计稿未定义该元素，记 DESIGN-GAP-D21，不判绿红，实现保留 16/650；
  *   只保留比值护栏 ≥1.33，避免后续被降到与正文同高。
  * - 圆角：以设计稿为准 3 / 2 / 6；E §15 V3 的「仅 4/6 两档、浮层不用圆角」判为笔误，由设计侧回写。
+ * - 间距（V4）：裸 `0` 与 `0px` 同为设计值（main-v2 L148 `.btn{padding:0 8px}`、L277 `.badge{padding:0 4px}`），
+ *   旧量具只收 `\d+px` 丢掉裸 0，导致照设计写 0 被判假红；输入件因设计三稿无独立控件间距定义，
+ *   已从 V4 移出并作废留痕（见 V4 designGaps），不判绿也不改实现。
  * - 没有设计依据的一律不许改实现；SCALE 保持单一常量，口径再变只改这一处。
  */
 
 import { runModule } from './_runner.mjs'
+import { contrastEvaluator } from '../lib/color.mjs'
+import { summarizeVisibleOverflow } from '../lib/visible-overflow.mjs'
 
 export const MODULE_ID = 'm14'
 
@@ -67,8 +72,75 @@ const NARROW_MAX_WIDTH = 575
 /** 设计稿 main-v2 L27（--r / --r-float / --r-board）+ L49（控件 3px）。 */
 const RADIUS = Object.freeze({ control: 3, panel: 6, overlay: 2 })
 
-/** 设计稿间距只走 4 的倍数（E §15 V4）。 */
-const SPACING_STEPS = Object.freeze([0, 4, 8, 12, 16, 24, 32])
+/**
+ * 间距判据：不再使用「4 的倍数」这类自造规则（E §15 V4 作废）。
+ * 口径改为「实测值必须能在设计稿同一件的声明里找到」——只映射同件选择器，不映射数值。
+ * 设计稿里根本没声明该件间距时记红（找不到 = 真红），不从白名单兜底。
+ *
+ * 输入件（`.db-workbench input:not([type=checkbox])`）不在映射表里：设计三稿都没有
+ * 「独立带边框输入控件」的间距声明——main-v2 L121 / L446 的 input 都是夹在
+ * `.side-search` / `.fb-field` 复合壳里的无边框子件（自身不声明 padding），
+ * 带边框那层是壳（L119 `padding:0 6px` / L443 `padding:0 5px`）。设计里的复合壳
+ * 已由 m01 的搜索框断言覆盖（`.db-sidebar-search>.db-catalog-search` padding 0 6 / gap 5），
+ * 本模块的输入件是全局基础控件，没有对应设计元素 → 从 V4 移出并作废留痕（见 V4 designGaps）。
+ */
+const DESIGN_COUNTERPARTS = Object.freeze({
+  primary: ['.btn'],
+  empty: ['.rs-body'],
+  badgeOk: ['.badge', '.badge.ok'],
+})
+/** 设计稿文件名（m14 全组设计取值的同一基准）。 */
+const DESIGN_FILE = Object.freeze(['.trae', 'documents', 'ui-redesign-main-v2.html'])
+const SPACING_DECL = /(?:^|[;{])\s*(?:padding(?:-top|-right|-bottom|-left)?|gap|row-gap|column-gap)\s*:\s*([^;}]+)/g
+/** 值序列里的 px 分量（保留原口径：calc/var 里出现的 px 也照收）。 */
+const SPACING_PX = /-?[\d.]+px/g
+let designRuleCache = null
+
+/**
+ * 取一条间距声明里的数值：px 分量 + 裸 `0`。
+ *
+ * 设计原文大量写 `padding:0 8px`（main-v2 L148 `.btn` / L277 `.badge`），
+ * 旧实现只匹配 `-?[\d.]+px`，裸 0 被丢掉 → 设计值集变成 {8} / {4}，
+ * 产品照设计原文写 0 反被判「不在设计声明里」（假红）。
+ *
+ * 裸 0 只在 `${property}:` 的值序列里按空白 token 判定，不做全文件扫描：
+ * - `0.5px` 是一个 token，不会拆出裸 0；
+ * - `0px` 走 px 分支（同样得 0）；
+ * - `-4px` 走 px 分支保留负值；
+ * - `var(--gap-0)` 整 token 不等于 `0`，不受影响。
+ */
+function spacingValuesOf(declarationValue) {
+  const values = new Set()
+  for (const token of declarationValue.trim().split(/\s+/)) {
+    if (token === '0') values.add(0)
+  }
+  for (const px of declarationValue.match(SPACING_PX) || []) values.add(Math.round(parseFloat(px)))
+  return values
+}
+
+/** 读设计稿里的 CSS 规则（选择器列表 + 声明体），供 V4 做同件取值对账。 */
+async function designRules() {
+  if (designRuleCache) return designRuleCache
+  const [fs, path] = await Promise.all([import('node:fs/promises'), import('node:path')])
+  const html = await fs.readFile(path.join(import.meta.dirname, '..', '..', ...DESIGN_FILE), 'utf8')
+  designRuleCache = [...html.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    selectors: match[1].split(',').map((item) => item.trim().replace(/\s+/g, ' ')),
+    body: match[2],
+  }))
+  return designRuleCache
+}
+
+/** 取同件选择器声明里出现过的全部间距数值（px + 裸 0）。 */
+function designSpacingValues(rules, selectors) {
+  const bodies = rules.filter((rule) => selectors.some((name) => rule.selectors.includes(name))).map((rule) => rule.body)
+  const values = new Set()
+  for (const body of bodies) {
+    for (const match of body.matchAll(SPACING_DECL)) {
+      for (const value of spacingValuesOf(match[1])) values.add(value)
+    }
+  }
+  return { values, bodies }
+}
 
 /** 对比度门槛；--db-placeholder 为 E §15 具名豁免项。 */
 const CONTRAST_MIN = 4.5
@@ -101,7 +173,9 @@ const PART = Object.freeze({
   tab: '[role=tab]',
   tableHead: '.db-grid th',
   tableRow: '.db-grid tbody tr',
-  selectedRow: '.db-base-selected-row',
+  // 行选中底上的次级强文字：必须落在真实 `.db-object-list tr.is-active` 里，
+  // 才会同时命中 --db-row-sel 底色与 --db-muted-strong 文字色；单独一个自定义类量不到配色。
+  selectedRow: '.db-object-list tbody tr.is-active .db-text-button',
   empty: '.db-empty-state',
   error: '.db-resource-error',
   badgeOk: '.db-resource-badge.is-ok',
@@ -131,28 +205,162 @@ const CONTRAST_PAIRS = Object.freeze([
   { id: 'm14-C8', selector: PART.badgeInfo, label: '信息徽标', designRef: 'theme-tokens --db-info + color-mix(--db-info, --db-panel)' },
 ])
 
-/** 每个 check 的变异验证方案：改坏 → 期望哪条变红（未做的进 unverifiedByMutation，不计绿）。 */
+/** 每个 check 的变异验证方案：改坏 → 期望哪条变红。与 MUTATION_SPECS 一一对应，20/20 已落刀。 */
 const MUTATION_PLAN = Object.freeze({
-  'm14-V1': '把 --db-row-height 改 30px / 把页级标题降到 12px（比值 1.00）→ V1 红',
-  'm14-V2': '把 .db-primary 高度改 28 / .db-text-button min-height 改 28 → V2 红',
-  'm14-V3': '把 --db-radius-control 改 8 → V3 红',
-  'm14-V4': '把空态 padding 改 6px 10px → V4 红',
-  'm14-V5': '给按钮加 white-space:normal 并在 575 下塞长文案 → V5 红',
-  'm14-V6': '删掉 dark 里的 --db-info → V6 红',
-  'm14-C1': '把 --db-text 调成 #8A968F → C1 红',
-  'm14-C2': '把 --db-muted 调成 #9AA79F → C2 红',
-  'm14-C3': '把 --db-muted-strong 调成 --db-muted 取值 → C3 红',
-  'm14-C4': '把 --db-on-accent 调成 #B9C6BE → C4 红',
-  'm14-C5': '把 --db-ok 调成 #7FA98C → C5 红',
-  'm14-C6': '把 --db-warn 调成 #B08E52 → C6 红',
-  'm14-C7': '把 --db-error 调成 #C07777 → C7 红',
-  'm14-C8': '把 --db-info 调成 #7893AC → C8 红',
-  'm14-C9': '删掉 m14-37 的块级告警条规则（去底色/去边框）→ C9 红',
-  'm14-F1': '把 dark 的 --db-panel 写成浅色 #FBFCFB → F1 红',
-  'm14-F2': '删掉弹窗的 Esc 监听 → F2 红',
-  'm14-F3': '把 loading 态的 aria-busy 去掉 → F3 红',
-  'm14-I1': '把 focus-visible 轮廓改成 outline:none → I1 红',
-  'm14-I2': '删掉 prefers-reduced-motion 规则 → I2 红',
+  'm14-V1': '把 --db-row-head 27→33（.db-grid th 高度取该 token）→ V1 表头高不符',
+  'm14-V2': '把按钮基础件高度 +3（主/次按钮 25→28）→ V2 高度不符',
+  'm14-V3': '把图标按钮圆角 var(--db-radius-control) 改 8 → V3 红',
+  'm14-V4': '把主按钮 padding:0 8px 改 0 7px → V4 红',
+  'm14-V5': '把空态固定 40px 宽 + 文本不换行并裁切 → dx>1，V5 红',
+  'm14-V6': '删掉深色块里的 --db-info → 仅浅色键集合多一项，V6 红',
+  'm14-C1': '把浅色 --db-text 调成 #8A968F（2.99:1）→ C1 红',
+  'm14-C2': '把浅色 --db-muted 调成 #9AA79F（2.43:1）→ C2 红',
+  'm14-C3': '把选中行次级强文字改成 --db-row-sel（与底色同值）→ C3 红',
+  'm14-C4': '把主按钮文字改成 --db-accent（与强调底同值）→ C4 红',
+  'm14-C5': '把成功徽标文字改成 --db-panel（贴近底色）→ C5 红',
+  'm14-C6': '把警告徽标文字改成 --db-panel（贴近底色）→ C6 红',
+  'm14-C7': '把错误徽标文字改成 --db-panel（贴近底色）→ C7 红',
+  'm14-C8': '把信息徽标文字改成 --db-panel（贴近底色）→ C8 红',
+  'm14-C9': '把块级告警条左边框 2px 改 1px → C9 红',
+  'm14-F1': '把空态文字色写成深色专属取值 #FFFFFF → 浅色下命中跨主题残留，F1 红',
+  'm14-F2': '把 Esc 键名判断改错（EscapeKey）→ 弹窗不关闭，F2 红',
+  'm14-F3': '把 loading 态的 aria-busy 恒设为 undefined → 加载态节点消失，F3 红',
+  'm14-I1': '把全局 focus-visible 轮廓改成 outline:none → I1 红',
+  'm14-I2': '把 reduced-motion 下的 ::before animation:none 改回 db-spin → I2 红',
+})
+
+/**
+ * 可直接落刀的具体变异点：runner 的 --mutate 只跑带 mutate 的断言，其余留在 UNVERIFIED 桶。
+ * 本轮补齐 20/20，刀一律落在「决定该读数的实现」上，按读数类型分三类：
+ * - 几何/字号（V1/V2/V3）：读数来自 computed style 或 rect → 刀落在消费 token 的规则或 token 本身；
+ * - 对比度（C1–C8）：读数来自前景色 vs 最近不透明祖先底色 → 刀落在该件的颜色声明。
+ *   不能落在 --db-warn-tint 这类「同时决定期望值与实测值」的 token 上：改了会两边一起动，断言照样绿；
+ * - 结构/交互（F1/F2/F3/I1/I2、V5/V6/C9）：刀落在 TSX/TS 真实分支或规则声明上。
+ * V5 是「无溢出」护栏，靠给空态加固定窄宽 + nowrap + overflow:hidden 造出真实内容溢出，
+ * 不是改命令或翻已 display:none 的可见性。
+ * file 必须是夹具真正加载的运行时产物：style.css / theme.css，或夹具直接 import 的 .ts(x)。
+ */
+const MUTATION_SPECS = Object.freeze({
+  'm14-V1': {
+    file: 'src/client/style.css',
+    find: '--db-row-head:27px',
+    replace: '--db-row-head:33px',
+    description: '表头 token 27→33（.db-grid th 的 height 取该 token）→ V1 表头高 33≠27',
+  },
+  'm14-V2': {
+    file: 'src/client/style.css',
+    find: 'min-height:var(--db-control-height);height:var(--db-control-height);line-height:1.4',
+    replace: 'min-height:calc(var(--db-control-height) + 3px);height:calc(var(--db-control-height) + 3px);line-height:1.4',
+    description: '按钮基础件高度 +3（主/次按钮 25→28、窄屏 24→27）→ V2 高度不符',
+  },
+  'm14-V3': {
+    file: 'src/client/style.css',
+    find: '.db-workbench .db-icon-button{width:25px;height:25px;border-radius:var(--db-radius-control)',
+    replace: '.db-workbench .db-icon-button{width:25px;height:25px;border-radius:8px',
+    description: '图标按钮圆角 3→8 → V3 圆角不符',
+  },
+  'm14-V4': {
+    file: 'src/client/style.css',
+    find: '.db-workbench .db-danger-button{display:inline-flex;align-items:center;gap:4px;border-style:solid;min-height:var(--db-control-height);height:var(--db-control-height);line-height:1.4;padding:0 8px;',
+    replace: '.db-workbench .db-danger-button{display:inline-flex;align-items:center;gap:4px;border-style:solid;min-height:var(--db-control-height);height:var(--db-control-height);line-height:1.4;padding:0 7px;',
+    description: '把主按钮 padding:0 8px 改 0 7px（7 不在设计稿 .btn 的 {0,4,8}）→ V4 红',
+  },
+  'm14-V5': {
+    file: 'src/client/style.css',
+    find: '.db-empty-state{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-height:28px;padding:10px;',
+    replace: '.db-empty-state{display:flex;align-items:center;gap:9px;flex-wrap:wrap;width:40px;white-space:nowrap;overflow:hidden;min-height:28px;padding:10px;',
+    description: '空态压到 40px 宽 + 文本不换行并裁切 → 内容溢出 dx>1，V5 红',
+  },
+  'm14-V6': {
+    file: 'src/client/theme.css',
+    find: '--db-info:#5FA8E6;',
+    replace: '',
+    description: '删掉深色 token 块里的 --db-info → 仅浅色键集合多一项，V6 红',
+  },
+  'm14-C1': {
+    file: 'src/client/workspace/parts/theme/theme-tokens.ts',
+    find: "'--db-text': '#283546'",
+    replace: "'--db-text': '#8A968F'",
+    description: '浅色 --db-text 调成 #8A968F（对面板 2.99:1）→ C1 红',
+  },
+  'm14-C2': {
+    file: 'src/client/workspace/parts/theme/theme-tokens.ts',
+    find: "'--db-muted': '#5F6B78'",
+    replace: "'--db-muted': '#9AA79F'",
+    description: '浅色 --db-muted 调成 #9AA79F（对面板 2.43:1）→ C2 红',
+  },
+  'm14-C3': {
+    file: 'src/client/style.css',
+    find: '.db-object-list tbody tr.is-active .db-text-button{color:var(--db-muted-strong)}',
+    replace: '.db-object-list tbody tr.is-active .db-text-button{color:var(--db-row-sel)}',
+    description: '选中行文字改用行选中底色（同值）→ C3 对比度 1.00',
+  },
+  'm14-C4': {
+    file: 'src/client/style.css',
+    find: '.db-workbench .db-primary{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-on-accent)',
+    replace: '.db-workbench .db-primary{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-accent)',
+    description: '主按钮文字改用强调底色（同值）→ C4 对比度 1.00',
+  },
+  'm14-C5': {
+    file: 'src/client/style.css',
+    find: '.db-resource-badge.is-ok{color:var(--db-ok);background:color-mix(in srgb,var(--db-ok) var(--db-state-mix),var(--db-panel))}',
+    replace: '.db-resource-badge.is-ok{color:var(--db-panel);background:color-mix(in srgb,var(--db-ok) var(--db-state-mix),var(--db-panel))}',
+    description: '成功徽标文字改用 --db-panel（贴近底色）→ C5 红',
+  },
+  'm14-C6': {
+    file: 'src/client/style.css',
+    find: '.db-resource-badge.is-warn{color:var(--db-warn);background:color-mix(in srgb,var(--db-warn) var(--db-state-mix),var(--db-panel))}',
+    replace: '.db-resource-badge.is-warn{color:var(--db-panel);background:color-mix(in srgb,var(--db-warn) var(--db-state-mix),var(--db-panel))}',
+    description: '警告徽标文字改用 --db-panel（贴近底色）→ C6 红',
+  },
+  'm14-C7': {
+    file: 'src/client/style.css',
+    find: '.db-resource-badge.is-error{color:var(--db-error);background:color-mix(in srgb,var(--db-error) var(--db-state-mix),var(--db-panel))}',
+    replace: '.db-resource-badge.is-error{color:var(--db-panel);background:color-mix(in srgb,var(--db-error) var(--db-state-mix),var(--db-panel))}',
+    description: '错误徽标文字改用 --db-panel（贴近底色）→ C7 红',
+  },
+  'm14-C8': {
+    file: 'src/client/style.css',
+    find: '.db-resource-badge.is-info{color:var(--db-info);background:color-mix(in srgb,var(--db-info) var(--db-state-mix),var(--db-panel))}',
+    replace: '.db-resource-badge.is-info{color:var(--db-panel);background:color-mix(in srgb,var(--db-info) var(--db-state-mix),var(--db-panel))}',
+    description: '信息徽标文字改用 --db-panel（贴近底色）→ C8 红',
+  },
+  'm14-C9': {
+    file: 'src/client/style.css',
+    find: 'border:1px solid var(--db-warn);border-left-width:2px;background:var(--db-warn-tint)}',
+    replace: 'border:1px solid var(--db-warn);border-left-width:1px;background:var(--db-warn-tint)}',
+    description: '块级告警条左侧指示条 2px→1px → C9 左边框不符',
+  },
+  'm14-F1': {
+    file: 'src/client/style.css',
+    find: '.db-workbench .db-dialect{color:var(--db-muted);font-weight:400}',
+    replace: '.db-workbench .db-dialect{color:#FFFFFF;font-weight:400}',
+    description: '空态/方言共用的文字色写成深色专属值 #FFFFFF → 浅色下命中跨主题残留，F1 红',
+  },
+  'm14-F2': {
+    file: 'src/client/workspace/parts/overlay/dialog.ts',
+    find: "if(event.key==='Escape'){",
+    replace: "if(event.key==='EscapeKey'){",
+    description: 'Esc 键名判断改错（永不命中）→ 弹窗不关闭，F2 红',
+  },
+  'm14-F3': {
+    file: 'src/client/workspace/parts/feedback/empty-state.tsx',
+    find: 'aria-busy={loading||undefined}',
+    replace: 'aria-busy={undefined}',
+    description: '加载态不再输出 aria-busy → .db-empty-state[aria-busy] 节点消失，F3 红',
+  },
+  'm14-I1': {
+    file: 'src/client/style.css',
+    find: ':where(.db-workbench) :where(button):focus-visible,:where(.db-workbench) :where(input):focus-visible,:where(.db-workbench) :where(select):focus-visible{outline:2px solid var(--db-accent);outline-offset:2px}',
+    replace: ':where(.db-workbench) :where(button):focus-visible,:where(.db-workbench) :where(input):focus-visible,:where(.db-workbench) :where(select):focus-visible{outline:none;outline-offset:2px}',
+    description: '全局焦点环 outline:none（夹具内无其他焦点环来源）→ I1 红',
+  },
+  'm14-I2': {
+    file: 'src/client/style.css',
+    find: '@media(prefers-reduced-motion:reduce){.db-workbench .db-empty-state[aria-busy]::before,.db-workbench pre.db-cell-detail[aria-busy]::before{animation:none}}',
+    replace: '@media(prefers-reduced-motion:reduce){.db-workbench .db-empty-state[aria-busy]::before,.db-workbench pre.db-cell-detail[aria-busy]::before{animation:db-spin .9s linear infinite}}',
+    description: '降级模式下把加载转圈动画放回来（animation-name 非 none、时长 .9s）→ I2 红',
+  },
 })
 
 /**
@@ -206,53 +414,15 @@ const READ_PART = (selector, props) => {
   }
 }
 
-/** 前景色 vs 最近不透明祖先底色，返回 WCAG 对比度。 */
-const READ_CONTRAST = (selector) => {
-  const parse = (value) => {
-    const probe = document.createElement('span')
-    probe.style.color = value
-    document.body.appendChild(probe)
-    const resolved = getComputedStyle(probe).color
-    probe.remove()
-    const nums = resolved.match(/[\d.]+/g)
-    return nums ? nums.slice(0, 3).map(Number) : null
-  }
-  const alpha = (value) => {
-    const nums = value.match(/[\d.]+/g)
-    return nums && nums.length > 3 ? Number(nums[3]) : 1
-  }
-  const luminance = (rgb) => {
-    const channel = rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    return 0.2126 * channel[0] + 0.7152 * channel[1] + 0.0722 * channel[2]
-  }
-  const blend = (front, back, a) => front.map((v, i) => Math.round(v * a + back[i] * (1 - a)))
-
-  const el = [...document.querySelectorAll(selector)].find((node) => {
-    const rect = node.getBoundingClientRect()
-    return rect.width > 0 && rect.height > 0
-  })
-  if (!el) return null
-  const foreground = parse(getComputedStyle(el).color)
-  const background = (() => {
-    let current = el
-    while (current) {
-      const style = getComputedStyle(current)
-      const rgb = parse(style.backgroundColor)
-      if (rgb && alpha(style.backgroundColor) > 0.05) return blend(rgb, [255, 255, 255], alpha(style.backgroundColor))
-      current = current.parentElement
-    }
-    return [255, 255, 255]
-  })()
-  if (!foreground) return null
-  const front = blend(foreground, background, alpha(getComputedStyle(el).color))
-  const light = luminance(front)
-  const dark = luminance(background)
-  return (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05)
-}
+/**
+ * 前景色 vs 最近不透明祖先底色的 WCAG 对比度。
+ * 解析/亮度/比值全部来自 scripts/lib/color.mjs —— 这里不留第二份实现。
+ */
+const READ_CONTRAST = contrastEvaluator()
 
 /** 断言封装：runner 负责汇总与退出码，这里只给出 { expected, actual, pass }。 */
 function assertion(id, dim, designRef, expected, run) {
-  return { id, dim, designRef, mutation: MUTATION_PLAN[id], expected, run }
+  return { id, dim, designRef, mutation: MUTATION_PLAN[id], mutate: MUTATION_SPECS[id], expected, run }
 }
 
 function ok(actual, pass) {
@@ -333,7 +503,7 @@ const checks = [
     return ok(offenders.length ? offenders.join('；') : JSON.stringify(heights), offenders.length === 0)
   }),
 
-  assertion('m14-V3', 'layout', 'main-v2 L27（--r:3 / --r-float:2 / --r-board:6）+ L49', '按钮/输入/页签圆角 3（浮层 2 与面板 6 无基础件夹具，归 m04 浮层断言）', async (ctx) => {
+  assertion('m14-V3', 'layout', 'main-v2 L27（--r:3 / --r-float:2 / --r-board:6）+ L49；页签圆角未定义见 DESIGN-GAP', '主按钮/次按钮/图标按钮/输入圆角 3；页签方角单列 DESIGN-GAP（浮层 2 与面板 6 无基础件夹具，归 m04 浮层断言）', async (ctx) => {
     const radii = await ctx.page.evaluate((selectors) => {
       const read = (selector) => {
         const el = [...document.querySelectorAll(selector)].find((node) => {
@@ -342,15 +512,23 @@ const checks = [
         })
         return el ? parseFloat(getComputedStyle(el).borderTopLeftRadius) : null
       }
-      return { secondary: read(selectors.secondary), iconButton: read(selectors.iconButton), input: read(selectors.input), tab: read(selectors.tab) }
+      return { primary: read(selectors.primary), secondary: read(selectors.secondary), iconButton: read(selectors.iconButton), input: read(selectors.input), tab: read(selectors.tab) }
     }, PART)
+    // 页签不并入控件圆角：设计稿只对按钮/输入给了 --db-radius-control，页签是方角。
+    const tabRadius = radii.tab
+    delete radii.tab
     const offenders = Object.entries(radii).filter(([, value]) => value !== RADIUS.control).map(([key, value]) => `${key} ${value}`)
-    return ok(offenders.length ? offenders.join('；') : JSON.stringify(radii), offenders.length === 0)
+    return {
+      actual: offenders.length ? offenders.join('；') : JSON.stringify(radii),
+      pass: offenders.length === 0,
+      designGaps: [`DESIGN-GAP 页签圆角：设计稿未定义页签圆角取值，实现方角（${tabRadius}px）保留，不按控件 3px 判红`],
+    }
   }),
 
-  assertion('m14-V4', 'layout', 'E §15 V4（间距只用 4 的倍数）', `padding/gap ∈ {${SPACING_STEPS.join(',')}}`, async (ctx) => {
+  assertion('m14-V4', 'layout', 'main-v2 同件声明（.btn L148 `padding:0 8px;gap:4px` / .rs-body L405 `padding:10px;gap:9px` / .badge L277 `padding:0 4px`）；裸 0 与 0px 同为合法设计值；独立输入件无设计出处已从本组移出；E §15 V4「4 的倍数」作废', '实测 padding/gap 必须出现在设计稿同件选择器的间距声明里（裸 0 计入设计值）；设计稿未声明该件间距记红；独立输入件不在本组（设计三稿无出处，见 DESIGN-GAP 留痕）', async (ctx) => {
+    const rules = await designRules()
     const spacing = await ctx.page.evaluate((selectors) => {
-      const read = (selector) => {
+      const read = (key, selector) => {
         const el = [...document.querySelectorAll(selector)].find((node) => {
           const rect = node.getBoundingClientRect()
           return rect.width > 0 && rect.height > 0
@@ -358,21 +536,51 @@ const checks = [
         if (!el) return null
         const style = getComputedStyle(el)
         return {
+          key,
           selector,
           padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map((v) => parseFloat(v) || 0),
           gap: parseFloat(style.rowGap) || 0,
           columnGap: parseFloat(style.columnGap) || 0,
         }
       }
-      return [read(selectors.primary), read(selectors.input), read(selectors.empty), read(selectors.badgeOk)].filter(Boolean)
+      return [
+        read('primary', selectors.primary),
+        read('empty', selectors.empty),
+        read('badgeOk', selectors.badgeOk),
+      ].filter(Boolean)
     }, PART)
-    const offenders = []
-    for (const item of spacing) {
-      for (const value of [...item.padding, item.gap, item.columnGap]) {
-        if (!SPACING_STEPS.includes(Math.round(value))) offenders.push(`${item.selector} ${value}px`)
+    const byKey = new Map(spacing.map((item) => [item.key, item]))
+    const lines = []
+    let failed = 0
+    for (const [key, counterparts] of Object.entries(DESIGN_COUNTERPARTS)) {
+      const item = byKey.get(key)
+      if (!item) {
+        failed += 1
+        lines.push(`${PART[key]} 取不到可见节点`)
+        continue
+      }
+      const { values } = designSpacingValues(rules, counterparts)
+      if (!values.size) {
+        failed += 1
+        lines.push(`${item.selector} 设计稿未声明该件间距（${counterparts.join(' ')}）`)
+        continue
+      }
+      const design = [...values].sort((a, b) => a - b).join('/')
+      const measured = [...new Set([...item.padding, item.gap, item.columnGap].map((v) => Math.round(v)))].sort((a, b) => a - b)
+      const missing = measured.filter((v) => !values.has(v))
+      if (missing.length) {
+        failed += 1
+        lines.push(`${item.selector} 设计 ${design} ⊉ 实测 ${measured.join('/')}（缺 ${missing.join('/')}）`)
+      } else {
+        lines.push(`${item.selector} 设计 ${design} ⊇ 实测 ${measured.join('/')}`)
       }
     }
-    return ok(offenders.length ? offenders.join('；') : '全部为 4 的倍数', offenders.length === 0)
+    return {
+      actual: lines.join('；'),
+      pass: failed === 0,
+      // 输入件作废留痕：不计入本组判据，也不顶替绿（DESIGN-GAP 桶单列）。
+      designGaps: ['DESIGN-GAP 独立输入控件间距：设计三稿（main-v2 / narrow-v2 / spec-v2）无该独立控件的间距定义，该项已从 V4 移出并作废留痕，实现现值 0/8，无设计依据'],
+    }
   }),
 
   assertion('m14-V5', 'layout', 'R-M01/R-M03/R-M04 判据（575 基础件不换行）', '各档视口下基础件无横向/纵向溢出（575 为主战场）', async (ctx) => {
@@ -383,12 +591,14 @@ const checks = [
           return rect.width > 0 && rect.height > 0
         })
         if (!el) return null
+        const style = getComputedStyle(el)
+        if (style.visibility !== 'visible' || style.display === 'none' || (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) return null
         return { selector, dx: el.scrollWidth - el.clientWidth, dy: el.scrollHeight - el.clientHeight }
       }
-      return [read(selectors.primary), read(selectors.input), read(selectors.badgeOk), read(selectors.empty)].filter(Boolean)
+      // 不过滤 null：四件缺一即红，不能用空数组伪造“无溢出”。
+      return { primary: read(selectors.primary), input: read(selectors.input), badgeOk: read(selectors.badgeOk), empty: read(selectors.empty) }
     }, PART)
-    const offenders = overflow.filter((item) => item.dx > 1 || item.dy > 1).map((item) => `${item.selector} dx=${item.dx} dy=${item.dy}`)
-    return ok(offenders.length ? offenders.join('；') : '无溢出', offenders.length === 0)
+    return summarizeVisibleOverflow(overflow, { primary: PART.primary, input: PART.input, badgeOk: PART.badgeOk, empty: PART.empty })
   }),
 
   assertion('m14-V6', 'color', 'theme-tokens.ts（shared + light/dark 一一对应）', '浅色与深色 token 键集合完全一致', async (ctx) => {
@@ -403,9 +613,9 @@ const checks = [
   }),
 
   ...CONTRAST_PAIRS.map((pair) => assertion(pair.id, 'color', pair.designRef, `${pair.label} 对比度 ≥${CONTRAST_MIN}`, async (ctx) => {
-    const ratio = await ctx.page.evaluate(READ_CONTRAST, pair.selector)
-    if (ratio === null) return ok(`缺节点 ${pair.selector}`, false)
-    return ok(`${ratio.toFixed(2)}（${pair.selector}）`, ratio >= CONTRAST_MIN)
+    const sample = await ctx.page.evaluate(READ_CONTRAST, pair.selector)
+    if (!sample || !Number.isFinite(sample.ratio)) return ok(`缺节点或颜色不可解析 ${pair.selector}`, false)
+    return ok(`${sample.ratio.toFixed(2)}（${pair.selector}，字 ${sample.foreground} / 底 ${sample.background}）`, sample.ratio >= CONTRAST_MIN)
   })),
 
   assertion('m14-C9', 'color', '跨模块共有判据（m08-C2 / m13-V3 同一实现，落在 m14-37 分片）：底色 --db-warn-tint、边色 --db-warn（main-v2 L16 浅色 / L38 深色；warn 底用法 spec-v2 L519），边线 1px（main-v2 L190 / L425 1px 琥珀描边），左侧指示条 2px（m13 V3 定稿）', '块级告警条：底色 = --db-warn-tint 解析值；上/右/下 1px solid --db-warn；左边框 2px', async (ctx) => {
@@ -550,11 +760,142 @@ const checks = [
   }),
 ]
 
+/**
+ * m14 最小挂载：20 条判据只关心「token + 基础件几何/颜色/交互」，不依赖工作台业务状态。
+ * 因此不挂整页 WorkbenchShell，只把**产品真实组件**（Button/IconButton/EmptyState/ResourceError/
+ * ResourceStatus/DbTable/DialogFrame）与真实 `style.css` 拼成一页，token 由 useWorkbenchTheme 注入。
+ * 关掉的只有 CSS 过渡（避免采样到中间色），动画保留，I2 才能真测到 reduced-motion 降级。
+ */
+const BASE_PARTS_HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+  + '<link rel="stylesheet" href="/fixture.css">'
+  + '<style>html,body,#app{height:100%;margin:0}'
+  + '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important}</style>'
+  + '</head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>'
+
+const BASE_PARTS_SOURCE = `
+import React, { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './src/client/style.css'
+import { Button, IconButton } from './src/client/workspace/parts/controls/button.tsx'
+import { DialogFrame } from './src/client/workspace/parts/overlay/dialog-frame.tsx'
+import { EmptyState } from './src/client/workspace/parts/feedback/empty-state.tsx'
+import { ResourceError } from './src/client/workspace/parts/feedback/resource-error.tsx'
+import { ResourceStatus } from './src/client/workspace/parts/feedback/resource-status.tsx'
+import { DbTable } from './src/client/workspace/parts/layout/db-table.tsx'
+import { useWorkbenchTheme } from './src/client/workspace/parts/theme/use-workbench-theme.ts'
+import { setWorkbenchTheme } from './src/client/workspace/parts/theme/workbench-theme.ts'
+
+const rows = [{ id: 'a', name: '月度销售汇总' }, { id: 'b', name: '客户分层清单' }]
+
+function App() {
+  const theme = useWorkbenchTheme()
+  const [dialog, setDialog] = useState(false)
+  return (
+    <div className="db-workbench" {...theme.attributes} style={theme.style} data-instance="main">
+      <div className="db-task-strip">
+        <div className="db-query-tabs">
+          <div className="db-query-tab is-active"><button type="button" role="tab" aria-selected="true">查询</button></div>
+          <div className="db-query-tab"><button type="button" role="tab" aria-selected="false">结构</button></div>
+        </div>
+      </div>
+      <div className="db-main" style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="db-resource-heading">
+          <div className="db-resource-title"><h3>验收样本库</h3></div>
+          <ResourceStatus tone="ok">已连接</ResourceStatus>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <Button variant="primary">新建查询</Button>
+          <Button>取消</Button>
+          <Button variant="text">更多</Button>
+          <IconButton label="设置">*</IconButton>
+          <input aria-label="搜索" placeholder="搜索" />
+        </div>
+        <p className="db-base-text-sample">正文样本：查询结果按日期倒序排列。</p>
+        <p className="db-warning-note">结果未知：连接在等待响应时断开。</p>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <ResourceStatus tone="ok">正常</ResourceStatus>
+          <ResourceStatus tone="warn">警告</ResourceStatus>
+          <ResourceStatus tone="error">失败</ResourceStatus>
+          <ResourceStatus tone="info">信息</ResourceStatus>
+        </div>
+        <EmptyState>没有匹配的模板。</EmptyState>
+        <EmptyState loading>正在加载…</EmptyState>
+        <ResourceError message="读取模板失败：permission denied" />
+        <DbTable columns={[{ key: 'name', title: '名称' }, { key: 'id', title: '编号' }]} rows={rows} rowKey={(row) => row.id} activeKey="a" />
+        <table className="db-object-list">
+          <tbody>
+            <tr className="is-active"><td><button type="button" className="db-text-button db-base-selected-row">月度销售汇总</button></td></tr>
+          </tbody>
+        </table>
+        <div>
+          <Button className="db-base-dialog-open" onClick={() => setDialog(true)}>打开弹窗</Button>
+        </div>
+      </div>
+      {dialog && <DialogFrame title="确认操作" ariaLabel="确认操作" close={() => setDialog(false)} footer={<Button onClick={() => setDialog(false)}>关闭</Button>}><p>弹窗内容</p></DialogFrame>}
+    </div>
+  )
+}
+
+window.__setTheme = (mode) => setWorkbenchTheme({ paletteId: 'mist-green', mode })
+createRoot(document.getElementById('app')).render(<App />)
+`
+
+async function buildBasePartsFixture() {
+  const [{ build }, { startFixtureServer }, fs, os, path] = await Promise.all([
+    import('esbuild'),
+    import('../lib/fixture-server.mjs'),
+    import('node:fs/promises'),
+    import('node:os'),
+    import('node:path'),
+  ])
+  const root = path.resolve(import.meta.dirname, '..', '..')
+  const outdir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-m14-fixture-'))
+  await build({
+    stdin: { resolveDir: root, sourcefile: 'm14-base-parts.tsx', loader: 'tsx', contents: BASE_PARTS_SOURCE },
+    bundle: true,
+    format: 'esm',
+    outdir,
+    entryNames: 'fixture',
+    assetNames: 'fixture',
+    logLevel: 'silent',
+  })
+  await fs.writeFile(path.join(outdir, 'index.html'), BASE_PARTS_HTML)
+  const server = await startFixtureServer(outdir)
+  const { port } = server.address()
+  const url = `http://127.0.0.1:${port}/`
+  let attached = null
+  return {
+    url,
+    ready: '.db-workbench',
+    attach(page) {
+      attached = page
+    },
+    async setTheme(page, theme) {
+      await page.evaluate((mode) => window.__setTheme(mode), theme === 'dark' ? 'dark' : 'light')
+      await page.waitForFunction((mode) => {
+        const host = document.querySelector('.db-workbench')
+        return !!host && host.getAttribute('data-db-scheme') === mode
+      }, theme === 'dark' ? 'dark' : 'light', { polling: 50, timeout: 4000 }).catch(() => {})
+    },
+    // 每条断言后整页复位：切换过的主题靠 localStorage 自动恢复，DOM 回到同一份初始态。
+    async reset() {
+      if (!attached) return
+      await attached.goto(url, { waitUntil: 'load' })
+      await attached.waitForSelector('.db-workbench', { timeout: 20000 })
+      this.attach(attached)
+    },
+    async cleanup() {
+      await new Promise((done) => server.close(done))
+      await fs.rm(outdir, { recursive: true, force: true })
+    },
+  }
+}
+
 runModule(MODULE_ID, {
   regions: REGIONS,
   viewports: VIEWPORTS,
   themes: THEMES,
-  fixture: 'base-parts',
+  fixture: { build: buildBasePartsFixture },
   fixtureDom: FIXTURE_DOM,
   checks,
 })

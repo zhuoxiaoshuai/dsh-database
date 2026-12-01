@@ -45,10 +45,10 @@ const cache = new SchemaCache(bridge.catalog, { prewarmTableLimit: 0 })
 const props = { bridge, connection, schema: 'app', cache, onStatus() {} }
 function BinaryGrid() {
   const [selected, select] = useState()
-  const result = { columns: ['id', 'text', 'data', 'hex', 'json'], binaryColumns: [2, 3], rows: [['1', '[BLOB 4 bytes]', '中文 abcd', '0xff00', '{"id":9007199254740993}']], elapsedMs: 1, truncated: false }
+  const result = { columns: ['id', 'text', 'data', 'hex', 'json'], binaryColumns: [2, 3], rows: [['1', '[BLOB 4 bytes]', '中文 abcd', '0xff00', '{"id":9007199254740993}'], ['2', '[BLOB 4 bytes]', '中文 abcd', '0xff00', '{"id":9007199254740993}']], elapsedMs: 1, truncated: false }
   return <div className="db-workbench" style={{height:800}}><QueryResultGrid result={result} readOnly={false} allowInsert={false} primaryKeys={['id']} changed={{}} draftRows={[]} selected={selected}
     onSelect={select} onEditStart={() => {}} onEditCommit={() => {}} onEditCancel={() => {}} onRowSelect={() => {}}
-    detailColumn={selected && result.columns[selected.col]} detailValue={selected && result.rows[selected.row]?.[selected.col]} detailEditable={true} onDetailApply={() => { window.applied = true }} /></div>
+    detailColumn={selected && result.columns[selected.col]} detailValue={selected && result.rows[selected.row]?.[selected.col]} detailEditable={true} onDetailApply={value => { window.appliedDetail = { row: selected?.row, col: selected?.col, value } }} /></div>
 }
 createRoot(document.getElementById('app')).render(kind === 'binary' ? <BinaryGrid /> : kind === 'object'
   ? <ObjectWorkspace {...props} cache={undefined} table="demo" isView={false} sub="data" onSub={() => {}} />
@@ -77,12 +77,18 @@ try {
     await binary.locator('.db-cell-detail').getByText('0xff00', { exact: true }).waitFor()
     assert.equal(await binary.getByRole('button', { name: '应用到单元格' }).count(), 0)
     checks.push('binary UTF-8 and hex details are readable and read-only; ordinary placeholder text stays editable')
+    await binary.locator('td[data-row="0"][data-col="1"]').click()
+    await binary.getByLabel('编辑 text', { exact: true }).fill('row A draft')
+    await binary.locator('td[data-row="1"][data-col="1"]').click()
+    await binary.waitForFunction(() => document.querySelector('[aria-label="编辑 text"]')?.value === '[BLOB 4 bytes]')
+    await binary.getByRole('button', { name: '应用到单元格', exact: true }).click()
+    assert.deepEqual(await binary.evaluate(() => window.appliedDetail), { row: 1, col: 1, value: '[BLOB 4 bytes]' })
+    checks.push('same-valued cells reset detail draft on row change and apply only the current original value')
   } finally { await binary.close() }
-  // 「保存修改」在 SQL 结果页脚是「更多维护操作」菜单项（main-v2#L1374）；对象页仍是直出「保存」。
+  // 「保存修改」在 SQL 结果页脚已直出为 row-save（定位只用冻结锚点）；对象页仍是直出「保存」。
   const clickSave = async (target, kind) => {
     if (kind === 'object') { await target.getByRole('button', { name: '保存', exact: true }).click(); return }
-    await target.getByRole('button', { name: '更多维护操作', exact: true }).click()
-    await target.getByRole('menuitem', { name: '保存修改', exact: true }).click()
+    await target.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').click()
   }
   for (const kind of ['object', 'sql']) for (const assignment of ['empty', 'null', 'default']) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
@@ -90,11 +96,9 @@ try {
     try {
       await page.goto('http://127.0.0.1:' + server.address().port + '/?kind=' + kind)
       if (kind === 'sql') await page.getByRole('button', { name: '运行', exact: true }).first().click()
-      await page.getByRole('button', { name: '开启维护', exact: true }).click()
       if (kind === 'sql') {
-        // 结果页脚：「新增」是维护菜单项（main-v2#L1372），先展开「…更多维护操作」。
-        await page.getByRole('button', { name: '更多维护操作', exact: true }).click()
-        await page.getByRole('menuitem', { name: '新增', exact: true }).click()
+        // 结果页脚：「新增」已直出为 row-add（定位只用冻结锚点）。
+        await page.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-add"]').click()
       } else {
         // 对象页维护条仍是直出按钮，取法不变。
         await page.getByRole('button', { name: '新增', exact: true }).click()

@@ -44,7 +44,9 @@ export async function installedRedis(page, sessionId) {
     const redis = page.locator('[aria-label="Redis 工作区"]')
     await redis.waitFor({ timeout: 15000 })
     stage = 'Redis command and Key browser'
-    await redis.getByRole('tab', { name: '命令台' }).click()
+    // 命令台页签不是常驻 tab（default-tabs.ts OPEN_QUERY_TAB_BY_DEFAULT=false），由「新建任务」菜单打开。
+    await redis.getByRole('button', { name: '新建任务' }).click()
+    await page.getByRole('menuitem', { name: '命令台', exact: true }).click()
     const commandEditor = redis.getByLabel('Redis 命令')
     await commandEditor.fill('PI')
     await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'PING' }).first().waitFor()
@@ -68,7 +70,8 @@ export async function installedRedis(page, sessionId) {
     if (await keyDrawerButton.isVisible()) await keyDrawerButton.click()
     await redis.getByRole('textbox', { name: '搜索 Key' }).fill(`dsh:web:${marker}:*`)
     await redis.getByRole('button', { name: '重新扫描' }).click()
-    await redis.locator(`.db-search-tree-body button[title="${key}"]`).click()
+    // 完整 Key 由树行 data-title 承载（title 现在只在裁切时挂载）。
+    await redis.locator(`.db-search-tree-body button[data-title="${key}"]`).click()
     await redis.getByText('String', { exact: true }).waitFor()
     await redis.locator('.db-redis-key-toolbar').getByText(/^TTL /).waitFor()
     const listed = await api({ action: 'execution-list' })

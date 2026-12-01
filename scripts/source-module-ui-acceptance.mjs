@@ -35,13 +35,18 @@ const registration = registerDatabase({
     return 'allowed-once'
   } } : undefined,
   sessions: { get: id => id === 'owner' ? { id } : undefined },
-  connection: { requestRejection: req => req.headers.cookie === 'dsh-fixture=1' ? undefined : 401 },
+  connection: { admit: req => req.headers.cookie === 'dsh-fixture=1' ? { peer: { principal: { kind: 'owner' } } } : { rejection: 401 } },
   webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
   tools: { register: tool => tools.set(tool.name, tool) }, on: () => () => {},
 }, pathToFileURL(resolve('test/fixtures/source-module-worker.mjs')))
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://fixture').pathname
-  if (routes.has(path)) { routes.get(path).handler(req, res); return }
+  if (routes.has(path)) {
+    const route = routes.get(path)
+    if (route.auth === undefined && req.headers.cookie !== 'dsh-fixture=1') { res.writeHead(401); res.end(); return }
+    route.handler(req, res, { principal: { kind: 'owner' } })
+    return
+  }
   if (path === '/fixture-ai') {
     if (req.headers.cookie !== 'dsh-fixture=1') { res.writeHead(401); res.end(); return }
     const chunks = []; for await (const chunk of req) chunks.push(chunk)

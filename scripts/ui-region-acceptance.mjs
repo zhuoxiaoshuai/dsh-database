@@ -17,7 +17,7 @@
  */
 import { launchBrowser } from './lib/browser.mjs'
 import { startFixtureServer } from './lib/fixture-server.mjs'
-import { ACTIVATE_FAILURE_TEXT, clearKeepPass, escClosePass, formatOcclusion, summarizeOcclusion, TOAST_OCCLUSION_TARGETS } from './lib/acceptance-shared.mjs'
+import { ACTIVATE_FAILURE_TEXT, clearKeepPass, escClosePass, formatOcclusion, RESULT_MESSAGE_SELECTOR, resultTabsVerdict, summarizeOcclusion, TOAST_OCCLUSION_TARGETS } from './lib/acceptance-shared.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -63,13 +63,13 @@ const GA_REGIONS = [
     name: '左树（搜索框 / 工具条 / 节点行 / 图标 / 展开 / 选中 / 滚动）',
     dims: {
       layout: [
-        act('GA02-L1', 'sidebarWidth', '左栏内容列 210（外框 240 = 210 内容 + 14 gutter + 15 滚动槽 + 1 边框）', 'main-v2 L109 .sidebar{width:210px}；design-measure.json#MAIN/sidebar/.sidebar（210×775）'),
+        act('GA02-L1', 'sidebarWidth', '左栏内容列 180（外框 201 = 180 内容 + 5 gutter + 15 滚动槽 + 1 边框）', '用户要求：左侧不必这么宽，分隔条按中间 5px 样式'),
         size('GA02-L2', '.db-object-sidebar input', 'height', 24, 2, 'design-measure.json#MAIN/sidebar/.side-search（195×24）'),
-        size('GA02-L3', '.db-conn-tree .db-tree-row', 'height', 20, 3, 'design-measure.json#MAIN/sidebar/.tree-row（209×20）；实现行类 .db-tree-row'),
+        size('GA02-L3', '.db-conn-tree .db-tree-row', 'height', 38, 3, '用户要求：连接树对齐 exec（连接行 38px）；原 design-measure.json#MAIN/sidebar/.tree-row（209×20）已作废'),
       ],
       color: [
-        color('GA02-C1', '.db-object-sidebar', 'backgroundColor', 'rgb(238, 242, 240)', 'design-measure.json#MAIN/sidebar/.sidebar bg'),
-        color('GA02-C2', '.db-tree-conn-row', 'color', 'rgb(38, 53, 47)', 'design-measure.json#MAIN/sidebar/.tree-row color'),
+        color('GA02-C1', '.db-object-sidebar', 'backgroundColor', 'rgb(255, 255, 255)', '用户要求：背景白、选中蓝（面板底 --db-panel）'),
+        color('GA02-C2', '.db-tree-conn-row', 'color', 'rgb(40, 53, 70)', 'design-measure.json#MAIN/sidebar/.tree-row color'),
       ],
       function: [
         act('GA02-F1', 'treeExpand', '点击连接行 → 展开库节点（aria-expanded 变化或出现 .db-schema-node）', '01 R-M14'),
@@ -97,8 +97,8 @@ const GA_REGIONS = [
         size('GA03-L4', '#tab-probe .db-query-tab:not(.is-active) .db-unsaved-dot', 'width', 5, 1, 'main-v2 L101 / spec-v2 L604（脏点 5×5）'),
       ],
       color: [
-        color('GA03-C1', '#tab-probe .db-query-tab.is-active', 'backgroundColor', 'rgb(251, 252, 251)', 'main-v2 L94（激活页签 --db-panel）'),
-        color('GA03-C2', '#tab-probe .db-query-tab:not(.is-active) .db-task-label', 'color', 'rgb(89, 106, 97)', 'main-v2 L92（未激活文字 --db-muted）'),
+        color('GA03-C1', '#tab-probe .db-query-tab.is-active', 'backgroundColor', 'rgb(255, 255, 255)', 'main-v2 L94（激活页签 --db-panel）'),
+        color('GA03-C2', '#tab-probe .db-query-tab:not(.is-active) .db-task-label', 'color', 'rgb(95, 107, 120)', 'main-v2 L92（未激活文字 --db-muted）'),
       ],
       function: [
         act('GA03-F1', 'tabSwitch', '点击未激活页签 → 激活态切换', 'main-v2 L94；workspace-tabs.tsx L29–L30'),
@@ -119,12 +119,13 @@ const GA_REGIONS = [
     dims: {
       layout: [
         size('GA04-L1', '.db-sql-toolbar', 'height', 30, 2, 'design-measure.json#MAIN/cmdbar/.cmdbar（924×30）'),
-        size('GA04-L2', '.db-sql-toolbar .db-primary', 'height', 25, 2, 'design-measure.json#MAIN/cmdbar/.btn.primary（57×25）'),
+        // 用户 2026-11-16 裁决：命令条动作按钮整体缩小 1/3，主按钮高 25→17（覆盖 design-measure 的 .btn.primary 读数）。
+        size('GA04-L2', '.db-sql-toolbar .db-primary', 'height', 17, 2, '用户 2026-11-16 裁决（原设计 design-measure.json#MAIN/cmdbar/.btn.primary 57×25）'),
         size('GA04-L3', '.db-sql-toolbar .db-search-select', 'height', 25, 2, 'design-measure.json#MAIN/cmdbar/.picker（102×25）'),
       ],
       color: [
-        color('GA04-C1', '.db-sql-toolbar', 'backgroundColor', 'rgb(251, 252, 251)', 'design-measure.json#MAIN/cmdbar/.cmdbar bg'),
-        color('GA04-C2', '.db-sql-toolbar .db-primary', 'backgroundColor', 'rgb(73, 108, 93)', 'design-measure.json#MAIN/cmdbar/.btn.primary bg'),
+        color('GA04-C1', '.db-sql-toolbar', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/cmdbar/.cmdbar bg'),
+        color('GA04-C2', '.db-sql-toolbar .db-primary', 'backgroundColor', 'rgb(37, 99, 235)', 'design-measure.json#MAIN/cmdbar/.btn.primary bg'),
         color('GA04-C3', '.db-sql-toolbar .db-primary', 'color', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/cmdbar/.btn.primary color'),
       ],
       function: [
@@ -147,8 +148,8 @@ const GA_REGIONS = [
         size('GA05-L2', '.cm-editor', 'height', 252, 30, 'design-measure.json#MAIN/editor/.editor（924×252）'),
       ],
       color: [
-        color('GA05-C1', '.db-editor > .cm-editor', 'backgroundColor', 'rgb(255, 255, 255)', 'main-v2 L209 .editor{background:var(--db-surface)}；theme.css L2 --db-surface:#FFFFFF；实现 style.css L90 用的是 --db-editor:#FBFCFB'),
-        color('GA05-C2', '.cm-gutters', 'backgroundColor', 'rgb(251, 252, 251)', 'design-measure.json#MAIN/editor/.gutter bg'),
+        color('GA05-C1', '.db-editor > .cm-editor', 'backgroundColor', 'rgb(255, 255, 255)', 'main-v2 L209 .editor{background:var(--db-surface)}；theme.css L2 --db-surface:#FFFFFF；实现 style.css L90 用的是 --db-editor:#FFFFFF'),
+        color('GA05-C2', '.cm-gutters', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/editor/.gutter bg'),
       ],
       function: [
         act('GA05-F1', 'editorType', '在编辑器输入文本 → 正文内容变化', '01 R-M22'),
@@ -167,8 +168,8 @@ const GA_REGIONS = [
         size('GA06-L2', '.db-query-result-tabs button', 'height', 24, 2, 'design-measure.json#MAIN/results/.rtab（44×24）'),
       ],
       color: [
-        color('GA06-C1', '.db-query-result-head', 'backgroundColor', 'rgb(251, 252, 251)', 'design-measure.json#MAIN/results/.res-head bg'),
-        color('GA06-C2', '.db-query-result-status', 'color', 'rgb(62, 112, 86)', 'design-measure.json#MAIN/results/.stat-chip color'),
+        color('GA06-C1', '.db-query-result-head', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/results/.res-head bg'),
+        color('GA06-C2', '.db-query-result-status', 'color', 'rgb(31, 122, 69)', 'design-measure.json#MAIN/results/.stat-chip color'),
       ],
       function: [
         act('GA06-F1', 'resultTabs', '点击「消息」页签 → aria-selected 切换且内容区变化', '01 R-M26'),
@@ -189,15 +190,15 @@ const GA_REGIONS = [
         size('GA07-L4', '.db-query-result-grid .db-object-column-resizer', 'width', 7, 3, 'design-measure.json#MAIN/grid/.col-grip（7×26）；实现类名 .db-object-column-resizer'),
       ],
       color: [
-        color('GA07-C1', '.db-query-result-grid thead th', 'borderBottomColor', 'rgb(195, 207, 200)', 'design-measure.json#MAIN/grid/.grid th border'),
-        color('GA07-C2', '.db-query-result-grid tbody td', 'borderBottomColor', 'rgb(220, 228, 223)', 'design-measure.json#MAIN/grid/.grid td border'),
+        color('GA07-C1', '.db-query-result-grid thead th', 'borderBottomColor', 'rgb(185, 196, 210)', 'design-measure.json#MAIN/grid/.grid th border'),
+        color('GA07-C2', '.db-query-result-grid tbody td', 'borderBottomColor', 'rgb(215, 222, 231)', 'design-measure.json#MAIN/grid/.grid td border'),
       ],
       function: [
         act('GA07-F1', 'rowSelect', '点击单元格 / 行 → 该行进入选中态', '01 R-M30 / R-M31'),
         act('GA07-F2', 'gripResize', '拖拽列宽手柄 → 该列宽度变化', '01 R-M34 / R-M51'),
       ],
       interaction: [
-        act('GA07-I1', 'cellEdit', '开启维护后双击单元格 → 出现行内编辑器', '01 R-M31 / R-M36'),
+        act('GA07-I1', 'cellEdit', '双击单元格 → 出现行内编辑器（写入前自动重绑维护）', '01 R-M31 / R-M36'),
         act('GA07-I2', 'rowHover', '悬停数据行 → 背景与静态行不同', '02 §2.2 hover 规则'),
       ],
     },
@@ -211,7 +212,7 @@ const GA_REGIONS = [
         size('GA08-L2', '.db-grid-search-input', 'width', 172, 5, 'design-measure.json#MAIN/findbar/.fb-field（172×20）；实现输入框 .db-grid-search-input'),
       ],
       color: [
-        color('GA08-C1', '.db-query-result-grid > .db-query-result-search-slot', 'backgroundColor', 'rgb(244, 246, 245)', 'design-measure.json#MAIN/findbar/.findbar bg；实现背景 var(--db-bg)'),
+        color('GA08-C1', '.db-query-result-grid > .db-query-result-search-slot', 'backgroundColor', 'rgb(246, 248, 250)', 'design-measure.json#MAIN/findbar/.findbar bg；实现背景 var(--db-bg)'),
       ],
       function: [
         act('GA08-F1', 'findBar', 'Ctrl+F 聚焦 → 逐字输入 → 命中计数非 0/0', '06 IA-01 / IA-02'),
@@ -225,21 +226,19 @@ const GA_REGIONS = [
   },
   {
     id: 'GA-09',
-    name: '结果页脚（行数 / 耗时 / 人工 SQL / 维护 / 保存 / 新增 / CSV / JSON）',
+    name: '结果页脚（行数 / 耗时 / 人工 SQL / 保存 / 新增 / CSV / JSON）',
     dims: {
       layout: [
         size('GA09-L1', '.db-query-result-foot', 'height', 24, 2, 'design-measure.json#MAIN/resFoot/.res-foot（924×24）'),
       ],
       color: [
-        color('GA09-C1', '.db-query-result-foot', 'backgroundColor', 'rgb(251, 252, 251)', 'design-measure.json#MAIN/resFoot/.res-foot bg'),
+        color('GA09-C1', '.db-query-result-foot', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/resFoot/.res-foot bg'),
       ],
       function: [
         act('GA09-F1', 'footerActions', '页脚保存修改 / 新增存在，CSV / JSON 在结果头右侧 actions 槽存在', '01 R-M37 / R-M38；results.tsx:26 头部槽位'),
         act('GA09-F2', 'footerExport', '点击头部 CSV 图标 → 触发下载', '01 R-M37'),
       ],
-      interaction: [
-        act('GA09-I1', 'maintenanceToggle', '点击维护开关 → 文案在「开启维护 / 关闭维护」之间翻转', '01 R-M38 / R-M39'),
-      ],
+      // GA09-I1「点击维护开关 → 文案翻转」随入口删除而作废：功能已移除，断言废止（不再有 aria-pressed 可翻）。
     },
   },
   {
@@ -255,10 +254,10 @@ const GA_REGIONS = [
         size('GA10-L1', '.db-cell-preview-bar', 'height', 24, 2, 'design-measure.json#MAIN/states/.cell-preview（674×24）'),
       ],
       color: [
-        color('GA10-C1', '.db-cell-preview-bar', 'backgroundColor', 'rgb(251, 252, 251)', 'design-measure.json#MAIN/states/.cell-preview bg'),
+        color('GA10-C1', '.db-cell-preview-bar', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/states/.cell-preview bg'),
       ],
       function: [
-        act('GA10-F1', 'cellEdit', '开启维护后双击单元格 → 出现行内编辑器', '01 R-M36 / R-B01'),
+        act('GA10-F1', 'cellEdit', '双击单元格 → 出现行内编辑器（写入前自动重绑维护）', '01 R-M36 / R-B01'),
       ],
       interaction: [
         act('GA10-I1', 'cellEditCancel', '编辑器内按 Esc → 编辑器关闭且值未提交', '01 R-M36'),
@@ -275,7 +274,7 @@ const GA_REGIONS = [
         act('GA11-L2', 'rail1024', '1024 视口下保留 40 图标轨且不越出右缘', 'narrow-v2 L210–214；01 R-M54'),
       ],
       color: [
-        color('GA11-C1', '.db-detail-rail-btn.is-active', 'color', 'rgb(73, 108, 93)', 'design-measure.json#NARROW/rail/.rail .icon-btn.active color'),
+        color('GA11-C1', '.db-detail-rail-btn.is-active', 'color', 'rgb(37, 99, 235)', 'design-measure.json#NARROW/rail/.rail .icon-btn.active color'),
       ],
       function: [
         act('GA11-F1', 'railExpand', '点击「展开右栏」→ 出现 264 面板并出现「收起右栏」', '01 R-M39 / R-M40'),
@@ -406,7 +405,7 @@ await build({
       root.render(React.createElement(DatabaseWorkspace, { conversationId: 'whole-page', bridge }))
       const probe = document.createElement('div')
       probe.id = 'tab-probe'
-      probe.style.cssText = 'position:fixed;left:0;top:0;z-index:90;display:none;background:var(--db-nav,#EEF2F0)'
+      probe.style.cssText = 'position:fixed;left:0;top:0;z-index:90;display:none;background:var(--db-nav,#E8EEF4)'
       document.body.appendChild(probe)
       createRoot(probe).render(React.createElement(TabProbe))
       requestAnimationFrame(() => requestAnimationFrame(applySourceCss))
@@ -538,18 +537,18 @@ const PROBES = {
     }
   },
   async sidebarWidth() {
-    // 设计 .sidebar 210 是内容列；外框另含 14px gutter、15px 滚动槽与 1px 边框。
+    // 左栏内容列 180；外框另含 5px gutter、15px 滚动槽与 1px 边框。
     const value = await page.evaluate(() => {
       const outer = document.querySelector('.db-object-sidebar')
       const tree = document.querySelector('.db-object-sidebar .db-object-tree')
       return { outer: outer ? outer.getBoundingClientRect().width : 0, content: tree ? tree.clientWidth : 0 }
     })
-    const okOuter = Math.abs(value.outer - 240) <= 2
-    const okContent = Math.abs(value.content - 210) <= 2
+    const okOuter = Math.abs(value.outer - 201) <= 2
+    const okContent = Math.abs(value.content - 180) <= 2
     return {
       pass: okOuter && okContent,
       measured: `外框=${value.outer.toFixed(0)}px 内容列=${value.content}px`,
-      design: 'main-v2 L109 .sidebar 210（内容列）；外框 240 = 210 + 14 gutter + 15 滚动槽 + 1 边框',
+      design: '用户要求：内容列 180；外框 201 = 180 + 5 gutter + 15 滚动槽 + 1 边框',
     }
   },
   async tabSwitch() {
@@ -694,15 +693,28 @@ const PROBES = {
     }
   },
   async resultTabs() {
-    const tab = page.getByRole('tab', { name: '消息' }).first()
+    const tab = page.getByRole('tab', { name: '消息', exact: true }).first()
     if (!await tab.count()) return { pass: false, measured: '未找到「消息」页签', design: '点击切换结果视图' }
     await tab.click()
     await page.waitForTimeout(300)
     const selected = await tab.getAttribute('aria-selected')
-    const body = await page.locator('.db-query-result-grid').innerText().catch(() => '')
-    await page.getByRole('tab', { name: '结果' }).first().click()
+    // 消息正文在结果容器内，网格切走后已经卸载；必须量真实消息视图。
+    const message = page.locator(RESULT_MESSAGE_SELECTOR).first()
+    await message.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {})
+    const visible = await message.isVisible().catch(() => false)
+    const body = visible ? await message.innerText().catch(() => '') : ''
+    const hasReceipts = await page.locator(`${RESULT_MESSAGE_SELECTOR} .db-sql-step-log`).first().isVisible().catch(() => false)
+    const hasSuccessReceipt = await page.locator(`${RESULT_MESSAGE_SELECTOR} .db-sql-step-log .db-sql-step-item.is-ok`).count() > 0
+    const errorView = await page.locator(`${RESULT_MESSAGE_SELECTOR} .db-resource-error`).count() > 0
+    const hasContractSql = body.replace(/\s+/g, ' ').includes(SQL_TEXT.replace(/\s+/g, ' '))
+    const verdict = resultTabsVerdict({ selected, visible, body, hasReceipts, hasSuccessReceipt, hasContractSql, errorView })
+    await page.getByRole('tab', { name: '结果', exact: true }).first().click()
     await page.waitForTimeout(300)
-    return { pass: selected === 'true' && body.trim().length >= 0, measured: `消息 aria-selected=${selected}；结果视图已切回`, design: 'aria-selected=true' }
+    return {
+      pass: verdict.pass,
+      measured: `消息 aria-selected=${selected}；${RESULT_MESSAGE_SELECTOR} 可见=${visible} 回执=${hasReceipts} 成功回执=${hasSuccessReceipt} 契约SQL=${hasContractSql} 错误视图=${errorView} 正文=${JSON.stringify(body.slice(0, 160))}；结果视图已切回`,
+      design: `消息视图可见、正文非空且包含 ${RESULT_MESSAGE_SELECTOR} .db-sql-step-log、成功回执与本次 SQL 契约，非错误视图`,
+    }
   },
   async resultTabsBack() {
     const tab = page.getByRole('tab', { name: '结果' }).first()
@@ -740,18 +752,6 @@ const PROBES = {
     return { pass: Math.abs(after - before) >= 10, measured: `列宽 ${before.toFixed(1)} → ${after.toFixed(1)}`, design: '拖拽后宽度变化 ≥10px' }
   },
   async cellEdit() {
-    const toggle = page.locator('.db-maintenance-toggle').first()
-    let beforeLabel = ''
-    let afterLabel = ''
-    if (await toggle.count()) {
-      beforeLabel = (await toggle.innerText()).trim()
-      // 开启维护要经过 capability 检查与异步回执；偶发点击被重渲染吞掉时重试一次。
-      for (let attempt = 0; attempt < 2 && !/关闭维护/.test(afterLabel); attempt += 1) {
-        await toggle.click({ timeout: 4000 }).catch(() => {})
-        await page.waitForTimeout(700)
-        afterLabel = (await toggle.innerText().catch(() => '')).trim()
-      }
-    }
     // 第 0 列是行号、第 1 列是主键（锁定），必须点第 2 列才可能进入编辑。
     const cell = page.locator('.db-query-result-grid tbody td').nth(2)
     const editable = await cell.getAttribute('data-editable')
@@ -760,8 +760,8 @@ const PROBES = {
     const editors = await page.locator('.db-cell-editor').count()
     return {
       pass: editors > 0,
-      measured: `开关 ${beforeLabel} → ${afterLabel}；td[data-editable]=${editable}；行内编辑器 ${editors} 个`,
-      design: '开启维护后双击出现 .db-cell-editor',
+      measured: `td[data-editable]=${editable}；行内编辑器 ${editors} 个`,
+      design: '双击出现 .db-cell-editor（写入前自动重绑维护）',
     }
   },
   async rowHover() {
@@ -811,7 +811,8 @@ const PROBES = {
     return { pass, measured: `关闭=${!visible} 值=${JSON.stringify(value)} 焦点回网格=${onGrid} 重开=${reopened}`, design: 'Esc 清空并关闭（AND），焦点回网格，Ctrl+F 可重开' }
   },
   async findClearButton() {
-    // B13b：清除按钮只清空、不关闭；值清空、焦点留在输入框、查找条仍可见（三项 AND）。
+    // 用户 2026-11-15 裁决：条尾「Esc 清除」提示文字删除，原来的清除按钮随之退役（Esc / 关闭钮仍可清空并关闭）。
+    // 这里改为守护替代形态：条内不再出现提示元素，关闭钮在条尾可见。
     const input = page.locator('.db-grid-search-input')
     if (!await input.isVisible().catch(() => false)) {
       const cell = page.locator('.db-query-result-grid tbody td').first()
@@ -821,25 +822,20 @@ const PROBES = {
         await page.waitForTimeout(150)
       }
     }
-    if (!await input.count()) return { pass: false, measured: '查找框不存在', design: '清除按钮只清空、不关闭' }
-    await input.fill('1000')
-    await page.waitForTimeout(250)
-    const clear = page.locator('.db-grid-search-hint').first()
-    if (!await clear.count()) return { pass: false, measured: '未找到清除按钮', design: '清除按钮只清空、不关闭' }
-    await clear.click()
-    await page.waitForTimeout(250)
+    if (!await input.count()) return { pass: false, measured: '查找框不存在', design: '提示文字已删除，关闭钮在条尾' }
+    const hintCount = await page.locator('.db-grid-search-hint').count()
+    const close = page.locator('.db-grid-search > button[aria-label="关闭查找"]')
     const visible = await page.locator('.db-query-result-search-slot .db-grid-search').isVisible().catch(() => false)
-    const value = await page.locator('.db-grid-search-input').inputValue().catch(() => null)
-    const focusInInput = await page.evaluate(() => !!document.activeElement?.classList.contains('db-grid-search-input'))
-    const pass = clearKeepPass({ visible, value, focusInInput })
-    return { pass, measured: `关闭=${!visible} 值=${JSON.stringify(value)} 焦点在输入框=${focusInInput}`, design: '清除只清空，条仍可见，焦点留在输入框（三项 AND）' }
+    const closeVisible = await close.first().isVisible().catch(() => false)
+    const pass = visible && closeVisible && hintCount === 0
+    return { pass, measured: `查找条可见=${visible} 关闭钮可见=${closeVisible} 提示元素=${hintCount}`, design: '条内无提示文字，关闭钮常驻（三项 AND）' }
   },
   async footerActions() {
-    // 设计把导出放在结果头右侧（results.tsx:26 明确说明），页脚只保留编辑动作。
+    // 设计把导出放在结果头右侧（results.tsx:26 明确说明），页脚保留四个直出编辑动作（row-add/row-delete/row-save/row-discard）。
     const footerMissing = []
-    for (const label of ['保存修改', '新增']) {
-      const count = await page.locator('.db-query-result-foot').getByText(label, { exact: false }).count()
-      if (count === 0) footerMissing.push(label)
+    for (const action of ['row-add', 'row-save']) {
+      const count = await page.locator(`.db-query-result-foot .db-query-result-actions [data-db-action="${action}"]`).count()
+      if (count === 0) footerMissing.push(action)
     }
     const csv = await page.locator('.db-query-result-head [aria-label="CSV"]').count()
     const json = await page.locator('.db-query-result-head [aria-label="JSON"]').count()
@@ -857,15 +853,7 @@ const PROBES = {
     const file = await download
     return { pass: !!file, measured: file ? `download=${file.suggestedFilename()}` : '未触发下载', design: 'download 事件' }
   },
-  async maintenanceToggle() {
-    const button = page.locator('.db-maintenance-toggle').first()
-    if (!await button.count()) return { pass: false, measured: '未找到维护开关', design: '文案翻转' }
-    const before = (await button.innerText()).trim()
-    await button.click()
-    await page.waitForTimeout(500)
-    const after = (await button.innerText()).trim()
-    return { pass: before !== after, measured: `${before} → ${after}`, design: '开启维护 ↔ 关闭维护' }
-  },
+  // maintenanceToggle() 随入口删除而移除：功能已移除，GA09-I1 断言废止。
   async cellEditCancel() {
     const editor = page.locator('.db-cell-editor').first()
     if (!await editor.count()) return { pass: false, measured: '行内编辑器未出现（前置失败）', design: 'Esc 取消编辑' }

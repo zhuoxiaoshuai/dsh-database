@@ -174,7 +174,6 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     assert.equal(readBack, 'other session', 'Independent session must see the concurrent update unchanged')
     await page.getByRole('tab', { name: `${schema}.${table}`, exact: true }).click()
     await page.getByRole('button', { name: '数据', exact: true }).click()
-    await page.locator('.db-object-tab').getByRole('button', { name: '开启维护', exact: true }).click()
     await installedDdl({ page, dialect, schema, db, maintenance, call, run })
     const replacement = await api({ action: 'update', id: connection.id, input }); assert.equal(replacement.status, 200); assert.notEqual(replacement.body.generation, connection.generation)
     assert.equal((await call('query', { schema, sql: 'SELECT id FROM records' })).status, 400)
@@ -182,13 +181,6 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     return `${dialect}: installed tgz host API and UI verified catalog, object home open table, columns pane, SQL tab execute, exact numbers, JSON cell preview, AI execution tab, stale generation, connection edit/delete, DML insert/update/delete/conflict rollback/single-use approval, DDL create/add/index/comment/partial failure/truncate/drop${dialect === 'mysql' ? '/lock wait' : ''}, 420/768/1200 screenshots; ${reuse ? 'existing test instance, isolated run namespace' : 'disposable fixture only'}; ${aiCheck}; ${textCheck}`
   } catch (error) {
     error.acceptanceStage = `${dialect}: ${stage}`
-    if (stage === 'installed maintenance API and UI') error.acceptanceDebug = await page.evaluate(() => {
-      const button = [...document.querySelectorAll('.db-object-tab .db-maintenance-toggle')].find(node => node.textContent?.includes('开启维护'))
-      if (!button) return { button: 'missing' }
-      const rect = button.getBoundingClientRect(), parent = button.closest('.db-query-result-actions')
-      const atCenter = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-      return { button: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, parent: parent ? { scrollLeft: parent.scrollLeft, scrollWidth: parent.scrollWidth, clientWidth: parent.clientWidth } : null, atCenter: atCenter?.className || atCenter?.tagName }
-    }).catch(() => null)
     throw error
   } finally {
     await removePluginConnection?.().catch(() => {})

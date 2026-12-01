@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url'
 
 // Exercise this checkout's built runtime, without an installer or ancestor node_modules.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const tarCommand = process.platform === 'win32'
+  ? join(process.env.SystemRoot || process.env.SYSTEMROOT || 'C:\\Windows', 'System32', 'tar.exe')
+  : 'tar'
 const out = join(root, 'artifacts/redundancy-implementation/standalone-runtime')
 await mkdir(out, { recursive: true })
 function run(file, args, cwd = root) {
@@ -29,7 +32,7 @@ try {
   // Explicitly require an existing current build; this script never runs codegen/build.
   await readFile(join(root, 'lib/serve.js'))
   run(process.execPath, ['scripts/pack-standalone-runtime.mjs', '--out', out])
-  run('tar', ['-xzf', join(out, 'standalone-modules.tgz'), '-C', isolated])
+  run(tarCommand, ['-xzf', join(out, 'standalone-modules.tgz'), '-C', isolated])
   await cp(join(root, 'lib'), join(isolated, 'lib'), { recursive: true })
   await copyFile(join(root, 'package.json'), join(isolated, 'package.json'))
   run(process.execPath, ['.runtime-verify.cjs'], isolated)

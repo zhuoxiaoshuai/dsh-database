@@ -18,8 +18,8 @@ export async function prepareTree(page) {
 export async function measureGa02(ctx) {
   const { page, viewport, theme, record, shot } = ctx
   const key = `${viewport}:${theme}`
-  const expectedOuter = viewport <= 1024 ? 206 : 240
-  const expectedContent = viewport <= 1024 ? 176 : 210
+  const expectedOuter = viewport <= 1024 ? 197 : 201
+  const expectedContent = viewport <= 1024 ? 176 : 180
   const sidebarShot = await shot('sidebar', '.db-object-sidebar')
 
   const tree = await page.evaluate(() => {
@@ -38,14 +38,14 @@ export async function measureGa02(ctx) {
   if (theme === 'light') {
     const sidebar = await getBox(page, '.db-object-sidebar')
     record.add('layout', {
-      id: 'GA-02-L01', item: '左栏外宽（内容 210/176 + 14 拖拽缝 + 15 滚动条槽 + 1 线）',
-      designValue: `${expectedOuter}px`, designSource: 'spec-v2#L894 / #L116（外宽 240 / 206）',
+      id: 'GA-02-L01', item: '左栏外宽（内容 180/176 + 5 拖拽线 + 15 滚动条槽 + 1 线）',
+      designValue: `${expectedOuter}px`, designSource: '用户要求：左栏收窄到 180，分隔条按中间 5px 样式',
       measured: { [viewport]: round(sidebar?.width) }, diff: round(diffOf(sidebar?.width, expectedOuter)),
       verdict: diffOf(sidebar?.width, expectedOuter) <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
     })
     record.add('layout', {
       id: 'GA-02-L02', item: '树内容宽（选中条基准）',
-      designValue: `${expectedContent}px`, designSource: 'spec-v2#L894 / #L895（树内容宽 = 行宽）',
+      designValue: `${expectedContent}px`, designSource: '用户要求：内容列 180（≤1024 仍 176）',
       measured: { [viewport]: tree.contentWidth }, diff: round(diffOf(tree.contentWidth, expectedContent)),
       verdict: diffOf(tree.contentWidth, expectedContent) <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
     })
@@ -58,10 +58,10 @@ export async function measureGa02(ctx) {
       diff: round(selDiff), verdict: selDiff <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
     })
     record.add('layout', {
-      id: 'GA-02-L04', item: '节点行高',
-      designValue: '20px', designSource: 'main-v2#L25 / #L125（--row-tree / height:20px）',
-      measured: { [viewport]: round(tree.rowHeight) }, diff: round(diffOf(tree.rowHeight, 20)),
-      verdict: diffOf(tree.rowHeight, 20) <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
+      id: 'GA-02-L04', item: '连接行高',
+      designValue: '38px', designSource: '用户要求：连接树对齐 exec（连接行 38px 两行式）',
+      measured: { [viewport]: round(tree.rowHeight) }, diff: round(diffOf(tree.rowHeight, 38)),
+      verdict: diffOf(tree.rowHeight, 38) <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
     })
     const font = await getStyles(page, '.db-conn-tree .db-tree-row', ['font-size'])
     record.add('layout', {
@@ -132,10 +132,10 @@ export async function measureGa02(ctx) {
     const statusBox = await getBox(page, '.db-tree-status')
     record.add('layout', {
       id: 'GA-02-L10', item: '连接状态点尺寸',
-      designValue: '5×5', designSource: 'main-v2#L71（.dot）',
+      designValue: '6×6', designSource: '用户要求：连接树对齐 exec（状态点 6×6 贴图标右下）',
       measured: { [viewport]: `${round(statusBox?.width)}×${round(statusBox?.height)}` },
-      diff: round(Math.max(diffOf(statusBox?.width, 5), diffOf(statusBox?.height, 5))),
-      verdict: Math.max(diffOf(statusBox?.width, 5), diffOf(statusBox?.height, 5)) <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
+      diff: round(Math.max(diffOf(statusBox?.width, 6), diffOf(statusBox?.height, 6))),
+      verdict: Math.max(diffOf(statusBox?.width, 6), diffOf(statusBox?.height, 6)) <= 0.5 ? 'PASS' : 'FAIL', evidence: sidebarShot,
     })
 
     const search = await getBox(page, '.db-sidebar-toolbar input')

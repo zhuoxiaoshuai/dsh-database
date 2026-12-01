@@ -4,14 +4,14 @@ import { basename, resolve } from 'node:path'
 // 设计稿取值来源：ui-redesign-main-v2.html L10-L16（浅色）、L32-L38（深色）。
 export const DESIGN = {
   light: {
-    bg: '#F4F6F5', panel: '#FBFCFB', surface: '#FFFFFF', nav: '#EEF2F0', hover: '#E8EEEB',
-    text: '#26352F', muted: '#596A61', placeholder: '#6E7F75',
-    line: '#DCE4DF', lineStrong: '#C3CFC8', accent: '#496C5D', onAccent: '#FFFFFF', tint: '#E8EFEB', warn: '#866329', warnTint: '#F4EDDD',
+    bg: '#F6F8FA', panel: '#FFFFFF', surface: '#FFFFFF', nav: '#E8EEF4', hover: '#EDF2F7',
+    text: '#283546', muted: '#5F6B78', placeholder: '#7C8896',
+    line: '#D7DEE7', lineStrong: '#B9C4D2', accent: '#2563EB', onAccent: '#FFFFFF', tint: '#E6EEFC', warn: '#9A4A08', warnTint: '#F7EDE1',
   },
   dark: {
-    bg: '#181E1B', panel: '#202823', surface: '#27312B', nav: '#242E28', hover: '#2E3A32',
-    text: '#E0E8E2', muted: '#A7B6AC', placeholder: '#92A399',
-    line: '#354239', lineStrong: '#47594D', accent: '#94B6A2', onAccent: '#18251D', tint: '#2C3B31', warn: '#CDB687', warnTint: '#3A3323',
+    bg: '#171C24', panel: '#22272F', surface: '#272D36', nav: '#2C323B', hover: '#343B46',
+    text: '#FFFFFF', muted: '#D7DEE8', placeholder: '#C4CEDB',
+    line: '#414954', lineStrong: '#616B79', accent: '#6BAAFF', onAccent: '#131820', tint: '#2A3A50', warn: '#F0B75E', warnTint: '#453821',
   },
 }
 

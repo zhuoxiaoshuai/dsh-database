@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { Kafka, logLevel } from 'kafkajs'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { kafkaAuthorizationDenial } from './lib/acceptance-gates.mjs'
 
 const exec = promisify(execFile)
 const image = 'apache/kafka@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837'
@@ -137,15 +138,15 @@ try {
   await acl(['--add', ...deniedGroup])
   try {
     const restricted = await service.open(saslInput, false)
-    const denied = await service.executeText({ owner: 'owner', connectionId: restricted.id, generation: restricted.generation, text: peekText }).then(value => value.reason === 'error' || !value.messages?.length, () => true)
-    assert.equal(denied, true, 'Group ACL 拒绝后不得读取消息')
+    const denied = await kafkaAuthorizationDenial(service.executeText({ owner: 'owner', connectionId: restricted.id, generation: restricted.generation, text: peekText }), 'group')
+    assert.equal(denied, true, 'Group ACL negative requires an explicit group authorization error')
   } finally { await acl(['--remove', '--force', ...deniedGroup]) }
   const deniedTopic = ['--deny-principal', 'User:reader', '--operation', 'READ', '--topic', topic]
   await acl(['--add', ...deniedTopic])
   try {
     const restricted = await service.open(saslInput, false)
-    const denied = await service.executeText({ owner: 'owner', connectionId: restricted.id, generation: restricted.generation, text: peekText }).then(value => value.reason === 'error' || !value.messages?.length, () => true)
-    assert.equal(denied, true, 'Topic ACL 拒绝后不得读取消息')
+    const denied = await kafkaAuthorizationDenial(service.executeText({ owner: 'owner', connectionId: restricted.id, generation: restricted.generation, text: peekText }), 'topic')
+    assert.equal(denied, true, 'Topic ACL negative requires an explicit topic authorization error')
   } finally { await acl(['--remove', '--force', ...deniedTopic]) }
   console.log(JSON.stringify({ tlsRead: 'PASS', customCa: 'PASS', badCa: 'PASS', saslPlainTlsRead: 'PASS', saslPlainNoTlsRead: 'PASS',
     scram256Read: 'PASS', scram512Read: 'PASS', badPassword: 'PASS', groupAclDenied: 'PASS', topicAclDenied: 'PASS',

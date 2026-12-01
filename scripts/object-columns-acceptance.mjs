@@ -63,6 +63,23 @@ try {
   // 修改日期是 18 字符的本地化日期，128px 会裁掉 4px；默认列宽必须容得下完整文本。
   assert.equal(numeric[2].clipped, false, `修改日期被裁切：${numeric[2].text}`)
   checks.push('575: default column widths, 1280000 fully visible in 行/自动递增值, updatedAt not clipped, no title when not clipped')
+  // 页头一行化：标题与搜索/操作同处 36px 横带，标题 14px，且不产生横向溢出。
+  const head = await narrow.evaluate(() => {
+    const box = document.querySelector('.db-object-home-head')
+    const rect = box.getBoundingClientRect()
+    const th = document.querySelector('.db-object-list thead th').getBoundingClientRect()
+    return {
+      height: Math.round(rect.height),
+      titleSize: getComputedStyle(box.querySelector('.db-resource-heading h3')).fontSize,
+      overflow: box.scrollWidth - box.clientWidth,
+      gapToHeader: Math.round(th.top - rect.bottom),
+    }
+  })
+  assert.equal(head.height, 36, `页头应压成一行 36px，实际 ${head.height}`)
+  assert.equal(head.titleSize, '14px', `页头标题应降到 14px，实际 ${head.titleSize}`)
+  assert.equal(head.overflow, 0, `页头横向溢出 ${head.overflow}px`)
+  assert.ok(Math.abs(head.gapToHeader) <= 1, `表头应紧贴页头，实际间距 ${head.gapToHeader}`)
+  checks.push(`575: page head is one 36px row (title 14px), no horizontal overflow, table header flush under it`)
   await narrow.close()
 
   // 1400 / 1920：拖 60px 实际位移≈60，其余列不动

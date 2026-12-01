@@ -41,8 +41,6 @@ try {
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   await page.getByRole('cell', { name: 'original', exact: true }).waitFor()
-  await page.getByRole('button', { name: '开启维护', exact: true }).click()
-  await page.getByRole('button', { name: '关闭维护', exact: true }).waitFor()
   await page.getByRole('cell', { name: 'original', exact: true }).dblclick()
   const input = page.getByLabel('编辑 note', { exact: true })
   await input.fill('edited'); await input.press('End'); await input.press('!')

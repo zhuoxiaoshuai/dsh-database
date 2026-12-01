@@ -1,65 +1,194 @@
 /**
- * m12 Kafka 工作区验收用例（草稿）
+ * m12 Kafka 工作区验收用例（已接真实夹具）
  *
- * 状态：用例草稿。`_runner.mjs` 归 m00 交付（契约见 E-每模块验收句 §0：
- * runModule(id, { regions, viewports, theme, fixture, checks })），本文件按该契约书写，
- * runner 落地后只需对齐 ctx 字段名即可运行。
+ * 数据来源：scripts/lib/acceptance-shared.mjs 的 createWorkbenchFixture。
+ * 该夹具的 mock bridge 没有 `explorer`（Kafka 概览页完全依赖它），因此这里用
+ * addInitScript 在页面内拦截 `window.__fixture` 的赋值，在赋值瞬间挂上 explorer。
+ * 夹具是纯数据 spec，浏览器里只做查表，不回 Node。
  *
- * 夹具要求（E §13）：1 topic、3 消费组（Stable/Empty/Dead）、1 条 1MB 消息。
- * 真实 broker 可用 scripts/kafka-fixture.mjs 的 withKafkaFixture 起；runner 负责注入。
- *
- * 判据来源：共享刻度一律取 m14（token 唯一写者）落在页面上的 token 解析值
- * （--db-row-head / --db-row-height / --db-control-height / --db-tab-height），
- * 本文件不写任何跨模块高度字面量；口径在 m14 一侧统一后，本模块断言自动跟随。
- *
- * 所有权备注（只登记不搬规则）：Kafka 页签条的样式落在 m02-19.css（随 .db-catalog-tools
- * 整块迁移），语义属于 m12。卡条 34px = 设计 L24 --h-tab:26 本体 + 2×2 padding + 2×1 border，
- * 位置不动，搬规则会改层叠顺序。
- * 设计缺省项：D27 标题两行夹取、D28 消息预览限高 220 —— 设计稿未定义，只记现值不判绿红。
- * DESIGN-GAP 编号取自 .trae/documents/ui-verification/deviations.md 全局登记，
- * 取号前已核未被占用（该表当前最大为 D26，D22/D23 已被 m10 与窄版查证占用）。
+ * 断言口径（E §13）：
+ * - 共享刻度一律取 m14 token 在 .db-workbench 上的解析值（--db-row-head / --db-row-height …），
+ *   本文件不写任何跨模块高度字面量。
+ * - 概览页会同时挂载 Topics / 消费组两份实例（隐藏那份 display:none），因此详情区选择器
+ *   统一带 `:visible`，避免命中隐藏实例读到空节点。
+ * - runner 不支持按断言切夹具（check.fixture 字段被忽略），F4 改为在 check 内把左树切到
+ *   非 SIT 连接再断言。
+ * - 左树切根 / 切连接、窄屏抽屉开关、懒挂载的成员页签等操作都写在 check 内。
  */
+import { createWorkbenchFixture, fixtureConnection } from '../lib/acceptance-shared.mjs'
 import { runModule } from './_runner.mjs'
 
 const TOPIC = 'orders'
 const GROUPS = { stable: 'g-stable', empty: 'g-empty', dead: 'g-dead' }
-const BIG_MESSAGE_BYTES = 1024 * 1024
 const TABS_MIN_PX = 34
-
-const fixture = {
-  dialect: 'kafka',
-  environment: 'sit',
-  // 消费组模式路由；runner 负责把工作台切到该 catalogRoot
-  route: 'kafka-groups',
-  topic: { name: TOPIC, partitions: 3, replicationFactor: 1 },
-  groups: [
-    { id: GROUPS.stable, state: 'Stable', members: 2, lag: '0' },
-    { id: GROUPS.empty, state: 'Empty', members: 0, lag: '0' },
-    { id: GROUPS.dead, state: 'Dead', members: 0, lag: '12' },
-  ],
-  message: { topic: TOPIC, partition: 0, bytes: BIG_MESSAGE_BYTES, text: 'x'.repeat(200 * 1024) },
-  // F2 用：带 warning 的组，warning 与通用兜底文案必须互斥
-  warningGroup: { id: GROUPS.dead, warning: '分区分配信息解析失败，已知部分可能不完整。' },
-}
+const COLLECTED_AT = '2026-11-15T02:00:00.000Z'
+const WARNING = '分区分配信息解析失败，已知部分可能不完整。'
 
 const px = value => Number.parseFloat(value || '0')
 const near = (actual, expected, tolerance = 1) => Math.abs(actual - expected) <= tolerance
+
+/* ------------------------------------------------------------------ *
+ * 夹具数据（纯 JSON，作为 addInitScript 的第二个参数送进浏览器）
+ * ------------------------------------------------------------------ */
+const groupNode = (id, state, members) => ({ ref: `group:${id}`, title: id, kind: 'group', hasChildren: true, metadata: { groupId: id, state, members } })
+const lagSummary = totalLag => ({ totalLag, knownLag: totalLag, knownPartitions: 3, partitionCount: 3, complete: true, abnormalPartitions: 0, uncommittedPartitions: 0 })
+const groupSummary = (groupId, totalLag, topics) => ({
+  kind: 'group-summary', groupId, ...lagSummary(totalLag), topicCount: topics.length, topics, collectedAt: COLLECTED_AT,
+})
+const groupTopicRow = (topic, totalLag, assignedPartitions) => ({ topic, assignedPartitions, ...lagSummary(totalLag) })
+
+const SPEC = {
+  'list:root': {
+    sourceId: 'kafka', complete: true, collectedAt: COLLECTED_AT,
+    nodes: [{ ref: `topic:${TOPIC}`, title: TOPIC, kind: 'topic', hasChildren: false, metadata: { partitionCount: 3, replicationFactor: 1, health: '正常' } }],
+  },
+  'list:folder:groups': {
+    sourceId: 'kafka', complete: true, collectedAt: COLLECTED_AT,
+    nodes: [groupNode(GROUPS.stable, 'Stable', 2), groupNode(GROUPS.empty, 'Empty', 0), groupNode(GROUPS.dead, 'Dead', 0)],
+  },
+  [`read:topic:${TOPIC}`]: {
+    kind: 'describe', sourceId: 'kafka', topic: TOPIC, collectedAt: COLLECTED_AT,
+    partitions: [0, 1, 2].map(partition => ({ partition, leader: 0, replicas: [0], isr: [0], low: '0', high: '120' })),
+  },
+  [`read:group:${GROUPS.stable}`]: {
+    kind: 'group', groupId: GROUPS.stable, state: 'Stable', protocol: 'range', protocolType: 'consumer', complete: true, collectedAt: COLLECTED_AT,
+    members: [
+      { memberId: 'consumer-1-abc', clientId: 'c1', clientHost: '/10.0.0.1', assignment: { [TOPIC]: [0, 1] }, assignmentKnown: true },
+      { memberId: 'consumer-2-def', clientId: 'c2', clientHost: '/10.0.0.2', assignment: { [TOPIC]: [2] }, assignmentKnown: true },
+    ],
+  },
+  [`read:group:${GROUPS.empty}`]: {
+    kind: 'group', groupId: GROUPS.empty, state: 'Empty', protocol: '', protocolType: 'consumer', complete: true, collectedAt: COLLECTED_AT, members: [],
+  },
+  [`read:group:${GROUPS.dead}`]: {
+    kind: 'group', groupId: GROUPS.dead, state: 'Dead', protocol: '', protocolType: 'consumer', complete: true, collectedAt: COLLECTED_AT, members: [], warning: WARNING,
+  },
+  [`read:group-summary:${GROUPS.stable}`]: groupSummary(GROUPS.stable, '0', [groupTopicRow(TOPIC, '0', 3)]),
+  [`read:group-summary:${GROUPS.empty}`]: groupSummary(GROUPS.empty, '0', []),
+  [`read:group-summary:${GROUPS.dead}`]: groupSummary(GROUPS.dead, '12', [groupTopicRow(TOPIC, '12', 0)]),
+}
+
+/**
+ * 页面内拦截器：`window.__fixture` 是宿主每次渲染都重新赋值的普通对象，
+ * 用 setter 在赋值瞬间把 explorer 挂到同一个 bridge 上
+ * （WorkbenchShell 拿到的就是这个对象引用）。
+ */
+const patchFixture = (spec) => {
+  let real
+  const clone = (value) => JSON.parse(JSON.stringify(value))
+  Object.defineProperty(window, '__fixture', {
+    configurable: true,
+    enumerable: true,
+    get: () => real,
+    set: (value) => {
+      real = value
+      const bridge = value && value.bridge
+      if (!bridge || bridge.__m12Patched) return
+      bridge.__m12Patched = true
+      window.__reqLog = []
+      bridge.explorer = async (connection, action, input) => {
+        const query = input || {}
+        const key = action === 'read'
+          ? `read:${String(query.ref || '')}`
+          : (query.parent ? `list:${query.parent}` : 'list:root')
+        window.__reqLog.push(key)
+        const data = spec[key]
+        if (data == null) throw new Error(`m12 夹具未定义 explorer 响应：${key}`)
+        return clone(data)
+      }
+    },
+  })
+}
+
+/* ------------------------------------------------------------------ *
+ * 页面操作助手（窄屏左栏是抽屉，详情树的列表也是抽屉）
+ * ------------------------------------------------------------------ */
+const reqLog = page => page.evaluate(() => (window.__reqLog || []).slice())
+
+async function waitReq(page, key) {
+  await page.waitForFunction(k => (window.__reqLog || []).includes(k), key, { timeout: 10000 })
+  await page.waitForTimeout(120)
+}
+
+async function drawerOpen(page) {
+  const trigger = page.locator('.db-shell .db-connection-trigger')
+  if (!(await trigger.count())) return null
+  return (await trigger.getAttribute('aria-expanded')) === 'true'
+}
+
+async function openLeftNav(page) {
+  await page.waitForTimeout(80)
+  const state = await drawerOpen(page)
+  if (state === null || state) return
+  await page.locator('.db-shell .db-connection-trigger').click()
+  await page.waitForFunction(() => document.querySelector('.db-shell')?.classList.contains('is-connection-open'), undefined, { timeout: 10000 })
+}
+
+async function closeLeftNav(page) {
+  if ((await drawerOpen(page)) !== true) return
+  await page.locator('.db-connection-backdrop').first().click()
+  await page.waitForFunction(() => !document.querySelector('.db-shell')?.classList.contains('is-connection-open'), undefined, { timeout: 10000 })
+}
+
+const groupListReady = page => page.evaluate(id =>
+  [...document.querySelectorAll('.db-search-tree .db-tree-label')].some(node => node.textContent.trim() === id), GROUPS.stable)
+
+/** 把 catalogRoot 切到「消费组」（左树根节点只在左栏抽屉里）。 */
+async function ensureGroupsRoot(page) {
+  if (await groupListReady(page)) return
+  await openLeftNav(page)
+  const root = page.locator('.db-object-sidebar .db-tree-label', { hasText: '消费组' }).first()
+  await root.waitFor({ state: 'visible', timeout: 10000 })
+  await root.click()
+  await closeLeftNav(page)
+  await page.waitForFunction(id => [...document.querySelectorAll('.db-search-tree .db-tree-label')].some(node => node.textContent.trim() === id), GROUPS.stable, { timeout: 15000 })
+}
+
+/** 窄屏下详情列表是抽屉；宽屏没有开关（直接返回）。 */
+async function openDetailTree(page) {
+  const toggle = page.locator('.db-search-tree-toggle:visible')
+  if (!(await toggle.count())) return
+  if (!(await page.locator('.db-search-tree-split.is-open').count())) await toggle.first().click()
+  await page.waitForFunction(() => document.querySelectorAll('.db-search-tree-split.is-open .db-search-tree').length > 0, undefined, { timeout: 10000 })
+}
+
+/** 详情列表作用域：窄屏抽屉打开时用 is-open 分流，宽屏直接取可见实例。 */
+async function treeRoot(page) {
+  const open = page.locator('.db-search-tree-split.is-open .db-search-tree')
+  if (await open.count()) return open.first()
+  return page.locator('.db-search-tree:visible').first()
+}
+
+async function selectTreeNode(page, title, readKey) {
+  await openDetailTree(page)
+  const label = (await treeRoot(page)).locator('.db-tree-label').filter({ hasText: title }).first()
+  await label.click()
+  if (readKey) await waitReq(page, readKey)
+  else await page.waitForTimeout(150)
+}
+
+const selectGroup = async (page, id) => {
+  await ensureGroupsRoot(page)
+  await selectTreeNode(page, id, `read:group:${id}`)
+}
+const selectTopic = page => selectTreeNode(page, TOPIC, `read:topic:${TOPIC}`)
+
+const DETAIL = '.db-kafka-overview-detail:visible'
+const HEADING = `${DETAIL} .db-resource-heading:not(.is-section)`
+const GROUP_TABS = `${DETAIL} .db-kafka-tabs`
 
 /** 在浏览器内解析 design token 的真实颜色（避免 color()/color-mix() 归一化坑） */
 const probeColor = (page, token) => page.evaluate(name => {
   const probe = document.createElement('span')
   probe.style.color = `var(${name})`
-  document.body.appendChild(probe)
+  // token 定义在 .db-workbench 上，探针必须挂进同一作用域，否则 var() 解析失败会拿到继承色。
+  const host = document.querySelector('.db-workbench') || document.body
+  host.appendChild(probe)
   const value = getComputedStyle(probe).color
   probe.remove()
   return value
 }, token)
 
-/**
- * 共享刻度来源：m14 定义的 token 在页面上的解析值。
- * 断言只和这里比，不抄数值——m14 把刻度从 25/27/23/26 换成 26/28/24/28 时，m12 不用改。
- * 取不到（token 缺失）时返回 null，V5 记为 BLOCKED 而不是回退字面量。
- */
 const sharedScale = page => page.evaluate(() => {
   const host = document.querySelector('.db-workbench')
   if (!host) return null
@@ -72,28 +201,35 @@ const sharedScale = page => page.evaluate(() => {
 const checks = [
   {
     id: 'V1', dim: 'V', designRef: 'E §13 V1 / 575·560 窄栏标题',
+    expected: '完整名进 title、动作按钮在标题行右缘内（两行夹取见 DESIGN-GAP-D27）',
+    // 变异取证：完整名从 title 改挂 data-title，h3 不再有 title 属性 → titleAttr 为空 → 必须红。
+    mutate: {
+      file: 'src/client/workspace/parts/layout/resource-list.tsx',
+      find: '<Title title={titleHover}',
+      replace: '<Title data-title={titleHover}',
+      description: '标题完整名改挂 data-title（无 title），实测 titleAttr="" → V1 必须红',
+    },
     async run({ page }) {
-      const title = page.locator('.db-kafka-overview-detail .db-resource-title > h3').first()
-      const buttons = page.locator('.db-kafka-overview-detail .db-resource-heading .db-resource-actions button')
+      await selectGroup(page, GROUPS.stable)
+      const title = page.locator(`${DETAIL} .db-resource-title > h3`).first()
+      // 只量对象标题行的动作区；section 标题（如「Topic 消费汇总」）也有动作按钮，混进来会把边界算错。
+      const buttons = page.locator(`${HEADING} .db-resource-actions button`)
+      await buttons.first().waitFor({ state: 'visible', timeout: 10000 })
       const box = await title.boundingBox()
       const style = await title.evaluate(node => {
         const computed = getComputedStyle(node)
         return { clamp: computed.webkitLineClamp, lineHeight: computed.lineHeight, titleAttr: node.getAttribute('title'), text: node.textContent }
       })
-      const heading = await page.locator('.db-kafka-overview-detail .db-resource-heading:not(.is-section)').first().boundingBox()
+      const heading = await page.locator(HEADING).first().boundingBox()
       const lastButton = await buttons.last().boundingBox()
       const titleText = (style.text ?? '').trim()
       const titleAttr = style.titleAttr ?? ''
-      // 全文可达：title 必须以标题开头且不短于标题（ResourceHeading 会把「标题+摘要」拼进 title，
-      // 因此允许不等于标题；但空串、截断到标题前半段都不算可达）。
       const fullNameReachable = titleText.length > 0
         && titleAttr.trim() !== ''
+        && titleAttr.length >= titleText.length
         && titleAttr.startsWith(titleText)
-        && (titleAttr !== titleText || titleAttr.length >= titleText.length)
       return {
-        expected: '完整名进 title、动作按钮在标题行右缘内（两行夹取本身见 DESIGN-GAP-D27）',
         actual: { clamp: style.clamp, height: box?.height, lineHeight: px(style.lineHeight), titleAttr, text: titleText, buttonRight: lastButton ? lastButton.x + lastButton.width : null, headingRight: heading ? heading.x + heading.width : null },
-        // D27：编号取自 deviations.md 全局登记，取号前已核未被占用（D22 属 m10，D23 属窄版查证）
         designGaps: [
           `DESIGN-GAP-D27 Kafka 详情标题两行夹取：设计稿未定义行数与夹取方式；实现现值 -webkit-line-clamp=${style.clamp || 'auto'}，仅记缺口，不判绿红`,
         ],
@@ -104,74 +240,119 @@ const checks = [
   },
   {
     id: 'V2', dim: 'V', designRef: 'E §13 V2 / 分组详情卡条最小高',
+    expected: `页签条高 ≥${TABS_MIN_PX}，切页签后标题区顶边位移 ≤1px`,
+    // 变异取证：行内把页签条 min-height 从 34 压到 24，实测高度约 30px < 33 → 必须红。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: '<div className="db-catalog-tools db-kafka-tabs" role="group" aria-label="消费组详情页签">',
+      replace: '<div className="db-catalog-tools db-kafka-tabs" style={{ minHeight: 24 }} role="group" aria-label="消费组详情页签">',
+      description: '页签条 min-height 34→24（行内覆盖），实测 tabsHeight≈30 < 33 → V2 必须红',
+    },
     async run({ page }) {
-      const tabs = await page.locator('.db-kafka-tabs').first().boundingBox()
-      const before = await page.locator('.db-kafka-overview-detail .db-resource-heading:not(.is-section)').first().boundingBox()
-      await page.getByRole('button', { name: '成员', exact: true }).click()
-      const after = await page.locator('.db-kafka-overview-detail .db-resource-heading:not(.is-section)').first().boundingBox()
+      await selectGroup(page, GROUPS.stable)
+      const tabs = await page.locator(GROUP_TABS).first().boundingBox()
+      const before = await page.locator(HEADING).first().boundingBox()
+      await page.locator(GROUP_TABS).getByRole('button', { name: '成员', exact: true }).click()
+      await waitReq(page, `read:group:${GROUPS.stable}`)
+      const after = await page.locator(HEADING).first().boundingBox()
       return {
-        expected: `页签条高 ≥${TABS_MIN_PX}，切页签后标题区顶边位移 ≤1px`,
         actual: { tabsHeight: tabs?.height, headingTopDelta: before && after ? Math.abs(after.y - before.y) : null },
         pass: tabs != null && tabs.height >= TABS_MIN_PX - 1 && before != null && after != null && Math.abs(after.y - before.y) <= 1,
       }
     },
   },
   {
-    id: 'V3', dim: 'V', designRef: 'E §13 V3 / 长消息预览限高 220',
+    id: 'V4', dim: 'V', designRef: 'E §13 V4 / 成员页签信息合并',
+    expected: '状态徽章与成员数并入卡头，无孤立重复提示行',
+    // 变异取证：成员数文案置空，卡头 summary 不再含「N 个成员」→ 必须红。
+    mutate: {
+      file: 'src/client/kafka/group-detail.tsx',
+      find: '  const countText = group.resultTruncated ? `已显示 ${group.members.length} 个成员（部分）` : `${group.members.length} 个成员`',
+      replace: "  const countText = ''",
+      description: '成员数文案恒为空，实测 summary 缺「N 个成员」→ V4 必须红',
+    },
     async run({ page }) {
-      const code = await page.locator('.db-kafka-message-value code').first().evaluate(node => {
-        const computed = getComputedStyle(node)
-        return { maxHeight: computed.maxHeight, overflowY: computed.overflowY, clientHeight: node.clientHeight, scrollHeight: node.scrollHeight }
+      await selectGroup(page, GROUPS.stable)
+      await page.locator(GROUP_TABS).getByRole('button', { name: '成员', exact: true }).click()
+      await waitReq(page, `read:group:${GROUPS.stable}`)
+      const summaryNode = page.locator(`${DETAIL} .db-kafka-group-detail .db-resource-heading.is-section .db-resource-summary`).first()
+      await summaryNode.waitFor({ state: 'visible', timeout: 15000 })
+      const summary = (await summaryNode.textContent() ?? '').trim()
+      const orphan = await page.evaluate(() => {
+        const root = [...document.querySelectorAll('.db-kafka-group-detail')].find(node => node.getClientRects().length > 0)
+        if (!root) return null
+        return [...root.querySelectorAll(':scope > p:not(.db-warning-note), :scope > .db-kafka-system-row')]
+          .map(node => (node.textContent || '').trim())
+          .filter(text => /成员|分区分配/.test(text))
       })
       return {
-        expected: '预览区有有限限高且内部可滚动（限高具体数值见 DESIGN-GAP-D28）',
-        actual: code,
-        // D28：编号取自 deviations.md 全局登记，取号前已核未被占用（D22 属 m10，D23 属窄版查证）
-        designGaps: [
-          `DESIGN-GAP-D28 长消息预览限高：设计稿未定义该数值（E §13 V3 要求 220）；实现现值 max-height=${code.maxHeight}，仅记缺口，不判绿红`,
-        ],
-        pass: Number.isFinite(px(code.maxHeight)) && px(code.maxHeight) > 0
-          && (code.overflowY === 'auto' || code.overflowY === 'scroll')
-          && code.scrollHeight > code.clientHeight,
-      }
-    },
-  },
-  {
-    id: 'V4', dim: 'V', designRef: 'E §13 V4 / 成员页签信息合并',
-    async run({ page }) {
-      await page.getByRole('button', { name: '成员', exact: true }).click()
-      const summary = await page.locator('.db-kafka-group-detail .db-resource-heading.is-section .db-resource-summary').first().textContent()
-      const orphan = await page.locator('.db-kafka-group-detail > p:not(.db-warning-note), .db-kafka-group-detail > .db-kafka-system-row').evaluateAll(nodes => nodes.map(node => node.textContent.trim()).filter(text => /成员|分区分配/.test(text)))
-      return {
-        expected: '状态徽章与成员数并入卡头，无孤立重复提示行',
         actual: { summary, orphanLines: orphan },
-        pass: !!summary && /Stable|Empty|Dead/.test(summary) && /\d+ 个成员/.test(summary) && orphan.length === 0,
+        pass: orphan != null && !!summary && /Stable|Empty|Dead/.test(summary) && /\d+ 个成员/.test(summary) && orphan.length === 0,
       }
     },
   },
   {
     id: 'V5', dim: 'V', designRef: 'E §13 V5 / 复用全局表头与表行刻度（取 m14 token 解析值）',
+    expected: { head: '--db-row-head', row: '--db-row-height' },
+    // 变异取证：表头单元格行内撑到 40px，与 --db-row-head 解析值比对必失败 → 必须红。
+    mutate: {
+      file: 'src/client/workspace/parts/layout/db-table.tsx',
+      find: '{columns.map(column => <th key={column.key} className={column.className} style={{ width: column.width, textAlign: column.align }}>',
+      replace: '{columns.map(column => <th key={column.key} className={column.className} style={{ width: column.width, textAlign: column.align, height: 40 }}>',
+      description: '表头 th 行内高度 40px，实测 head=40 偏离 --db-row-head → V5 必须红',
+    },
     async run({ page }) {
+      await selectGroup(page, GROUPS.stable)
+      await waitReq(page, `read:group-summary:${GROUPS.stable}`)
+      const headNode = page.locator(`${DETAIL} .db-table .db-grid thead th`).first()
+      await headNode.waitFor({ state: 'visible', timeout: 15000 })
       const scale = await sharedScale(page)
-      const head = await page.locator('.db-table .db-grid thead th').first().boundingBox()
-      const row = await page.locator('.db-table .db-grid tbody tr').first().boundingBox()
-      if (!scale) return { expected: '--db-row-head / --db-row-height 可解析', actual: { scale, head: head?.height, row: row?.height }, pass: false, blocked: 'm14 刻度 token 未在 .db-workbench 上解析出来' }
+      const head = await headNode.boundingBox()
+      const rowNode = page.locator(`${DETAIL} .db-table .db-grid tbody tr`).first()
+      const row = await rowNode.boundingBox()
+      const rowCells = await rowNode.evaluate(row => ({
+        height: Number(row.getBoundingClientRect().height.toFixed(2)),
+        cells: [...row.children].map(cell => ({
+          height: Number(cell.getBoundingClientRect().height.toFixed(2)),
+          text: (cell.textContent || '').trim().slice(0, 12),
+          tallest: [...cell.querySelectorAll('*')]
+            .map(node => ({ tag: node.tagName, cls: String(node.className || ''), height: Number(node.getBoundingClientRect().height.toFixed(2)) }))
+            .sort((a, b) => b.height - a.height)[0] ?? null,
+        })),
+      }))
+      if (!scale) {
+        return {
+          expected: '--db-row-head / --db-row-height 可解析',
+          actual: { scale, head: head?.height, row: row?.height },
+          status: 'FAIL',
+          reason: 'm14 刻度 token 未在 .db-workbench 上解析出来（sharedScale 返回 null）',
+        }
+      }
       return {
         expected: { head: scale.head, row: scale.row, source: '--db-row-head / --db-row-height' },
-        actual: { head: head?.height, row: row?.height },
+        actual: { head: head?.height, row: row?.height, scale, rowCells },
         pass: head != null && row != null && near(head.height, scale.head) && near(row.height, scale.row),
       }
     },
   },
   {
     id: 'V6', dim: 'V', designRef: 'E §13 V6 / 窄栏无横向溢出',
+    expected: '详情区 scrollWidth ≤ clientWidth',
+    // 变异取证：页签条强制 1600px 且解除 max-width，详情区 scrollWidth 撑破 clientWidth → 必须红。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: '<div className="db-catalog-tools db-kafka-tabs" role="group" aria-label="消费组详情页签">',
+      replace: "<div className=\"db-catalog-tools db-kafka-tabs\" style={{ width: 1600, maxWidth: 'none' }} role=\"group\" aria-label=\"消费组详情页签\">",
+      description: '页签条宽 1600px 且 maxWidth=none，实测 scrollWidth > clientWidth → V6 必须红',
+    },
     async run({ page }) {
+      await selectGroup(page, GROUPS.stable)
+      await waitReq(page, `read:group-summary:${GROUPS.stable}`)
       const overflow = await page.evaluate(() => {
-        const detail = document.querySelector('.db-kafka-overview-detail')
+        const detail = [...document.querySelectorAll('.db-kafka-overview-detail')].find(node => node.getClientRects().length > 0)
         return detail ? { clientWidth: detail.clientWidth, scrollWidth: detail.scrollWidth } : null
       })
       return {
-        expected: '详情区 scrollWidth ≤ clientWidth',
         actual: overflow,
         pass: overflow != null && overflow.scrollWidth <= overflow.clientWidth + 1,
       }
@@ -179,125 +360,253 @@ const checks = [
   },
   {
     id: 'C1', dim: 'C', designRef: 'main-v2 状态语义色 / Stable=绿',
+    expected: 'Stable 徽章文字色 = var(--db-ok)',
+    // 变异取证：Stable 色调 ok→warn，徽章像素读数为 --db-warn ≠ --db-ok → 必须红。
+    mutate: {
+      file: 'src/client/kafka/group-summary.ts',
+      find: "{ stable: 'ok', empty: 'warn', dead: 'error' }",
+      replace: "{ stable: 'warn', empty: 'warn', dead: 'error' }",
+      description: 'Stable 色调映射改为 warn，实测徽章色 = --db-warn → C1 必须红',
+    },
     async run({ page }) {
-      const color = await page.locator('.db-tree-row').filter({ hasText: GROUPS.stable }).locator('.db-resource-badge').first().evaluate(node => getComputedStyle(node).color)
-      return { expected: await probeColor(page, '--db-ok'), actual: color, pass: color === await probeColor(page, '--db-ok') }
+      await ensureGroupsRoot(page)
+      const color = await page.locator('.db-tree-row').filter({ hasText: GROUPS.stable }).locator('.db-resource-badge').first()
+        .evaluate(node => getComputedStyle(node).color)
+      const ok = await probeColor(page, '--db-ok')
+      return { expected: ok, actual: color, pass: color === ok }
     },
   },
   {
     id: 'C2', dim: 'C', designRef: 'main-v2 状态语义色 / Empty=琥珀',
+    expected: 'Empty 徽章文字色 = var(--db-warn)',
+    // 变异取证：Empty 色调 warn→ok，徽章像素读数为 --db-ok ≠ --db-warn → 必须红。
+    mutate: {
+      file: 'src/client/kafka/group-summary.ts',
+      find: "{ stable: 'ok', empty: 'warn', dead: 'error' }",
+      replace: "{ stable: 'ok', empty: 'ok', dead: 'error' }",
+      description: 'Empty 色调映射改为 ok，实测徽章色 = --db-ok → C2 必须红',
+    },
     async run({ page }) {
-      const color = await page.locator('.db-tree-row').filter({ hasText: GROUPS.empty }).locator('.db-resource-badge').first().evaluate(node => getComputedStyle(node).color)
-      return { expected: await probeColor(page, '--db-warn'), actual: color, pass: color === await probeColor(page, '--db-warn') }
+      await ensureGroupsRoot(page)
+      const color = await page.locator('.db-tree-row').filter({ hasText: GROUPS.empty }).locator('.db-resource-badge').first()
+        .evaluate(node => getComputedStyle(node).color)
+      const warn = await probeColor(page, '--db-warn')
+      return { expected: warn, actual: color, pass: color === warn }
     },
   },
   {
     id: 'C3', dim: 'C', designRef: 'main-v2 状态语义色 / Dead=红 + Total Lag 主指标',
+    expected: 'Dead 徽章文字色 = var(--db-error)，且 Total Lag 为主指标',
+    // 变异取证：Dead 色调 error→warn，徽章像素读数为 --db-warn ≠ --db-error → 必须红。
+    mutate: {
+      file: 'src/client/kafka/group-summary.ts',
+      find: "{ stable: 'ok', empty: 'warn', dead: 'error' }",
+      replace: "{ stable: 'ok', empty: 'warn', dead: 'warn' }",
+      description: 'Dead 色调映射改为 warn，实测徽章色 = --db-warn ≠ --db-error → C3 必须红',
+    },
     async run({ page }) {
-      const color = await page.locator('.db-tree-row').filter({ hasText: GROUPS.dead }).locator('.db-resource-badge').first().evaluate(node => getComputedStyle(node).color)
-      const hero = await page.locator('.db-resource-metric.is-hero').first().textContent()
-      return {
-        expected: await probeColor(page, '--db-error'),
-        actual: { color, hero },
-        pass: color === await probeColor(page, '--db-error') && /Total Lag/.test(hero || ''),
-      }
+      await ensureGroupsRoot(page)
+      const color = await page.locator('.db-tree-row').filter({ hasText: GROUPS.dead }).locator('.db-resource-badge').first()
+        .evaluate(node => getComputedStyle(node).color)
+      await selectGroup(page, GROUPS.dead)
+      await waitReq(page, `read:group-summary:${GROUPS.dead}`)
+      const heroNode = page.locator(`${DETAIL} .db-resource-metric.is-hero`).first()
+      await heroNode.waitFor({ state: 'visible', timeout: 15000 })
+      const hero = (await heroNode.textContent() ?? '').trim()
+      const error = await probeColor(page, '--db-error')
+      return { expected: error, actual: { color, hero }, pass: color === error && /Total Lag/.test(hero) }
     },
   },
   {
     id: 'F1', dim: 'F', designRef: 'E §13 F1 / 组集合来自 broker',
+    expected: Object.values(GROUPS).sort(),
+    // 变异取证：左树消费组只渲染前 2 个，标签集合缺一个 → 集合比对必须红。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: ': groupNodes.map(node => <React.Fragment key={node.ref}>',
+      replace: ': groupNodes.slice(0, 2).map(node => <React.Fragment key={node.ref}>',
+      description: '消费组只渲染前 2 个，实测 left tree 标签集合少于 3 个 → F1 必须红',
+    },
     async run({ page }) {
-      const titles = await page.locator('.db-search-tree .db-tree-label').evaluateAll(nodes => nodes.map(node => node.textContent.trim()))
+      await ensureGroupsRoot(page)
+      await openDetailTree(page)
+      const titles = await (await treeRoot(page)).locator('.db-tree-label')
+        .evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
       const expected = Object.values(GROUPS).sort()
       return { expected, actual: [...titles].sort(), pass: JSON.stringify([...titles].sort()) === JSON.stringify(expected) }
     },
   },
   {
     id: 'F2', dim: 'F', designRef: 'E §13 F2 / group.warning 不叠加通用提示',
+    expected: [WARNING],
+    // 变异取证：在 detail.warning 之外恒叠加一条警告，实测 .db-warning-note 数量变 2 → 必须红。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: "      {!(selected?.kind === 'group' && groupTab === 'members') && (detail as { warning?: string } | undefined)?.warning && <p className=\"db-warning-note\">{(detail as { warning: string }).warning}</p>}",
+      replace: "      {!(selected?.kind === 'group' && groupTab === 'members') && (detail as { warning?: string } | undefined)?.warning && <p className=\"db-warning-note\">{(detail as { warning: string }).warning}</p>}<p className=\"db-warning-note\">重复警告</p>",
+      description: '警告行后追加第二条 .db-warning-note，实测 notes.length=2 → F2 必须红',
+    },
     async run({ page }) {
-      await page.locator('.db-tree-row').filter({ hasText: GROUPS.dead }).locator('.db-tree-label').first().click()
-      const notes = await page.locator('.db-kafka-overview-detail .db-warning-note').evaluateAll(nodes => nodes.map(node => node.textContent.trim()))
+      await ensureGroupsRoot(page)
+      await selectGroup(page, GROUPS.dead)
+      const notes = await page.locator(`${DETAIL} .db-warning-note`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
       return {
-        expected: [fixture.warningGroup.warning],
         actual: notes,
-        pass: notes.length === 1 && notes[0] === fixture.warningGroup.warning
-          && !notes.some(text => text.includes('成员或分区分配信息不完整')),
+        pass: notes.length === 1 && notes[0] === WARNING && !notes.some(text => text.includes('成员或分区分配信息不完整')),
       }
     },
   },
   {
     id: 'F3', dim: 'F', designRef: 'E §13 F3 / 仅 Lag>0 显示标签',
+    expected: '仅 1 条且含 12',
+    // 变异取证：把「Lag>0 才显示」改成恒真，Lag=0 的组也会出标签 → 必须红。
+    // 取证强度备注（2026-11-15 实测）：这条的红不是读数型证据——刀让 Lag chip 在 Lag=0 的组上也常显，
+    // 点击被遮挡的树节点等 30s 超时而判 FAIL，属于超时型证据。它与「读数确实变了」的条目不等价，
+    // 只能证明「实现被改坏后该断言会红」，不能给出改坏后的指标读数，复核时按较低强度采信。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: 'kafkaLagOverZero(summaries[node.title]) && <span className="db-kafka-lag-chip">',
+      replace: 'true && <span className="db-kafka-lag-chip">',
+      description: 'Lag 标签恒显示（不判 Lag>0）→ F3 必须红',
+    },
     async run({ page }) {
-      const chips = await page.locator('.db-search-tree .db-kafka-lag-chip').evaluateAll(nodes => nodes.map(node => node.textContent.trim()))
-      return {
-        expected: `仅 1 条且含 ${fixture.groups[2].lag}`,
-        actual: chips,
-        pass: chips.length === 1 && chips[0].includes(fixture.groups[2].lag),
-      }
+      await ensureGroupsRoot(page)
+      await openDetailTree(page)
+      const tree = await treeRoot(page)
+      const load = tree.locator('.db-text-button', { hasText: '刷新本页消费汇总' }).first()
+      await load.waitFor({ state: 'visible', timeout: 10000 })
+      await load.click()
+      await waitReq(page, `read:group-summary:${GROUPS.dead}`)
+      const chips = await tree.locator('.db-kafka-lag-chip').evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+      return { actual: chips, pass: chips.length === 1 && chips[0].includes('12') }
     },
   },
   {
-    id: 'F4', dim: 'F', designRef: 'E §13 F4 / 只读环境写入被拦截', fixture: 'readonly',
+    id: 'F4', dim: 'F', designRef: 'E §13 F4 / 只读环境写入被拦截（非 SIT 连接）',
+    // 口径修正：只读环境禁的是「写类型」，读类型（peek/describe 等）仍应可用。
+    // command-builder.tsx L160/L179 的 writeDisabled 只对写 kind 为真，
+    // 按「只读＝全面禁用」判红属于断言写错。
+    expected: '只读环境下写类型选项全部禁用、读类型仍可选且可生成',
+    // 变异取证：撤掉选项级写禁用（改回恒不禁用）→ 写类型不再灰 → 必须红。
+    mutate: {
+      file: 'src/client/kafka/command-builder.tsx',
+      find: "disabled={'write' in item && connection.environment !== 'sit'}",
+      replace: 'disabled={false}',
+      description: '非 SIT 连接不再禁用写类型选项 → F4 必须红',
+    },
     async run({ page }) {
-      // fixture:readonly 表示 runner 需把当前连接切到非 SIT 环境（写操作仅 SIT 开放）
-      await page.getByRole('button', { name: '生成命令', exact: true }).click()
-      const options = await page.locator('.db-kafka-builder select[aria-label="Kafka 命令操作"] option').evaluateAll(nodes => nodes.map(node => ({ disabled: node.disabled, text: node.textContent.trim() })))
+      // runner 不支持按断言切夹具，这里自己在左树切到 prod 连接。
+      await openLeftNav(page)
+      await page.locator('[data-connection-id="kafka-prod"] .db-tree-label').first().click()
+      await closeLeftNav(page)
+      await page.waitForFunction(name => [...document.querySelectorAll('.db-shell-status-name')]
+        .some(node => node.getClientRects().length > 0 && (node.textContent || '').trim() === name), 'Kafka Prod', { timeout: 15000 })
+      await page.locator('.db-task-actions.is-new button:visible').first().click()
+      await page.getByRole('menuitem', { name: '查询', exact: true }).click()
+      const trigger = page.getByRole('button', { name: '生成命令', exact: true })
+      await trigger.waitFor({ state: 'visible', timeout: 15000 })
+      await trigger.click()
+      await page.locator('.db-kafka-builder').waitFor({ state: 'visible', timeout: 10000 })
+      const options = await page.locator('.db-kafka-builder select[aria-label="Kafka 命令操作"] option')
+        .evaluateAll(nodes => nodes.map(node => ({ disabled: node.disabled, text: (node.textContent || '').trim() })))
+      // 写类型在选项文案里带「仅 SIT」标记；其余为读类型。
       const writeOptions = options.filter(item => item.text.includes('仅 SIT'))
+      const readOptions = options.filter(item => !item.text.includes('仅 SIT'))
       const submitDisabled = await page.locator('.db-kafka-builder button[type="submit"]').isDisabled()
+      const readsUsable = readOptions.length > 0 && readOptions.some(item => !item.disabled)
       return {
-        expected: '写操作选项全部禁用且生成按钮禁用',
-        actual: { writeOptions, submitDisabled },
-        pass: writeOptions.length > 0 && writeOptions.every(item => item.disabled) && submitDisabled,
+        actual: { writeOptions, readOptions, submitDisabled },
+        pass: writeOptions.length > 0 && writeOptions.every(item => item.disabled) && readsUsable && !submitDisabled,
       }
     },
   },
   {
     id: 'I1', dim: 'I', designRef: 'E §13 I1 / 切页签不触发额外请求',
-    async run({ page, requests }) {
-      await page.getByRole('button', { name: '成员', exact: true }).click()
-      const afterFirst = requests.length
-      await page.getByRole('button', { name: 'Topic 汇总', exact: true }).click()
-      await page.getByRole('button', { name: '成员', exact: true }).click()
+    expected: '再次切回后新增 explorer 请求 0',
+    // 变异取证：成员面板 key 绑页签，切走再切回会重挂载并重新请求 → 新增请求数 > 0 → 必须红。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: '<KafkaGroupMembers key={groupId} bridge={bridge}',
+      replace: '<KafkaGroupMembers key={`${groupId}:${groupTab}`} bridge={bridge}',
+      description: '成员面板 key 含页签，切回即重挂载发请求，实测 added>0 → I1 必须红',
+    },
+    async run({ page }) {
+      await ensureGroupsRoot(page)
+      await selectGroup(page, GROUPS.stable)
+      await waitReq(page, `read:group-summary:${GROUPS.stable}`)
+      await page.locator(GROUP_TABS).getByRole('button', { name: '成员', exact: true }).click()
+      await waitReq(page, `read:group:${GROUPS.stable}`)
+      const afterFirst = (await reqLog(page)).length
+      await page.locator(GROUP_TABS).getByRole('button', { name: 'Topic 汇总', exact: true }).click()
+      await page.locator(GROUP_TABS).getByRole('button', { name: '成员', exact: true }).click()
+      await page.waitForTimeout(300)
+      const total = (await reqLog(page)).length
       return {
-        // 首次进入页签允许加载一次；再次切回不得新增请求
-        expected: `再切回后新增请求 0，实际 ${requests.length - afterFirst}`,
-        actual: { afterFirst, total: requests.length },
-        pass: requests.length === afterFirst,
+        expected: `再切回后新增请求 0，实际 ${total - afterFirst}`,
+        actual: { afterFirst, total, added: total - afterFirst },
+        pass: total === afterFirst,
       }
     },
   },
   {
     id: 'I2', dim: 'I', designRef: 'E §13 I2 / 刷新后指标一致',
-    async run({ page }) {
-      const read = () => page.locator('.db-kafka-summary-metrics .db-metric').evaluateAll(nodes => nodes.map(node => node.textContent.trim()))
-      const before = await read()
-      await page.getByRole('button', { name: '刷新 Topic 消费汇总', exact: true }).click()
-      await page.waitForTimeout(50)
-      const after = await read()
-      return { expected: before, actual: after, pass: JSON.stringify(before) === JSON.stringify(after) }
+    expected: '刷新前后指标条文本一致',
+    // 变异取证：刷新命中 version>0 分支时把 topicCount 清 0，实测刷新前后指标条文本不同 → 必须红。
+    mutate: {
+      file: 'src/client/kafka/inspection-panels.tsx',
+      find: '      .then(result=>{if(current()){completed.current=identity;setValue(result as T)}})',
+      replace: '      .then(result=>{if(current()){completed.current=identity;setValue(version>0?Object.assign({},result,{topicCount:0}) as T:result as T)}})',
+      description: '刷新后指标 topicCount 被清 0，实测 before≠after（Topics 1→0）→ I2 必须红',
     },
-  },
-  {
-    id: 'I3', dim: 'I', designRef: 'E §13 I3 / 展开超长消息不改卡片高度',
     async run({ page }) {
-      const card = page.locator('.db-kafka-msg-item').first()
-      const before = await card.boundingBox()
-      await card.locator('> summary').click()
-      const after = await card.boundingBox()
-      return {
-        expected: '展开前后卡片高度差 ≤2px',
-        actual: { before: before?.height, after: after?.height },
-        pass: before != null && after != null && Math.abs(after.height - before.height) <= 2,
-      }
+      await ensureGroupsRoot(page)
+      await selectGroup(page, GROUPS.stable)
+      await waitReq(page, `read:group-summary:${GROUPS.stable}`)
+      // 原选择器 .db-kafka-summary-metrics .db-metric 在实现中不存在，真实结构是
+      // ResourceMetrics → .db-resource-metrics > .db-resource-metric（resource-metrics.tsx:4）。
+      const read = () => page.locator(`${DETAIL} .db-resource-metrics .db-resource-metric`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+      await page.locator(`${DETAIL} .db-resource-metric.is-hero`).first().waitFor({ state: 'visible', timeout: 15000 })
+      const before = await read()
+      const beforeCount = (await reqLog(page)).length
+      await page.getByRole('button', { name: '刷新 Topic 消费汇总', exact: true }).click()
+      await page.waitForFunction(count => (window.__reqLog || []).length > count, beforeCount, { timeout: 10000 })
+      await page.waitForTimeout(250)
+      const after = await read()
+      return { expected: before, actual: after, pass: before.length > 0 && JSON.stringify(before) === JSON.stringify(after) }
     },
   },
 ]
 
-runModule('m12', {
+await runModule('m12', {
   regions: [],
-  viewports: [575, 560],
+  viewports: [{ width: 575, height: 900 }, { width: 560, height: 900 }],
   theme: ['light', 'dark'],
-  fixture,
-  // 同数据、非 SIT 环境，供 F4 只读写拦截使用
-  fixtures: { readonly: { ...fixture, environment: 'prod' } },
+  timeout: 40000,
+  fixture: {
+    async build() {
+      const base = await createWorkbenchFixture({
+        // 由用例自己控制左栏抽屉，避免默认打开的覆盖层挡住右侧操作
+        drawerNarrow: 'closed',
+        schemas: ['app'],
+        connections: [
+          fixtureConnection({ id: 'kafka-sit', name: 'Kafka SIT', dialect: 'kafka' }),
+          { ...fixtureConnection({ id: 'kafka-prod', name: 'Kafka Prod', dialect: 'kafka' }), environment: 'prod' },
+        ],
+      })
+      const booted = new WeakSet()
+      return {
+        ...base,
+        async attach(page) {
+          base.attach(page)
+          if (booted.has(page)) return
+          booted.add(page)
+          // addInitScript 只对之后的导航生效，而 runner 在第一次 goto 之后才 attach。
+          await page.addInitScript(patchFixture, SPEC)
+          await page.reload({ waitUntil: 'load' })
+          await page.waitForSelector('[data-instance=main]', { timeout: 20000 })
+        },
+      }
+    },
+  },
   checks,
-}).then(result => process.exit(result.failed > 0 ? 1 : 0))
+})

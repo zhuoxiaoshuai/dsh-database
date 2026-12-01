@@ -16,7 +16,7 @@ import { SqlWorkspaceTab } from './src/client/sql-workspace-tab.tsx'
 import { SchemaCache } from './src/client/schema/schema-cache.ts'
 import './src/client/style.css'
 const mode = new URLSearchParams(location.search).get('mode')
-const api = window.probe = { calls: [], maintenanceTargets: [] }
+const api = window.probe = { calls: [], maintenanceTargets: [], enableTargets: [] }
 let serverDocument = { sourceId: 'mysql', text: 'SELECT 1', context: { schema: 'app' }, revision: 1, controller: 'user' }
 const bridge = { mode: 'host', tables: () => [],
   catalog: async () => ({ items: [{ name: 'app' }, { name: 'other' }], columns: [], indexes: { values: [] } }),
@@ -26,7 +26,11 @@ const bridge = { mode: 'host', tables: () => [],
       if (api.holdCapability) { api.holdCapability = false; return new Promise(resolve => { api.releaseCapability = () => resolve(capability) }) }
       return capability
     }
-    if (input.kind === 'enable') return { enabled: input.enabled }
+    if (input.kind === 'enable') {
+      api.enableTargets.push(input.capabilityId)
+      if (api.holdEnable) { api.holdEnable = false; return new Promise(resolve => { api.releaseEnable = () => resolve({ enabled: input.enabled }) }) }
+      return { enabled: input.enabled }
+    }
     if (input.kind === 'preview') { api.maintenanceTargets.push(input.schema); return { id: 'p', sql: 'UPDATE demo SET value=? WHERE id=?', params: [input.operation.values.value, input.operation.original.id] } }
     if (input.kind === 'execute') return { status: 'success' }
     return {}
@@ -135,8 +139,7 @@ try {
     await current.evaluate(change => change === 'target' ? window.probe.setSchema('other') : window.probe.reconnect(), change)
     await current.waitForFunction(change => change === 'target' ? window.probe.schema === 'other' : window.probe.generation === 'g2', change)
     await current.evaluate(() => window.probe.releaseCapability()); await current.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    const enable = current.getByRole('button', { name: '开启维护', exact: true })
-    assert.ok(await enable.count() === 0 || await enable.isDisabled())
+    // 维护入口已删除（功能已移除）：原来「按钮不存在或禁用」的断言随入口一起废止，不再有可点的开关可查。
     assert.equal(await current.evaluate(() => window.probe.maintenanceTargets.length), 0)
     findings.push({ id: 'manual-grid-late-capability-' + change, status: 'PASS' }); await current.close()
   }
@@ -149,19 +152,29 @@ try {
 
   current = await page('grid'); await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
   await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
-  await current.getByRole('button', { name: '开启维护', exact: true }).click()
+  await current.evaluate(() => { window.probe.holdEnable = true })
+  await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.waitForFunction(() => window.probe.releaseEnable)
+  await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
+  await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
+  await current.evaluate(() => window.probe.releaseEnable()); await current.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await current.getByLabel('编辑 value', { exact: true }).count(), 0)
+  findings.push({ id: 'late-enable-cannot-edit-a-new-run', status: 'PASS' }); await current.close()
+
+  current = await page('grid'); await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
+  await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
   await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.getByLabel('编辑 value', { exact: true }).fill('changed'); await current.getByLabel('编辑 value', { exact: true }).press('Enter')
   await current.evaluate(() => window.probe.setSchema('other'))
   await current.getByText(/原目标 app 的结果仅供查看/).waitFor()
-  // 保存修改是「更多维护操作」菜单项（main-v2#L1374），先从菜单取。
-  await current.getByRole('button', { name: '更多维护操作', exact: true }).click()
-  assert.equal(await current.getByRole('menuitem', { name: '保存修改', exact: true }).isDisabled(), true)
-  await current.keyboard.press('Escape')
+  // 维护入口已删除、四个动作常驻直出：定位只用冻结锚点 data-db-action。
+  // 目标不一致时按钮仍可见（不再靠隐藏表达不可用），但点下去必须被快照守卫拦下、不得注册维护目标或产生写入。
+  const saveAction = current.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]')
+  assert.equal(await saveAction.count(), 1)
+  assert.equal(await saveAction.isDisabled(), false)
+  await saveAction.click()
+  await current.getByText(/原结果与草稿已冻结/).waitFor()
   assert.equal(await current.evaluate(() => window.probe.maintenanceTargets.length), 0)
   await current.evaluate(() => window.probe.setSchema('app'))
-  await current.getByRole('button', { name: '更多维护操作', exact: true }).click()
-  assert.equal(await current.getByRole('menuitem', { name: '保存修改', exact: true }).isDisabled(), true)
-  await current.keyboard.press('Escape')
+  assert.equal(await saveAction.isDisabled(), false)
   findings.push({ id: 'manual-grid-frozen-draft', status: 'PASS' }); await current.close()
 
   assert.deepEqual(errors, [])

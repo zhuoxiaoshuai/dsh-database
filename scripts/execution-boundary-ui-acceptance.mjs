@@ -7,7 +7,9 @@ import { Worker } from 'node:worker_threads'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { connectionApi } from '../src/host/connection-api.ts'
-import { hostModules } from '../src/host/data-sources/modules.ts'
+import { registerAiTools } from '../src/host/ai-tools.ts'
+import { registerRedisAiTools } from '../src/host/redis-ai-tools.ts'
+import { registerKafkaAiTools } from '../src/host/data-sources/kafka/ai-tools.ts'
 import { temporaryDirectory, connectionInput } from '../test/helpers.mjs'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -24,7 +26,9 @@ for (const source of ['mysql', 'oracle', 'redis', 'kafka']) {
   const input = source === 'kafka' ? { name: 'Kafka fixture', dialect: source, brokers: ['broker.test:9092'], saslMechanism: 'none', environment: 'sit' }
     : connectionInput({ dialect: source, ...(source === 'redis' ? { port: 6379, database: '0' } : {}) })
   hostConnections[source] = await service.open(input, false)
-  hostModules.get(source).ai.register({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, () => true, [])
+  if (source === 'redis') registerRedisAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, () => true)
+  else if (source === 'kafka') registerKafkaAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, () => true)
+  else registerAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, () => true, [])
 }
 
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
@@ -35,6 +39,7 @@ import { useDocumentResultBus } from './src/client/ai-query-bus.ts'
 import { updateExecutionDocument, controlExecutionDocument } from './src/shared/execution-document.ts'
 import { connectionBridge } from './src/client/connection-bridge.ts'
 import { ExecutionWorkbench } from './src/client/workspace/source/execution-workbench.tsx'
+import { QueryResultFrame } from './src/client/workspace/parts/layout/query-result-frame.tsx'
 import { ReadonlyResultGrid } from './src/client/results.tsx'
 import { RedisResultView } from './src/client/redis/result.tsx'
 import { KafkaResultView } from './src/client/kafka/results.tsx'
@@ -102,8 +107,10 @@ function HostChain({ connection }) {
   const editor = connection.dialect === 'redis' ? <RedisCommandEditor value={doc.text} onChange={onChange} onRun={() => {}} onCursorChange={() => {}} />
     : connection.dialect === 'kafka' ? <KafkaCommandEditor value={doc.text} onChange={onChange} onRun={() => {}} />
     : <SqlEditor value={doc.text} dialect={connection.dialect} schema={doc.document.context.schema || 'app'} onChange={onChange} onRun={() => {}} />
+  // 结果头由 QueryResultFrame 提供：收起结果/复制的唯一入口在那里（GA-06 从分隔条迁入结果头），
+  // 与 source-workspace.tsx L253 的真实挂法一致；裸 grid 会让这些入口在该夹具面消失。
   return <ExecutionWorkbench className="db-sql-run-workspace" resultKey={bus.current?.executionId} editor={editor}
-    result={<>{bus.stale && <p>上次执行结果</p>}{bus.display ? <ReadonlyResultGrid result={bus.display.result} /> : connection.dialect === 'redis' ? <RedisResultView result={bus.current?.result} /> : <KafkaResultView result={bus.current?.result} />}</>} />
+    result={<QueryResultFrame>{bus.stale && <p>上次执行结果</p>}{bus.display ? <ReadonlyResultGrid result={bus.display.result} /> : connection.dialect === 'redis' ? <RedisResultView result={bus.current?.result} /> : <KafkaResultView result={bus.current?.result} />}</QueryResultFrame>} />
 }
 function HostBootstrap() {
   const [connection, setConnection] = useState()
@@ -122,7 +129,7 @@ const server = createServer(async (request, response) => {
       const source = url.searchParams.get('source'), connection = hostConnections[source]
       const name = source === 'redis' ? 'redis_execute' : source === 'kafka' ? 'kafka_topics' : 'database_execute_sql'
       const verify = url.searchParams.get('verify') === '1'
-      const args = { connectionId: connection.id, generation: connection.generation, ...(source === 'redis' ? { command: 'PING' } : source === 'kafka' ? {} : { sql: verify ? 'SELECT 1' : 'SELECT id FROM records', schema: 'app', purpose: verify ? 'verify' : 'result' }) }
+      const args = { connectionId: connection.id, generation: connection.generation, ...(source === 'redis' ? { command: 'PING' } : source === 'kafka' ? { action: 'list' } : { sql: verify ? 'SELECT 1' : 'SELECT id FROM records', schema: 'app', purpose: verify ? 'verify' : 'result' }) }
       const result = await tools.get(name).execute(args, { agent: { session: { id: 'owner' } }, callId: 'browser-chain' })
       response.setHeader('Content-Type', 'application/json'); response.end(result)
     } catch (error) { response.writeHead(500); response.end(JSON.stringify({ error: error.message })) }
@@ -142,7 +149,7 @@ try {
     current = await page('chain-' + source)
     await current.waitForFunction(() => window.probe.document && window.probe.connection)
     const executed = await current.evaluate(source => fetch('/host-ai?source=' + source).then(response => response.json()), source)
-    assert.ok(executed.executionId)
+    assert.ok(executed.executionId, `${source}: ${JSON.stringify(executed)}`)
     await current.waitForFunction(() => !!window.probe.results.current)
     assert.equal(await current.evaluate(() => window.probe.results.current.identity.sourceId), source)
     await current.locator('.db-sql-result').waitFor()
@@ -212,12 +219,10 @@ try {
   current = await page('grid')
   await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
   await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
-  await current.getByRole('button', { name: '开启维护', exact: true }).click()
   await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.getByLabel('编辑 value', { exact: true }).fill('changed'); await current.getByLabel('编辑 value', { exact: true }).press('Enter')
   await current.evaluate(() => { window.probe.holdPreview = true })
-  // 保存修改收进「更多维护操作」菜单（main-v2#L1374）。
-  await current.getByRole('button', { name: '更多维护操作', exact: true }).click()
-  await current.getByRole('menuitem', { name: '保存修改', exact: true }).click()
+  // 四个维护动作已直出结果页脚；定位只用冻结锚点 data-db-action（aria-label 会随不确定态变化，title 会被 tooltip 搬走）。
+  await current.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').click()
   await current.getByRole('button', { name: '提交修改', exact: true }).click()
   await current.waitForFunction(() => window.probe.releasePreview)
   await current.evaluate(() => window.probe.setSchema('other')); await current.waitForFunction(() => window.probe.schema === 'other')

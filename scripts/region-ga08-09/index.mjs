@@ -75,7 +75,7 @@ async function main() {
       await writeFile(resolve(OUT, `${region}.json`), `${JSON.stringify(report, null, 2)}\n`, 'utf8')
       await writeFile(resolve(OUT, `${region}.md`), renderMarkdown(report), 'utf8')
       if (report.pageErrors?.length) console.warn(`[${region}] 页面运行时错误 ${report.pageErrors.length} 条：\n${report.pageErrors.join('\n')}`)
-      summary.push({ region, verdict: report.regionVerdict, dims: Object.fromEntries(Object.entries(report.dimensions).map(([name, block]) => [name, block.verdict])) })
+      summary.push({ region, verdict: report.regionVerdict, dims: Object.fromEntries(Object.entries(report.dimensions).map(([name, block]) => [name, block.verdict])), pageErrorCount: report.pageErrors?.length ?? 0 })
     }
   } finally {
     await browser.close()
@@ -83,7 +83,12 @@ async function main() {
   }
 
   console.table(summary.map(row => ({ 区域: row.region, 结论: row.verdict, 布局: row.dims.layout, 颜色: row.dims.color, 功能: row.dims.function, 交互: row.dims.interaction })))
-  process.exitCode = summary.some(row => row.verdict === 'FAIL') ? 1 : 0
+  // 只有明确的 PASS 才退出 0：N/A（零检查 / 全 N/A）与 FAIL 都必须阻断。
+  // 页面运行时异常同样决定退出码，不允许「报告里有错误但退出 0」。
+  const regionFailed = summary.some(row => row.verdict !== 'PASS')
+  const runtimeFailed = summary.some(row => row.pageErrorCount > 0)
+  if (runtimeFailed) console.warn('[region-ga08-09] 页面运行时错误存在，验收不通过。')
+  process.exitCode = regionFailed || runtimeFailed ? 1 : 0
 }
 
 main().catch(error => {

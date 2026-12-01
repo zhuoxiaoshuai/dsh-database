@@ -1,10 +1,27 @@
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
 import { Kafka, logLevel } from 'kafkajs'
 
+export async function cleanupKafkaHostProbe({ service, consumer, producer, admin, folder, groupId, topic, testTopic, removeFolder = rmSync }) {
+  const errors = []
+  const cleanup = async (action, name) => {
+    try { await action() } catch (error) { errors.push(new Error(`Kafka Host 探针清理 ${name} 失败。`, { cause: error })) }
+  }
+  await cleanup(() => service?.dispose(), 'ConnectionService')
+  await cleanup(() => consumer?.disconnect(), 'Consumer')
+  if (groupId) await cleanup(() => admin.deleteGroups({ groupIds: [groupId] }), '临时消费组')
+  await cleanup(() => admin.deleteTopics({ topics: [topic, testTopic] }), 'Topic')
+  await cleanup(() => producer?.disconnect(), 'Producer')
+  await cleanup(() => admin?.disconnect(), 'Admin')
+  await cleanup(() => removeFolder(folder, { recursive: true, force: true }), '临时目录')
+  if (errors.length) throw new AggregateError(errors, 'Kafka Host 探针清理失败。')
+}
+
+export async function runKafkaHostProbe() {
 const folder = mkdtempSync(join(tmpdir(), 'dsh-kafka-host-probe-'))
 const service = new ConnectionService(() => true, folder, undefined, memoryPasswordProtector)
 const input = { name: 'Probe Kafka', dialect: 'kafka', brokers: (process.env.DSH_KAFKA_BROKERS || '127.0.0.1:19092').split(','),
@@ -13,6 +30,7 @@ const fixture = new Kafka({ clientId: 'dsh-host-probe-fixture', brokers: input.b
 const admin = fixture.admin(), producer = fixture.producer()
 const topic = `dsh_host_probe_${Date.now()}`
 const testTopic = `dsh-test-host-${Date.now()}`
+let groupId, consumer, report
 try {
   await admin.connect()
   await admin.createTopics({ topics: [{ topic, numPartitions: 1, replicationFactor: 1 }], waitForLeaders: true })
@@ -47,8 +65,8 @@ try {
   if (scan.messages[0]?.value.base64 !== '/wA=') throw new Error('Kafka 跨分区扫描异常。')
   const tombstone = await service.executeText({ owner: 'probe-owner', connectionId: connection.id, generation: connection.generation, text: `TOMBSTONE ${JSON.stringify({ topic: testTopic, key: { base64: '/w==' } })}` })
   if (tombstone.kind !== 'tombstone' || !tombstone.acknowledged) throw new Error('Kafka 墓碑回执异常。')
-  const groupId = `dsh-host-probe-group-${Date.now()}`
-  const consumer = fixture.consumer({ groupId })
+  groupId = `dsh-host-probe-group-${Date.now()}`
+  consumer = fixture.consumer({ groupId })
   await consumer.connect()
   await consumer.subscribe({ topic: testTopic, fromBeginning: false })
   await consumer.run({ autoCommit: false, eachMessage: async () => {} })
@@ -74,14 +92,19 @@ try {
   if (!rejected || !service.list().some(item => item.id === connection.id && item.generation === connection.generation && item.live)) {
     throw new Error('Kafka 编辑失败未保留原连接。')
   }
-  console.log(JSON.stringify({ tested, connectionId: connection.id, generation: connection.generation, persisted: true,
+  report = { tested, connectionId: connection.id, generation: connection.generation, persisted: true,
     topics: true, describe: true, peek: true, produce: true, binary: true, batch: true, tombstone: true, createTopic: true,
-    timeOffsets: true, scan: true, groupOffsets: true, explorer: true, document: true, knowledge: true, failedEditRetained: true }))
+    timeOffsets: true, scan: true, groupOffsets: true, explorer: true, document: true, knowledge: true, failedEditRetained: true }
 } finally {
-  await service.dispose()
-  await producer.disconnect().catch(() => {})
-  await admin.deleteTopics({ topics: [topic] }).catch(() => {})
-  await admin.deleteTopics({ topics: [testTopic] }).catch(() => {})
-  await admin.disconnect().catch(() => {})
-  rmSync(folder, { recursive: true, force: true })
+  await cleanupKafkaHostProbe({ service, consumer, producer, admin, folder, groupId, topic, testTopic })
+}
+if (report) console.log(JSON.stringify(report))
+return report
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  runKafkaHostProbe().catch(error => {
+    console.error(error)
+    process.exitCode = 1
+  })
 }

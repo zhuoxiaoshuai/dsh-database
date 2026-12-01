@@ -89,8 +89,10 @@ async function runFindFlow(page) {
   out.zero = await countText(page)
   await page.keyboard.press('Backspace')
   out.restored = await countText(page)
-  await page.getByRole('button', { name: '清除查找' }).click()
-  out.afterClear = await countText(page)
+  await page.getByRole('button', { name: '关闭查找' }).click()
+  // 条尾「Esc 清除」提示与清除按钮已按用户 2026-11-15 裁决删除：关闭钮 = 清空查询并收起，
+  // 条卸载后输入框读不到值（catch 回 ''），命中高亮应同时归零。
+  out.afterClear = await page.locator('.db-grid-search-input').inputValue().catch(() => '') ?? ''
   out.clearHits = await page.locator('td.is-cell-match').count()
   return out
 }
@@ -227,11 +229,10 @@ export async function verifyGa08({ browser, port }) {
       const count = c.raw.styles.iconCount
       return { key: `${c.width}/${c.theme}`, value: count, diff: count - 1, ok: count >= 1 }
     }), evidence }),
-    makeItem({ id: 'GA-08-L07', item: 'Esc 键帽与「清除」位于右端', design: { value: 'Esc + 清除', source: SRC.hint }, rows: combos.map(c => {
+    makeItem({ id: 'GA-08-L07', item: '条尾不再渲染 Esc 键帽与「清除」提示', design: { value: '不渲染（用户 2026-11-15 裁决）', source: SRC.hint }, rows: combos.map(c => {
       const hint = c.raw.styles.hint
-      const lastButton = c.raw.styles.buttons.at(-1)?.box.right ?? 0
-      const ok = hint.exists && hint.kbdText === 'Esc' && (hint.text || '').includes('清除') && (hint.right ?? 0) > lastButton
-      return { key: `${c.width}/${c.theme}`, value: `${hint.kbdText} + ${hint.text}`, diff: ok ? 0 : '缺失/顺序不符', ok }
+      const ok = !hint.exists
+      return { key: `${c.width}/${c.theme}`, value: hint.exists ? `${hint.kbdText} + ${hint.text}` : '已删除', diff: ok ? 0 : '提示仍在', ok }
     }), evidence }),
     makeItem({ id: 'GA-08-L08', item: '查找条位于网格底边之下', design: { value: '网格 → 查找条', source: SRC.order }, rows: combos.map(c => {
       const ok = c.raw.styles.slot.box.top >= c.raw.styles.scroll.bottom - 1
@@ -245,10 +246,10 @@ export async function verifyGa08({ browser, port }) {
   const color = [
     makeItem({ id: 'GA-08-C01', item: '条底色 --db-bg', design: { value: '--db-bg', source: SRC.bar }, rows: combos.map(c => colorRow(c, c.raw.styles.slot.bg, DESIGN[c.theme].bg)), evidence }),
     makeItem({ id: 'GA-08-C02', item: '上边线 1px --db-line', design: { value: '--db-line', source: SRC.bar }, rows: combos.map(c => ({ ...colorRow(c, c.raw.styles.slot.borderTopColor, DESIGN[c.theme].line), ok: colorRow(c, c.raw.styles.slot.borderTopColor, DESIGN[c.theme].line).ok && c.raw.styles.slot.borderTopWidth === '1px' })), evidence }),
-    makeItem({ id: 'GA-08-C03', item: '输入框边框色 #C3CFC8（深色 #47594D）', design: { value: '#C3CFC8 / #47594D', source: SRC.field }, rows: combos.map(c => ({ ...colorRow(c, c.raw.styles.input.borderColor, DESIGN[c.theme].lineStrong), ok: colorRow(c, c.raw.styles.input.borderColor, DESIGN[c.theme].lineStrong).ok && c.raw.styles.input.borderWidth === '1px' })), evidence }),
+    makeItem({ id: 'GA-08-C03', item: '输入框边框色 #B9C4D2（深色 #616B79）', design: { value: '#B9C4D2 / #616B79', source: SRC.field }, rows: combos.map(c => ({ ...colorRow(c, c.raw.styles.input.borderColor, DESIGN[c.theme].lineStrong), ok: colorRow(c, c.raw.styles.input.borderColor, DESIGN[c.theme].lineStrong).ok && c.raw.styles.input.borderWidth === '1px' })), evidence }),
     makeItem({ id: 'GA-08-C04', item: '输入文字色 --db-text', design: { value: '--db-text', source: SRC.input }, rows: combos.map(c => colorRow(c, c.raw.styles.input.color, DESIGN[c.theme].text)), evidence }),
     makeItem({ id: 'GA-08-C05', item: '计数文字色 --db-muted', design: { value: '--db-muted', source: SRC.count }, rows: combos.map(c => colorRow(c, c.raw.styles.count.color, DESIGN[c.theme].muted)), evidence }),
-    makeItem({ id: 'GA-08-C06', item: 'Esc 提示文字色 --db-placeholder', design: { value: '--db-placeholder', source: SRC.hint }, rows: combos.map(c => colorRow(c, c.raw.styles.hint.color, DESIGN[c.theme].placeholder)), evidence }),
+    makeItem({ id: 'GA-08-C06', item: '条尾提示已删除（不再有提示文字色）', design: { value: '不渲染（用户 2026-11-15 裁决）', source: SRC.hint }, rows: combos.map(c => ({ key: `${c.width}/${c.theme}`, value: c.raw.styles.hint.exists ? c.raw.styles.hint.color : '已删除', diff: c.raw.styles.hint.exists ? '提示仍在' : 0, ok: !c.raw.styles.hint.exists })), evidence }),
     makeItem({ id: 'GA-08-C07', item: '普通命中底色 --db-warn-tint', design: { value: '--db-warn-tint', source: SRC.hits }, rows: combos.map(c => colorRow(c, c.raw.hits.normalBg, DESIGN[c.theme].warnTint)), evidence }),
     makeItem({ id: 'GA-08-C08', item: '普通命中无描边', design: { value: '无描边', source: SRC.hits }, rows: combos.map(c => {
       const shadow = c.raw.hits.normalShadow
@@ -267,7 +268,7 @@ export async function verifyGa08({ browser, port }) {
     }), evidence }),
     makeItem({ id: 'GA-08-F02', item: '无命中显示 0/0', design: { value: '0/0', source: 'spec-v2#L944 计数语义' }, rows: combos.map(c => ({ key: `${c.width}/${c.theme}`, value: c.raw.find.zero, diff: c.raw.find.zero === '0/0' ? 0 : c.raw.find.zero, ok: c.raw.find.zero === '0/0' })), evidence }),
     makeItem({ id: 'GA-08-F03', item: '退格删除后命中恢复', design: { value: '1/6', source: 'spec-v2#L944 计数语义' }, rows: combos.map(c => ({ key: `${c.width}/${c.theme}`, value: c.raw.find.restored, diff: c.raw.find.restored === '1/6' ? 0 : c.raw.find.restored, ok: c.raw.find.restored === '1/6' })), evidence }),
-    makeItem({ id: 'GA-08-F04', item: '「清除」清空查询与高亮', design: { value: '空 + 0 命中', source: SRC.hint }, rows: combos.map(c => {
+    makeItem({ id: 'GA-08-F04', item: '关闭钮清空查询与高亮', design: { value: '空 + 0 命中', source: '用户 2026-11-15 裁决（清除按钮退役，×/Esc 清空并收起）' }, rows: combos.map(c => {
       const ok = c.raw.find.afterClear === '' && c.raw.find.clearHits === 0
       return { key: `${c.width}/${c.theme}`, value: `${JSON.stringify(c.raw.find.afterClear)} · ${c.raw.find.clearHits} 格`, diff: ok ? 0 : '未清空', ok }
     }), evidence }),
@@ -306,7 +307,7 @@ export async function verifyGa08({ browser, port }) {
   return {
     region: 'GA-08', title: '网格查找条', viewports: VIEWPORTS, themes: THEMES,
     dimensions,
-    regionVerdict: Object.values(dimensions).some(section => section.verdict === 'FAIL') ? 'FAIL' : 'PASS',
+    regionVerdict: Object.values(dimensions).some(section => section.verdict === 'FAIL') ? 'FAIL' : Object.values(dimensions).some(section => section.verdict === 'PASS') ? 'PASS' : 'N/A',
     evidence,
     entry: 'node scripts/region-ga08-09/index.mjs --region GA-08',
     pageErrors: errors,

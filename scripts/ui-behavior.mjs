@@ -2,12 +2,12 @@
  * 行为验收套件（独立于区域几何矩阵，可单独跑、可单独红）。
  *
  * 覆盖：
- * - GA-06 结果面板状态机：默认不显示 → 执行出现 → 收起/展开 → 删除（取消/确认）→ 重跑恢复
+ * - GA-06 结果面板状态机：默认不显示 → 执行出现 → 收起/展开 → 移除结果集（页签 ×，无确认框）→ 重跑恢复
  * - GA-06 结果头结构白名单 + 图标三元组（字形/尺寸/线宽/姿态）
  * - GA-08 查找条交互：聚焦 / 输入 / 退格删空 / 清除只清空 / Ctrl+F 全选 / Esc 四条件 AND
  * - GA-08 命中计数交叉校验（分母 = 高亮格数，分子 = 当前高亮序号）
  * - GA-08 宿主 capture 干扰（preventDefault / stopImmediatePropagation）的显式判定
- * - GA-08 版面关系 R1–R5（hint 贴右 / field 172 / 包含关系 / 分母 / 行选中不变）
+ * - GA-08 版面关系 R1–R5（关闭钮贴条首 / field 172 / 包含关系 / 分母 / 行选中不变）
  * - GA-09 不可维护按钮：aria-disabled 双档一致 / 原因文本宽窄档 / 点击只出提示不切换
  * - GA-L  toast 不遮挡查找条与命令条
  * - GA-03 默认查询页签：具名常量不含 query，按需仍可打开
@@ -34,7 +34,7 @@ import { startFixtureServer } from './lib/fixture-server.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build, transform } from 'esbuild'
-import { TOAST_OCCLUSION_TARGETS, formatOcclusion, summarizeOcclusion } from './lib/acceptance-shared.mjs'
+import { BENIGN_CONSOLE_ERROR_PATTERNS, isApprovedConsoleNoise, runtimeFailureItems, TOAST_OCCLUSION_TARGETS, formatOcclusion, summarizeOcclusion } from './lib/acceptance-shared.mjs'
 
 const OUT = resolve('artifacts/ui/behavior')
 const BUILD_DIR = resolve('.tmp/ui-behavior')
@@ -150,6 +150,7 @@ await build({
 await writeFile(
   resolve(BUILD_DIR, 'index.html'),
   '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+  + '<link rel="icon" href="data:,">'
   + '<style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app"></div>'
   + '<script type="module" src="/fixture.js"></script></body></html>',
 )
@@ -159,8 +160,13 @@ const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 page.setDefaultTimeout(15000)
 const pageErrors = []
-page.on('pageerror', error => pageErrors.push(error.message))
-page.on('console', message => { if (message.type() === 'error') pageErrors.push(message.text()) })
+const runtimeDiagnostics = []
+const recordRuntimeIssue = (kind, text, url = '') => {
+  pageErrors.push(text)
+  runtimeDiagnostics.push({ kind, text, url, approved: kind === 'console.error' && isApprovedConsoleNoise(text, BENIGN_CONSOLE_ERROR_PATTERNS) })
+}
+page.on('pageerror', error => recordRuntimeIssue('pageerror', error.message))
+page.on('console', message => { if (message.type() === 'error') recordRuntimeIssue('console.error', message.text(), message.location().url) })
 await page.goto(`http://127.0.0.1:${server.address().port}/`)
 await page.locator('.db-sql-toolbar').waitFor()
 await page.evaluate(() => window.fixture.installSourceCss())
@@ -235,13 +241,60 @@ async function ensureSearchOpen() {
   await page.locator('.db-grid-search-input').focus()
 }
 
-/** 结果头 5 个动作的图标证据：字形由 lucide class 指认，尺寸/线宽读浏览器计算值。 */
+/* ------------------------------------------------- 结果集页签的 ×（删除入口） */
+
+/*
+ * 「保留上次结果」开关：开启后再执行一次，上一次的结果会归档成第二行的结果集页签。
+ * 行为夹具的 executeManual 恒回单份结果，第一行只能有 1 个结果页签，而该页签的 × 按
+ * 「末位不可关尽」（设计 main-v2#L1745）恒为 disabled；因此 B05/B06/B07b 验第二行归档
+ * 结果集页签上的关闭位。第一行 × 的「−1 / 末位置灰」由 m06 A25/A31 覆盖。
+ */
+const keepResultsToggle = () => page.locator('.db-sql-keep-result')
+const archivedCloseButtons = () => page.locator('.db-query-result-secondary button.rtab-close')
+const archivedTabCount = () => page.locator('.db-query-result-secondary [role=tab]').count()
+
+async function setKeepResults(on) {
+  if (await keepResultsToggle().count() === 0) return false
+  if ((await keepResultsToggle().getAttribute('aria-pressed')) !== String(on)) await keepResultsToggle().click()
+  return (await keepResultsToggle().getAttribute('aria-pressed')) === String(on)
+}
+
+/** 构造「1 个归档结果集 + 当前结果」：清掉上一轮遗留的归档，打开保留开关后重跑一次。 */
+async function resetToTwoResultSets() {
+  await ensureResult()
+  for (let left = await archivedCloseButtons().count(); left > 0; left -= 1) {
+    if (await archivedCloseButtons().first().isDisabled().catch(() => true)) break
+    await archivedCloseButtons().first().click({ timeout: 3000 }).catch(() => {})
+    await page.waitForTimeout(150)
+  }
+  if (!await setKeepResults(true)) return false
+  await focusEditorAndRun()
+  await page.locator('.db-query-result-secondary').waitFor({ timeout: 10000 }).catch(() => {})
+  await page.waitForTimeout(300)
+  return (await archivedTabCount()) === 2
+}
+
+/** 双通道确认框监听：role=dialog 查 DOM，原生 dialog 走 page 事件。 */
+async function watchDialogs(run) {
+  let native = 0
+  const onDialog = dialog => { native += 1; dialog.dismiss().catch(() => {}) }
+  page.on('dialog', onDialog)
+  try {
+    await run()
+  } finally {
+    page.off('dialog', onDialog)
+  }
+  const visible = await page.getByRole('dialog').first().isVisible().catch(() => false)
+  return { native, visible }
+}
+
+/** 结果头 4 个动作的图标证据：字形由 lucide class 指认，尺寸/线宽读浏览器计算值。 */
 const ICON_EXPECTATIONS = {
   收起结果: { glyph: 'chevron-right', size: 12, rotate: 'matrix(0, 1, -1, 0, 0, 0)' },
   复制: { glyph: 'copy', size: 12 },
   CSV: { glyph: 'download', size: 12 },
   JSON: { glyph: 'file-json', size: 12 },
-  删除结果: { glyph: 'trash-2', size: 12 },
+  // 不再有「删除结果」：动作组按设计 main-v2#L873-880 不含删除项（D47 作废，入口迁到结果页签 ×）。
 }
 
 async function captureHeadIcons() {
@@ -311,36 +364,28 @@ function iconConditions(icons, label) {
   return conditions
 }
 
-const toggleState = () => page.evaluate(() => {
-  const button = document.querySelector('.db-maintenance-toggle')
-  if (!button) return null
-  const reason = button.querySelector('.db-maintenance-reason')
+/** 不可维护态读数：入口已删除，只渲染「不可维护：<原因>」，原因同时挂在 title 上。 */
+const reasonState = () => page.evaluate(() => {
+  const reason = document.querySelector('.db-maintenance-reason')
+  if (!reason) return null
+  const host = reason.parentElement
   return {
-    ariaDisabled: button.getAttribute('aria-disabled'),
-    ariaPressed: button.getAttribute('aria-pressed'),
-    label: (button.textContent || '').trim(),
-    title: button.getAttribute('title'),
-    reasonVisible: reason ? reason.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : false,
-    reasonText: reason ? (reason.textContent || '') : '',
+    label: (host?.textContent || '').trim(),
+    title: host?.getAttribute('title') || null,
+    reasonVisible: reason.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+    reasonText: reason.textContent || '',
   }
 })
 
-/** 切到「不可维护」态：capability 只在执行 SQL 时重取，且 enabled=true 会压过 canEnable=false。 */
+/** 切到「不可维护」态：capability 只在执行 SQL 时重取，置位后重跑一次即可。 */
 async function ensureBlockedToggle(rowIndex) {
-  // 维护已开（R-M31 等前置）时先关掉，否则短词只会是「关闭维护」，等「不可维护」必然超时。
-  const toggle = page.locator('.db-maintenance-toggle').first()
-  if (await toggle.count() && /关闭维护/.test((await toggle.innerText().catch(() => '')).trim())) {
-    await toggle.click({ force: true }).catch(() => {})
-    await page.waitForTimeout(400)
-  }
   // capability 只在执行 SQL 时拉取（useQueryMaintenance.detectEditable），
   // 因此必须先置开关再重跑，不能只切选中格。
   await page.evaluate(() => window.fixture.setBlockMaintenance(true))
   await focusEditorAndRun()
   await page.locator('.db-query-result-grid tbody tr').nth(rowIndex).locator('td').nth(1).click({ force: true })
-  await page.locator('.db-maintenance-toggle').waitFor({ timeout: 8000 })
   await page.waitForFunction(
-    () => (document.querySelector('.db-maintenance-toggle')?.textContent || '').includes('不可维护'),
+    () => (document.querySelector('.db-maintenance-reason')?.parentElement?.textContent || '').includes('不可维护'),
     { timeout: 8000 },
   )
   await page.waitForTimeout(200)
@@ -415,33 +460,45 @@ await check('GA-06', 'GA06-B04', '展开后结果恢复且行数与收起前一�
   return `展开后结果面板 1 个，结果行 ${rows}（与收起前一致）`
 })
 
-await check('GA-06', 'GA06-B05', '删除结果需确认，取消后保留', async () => {
-  const before = await rowCount()
-  await page.locator('.db-query-result-head button[aria-label="删除结果"]').click()
-  const dialog = page.locator('[role="dialog"]').last()
-  await dialog.waitFor({ timeout: 5000 })
-  await dialog.getByRole('button', { name: '取消', exact: true }).click()
-  await dialog.waitFor({ state: 'hidden', timeout: 5000 })
-  await page.waitForTimeout(200)
-  const after = await rowCount()
-  assert(after === before, `取消后期望行数仍为 ${before}，实际 ${after}`)
-  return `确认框出现并关闭；取消后行数保持 ${after}`
+await check('GA-06', 'GA06-B05', '结果页签 × 只移除该结果集，不出现确认框', async () => {
+  assert(await resetToTwoResultSets(), '无法构造两个结果集：.db-sql-keep-result 不可用或归档结果集页签未出现')
+  const before = await archivedCloseButtons().count()
+  const rowsBefore = await rowCount()
+  let clicked = true
+  const dialogs = await watchDialogs(async () => {
+    await archivedCloseButtons().last().click({ timeout: 5000 }).catch(() => { clicked = false })
+    await page.waitForTimeout(300)
+  })
+  const after = await archivedCloseButtons().count()
+  const frames = await frameCount()
+  const rowsAfter = await rowCount()
+  return [
+    cond('页签 × 可点', clicked, '可点', clicked ? '可点' : '不可点/超时'),
+    cond('结果集页签 −1', after === before - 1, before - 1, after),
+    cond('结果面板仍在', frames === 1, '1 个 .db-query-result-frame', `${frames} 个`),
+    cond('当前结果未被清空', rowsAfter === rowsBefore && rowsAfter > 0, `=${rowsBefore} 且 >0`, rowsAfter),
+    cond('无 role=dialog 确认框', !dialogs.visible, '无', dialogs.visible ? '有' : '无'),
+    cond('无原生 dialog', dialogs.native === 0, '0', dialogs.native),
+  ]
 })
 
-await check('GA-06', 'GA06-B06', '确认删除后结果清空但面板仍在', async () => {
-  await page.locator('.db-query-result-head button[aria-label="删除结果"]').click()
-  const dialog = page.locator('[role="dialog"]').last()
-  await dialog.waitFor({ timeout: 5000 })
-  await dialog.getByRole('button', { name: '删除结果', exact: true }).click()
-  await page.waitForTimeout(400)
-  const rows = await rowCount()
-  const grids = await page.locator('.db-query-result-grid').count()
+await check('GA-06', 'GA06-B06', '移除结果集后结果面板仍在，不出现清除提示', async () => {
+  assert(await resetToTwoResultSets(), '无法构造两个结果集：.db-sql-keep-result 不可用或归档结果集页签未出现')
+  const rowsBefore = await rowCount()
+  const dialogs = await watchDialogs(async () => {
+    await archivedCloseButtons().last().click({ timeout: 5000 })
+    await page.waitForTimeout(300)
+  })
   const frames = await frameCount()
-  const text = await page.locator('.db-query-result-frame').innerText()
-  assert(rows === 0 && grids === 0, `期望结果清空（行 0 / 网格 0），实际（行 ${rows} / 网格 ${grids}）`)
-  assert(text.includes('结果已删除'), '确认删除后应有可见的「结果已删除」提示')
-  assert(frames === 1, `删除结果不应顺带收起面板：期望 1 个 frame，实际 ${frames}`)
-  return '结果已清空、面板仍在，并有可见提示'
+  const grids = await page.locator('.db-query-result-grid').count()
+  const rowsAfter = await rowCount()
+  const text = await page.locator('.db-query-result-frame').innerText().catch(() => '')
+  return [
+    cond('结果面板仍在', frames === 1 && grids === 1, '1 个 frame / 1 个网格', `${frames} / ${grids}`),
+    cond('当前结果行原样保留', rowsAfter === rowsBefore && rowsAfter > 0, `=${rowsBefore} 且 >0`, rowsAfter),
+    cond('不出现「结果已删除」清除提示', !text.includes('结果已删除'), '不含', text.includes('结果已删除') ? '含' : '不含'),
+    cond('无确认框', !dialogs.visible && dialogs.native === 0, '无', `role=dialog=${dialogs.visible} 原生=${dialogs.native}`),
+  ]
 })
 
 await check('GA-06', 'GA06-B07', '删除后重新执行可恢复', async () => {
@@ -452,72 +509,75 @@ await check('GA-06', 'GA06-B07', '删除后重新执行可恢复', async () => {
   return `重跑后结果行 ${rows}`
 })
 
-await check('GA-06', 'GA06-B07b', '删除结果：确认式或撤销式至少一条成立', async () => {
-  const before = await rowCount()
-  const cell = page.locator('.db-query-result-grid tbody tr').nth(0).locator('td').nth(0)
-  const firstCell = (await cell.innerText()).trim()
-  const deleteButton = page.locator('.db-query-result-head button[aria-label="删除结果"]')
-  const dialog = page.locator('[role="dialog"]').last()
-
-  // 路径 A（确认式）：取消后行数不变 → 确认后行数归零。
-  await deleteButton.click()
-  await dialog.waitFor({ timeout: 5000 })
-  const cancelCount = await dialog.getByRole('button', { name: '取消', exact: true }).count()
-  let cancelKeeps = false
-  if (cancelCount > 0) {
-    await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    await dialog.waitFor({ state: 'hidden', timeout: 5000 })
-    await page.waitForTimeout(150)
-    cancelKeeps = (await rowCount()) === before
-  }
-  await deleteButton.click()
-  await dialog.waitFor({ timeout: 5000 })
-  const confirmCount = await dialog.getByRole('button', { name: '删除结果', exact: true }).count()
-  let confirmClears = false
-  if (confirmCount > 0) {
-    await dialog.getByRole('button', { name: '删除结果', exact: true }).click()
-    await page.waitForTimeout(400)
-    confirmClears = (await rowCount()) === 0
-  }
-  const pathA = cancelCount > 0 && cancelKeeps && confirmClears
-
-  // 路径 B（撤销式）：删除后出现可点撤销 → 点击后行数与内容都回来。
-  const undo = page.locator('.db-workspace-toast button, [role="status"] button').filter({ hasText: '撤销' }).first()
-  const undoVisible = (await undo.count()) > 0 ? await undo.isVisible().catch(() => false) : false
-  let restoredRows = -1
-  let restoredCell = null
-  if (undoVisible) {
-    await undo.click()
-    await page.waitForTimeout(400)
-    restoredRows = await rowCount()
-    restoredCell = (await cell.innerText().catch(() => '')).trim() || null
-  }
-  const pathB = undoVisible && restoredRows === before && restoredCell === firstCell
-
-  // 无论哪条路径成立，都为后续用例恢复一份结果，避免把本条的状态传染给 B16 之后。
-  if ((await rowCount()) === 0) await focusEditorAndRun()
-  // 口径是「二选一」：两条路径都跑、都留证据，但只有聚合条件参与判定，
-  // 避免未实现的那条把已成立的那条拖红（路径明细写进 actual）。
+await check('GA-06', 'GA06-B07b', '移除结果集后重新执行可恢复，全程无确认框', async () => {
+  assert(await resetToTwoResultSets(), '无法构造两个结果集：.db-sql-keep-result 不可用或归档结果集页签未出现')
+  let cleared = false
+  let restored = 0
+  let rowsAfter = 0
+  const dialogs = await watchDialogs(async () => {
+    await archivedCloseButtons().last().click({ timeout: 5000 }).catch(() => {})
+    await page.waitForTimeout(250)
+    cleared = (await archivedCloseButtons().count()) === 0
+    await focusEditorAndRun()
+    await page.locator('.db-query-result-secondary').waitFor({ timeout: 10000 }).catch(() => {})
+    await page.waitForTimeout(300)
+    restored = await archivedTabCount()
+    rowsAfter = await rowCount()
+  })
+  // 复位：关掉「保留上次结果」并移除本次归档结果集，避免把状态传染给后续用例。
+  await setKeepResults(false)
+  if (await archivedCloseButtons().count() > 0) await archivedCloseButtons().last().click({ timeout: 3000 }).catch(() => {})
   return [
-    cond('删除前有结果', before > 0, '>0', before),
-    cond(
-      '二选一至少成立一条（A 确认式 / B 撤销式）',
-      pathA || pathB,
-      'A 或 B 完整成立',
-      `A=${pathA}（取消入口=${cancelCount > 0}/取消保留=${cancelKeeps}/确认归零=${confirmClears}）；B=${pathB}（撤销可见=${undoVisible}/行数=${restoredRows}/内容=${JSON.stringify(restoredCell)}）；当前实现走 ${pathA ? 'A（确认式）' : pathB ? 'B（撤销式）' : '两条都不完整'}`,
-    ),
+    cond('× 已移除该归档结果集', cleared, '归档关闭位 0 个', cleared ? '0 个' : '仍有'),
+    cond('重新执行后结果集回到 2 个', restored === 2, '2（归档 1 + 当前结果）', restored),
+    cond('重新执行后有结果行', rowsAfter > 0, '>0', rowsAfter),
+    cond('全程无确认框', !dialogs.visible && dialogs.native === 0, '无', `role=dialog=${dialogs.visible} 原生=${dialogs.native}`),
   ]
 })
 
-await check('GA-06', 'GA06-B16', '结果头结构白名单与动作集合精确相等', async () => {
+await check('GA-06', 'GA06-B07c', '切换二级结果集不改变一级视图（消息/摘要/结果）', async () => {
+  assert(await resetToTwoResultSets(), '无法构造两个结果集：.db-sql-keep-result 不可用或归档结果集页签未出现')
+  const primaryTabs = page.locator('.db-query-result-head .db-query-result-tabs > button[role=tab]')
+  const messageTab = () => primaryTabs.filter({ hasText: '消息' }).first()
+  const archivedTabs = page.locator('.db-query-result-secondary .db-query-result-tabs > button[role=tab]')
+  await messageTab().click({ timeout: 3000 })
+  const onMessage = await messageTab().getAttribute('aria-selected')
+  await archivedTabs.first().click({ timeout: 3000 })
+  await page.waitForTimeout(200)
+  const keptOnArchived = await messageTab().getAttribute('aria-selected')
+  await archivedTabs.last().click({ timeout: 3000 })
+  await page.waitForTimeout(200)
+  const keptBack = await messageTab().getAttribute('aria-selected')
+  await setKeepResults(false)
+  for (let left = await archivedCloseButtons().count(); left > 0; left -= 1) {
+    if (await archivedCloseButtons().first().isDisabled().catch(() => true)) break
+    await archivedCloseButtons().first().click({ timeout: 3000 }).catch(() => {})
+    await page.waitForTimeout(100)
+  }
+  return [
+    cond('一级切到消息', onMessage === 'true', 'true', onMessage),
+    cond('二级切归档结果集后一级仍是消息', keptOnArchived === 'true', 'true', keptOnArchived),
+    cond('切回当前结果后一级仍是消息', keptBack === 'true', 'true', keptBack),
+  ]
+})
+
+await check('GA-06', 'GA06-B16', '结果头动作组：主项齐全且不含删除', async () => {
   const head = await captureHeadStructure()
   assert(!!head, '结果头不存在')
-  const expectedLabels = ['CSV', 'JSON', '复制', '删除结果', '收起结果']
-  const actualLabels = [...head.labels].sort()
+  // 新契约（设计 main-v2#L873-880）：动作组不含删除项，删除入口只在结果页签的 × 上。
+  // 主项固定四项；窄档时 CSV/JSON 收进「更多导出」菜单，故白名单允许该菜单项额外出现。
+  const REQUIRED_ACTIONS = ['收起结果', '复制', 'CSV', 'JSON']
+  const OPTIONAL_ACTIONS = ['更多导出']
+  const ALLOWED_ACTIONS = [...REQUIRED_ACTIONS, ...OPTIONAL_ACTIONS]
+  const missing = REQUIRED_ACTIONS.filter(label => !head.labels.includes(label))
+  const allowedHits = ALLOWED_ACTIONS.filter(label => head.labels.includes(label))
+  const extra = head.labels.filter(label => !ALLOWED_ACTIONS.includes(label))
   const stray = head.children.filter(child => !HEAD_BLOCK_WHITELIST.some(name => child.cls.split(/\s+/).includes(name)))
   return [
-    cond('动作数量 = 5', head.labels.length === 5, '5', `${head.labels.length}（${head.labels.join('/')}）`),
-    cond('动作集合精确相等', actualLabels.join('|') === [...expectedLabels].sort().join('|'), expectedLabels.join('|'), actualLabels.join('|') || '（空）'),
+    cond(`动作数量 = 白名单命中数（${ALLOWED_ACTIONS.join('/')}）`, head.labels.length === allowedHits.length, `命中 ${allowedHits.length} 项`, `${head.labels.length}（${head.labels.join('/')}）`),
+    cond('主项齐全', missing.length === 0, REQUIRED_ACTIONS.join('|'), missing.length ? `缺 ${missing.join('/')}` : head.labels.join('|')),
+    cond('不含删除结果', !head.labels.includes('删除结果'), '不含', head.labels.includes('删除结果') ? '含' : '不含'),
+    cond('无白名单外动作', extra.length === 0, '无', extra.join('/') || '无'),
     cond('无无名动作', head.unnamed === 0, '0', head.unnamed),
     cond('头部动作容器存在', head.hasActions, '存在 .db-query-result-head-actions', head.hasActions ? '存在' : '缺失'),
     cond('头部页签容器存在', head.hasTabs, '存在 .db-query-result-tabs', head.hasTabs ? '存在' : '缺失'),
@@ -565,10 +625,9 @@ await check('GA-06', 'GA06-I2d', '图标三元组：JSON（12 / 1.7）', async (
   return iconConditions(icons, 'JSON')
 })
 
-await check('GA-06', 'GA06-I2e', '图标三元组：删除结果（12 / 1.7）', async () => {
-  const icons = await captureHeadIcons()
-  return iconConditions(icons, '删除结果')
-})
+// 原 GA06-I2e（删除结果 12 / 1.7）随「动作组含删除」旧契约一并删除：
+// 设计 main-v2#L873-880 的动作组不含删除项，D47 的二次确认作废，删除入口只留在结果页签的 × 上。
+// 第一行 × 的「−1 / 末位置灰」由 m06 A25/A31 覆盖，第二行归档 × 由 B05/B06/B07b 覆盖。
 
 /* ---------------------------------------------------------------- GA-08 查找条 */
 
@@ -693,19 +752,20 @@ await check('GA-08', 'GA08-B10', '退格/Delete 可删到空，空态继续按�
   ]
 })
 
-await check('GA-08', 'GA08-B11', '清除按钮：清空 AND 焦点留在输入框 AND 条仍可见', async () => {
+// 用户 2026-11-15 起条内「清除」独立按钮已删除，关闭钮是唯一清空入口；2026-11-16 关闭钮前置到条首。
+await check('GA-08', 'GA08-B11', '关闭钮：清空 AND 收起查找条（唯一清除入口）', async () => {
   await page.locator('.db-grid-search-input').click()
   await page.locator('.db-grid-search-input').fill('')
   await page.keyboard.type('林', { delay: 40 })
-  await page.locator('button[aria-label="清除查找"]').click()
+  await page.locator('button[aria-label="关闭查找"]').click()
   await page.waitForTimeout(150)
-  const value = await searchValue()
-  const cls = await focusClass()
+  // 关闭后整条卸载（输入框随之消失），先记「已收起」，重开后读值验证清空，再交给 B12 继续。
   const visible = await page.locator('.db-grid-search').isVisible()
+  await ensureSearchOpen()
+  const value = await searchValue()
   return [
-    cond('清空', value === '', '空串', JSON.stringify(value)),
-    cond('焦点留在输入框', cls.includes('db-grid-search-input'), '.db-grid-search-input', cls),
-    cond('查找条仍可见', visible === true, 'true', visible),
+    cond('查找条收起', visible === false, 'false', visible),
+    cond('重开后已清空', value === '', '空串', JSON.stringify(value)),
   ]
 })
 
@@ -920,7 +980,7 @@ await check('GA-08', 'GA08-B13c', '宿主 capture preventDefault(Escape) 不阻�
 })
 
 /* GA-08 版面关系 R1–R5 */
-await check('GA-08', 'GA08-R1', 'hint 右缘 = 查找条右缘 − 8（±1）', async () => {
+await check('GA-08', 'GA08-R1', '关闭钮左缘 = 查找条左缘（±1），条内无提示文字', async () => {
   await ensureSearchOpen()
   const metrics = await page.evaluate(() => {
     const pick = selector => {
@@ -933,17 +993,17 @@ await check('GA-08', 'GA08-R1', 'hint 右缘 = 查找条右缘 − 8（±1）', 
     return {
       slot: pick('.db-query-result-grid > .db-query-result-search-slot'),
       bar: pick('.db-grid-search'),
-      hint: pick('.db-grid-search-hint'),
+      close: pick('.db-grid-search > button[aria-label="关闭查找"]'),
+      hint: document.querySelector('.db-grid-search-hint') ? 1 : 0,
     }
   })
-  if (!metrics.slot || !metrics.bar || !metrics.hint) throw new Error('查找条行 / 查找条 / hint 任一不存在')
-  const slotContentRight = metrics.slot.right - 8 // 槽位自身 padding 0 8px
+  if (!metrics.slot || !metrics.bar || !metrics.close) throw new Error('查找条行 / 查找条 / 关闭钮任一不存在')
   return [
-    cond('hint 存在且有宽度', metrics.hint.width > 0, '>0', metrics.hint.width),
-    // 设计 §8.4：hint（Esc 清除）必须贴查找条右缘；当前 flex:none 让 margin-left:auto 失效，这条会红。
-    cond('hint 右缘贴合查找条内容右缘', Math.abs(metrics.hint.right - slotContentRight) <= 1, `${slotContentRight.toFixed(2)}±1`, metrics.hint.right.toFixed(2)),
-    cond('查找条撑满整行', Math.abs(metrics.bar.right - slotContentRight) <= 1, `${slotContentRight.toFixed(2)}±1`, metrics.bar.right.toFixed(2)),
-    cond('hint 在查找条右端（margin-left:auto 生效）', Math.abs(metrics.bar.right - metrics.hint.right) <= 1, '与查找条右缘重合', (metrics.bar.right - metrics.hint.right).toFixed(2)),
+    // 用户 2026-11-15：条尾「Esc 清除」提示文字已删除，任何宽度都不再渲染。
+    cond('条内无 .db-grid-search-hint', metrics.hint === 0, '0', metrics.hint),
+    cond('关闭钮存在且有宽度', metrics.close.width > 0, '>0', metrics.close.width),
+    // 用户 2026-11-16：关闭钮前置到条首（对齐 navicat 查找条左端的 ×），改判左缘贴合。
+    cond('关闭钮贴条首', Math.abs(metrics.close.left - metrics.bar.left) <= 1, `${metrics.bar.left.toFixed(2)}±1`, metrics.close.left.toFixed(2)),
   ]
 })
 
@@ -1041,31 +1101,16 @@ await check('GA-08', 'GA08-R5', '查找命中不改变行选中', async () => {
 
 /* ---------------------------------------------------------------- GA-09 不可维护 */
 
-await check('GA-09', 'GA09-B16', '不可维护按钮 aria-disabled 在 1440/1024 双档均为 true', async () => {
-  await ensureBlockedToggle(1)
-  const wide = await toggleState()
-  await page.setViewportSize({ width: 1024, height: 900 })
-  await page.waitForTimeout(350)
-  const narrow = await toggleState()
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.waitForTimeout(350)
-  const back = await toggleState()
-  return [
-    cond('宽档按钮存在', Boolean(wide), '存在 .db-maintenance-toggle', wide ? '存在' : '缺失'),
-    cond('宽档 aria-disabled=true', Boolean(wide) && wide.ariaDisabled === 'true', 'true', wide ? wide.ariaDisabled : '—'),
-    cond('1024 档 aria-disabled=true', Boolean(narrow) && narrow.ariaDisabled === 'true', 'true', narrow ? narrow.ariaDisabled : '—'),
-    cond('还原 1440 后仍为 true', Boolean(back) && back.ariaDisabled === 'true', 'true', back ? back.ariaDisabled : '—'),
-  ]
-})
+// GA09-B16「不可维护按钮 aria-disabled 双档为 true」随入口删除而作废：功能已移除，断言废止（不存在 .db-maintenance-toggle）。
 
 await check('GA-09', 'GA09-B17', '原因是宽档完整可见、1024 档收起并保留 title', async () => {
   await ensureBlockedToggle(2)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(300)
-  const wide = await toggleState()
+  const wide = await reasonState()
   await page.setViewportSize({ width: 1024, height: 900 })
   await page.waitForTimeout(300)
-  const narrow = await toggleState()
+  const narrow = await reasonState()
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(300)
   return [
@@ -1077,24 +1122,7 @@ await check('GA-09', 'GA09-B17', '原因是宽档完整可见、1024 档收起�
   ]
 })
 
-await check('GA-09', 'GA09-B18', '点击不可维护只出原因提示、不切换维护态', async () => {
-  await ensureBlockedToggle(3)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.waitForTimeout(300)
-  await page.locator('.db-maintenance-toggle').click({ force: true })
-  await page.waitForTimeout(250)
-  const after = await toggleState()
-  const hint = await page.evaluate(() => {
-    const node = document.querySelector('.db-query-result-hint')
-    return node ? { visible: node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }), text: (node.textContent || '').trim() } : null
-  })
-  return [
-    cond('点击后仍未开启维护', Boolean(after) && after.ariaPressed !== 'true', "aria-pressed≠'true'", after ? after.ariaPressed : '—'),
-    cond('按钮仍显示不可维护', Boolean(after) && after.label.startsWith('不可维护'), '不可维护…', after ? after.label.slice(0, 12) : '—'),
-    cond('aria-disabled 仍为 true', Boolean(after) && after.ariaDisabled === 'true', 'true', after ? after.ariaDisabled : '—'),
-    cond('页脚出现原因提示', Boolean(hint) && hint.visible === true && hint.text === BLOCKED_REASON, BLOCKED_REASON, hint ? JSON.stringify(hint.text) : '无提示'),
-  ]
-})
+// GA09-B18「点击不可维护只出原因提示、不切换维护态」随入口删除而作废：功能已移除，断言废止（不再有可点击目标）。
 
 await check('GA-09', 'GA09-R1', '页脚右侧组右缘 = 页脚右缘 − 8（±1）', async () => {
   const metrics = await page.evaluate(() => {
@@ -1161,6 +1189,8 @@ await browser.close()
 server.closeAllConnections?.()
 await new Promise(done => server.close(() => done()))
 
+// 页面运行异常与未批准 console.error 是独立失败项，不能被 DOM 全绿掩盖。
+items.push(...runtimeFailureItems(runtimeDiagnostics, { region: ARG_REGION || 'RUNTIME' }))
 const failed = items.filter(item => item.status === 'fail')
 const naItems = items.filter(item => item.status === 'na')
 const passed = items.filter(item => item.status === 'pass')
@@ -1200,6 +1230,7 @@ const summary = {
     byRegion: regions,
   },
   pageErrors: pageErrors.slice(0, 5),
+  runtimeDiagnostics,
   items,
 }
 await writeFile(resolve(OUT, 'behavior.json'), JSON.stringify(summary, null, 2))

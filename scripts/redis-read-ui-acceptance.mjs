@@ -59,7 +59,7 @@ const server = createServer(async (req, res) => {
     res.once('close', abort)
     try {
       const { name, args } = JSON.parse(Buffer.concat(chunks))
-      if (!['redis_keys', 'redis_value'].includes(name)) throw new Error('fixture only permits read tools')
+      if (name !== 'redis_key') throw new Error('fixture only permits read tools')
       const body = JSON.parse(await tools.get(name).execute(args, { agent: { session: { id: 'owner' } }, callId: 'browser-read', rootCallId: 'browser-root', signal: controller.signal }))
       if (!res.destroyed) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
     } catch (error) { if (!res.destroyed) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: error.message })) } }
@@ -81,28 +81,36 @@ const read = (name, input) => page.evaluate(async ({ name, input }) => {
   const reply = await fetch('/fixture-read', { method: 'POST', body: JSON.stringify({ name, args: { connectionId: c.id, generation: c.generation, ...input } }) })
   return { status: reply.status, body: await reply.json() }
 }, { name, input })
+// 命令台页签不是常驻 tab（default-tabs.ts OPEN_QUERY_TAB_BY_DEFAULT=false），
+// 未打开时走「新建任务」菜单；切换连接后页签会重置，所以按需判断。
+const openCommandTab = async () => {
+  const tab = page.getByRole('tab', { name: '命令台', exact: true })
+  if (await tab.count()) { await tab.click(); return }
+  await page.getByRole('button', { name: '新建任务' }).click()
+  await page.getByRole('menuitem', { name: '命令台', exact: true }).click()
+}
 try {
   assert.equal((await fetch(origin + '/plugins/database/connections')).status, 401)
   await page.context().addCookies([{ name: 'redis-read-fixture', value: '1', url: origin }])
   await page.goto(origin)
   await page.getByRole('tab', { name: 'AI 查询' }).click()
-  assert.equal((await read('redis_keys', {})).status, 200)
-  assert.equal((await read('redis_value', { key: 'fixture:key' })).status, 200)
+  assert.equal((await read('redis_key', { action: 'scan' })).status, 200)
+  assert.equal((await read('redis_key', { action: 'read', key: 'fixture:key' })).status, 200)
   await page.locator('.db-ai-item-main').filter({ hasText: 'Redis SCAN' }).first().waitFor()
   assert.equal(await page.getByLabel('Redis 命令').textContent(), '', 'read tools do not publish editor text')
   await page.getByLabel('Redis 命令').fill('PING')
   await page.waitForFunction(async () => (await window.fixture.host.executions('execution-document-get', { id: window.fixture.connection.id })).document.controller === 'user')
-  assert.equal((await read('redis_keys', {})).status, 400)
+  assert.equal((await read('redis_key', { action: 'scan' })).status, 400)
   await page.getByRole('button', { name: '归还 AI', exact: true }).click()
   await page.waitForFunction(async () => (await window.fixture.host.executions('execution-document-get', { id: window.fixture.connection.id })).document.controller === 'ai')
-  const pending = read('redis_keys', { match: 'fixture:delay' })
+  const pending = read('redis_key', { action: 'scan', match: 'fixture:delay' })
   await page.waitForFunction(async () => (await window.fixture.host.executions('execution-list', {})).items.some(item => item.operation === 'redis_keys' && item.status === 'running'))
   await page.evaluate(() => window.fixture.switchDb('2'))
   await page.waitForFunction(async () => (await window.fixture.host.executions('execution-document-get', { id: window.fixture.connection.id })).document.context.database === '2')
   assert.equal((await pending).status, 200, 'already dispatched read can finish its own history after a target switch')
   assert.equal(await page.getByLabel('Redis 命令').textContent(), 'PING')
-  await read('redis_keys', {})
-  const hanging = read('redis_keys', { match: 'fixture:hang' })
+  await read('redis_key', { action: 'scan' })
+  const hanging = read('redis_key', { action: 'scan', match: 'fixture:hang' })
   await page.waitForFunction(async () => (await window.fixture.host.executions('execution-list', {})).items.some(item => item.operation === 'redis_keys' && item.status === 'running'))
   await page.locator('.db-ai-item-main').filter({ hasText: '执行中' }).first().click()
   await page.getByRole('button', { name: '取消', exact: true }).click()
@@ -115,10 +123,10 @@ try {
   assert.ok(items.every(item => item.type === 'tool' && item.callId === 'browser-read' && item.rootCallId === 'browser-root'))
   assert.ok(!(await readFile(join(run, 'state', 'ai-executions.json'), 'utf8')).includes('SECRET_PAYLOAD'))
   await page.getByRole('button',{name:'关闭详情',exact:true}).click()
-  await page.getByRole('tab',{name:'命令台',exact:true}).click()
+  await openCommandTab()
   await page.locator('.cm-content[aria-label="Redis 命令"]:visible').fill('PING owner-A-draft')
   await page.evaluate(()=>window.fixture.switchConnection('other'))
-  await page.getByRole('tab',{name:'命令台',exact:true}).click()
+  await openCommandTab()
   assert.equal(await page.locator('.cm-content[aria-label="Redis 命令"]:visible').textContent(),'PING')
   await page.locator('.cm-content[aria-label="Redis 命令"]:visible').fill('PING owner-B-draft')
   await page.evaluate(()=>window.fixture.switchConnection(window.fixture.connection.id))
