@@ -1,18 +1,18 @@
 import {ResourceError} from './workspace/parts/feedback/resource-error.tsx'
+import {Button} from './workspace/parts/controls/button.tsx'
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import { SqlReceipts } from './sql/sql-receipts.tsx'
 import { ReadonlyResultGrid, ResultExportButtons, resultSummary } from './results.tsx'
 import { SqlRunWorkspace } from './sql-run-workspace.tsx'
-import { QueryResultFrame } from './workspace/parts/layout/query-result-frame.tsx'
+import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
 import { TableStructurePane } from './table-structure-pane.tsx'
-import { SqlToolbarSchemaTable } from './sql-toolbar-schema-table.tsx'
-import { SqlToolbarTemplatePicker } from './sql-toolbar-template-picker.tsx'
+import { SqlPickersSlot } from './sql-pickers-slot.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import type { Connection, Result, SharedQuery, WorkspaceBridge } from '../shared/workbench.ts'
 import type { ExecutionDocumentController } from './workspace/source/use-execution-document.ts'
 import type { SqlEditorFormatRequest } from './sql/editor-format.ts'
 import type { DisplayResult } from '../shared/execution.ts'
-import { stripLeadingComments, unwrapExplainSql, wrapExplainSql } from '../shared/sql-text.ts'
+import { appendSqlText, stripLeadingComments, unwrapExplainSql, wrapExplainSql } from '../shared/sql-text.ts'
 import { resultTabLabel } from '../shared/sql-batch.ts'
 
 type AiCollabProps = {
@@ -74,7 +74,7 @@ function useAiCollabLogic(props: AiCollabProps): AiCollabContextValue {
   const report = (text: string, error = false) => { setMessage(text); setMessageError(error) }
   const busy = collab.busy || !!activeExecutionId
   useEffect(() => {
-    if (active && connection.live && query.schema) cache.prewarmSchema(connection, query.schema)
+    if (active && connection.live && query.schema) cache.warmSchema(connection, query.schema)
   }, [active, cache, connection, query.schema])
   const onChange = (sql: string) => { collab.edit(sql) }
   const changeSchema = (schema: string) => { collab.edit(collab.text, { schema }); props.onSchemaChange?.(schema) }
@@ -100,8 +100,8 @@ function useAiCollabLogic(props: AiCollabProps): AiCollabContextValue {
   return { ...props, query, schema: query.schema || '', selection, setSelection, busy, result: display?.result,
     message: collab.error || message, messageError: !!collab.error || messageError, execute, explain, returnAi, onChange,
     formatCurrentQuery, takeOver: async () => { try { await collab.takeOver() } catch (error) { report(error instanceof Error ? error.message : '接管失败。', true) } }, controller: collab.confirmedController, changeSchema, retrySave: collab.retrySave,
-    insertSql: text => onChange(collab.text.trim() ? `${collab.text.replace(/\s+$/, '')}\n${text.trim()}` : text.trim()),
-    abortRun: () => { if (activeExecutionId) void bridge.executions?.('execution-cancel', { executionId: activeExecutionId }) },
+    insertSql: text => onChange(appendSqlText(collab.text, text)),
+    abortRun: () => { if (activeExecutionId) void bridge.executions?.('execution-cancel', { executionId: activeExecutionId })?.catch(error => report(error instanceof Error ? error.message : '停止请求未确认。', true)) },
     activeExecutionId, display }
 }
 export function AiCollabRoot({ children, ...props }: AiCollabProps & { children: React.ReactNode }): React.ReactElement {
@@ -119,9 +119,12 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
   const [picked, setPicked] = useState('')
   const [showStructure, setShowStructure] = useState(false)
   const [resultTab, setResultTab] = useState('0')
-  const [pane, setPane] = useState<'result' | 'message'>('result')
+  const [pane, setPane] = useState<QueryResultPane>('result')
   const batch = result?.batch && result.batch.length > 1 ? result.batch : undefined
+  const resultCatalog = display?.connectionId === connection.id && display?.generation === connection.generation ? { connection, cache } : undefined
   const shown = batch ? (batch[Number(resultTab)] || batch[0]) : result
+  const summaryText = [display?.kind === 'explain' ? 'Execution Plan' : '', message].filter(Boolean).join(' · ')
+  const summary = shown ? resultSummary(shown, summaryText) : undefined
   useEffect(() => { setResultTab('0') }, [display?.executionId])
   const wrapRun = async (sel?: string) => { setResultOpen(true); await execute(sel) }
   const wrapExplain = async (sel?: string) => { setResultOpen(true); await explain(sel) }
@@ -148,44 +151,39 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       run: true, cancel: true, save: !!onSave, format: true, clear: true, explain: true,
       applyToQuery: false, ai: true,
     }}
-    toolbarExtra={connection.live && activeSchema ? <>
-      <SqlToolbarSchemaTable
-        connection={connection}
-        schema={activeSchema}
-        schemas={schemas && schemas.length ? schemas : [activeSchema]}
-        cache={cache}
-        onSchemaChange={changeSchema}
-        picked={picked}
-        onPickTable={name => { setPicked(name); setShowStructure(!!name) }}
-      />
-      {bridge.templates ? <SqlToolbarTemplatePicker
-        bridge={bridge}
-        connectionId={connection.id}
-        dialect={connection.dialect}
-        reloadKey={templateReloadKey}
-        onInsert={insertSql}
-      /> : null}
-    </> : undefined}
+    // 与查询页签共用同一对 picker（SqlPickersSlot），不再就地内联第二套组合逻辑。
+    toolbarExtra={connection.live && activeSchema ? <SqlPickersSlot
+      bridge={bridge}
+      connection={connection}
+      schema={activeSchema}
+      schemas={schemas && schemas.length ? schemas : [activeSchema]}
+      cache={cache}
+      onSchemaChange={changeSchema}
+      picked={picked}
+      onPickTable={name => { setPicked(name); setShowStructure(!!name) }}
+      templateReloadKey={templateReloadKey}
+      onInsert={insertSql}
+    /> : undefined}
     editorExtra={showStructure && picked ? <TableStructurePane onClose={() => setShowStructure(false)} cache={cache} connection={connection} schema={activeSchema} table={picked} /> : undefined}
     ai={{
-      controller, pending: documentController.controlling,
+      controller, pending: documentController.controlling, saveState: documentController.saveState,
       connectionName: connection.name,
       target: activeSchema || '未选库',
       onTakeover: () => void takeOver(),
       onReturnAi: () => void returnAi(),
     }}
     resultFrame={<QueryResultFrame
-      secondaryHeader={<>{stale && display && <details className="db-result-snapshot"><summary>上次执行结果 · {display.identity?.context.schema || display.schema}</summary><pre>{display.executedSql}</pre></details>}{messageError && message && <ResourceError message={message} actions={documentController.saveFailed&&<button type="button" className="db-text-button" onClick={retrySave}>重试保存</button>}/>}</>}
+      secondaryHeader={<>{stale && display && <details className="db-result-snapshot"><summary>上次执行结果 · {display.identity?.context.schema || display.schema}</summary><pre>{display.executedSql}</pre></details>}{messageError && message && <ResourceError message={message} actions={documentController.saveFailed&&<Button variant="text" onClick={retrySave}>重试保存</Button>}/>}</>}
       pane={shown ? pane : (message ? 'message' : 'result')}
       onPaneChange={shown ? setPane : undefined}
       resultTabs={batch ? batch.map((_, index) => ({ key: String(index), label: resultTabLabel(index, batch.length) })) : undefined}
       activeResultTab={resultTab}
       onResultTabChange={key => { setResultTab(key); setPane('result') }}
-      summary={shown && pane === 'result' ? <span title={resultSummary(shown, [display?.kind === 'explain' ? 'Execution Plan' : '', message].filter(Boolean).join(' · '))}>{resultSummary(shown, [display?.kind === 'explain' ? 'Execution Plan' : '', message].filter(Boolean).join(' · '))}</span> : undefined}
-      actions={shown ? <ResultExportButtons result={shown} /> : undefined}
+      summary={summary && pane === 'result' ? <span title={summary}>{summary}</span> : undefined}
+      exportActions={shown ? <ResultExportButtons result={shown} /> : undefined}
       message={message && !messageError ? <p className="db-muted db-result-inline-note" role="status">{message}</p> : undefined}
     >
-      {result?.steps?.length ? <SqlReceipts result={result} /> : shown ? <ReadonlyResultGrid result={shown} /> : null}
+      {result?.steps?.length ? <SqlReceipts result={result} catalog={resultCatalog} /> : shown ? <ReadonlyResultGrid result={shown} catalog={resultCatalog} valueContext={connection.dialect==='oracle'?{bridge,connection}:undefined} /> : null}
     </QueryResultFrame>}
   />
 }

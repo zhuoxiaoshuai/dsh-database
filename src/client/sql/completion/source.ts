@@ -3,7 +3,7 @@ import { skipRegion } from '../../../shared/sql-lex.ts'
 import type { EditorView } from '@codemirror/view'
 import type { Connection, Dialect } from '../../../shared/workbench.ts'
 import type { SchemaCache } from '../../schema/schema-cache.ts'
-import { analyzeContext, buildCompletion, isInsideCommentOrLiteral, locateStatement, resolveScope, shouldOfferCompletions, suggestionMatches, suggestionScore, type QueryScope, type Suggestion } from './engine.ts'
+import { analyzeContext, buildCompletion, isInsideCommentOrLiteral, locateCompletionStatement, resolveScope, shouldOfferCompletions, suggestionMatches, suggestionScore, type QueryScope, type Suggestion } from './engine.ts'
 
 export { opensTableSlot } from './engine.ts'
 
@@ -33,7 +33,7 @@ export type CompletionLive = {
 const EXPLICIT_WAIT_MS = 500
 const EXPLICIT_WAIT_TABLES = 4
 
-type CompletionOption = { label: string; apply: string; type?: string; detail?: string; boost: number }
+type CompletionOption = { label: string; apply: string; type?: string; detail?: string; info?: string; boost: number }
 
 const COMPLETION_ICON: Record<string, string> = { table: 'namespace', column: 'property', keyword: 'keyword' }
 
@@ -57,12 +57,9 @@ function ensureMetadata(live: CompletionLive, scope: QueryScope): void {
   for (const [schemaName, names] of grouped) live.cache.prefetchColumns(live.connection, schemaName, names)
 }
 
-export function ensureCompletionMetadata(live: CompletionLive, sql: string): void {
-  ensureMetadata(live, resolveScope(sql, live.dialect))
-}
 
 function statementAt(sql: string, pos: number, dialect: Dialect) {
-  const statement = locateStatement(sql, pos, dialect)
+  const statement = locateCompletionStatement(sql, pos, dialect)
   return { statement, offset: pos - statement.start }
 }
 
@@ -70,9 +67,23 @@ function rankSuggestions(typed: string, suggestions: Suggestion[]): CompletionOp
   return suggestions
     .filter(item => suggestionMatches(typed, item))
     .sort((a, b) => suggestionScore(typed, b) - suggestionScore(typed, a) || b.boost - a.boost || a.label.localeCompare(b.label))
-    .map(item => ({
-      label: item.label, apply: item.insert, type: COMPLETION_ICON[item.kind] || item.kind, detail: item.detail, boost: item.boost,
-    }))
+    .map(item => {
+      // 列表项在窄面板里会被省略号截断，键盘上下选中时只看得到半截。
+      // 只有可能截断（名称/说明偏长）或注释与说明不同时，才补一份完整说明（Completion.info），
+      // 否则每个候选都挂一块说明面板，反而把列表挤得更窄。
+      const truncated = item.label.length > 24 || (item.detail?.length ?? 0) > 24
+      const lines = truncated || (item.comment && item.comment !== item.detail)
+        ? [
+          ...(truncated ? [`名称：${item.label}`] : []),
+          ...(item.detail ? [`详情：${item.detail}`] : []),
+          ...(item.comment && item.comment !== item.detail ? [`注释：${item.comment}`] : []),
+        ]
+        : []
+      return {
+        label: item.label, apply: item.insert, type: COMPLETION_ICON[item.kind] || item.kind, detail: item.detail, boost: item.boost,
+        ...(lines.length ? { info: lines.join('\n') } : {}),
+      }
+    })
 }
 
 function computeFromScope(live: CompletionLive, statementSql: string, offset: number, typed: string, explicit: boolean, scope: QueryScope): { options: CompletionOption[]; pending: string[] } | null {
@@ -91,7 +102,7 @@ function computeFromScope(live: CompletionLive, statementSql: string, offset: nu
       if (!live.connection || !live.cache) return undefined
       const schemaName = database || live.schema
       if (!schemaName) return undefined
-      const detail = live.cache.detailSnapshot(live.connection, schemaName, name)
+      const detail = live.cache.columnsSnapshot(live.connection, schemaName, name)
       return detail?.columns?.map(column => ({ name: String(column.name || ''), type: String(column.type || ''), comment: String(column.comment || '') }))
     },
   })
@@ -99,15 +110,10 @@ function computeFromScope(live: CompletionLive, statementSql: string, offset: nu
 }
 
 export function computeCompletion(live: CompletionLive, sql: string, pos: number, typed: string, explicit: boolean): { options: CompletionOption[]; pending: string[] } | null {
-  const statement = locateStatement(sql, pos, live.dialect)
-  const offset = pos - statement.start
+  const { statement, offset } = statementAt(sql, pos, live.dialect)
   return computeFromScope(live, statement.sql, offset, typed, explicit, resolveScope(statement.sql, live.dialect, offset))
 }
 
-export function completionOptionsFromCache(live: CompletionLive, sql: string, pos: number, typed: string, explicit: boolean) {
-  const computed = computeCompletion(live, sql, pos, typed, explicit)
-  return computed && computed.options.length ? computed.options : null
-}
 
 function listedOptions(live: CompletionLive, sql: string, pos: number): CompletionOption[] {
   const typed = completionIdentifierRange(sql, pos, live.dialect).typed
@@ -155,7 +161,7 @@ export function completionRefreshAction(input: {
   if (analyzed.type === 'column' && analyzed.lastKeyword === 'INTO') {
     const scope = resolveScope(statement.sql, live.dialect, offset)
     const ready = scope.tables
-      .filter(ref => live.cache?.detailSnapshot(live.connection!, ref.database || live.schema, ref.table)?.columns?.length)
+      .filter(ref => live.cache?.columnsSnapshot(live.connection!, ref.database || live.schema, ref.table)?.columns?.length)
       .map(ref => ref.table.toLowerCase())
       .sort()
       .join('\0')
@@ -208,7 +214,7 @@ export function createEditorCompletionRefresh() {
 async function waitForColumns(live: CompletionLive, tables: string[]): Promise<void> {
   const cache = live.cache, connection = live.connection
   if (!cache || !connection || !live.schema) return
-  const loads = tables.slice(0, EXPLICIT_WAIT_TABLES).map(name => cache.loadTable(connection, live.schema, name, { batched: true }).then(() => {}).catch(() => {}))
+  const loads = tables.slice(0, EXPLICIT_WAIT_TABLES).map(name => cache.loadColumns(connection, live.schema, name, { batched: true }).then(() => {}).catch(() => {}))
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, EXPLICIT_WAIT_MS) })
   try {
@@ -226,25 +232,15 @@ export function createSqlCompletionSource(getLive: () => CompletionLive) {
     ensureMetadata(live, resolveScope(statement.sql, live.dialect))
     const scope = resolveScope(statement.sql, live.dialect, offset)
     const word = completionIdentifierRange(text, context.pos, live.dialect)
-    const compute = () => {
-      if (context.aborted) return null
-      const computed = computeFromScope(live, statement.sql, offset, word.typed, context.explicit, scope)
-      if (!computed?.options.length) return null
+    // 同一份候选只组装一次：等待列元数据后重算时才重新走 computeFromScope。
+    const finish = (computed: { options: CompletionOption[]; pending: string[] } | null) => {
+      if (context.aborted || !computed?.options.length) return null
       const options = word.quote ? computed.options.map(item => ({ ...item, apply: item.type === 'keyword' ? item.apply : word.quote + item.apply.replaceAll(word.quote, word.quote + word.quote) + word.quote })) : computed.options
       return { from: word.from, to: word.to, options, filter: false }
     }
     const computed = computeFromScope(live, statement.sql, offset, word.typed, context.explicit, scope)
     // Warm metadata is synchronous, so an available list does not become pending again.
-    if (context.explicit && computed?.pending.length) return waitForColumns(live, computed.pending).then(compute)
-    return compute()
+    if (context.explicit && computed?.pending.length) return waitForColumns(live, computed.pending).then(() => finish(computeFromScope(live, statement.sql, offset, word.typed, context.explicit, scope)))
+    return finish(computed)
   }
-}
-
-export function shouldRefreshEditorCompletions(live: CompletionLive, sql: string, pos: number, focused: boolean): boolean {
-  if (!focused || !live.connection || !live.cache) return false
-  if (isInsideCommentOrLiteral(sql, pos, live.dialect)) return false
-  const { statement, offset } = statementAt(sql, pos, live.dialect)
-  const analyzed = analyzeContext(statement.sql, offset, live.dialect)
-  const prefix = statement.sql.slice(0, offset).match(IDENT_PREFIX)?.[0] || ''
-  return shouldOfferCompletions(prefix, analyzed.type === 'table' || !!analyzed.qualifier || (analyzed.type === 'column' && analyzed.lastKeyword === 'INTO'), analyzed)
 }

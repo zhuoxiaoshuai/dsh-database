@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { SqlCmdBar } from './sql-cmdbar.tsx'
 import { SqlEditor } from './editor.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import { ExecutionWorkbench } from './workspace/source/execution-workbench.tsx'
@@ -6,7 +7,7 @@ import type { Connection } from '../shared/workbench.ts'
 import { prepareSqlFormat } from '../shared/sql-format.ts'
 import type { SqlEditorFormatRequest, SqlEditorHandle } from './sql/editor-format.ts'
 import { AiControlBar } from './workspace/source/ai-control-bar.tsx'
-import { ActionMenu } from './workspace/parts/overlay/action-menu.tsx'
+import { useWorkbenchConfirm } from './workspace/parts/overlay/confirm.tsx'
 
 export type SqlQueryActions = {
   run: boolean
@@ -34,6 +35,7 @@ const defaultActions: SqlQueryActions = {
 
 export type SqlRunWorkspaceAiProps = {
   controller: 'ai' | 'user'
+  saveState?: string
   pending?: 'ai' | 'user'
   connectionName: string
   target: string
@@ -55,7 +57,6 @@ export function SqlRunWorkspace({
   onRunAll,
   onExplain,
   busy = false,
-  runProgress,
   hasSelection = false,
   onCancel,
   onFormat,
@@ -66,12 +67,15 @@ export function SqlRunWorkspace({
   canSave,
   canExplain,
   actions: actionsPatch,
+  iconActions = false,
+  readOnly = false,
   toolbarStart,
   toolbarExtra,
   toolbarEnd,
   ai,
   editorExtra,
   resultFrame,
+  resultHint,
   resultOpen: controlledOpen, resultKey,
   onResultOpenChange,
   editorOpen: controlledEditorOpen,
@@ -91,7 +95,6 @@ export function SqlRunWorkspace({
   onRunAll?(): void
   onExplain?(selection?: string): void
   busy?: boolean
-  runProgress?: string
   hasSelection?: boolean
   onCancel?(): void
   onFormat?(request: SqlEditorFormatRequest): Promise<void>
@@ -102,12 +105,18 @@ export function SqlRunWorkspace({
   canSave?: boolean
   canExplain?: boolean
   actions?: Partial<SqlQueryActions>
+  /** 为 true 时动作全部平铺为图标按钮，不再折叠进“更多”菜单。 */
+  iconActions?: boolean
+  /** 只读：正文禁止编辑，保存动作禁用。 */
+  readOnly?: boolean
   toolbarStart?: React.ReactNode
   toolbarExtra?: React.ReactNode
   toolbarEnd?: React.ReactNode
   ai?: SqlRunWorkspaceAiProps
   editorExtra?: React.ReactNode
   resultFrame: React.ReactElement
+  /** 结果收起时恢复条上的可发现提示（如「8 行」）。 */
+  resultHint?: React.ReactNode
   resultKey?: string
   resultOpen?: boolean
   onResultOpenChange?(open: boolean): void
@@ -118,7 +127,7 @@ export function SqlRunWorkspace({
 }): React.ReactElement {
   const actions = { ...defaultActions, ...actionsPatch }
   const runDisabled = busy || !connection.live || (canRun === false) || !sql.trim()
-  const saveDisabled = busy || (canSave === false) || !sql.trim()
+  const saveDisabled = busy || readOnly || (canSave === false) || !sql.trim()
   const explainDisabled = busy || !connection.live || (canExplain === false) || !sql.trim()
   const formatRef = useRef<SqlEditorHandle>(null)
   const formatting = useRef<Promise<void>>()
@@ -141,46 +150,63 @@ export function SqlRunWorkspace({
     formatting.current = task
     void task.finally(() => { if (formatting.current === task) formatting.current = undefined })
   }
-  const handleClear = () => {
+  const { confirm, confirmation } = useWorkbenchConfirm()
+  const handleClear = async () => {
+    // E §4 F4：清空不可撤销，先二次确认；确认前编辑器与结果保持原样。
+    const ok = await confirm({
+      title: '清空查询与结果',
+      body: '清空后编辑器正文与本次执行结果都会被移除，且无法撤销。',
+      confirmLabel: '清空',
+      danger: true,
+    })
+    if (!ok) return
+    // 先让编辑器以用户编辑事务清空（进 undo 栈），再清结果；顺序反了会被外部同步覆盖且无法撤销。
+    formatRef.current?.clear()
     if (onClear) { onClear(); return }
     onChange('')
   }
   const run = () => onRun?.(undefined, hasSelection ? 'current' : 'all')
-  const railRun = <>
-    {actions.run && <button type="button" className="db-text-button" disabled={runDisabled} onClick={run}>{hasSelection ? '执行选中' : '运行'}</button>}
-    {actions.cancel && onCancel && busy && <button type="button" className="db-text-button" onClick={onCancel}>停止</button>}
-    {runProgress && <span className="db-muted" role="status">{runProgress}</span>}
-  </>
   const toolbar = <div className="db-catalog-tools db-sql-toolbar">
     {toolbarStart}
-    {actions.run && <button type="button" className="db-sql-toolbar-btn db-primary" disabled={runDisabled} onClick={run}>{hasSelection ? '执行选中' : '运行'}</button>}
-    {actions.cancel && onCancel && busy && <button type="button" className="db-sql-toolbar-btn" onClick={onCancel}>停止</button>}
-    {actions.format && <button type="button" className="db-sql-toolbar-btn" disabled={busy} onClick={handleFormat}>{formatSelection ? '格式化选中' : '格式化全文'}</button>}
+    <SqlCmdBar
+      actions={actions}
+      busy={busy}
+      hasSelection={hasSelection}
+      runDisabled={runDisabled}
+      explainDisabled={explainDisabled}
+      saveDisabled={saveDisabled}
+      sql={sql}
+      formatSelection={formatSelection}
+      iconActions={iconActions}
+      onRun={run}
+      onCancel={onCancel}
+      onExplain={onExplain}
+      onRunAll={onRunAll}
+      onSave={onSave}
+      onApply={onApply}
+      onFormat={handleFormat}
+      onClear={handleClear}
+    />
     {formatError && <span className="db-error" role="alert">{formatError}</span>}
-    {actions.explain && onExplain && <button type="button" className="db-sql-toolbar-btn" disabled={explainDisabled} onClick={() => onExplain()}>解释</button>}
-    {runProgress && <span className="db-muted db-sql-run-progress" role="status">{runProgress}</span>}
-    <ActionMenu label="更多查询操作">
-      {actions.runAll && <button role="menuitem" type="button" disabled={runDisabled} onClick={() => onRunAll?.()}>运行全部</button>}
-      {actions.save && onSave && <button role="menuitem" type="button" disabled={saveDisabled} onClick={onSave}>保存</button>}
-      {actions.clear && <button role="menuitem" type="button" disabled={busy || !sql} onClick={handleClear}>清空</button>}
-    </ActionMenu>
-    {actions.applyToQuery && onApply && <button type="button" className="db-sql-toolbar-btn" onClick={onApply}>复制到当前查询</button>}
     {toolbarExtra}
-    {actions.ai && ai && <AiControlBar pending={ai.pending} controller={ai.controller} connectionName={ai.connectionName} target={ai.target} onTakeover={ai.onTakeover} onReturnAi={ai.onReturnAi} />}
+    {actions.ai && ai && <AiControlBar saveState={ai.saveState} pending={ai.pending} controller={ai.controller} connectionName={ai.connectionName} target={ai.target} onTakeover={ai.onTakeover} onReturnAi={ai.onReturnAi} />}
     {toolbarEnd}
   </div>
-  return <ExecutionWorkbench
-    className={className}
-    resultKey={resultKey}
-    toolbar={toolbar}
-    editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} connection={connection} cache={cache} visible={visible} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} /></div>{editorExtra}</>}
-    result={resultFrame}
-    rail={railRun}
-    resultOpen={controlledOpen}
-    onResultOpenChange={onResultOpenChange}
-    editorOpen={controlledEditorOpen}
-    onEditorOpenChange={onEditorOpenChange}
-    editorRatio={controlledRatio}
-    onRatioChange={onRatioChange}
-  />
+  return <>
+    {confirmation}
+    <ExecutionWorkbench
+      className={className}
+      resultKey={resultKey}
+      toolbar={toolbar}
+      editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} /></div>{editorExtra}</>}
+      result={resultFrame}
+      resultHint={resultHint}
+      resultOpen={controlledOpen}
+      onResultOpenChange={onResultOpenChange}
+      editorOpen={controlledEditorOpen}
+      onEditorOpenChange={onEditorOpenChange}
+      editorRatio={controlledRatio}
+      onRatioChange={onRatioChange}
+    />
+  </>
 }

@@ -1,4 +1,7 @@
-export const SQL_PANE_GUTTER = 14
+// 设计 main-v2#L218 .split：4px 线 + 1px 下边框，合计 5px（原 14px 满色带属自创形态）。
+export const SQL_PANE_GUTTER = 5
+/** 结果收起后的恢复条高度（设计 spec-v2#L511：24px 整条可点，禁止把拖拽缝当恢复条）。 */
+export const SQL_RESULT_RESTORE = 24
 export const SQL_EDITOR_LINE = 22
 export const SQL_EDITOR_MIN_LINES = 3
 export const SQL_EDITOR_MIN = SQL_EDITOR_LINE * SQL_EDITOR_MIN_LINES
@@ -55,7 +58,7 @@ export function splitGridRows(
     const editor = Math.round(available * safeRatio)
     return `${editor}px ${gutter}px minmax(0,1fr)`
   }
-  if (editorOpen) return `minmax(0,1fr) ${gutter}px`
+  if (editorOpen) return `minmax(0,1fr) ${SQL_RESULT_RESTORE}px`
   if (resultOpen) return `${gutter}px minmax(0,1fr)`
   return `${gutter}px`
 }

@@ -27,9 +27,14 @@ export async function refreshCatalogLayer(cache: SchemaCache, connection: Connec
 export function sameWorkspaceConnection(a: Connection, b: Connection): boolean {
   return a.id === b.id
     && a.generation === b.generation
+    && a.configRevision === b.configRevision
     && a.live === b.live
     && a.health === b.health
     && a.desiredState === b.desiredState
+    && (a.folderId || '') === (b.folderId || '')
+    && a.recoveryPaused === b.recoveryPaused && a.closing === b.closing
+    && a.recentFault?.at === b.recentFault?.at
+    && JSON.stringify(a.resources) === JSON.stringify(b.resources)
     && JSON.stringify(a.lifecycle) === JSON.stringify(b.lifecycle)
     && a.version === b.version
     && a.database === b.database
@@ -43,57 +48,38 @@ export function mergeWorkspaceConnections(previous: Connection[], listed: Connec
   return mergeListed(previous, listed, blendLiveConnection)
 }
 
-/** 切对话时换成该对话的 SQL/AI，保留连接身份和可见库。 */
-export function mergeSessionConnections(previous: Connection[], listed: Connection[]): Connection[] {
-  return mergeListed(previous, listed, takeSessionWorkbench)
-}
-
-function mergeListed(previous: Connection[], listed: Connection[], blend: (previous: Connection, next: Connection) => Connection): Connection[] {
-  const next = new Map(listed.map(row => [row.id, row]))
-  const merged: Connection[] = []
-  const seen = new Set<string>()
-  for (const row of previous) {
-    const fresh = next.get(row.id)
-    if (!fresh) continue
-    seen.add(row.id)
-    next.delete(row.id)
-    if (sameWorkspaceConnection(row, fresh)) merged.push(row)
-    else merged.push(blend(row, fresh))
+/**
+ * 合并一次连接快照：空列表必须连续两次才采纳。
+ * 一次异常轮询（宿主重读、竞态）不得让连接列表瞬时变空——那会卸载整个工作台，连带销毁目录缓存并全量重拉。
+ */
+export function mergeSnapshotConnections(previous: Connection[], listed: Connection[], emptyStreak = 0): { connections: Connection[]; emptyStreak: number } {
+  if (!previous.length) return { connections: listed, emptyStreak: 0 }
+  if (!listed.length) {
+    const streak = emptyStreak + 1
+    return { connections: streak < 2 ? previous : listed, emptyStreak: streak }
   }
-  for (const row of next.values()) if (!seen.has(row.id)) merged.push(row)
-  return merged
+  return { connections: mergeWorkspaceConnections(previous, listed), emptyStreak: 0 }
 }
 
-const sessionWorkbenchKeys = ['schema', 'view', 'queryTabs', 'activeTabId', 'aiDocument', 'history', 'templates'] as const
-
-function takeSessionWorkbench(previous: Connection, next: Connection): Connection {
-  const blended = blendLiveConnection(previous, next)
-  const workbench = { ...blended.workbench }
-  const source = next.workbench
-  if (source?.schema === undefined) delete workbench.schema
-  else workbench.schema = source.schema
-  if (source?.view === undefined) delete workbench.view
-  else workbench.view = source.view
-  if (source?.queryTabs === undefined) delete workbench.queryTabs
-  else workbench.queryTabs = source.queryTabs
-  if (source?.activeTabId === undefined) delete workbench.activeTabId
-  else workbench.activeTabId = source.activeTabId
-  if (source?.aiDocument === undefined) delete workbench.aiDocument
-  else workbench.aiDocument = source.aiDocument
-  if (source?.history === undefined) delete workbench.history
-  else workbench.history = source.history
-  if (source?.templates === undefined) delete workbench.templates
-  else workbench.templates = source.templates
-  const connection = { ...blended }
-  if (Object.keys(workbench).length) connection.workbench = workbench
-  else delete connection.workbench
-  return connection
+/** 顺序以服务端 listed 为准，避免拖拽排序/文件夹归类被本地旧顺序覆盖；未变化的对象保持引用。 */
+function mergeListed(previous: Connection[], listed: Connection[], blend: (previous: Connection, next: Connection) => Connection): Connection[] {
+  const byId = new Map(previous.map(row => [row.id, row]))
+  const merged: Connection[] = []
+  for (const fresh of listed) {
+    const old = byId.get(fresh.id)
+    merged.push(old ? (sameWorkspaceConnection(old, fresh) ? old : blend(old, fresh)) : fresh)
+  }
+  return merged
 }
 
 /** 登录/轮询回来的连接不要盖掉本地连接树下一级可见项。空数组表示显示全部，不能用 ?? 回退到服务端旧值。 */
 export function blendLiveConnection(previous: Connection, next: Connection): Connection {
   const workbench = { ...previous.workbench, ...next.workbench }
-  if (previous.workbench && Object.hasOwn(previous.workbench, 'visibleSchemas')) workbench.visibleSchemas = previous.workbench.visibleSchemas
-  else if (!workbench.visibleSchemas?.length) delete workbench.visibleSchemas
-  return { ...previous, ...next, workbench }
+  if (next.workbench?.visibleSchemas?.length) workbench.visibleSchemas = next.workbench.visibleSchemas
+  else delete workbench.visibleSchemas
+  const connection = { ...previous, ...next, workbench }
+  // folderId 属于工作区归类，以服务端为准：移回根级时 spread 不会删除旧值。
+  if (next.folderId) connection.folderId = next.folderId
+  else delete connection.folderId
+  return connection
 }

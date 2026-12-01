@@ -1,6 +1,6 @@
 import {DrawerClose} from './workspace/parts/layout/drawer-chrome.tsx'
 import {ResourceError} from './workspace/parts/feedback/resource-error.tsx'
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Connection } from '../shared/workbench.ts'
 import { useDragResize } from './workspace/parts/hooks/use-drag-resize.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
@@ -19,10 +19,8 @@ function clampPaneWidth(width: number, rowWidth: number): number {
   return Math.min(max, Math.max(min, width))
 }
 
-function fieldLabel(column: Record<string, unknown>): string {
-  const name = String(column.name ?? '')
-  const comment = String(column.comment ?? '').trim()
-  return comment ? `${name} (${comment})` : name
+function fieldComment(column: Record<string, unknown>): string {
+  return String(column.comment ?? '').trim()
 }
 
 export function TableStructurePane({
@@ -42,8 +40,10 @@ export function TableStructurePane({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(!cached)
   const applyWidth = (next: number) => {
-    widthRef.current = next
-    setWidth(next)
+    // 宽度取整：拖动差值来自 clientX，缩放屏上是小数。
+    const aligned = Math.round(next)
+    widthRef.current = aligned
+    setWidth(aligned)
   }
   const onResize = useDragResize((start, next) => {
     const row = paneRef.current?.parentElement?.clientWidth || 0
@@ -75,14 +75,15 @@ export function TableStructurePane({
       <h3>{table}<DrawerClose label="关闭表结构" close={onClose}/></h3>
       {busy && <p className="db-info-note" role="status">正在读取字段…</p>}
       {error && <ResourceError message={error}/>}
-      {detail && <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th></tr></thead>
+      {detail && <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th><th>注释</th></tr></thead>
         <tbody>{(detail.columns || []).map(column => <tr key={String(column.name)}>
-          <td>{fieldLabel(column)}</td>
+          <td>{String(column.name ?? '')}</td>
           <td>{String(column.type || '')}</td>
           <td>{String(column.nullable ?? '')}</td>
           <td>{String(column.key || column.columnKey || '')}</td>
           <td>{column.defaultValue === undefined || column.defaultValue === null ? 'NULL' : String(column.defaultValue)}</td>
           <td>{String(column.extra || '')}</td>
+          <td>{fieldComment(column)}</td>
         </tr>)}</tbody></table></div>}
     </div>
   </div>

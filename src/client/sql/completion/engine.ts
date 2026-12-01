@@ -1,6 +1,6 @@
 import type { Dialect } from '../../../shared/workbench.ts'
 import { dialectCapabilities } from '../../../shared/dialect-capabilities.ts'
-import { skipRegion } from '../../../shared/sql-lex.ts'
+import { locateStatement, skipRegion, type StatementRange } from '../../../shared/sql-lex.ts'
 
 export { enumerateStatements, isInsideCommentOrLiteral, locateStatement, type StatementRange } from '../../../shared/sql-lex.ts'
 
@@ -384,6 +384,91 @@ export function resolveScope(sql: string, dialect: Dialect = 'mysql', offset?: n
   return toScope(collected.tables.filter(item => inScopeAt(item, cursor)))
 }
 
+type SegmentKind = 'select' | 'with' | 'insert' | 'update' | 'delete' | 'set' | 'other'
+const STATEMENT_STARTERS = new Set(['SELECT', 'WITH', 'INSERT', 'REPLACE', 'UPDATE', 'DELETE'])
+const SET_OPERATOR_TAIL = new Set(['UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'ALL', 'DISTINCT'])
+
+function segmentKindOf(keyword: string): SegmentKind {
+  const value = keyword.toUpperCase()
+  if (value === 'SELECT') return 'select'
+  if (value === 'WITH') return 'with'
+  if (value === 'INSERT' || value === 'REPLACE') return 'insert'
+  if (value === 'UPDATE') return 'update'
+  if (value === 'DELETE') return 'delete'
+  if (value === 'SET') return 'set'
+  return 'other'
+}
+
+/** 顶层关键字能否开启新语句：当前语句已完整，且不在集合操作 / FOR UPDATE / ON DUPLICATE KEY 的续接位置。 */
+function startsNewStatement(keyword: string, complete: boolean, prev?: Token): boolean {
+  if (!STATEMENT_STARTERS.has(keyword) || !complete) return false
+  const previous = prev?.value.toUpperCase() || ''
+  if (keyword === 'SELECT') return !SET_OPERATOR_TAIL.has(previous)
+  if (keyword === 'UPDATE') return previous !== 'FOR' && previous !== 'KEY'
+  return true
+}
+
+/** 把分号段再按顶层语句起始关键字切分；括号内与字符串/注释不参与（tokenize 已跳过后者）。 */
+function splitSubStatements(sql: string, dialect: Dialect): { start: number; end: number }[] {
+  const cuts: number[] = []
+  let depth = 0
+  let kind: SegmentKind = 'other'
+  let complete = false
+  let prev: Token | undefined
+  let started = false
+  for (const token of tokenize(sql, dialect)) {
+    if (token.type === 'punct' && token.value === '(') { depth += 1; continue }
+    if (token.type === 'punct' && token.value === ')') { depth = Math.max(0, depth - 1); continue }
+    if (depth > 0) continue
+    if (!started) {
+      started = true
+      if (token.type === 'kw') {
+        kind = segmentKindOf(token.value)
+        complete = kind === 'set'
+      }
+      prev = token
+      continue
+    }
+    if (token.type === 'kw') {
+      const keyword = token.value.toUpperCase()
+      if (startsNewStatement(keyword, complete, prev)) {
+        cuts.push(token.from)
+        kind = segmentKindOf(keyword)
+        complete = kind === 'set'
+        prev = token
+        continue
+      }
+      if (keyword === 'FROM' && (kind === 'select' || kind === 'with' || kind === 'delete' || kind === 'insert')) complete = true
+      else if (keyword === 'SET' && kind === 'update') complete = true
+      else if (keyword === 'VALUES' && kind === 'insert') complete = true
+    }
+    prev = token
+  }
+  const segments: { start: number; end: number }[] = []
+  let start = 0
+  for (const cut of cuts) {
+    segments.push({ start, end: cut })
+    start = cut
+  }
+  segments.push({ start, end: sql.length })
+  return segments
+}
+
+/**
+ * 补全专用的语句定位：先按分号切段，再在段内按顶层语句起始关键字收缩到光标所在语句。
+ * 只影响补全作用域，不改 Host 的 `splitStatements` 执行切分。
+ */
+export function locateCompletionStatement(sql: string, offset: number, dialect: Dialect = 'mysql'): StatementRange {
+  const range = locateStatement(sql, offset, dialect)
+  // 单语句（含 INSERT...SELECT 这类双关键字但不会切分的语句）无需再 tokenize，避免补全高频路径重复解析。
+  if ((range.sql.match(/\b(?:SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE|SET)\b/gi)?.length || 0) < 2) return range
+  const local = Math.max(0, Math.min(offset, sql.length)) - range.start
+  const segments = splitSubStatements(range.sql, dialect)
+  if (segments.length < 2) return range
+  const hit = segments.find(item => local >= item.start && local < item.end) || segments[segments.length - 1]
+  return { start: range.start + hit.start, end: range.start + hit.end, sql: range.sql.slice(hit.start, hit.end) }
+}
+
 function lastKeyword(before: Token[]): Token | undefined {
   return [...before].reverse().find(token => token.type === 'kw')
 }
@@ -497,7 +582,9 @@ function finish(suggestions: Suggestion[], pending: string[]): CompletionResult 
 }
 
 function columnSuggestion(column: CatalogColumn, insert: string, detail: string | undefined, boost: number): Suggestion {
-  return { label: insert.includes('.') ? insert : column.name, insert, kind: 'column', detail: [detail, column.comment].filter(Boolean).join(' · ') || undefined, comment: column.comment, boost }
+  // 列表只显示列名本身：多表查询原先会把标签直接写成「别名.列名」，候选一长就被省略号截断，
+  // 同一屏里根本分不清选哪一个。前缀仍用于插入，来源表写在 detail 里（「别名 · 类型」）。
+  return { label: column.name, insert, kind: 'column', detail: [detail, column.comment].filter(Boolean).join(' · ') || undefined, comment: column.comment, boost }
 }
 
 function suggestTables(tables: CatalogTable[], allowViews: boolean): Suggestion[] {
@@ -602,9 +689,6 @@ export function buildCompletion(input: {
   return finish(keywordSuggestions(30, dialect), pending)
 }
 
-export function buildSuggestions(input: Parameters<typeof buildCompletion>[0]): Suggestion[] {
-  return buildCompletion(input).suggestions
-}
 
 function keywordSuggestions(boost: number, dialect: Dialect): Suggestion[] {
   const extra = dialectCapabilities(dialect).paginationKeywords

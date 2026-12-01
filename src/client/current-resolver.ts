@@ -1,30 +1,10 @@
-/**
- * 安全读取 uiSession。
- * cordis 对未 inject 的属性访问会抛；旧宿主没有该服务，写进 inject 会挂起激活。
- */
+import type { Context } from '@deepseek-ai/cordis'
+import type { UiSessionService } from '@deepseek-ai/dsh-client-ui-session/client'
 
-/** uiSession.adapter.current 快照。 */
-export type UiCurrentSnapshot = {
-  key?: unknown
-}
+/** uiSession.adapter.current 的权威快照。 */
+export type UiCurrentSnapshot = ReturnType<UiSessionService['adapter']['current']['getSnapshot']>
 
-/** uiSession.adapter.current 的 binding source。 */
-export type UiCurrentFeed = {
-  subscribe(fn: () => void): () => void
-  getSnapshot(): UiCurrentSnapshot
-}
-
-/** 只依赖 adapter.current。禁止把 uiSession 写进 inject。 */
-export type UiSessionLike = {
-  adapter: {
-    current: UiCurrentFeed
-  }
-}
-
-export function getUiSession(ctx: unknown): UiSessionLike | undefined {
-  try {
-    return (ctx as { uiSession?: UiSessionLike }).uiSession
-  } catch {
-    return undefined
-  }
+/** 当前 0.2.x 宿主显式注入 uiSession；缺失服务由 Cordis 激活契约直接报错。 */
+export function getUiSession(ctx: Context): UiSessionService {
+  return ctx.uiSession
 }

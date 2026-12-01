@@ -12,6 +12,26 @@ function guardCompletionKey(run: (view: EditorView) => boolean) {
   }
 }
 
+/** 候选列表项被省略号截断时，把完整「名称 + 说明」挂成 title：鼠标悬停即可看到全量。 */
+function completionTitles() {
+  return ViewPlugin.define(view => {
+    let frame = 0
+    const sync = () => {
+      frame = 0
+      for (const item of view.dom.ownerDocument.querySelectorAll<HTMLElement>('.cm-tooltip-autocomplete li')) {
+        const label = item.querySelector('.cm-completionLabel')?.textContent || ''
+        const detail = item.querySelector('.cm-completionDetail')?.textContent || ''
+        const text = detail ? `${label}    ${detail}` : label
+        if (text && item.title !== text) item.title = text
+      }
+    }
+    return {
+      update() { if (!frame) frame = requestAnimationFrame(sync) },
+      destroy() { if (frame) cancelAnimationFrame(frame) },
+    }
+  })
+}
+
 /** The editor owns this interaction and must dispose it when destroyed. */
 export function createCompletionInteraction(source: CompletionSource | readonly CompletionSource[], options: {
   onClose?(view: EditorView): void
@@ -38,6 +58,7 @@ export function createCompletionInteraction(source: CompletionSource | readonly 
         return { destroy() { stop(); style.remove() } }
       }),
       tooltips({ parent: document.body }),
+      completionTitles(),
       autocompletion({
         override: typeof source === 'function' ? [source] : source,
         activateOnTyping: true,
@@ -48,6 +69,7 @@ export function createCompletionInteraction(source: CompletionSource | readonly 
         tooltipClass: () => themeClass,
       }),
       Prec.highest(keymap.of([
+        { key: 'Ctrl-Space', run: guardCompletionKey(view => completionStatus(view.state) === 'active' || startCompletion(view)) },
         { key: 'Ctrl-Shift-Space', run: view => completionStatus(view.state) === 'active' || startCompletion(view) },
         { mac: 'Alt-`', run: view => completionStatus(view.state) === 'active' || startCompletion(view) },
         { mac: 'Alt-i', run: view => completionStatus(view.state) === 'active' || startCompletion(view) },

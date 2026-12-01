@@ -9,7 +9,11 @@ export type SqlEditorFormatRequest = {
   range?: SqlFormatRange
   apply(result: SqlFormatResult): void
 }
-export type SqlEditorHandle = { captureFormat(): SqlEditorFormatRequest }
+export type SqlEditorHandle = {
+  captureFormat(): SqlEditorFormatRequest
+  /** 清空走编辑器事务（进 undo 栈），供工具条“清空”按钮复用。 */
+  clear(): void
+}
 
 export function sqlFormatTransaction(state: EditorState, result: SqlFormatResult): TransactionSpec {
   const end = result.from + result.insert.length

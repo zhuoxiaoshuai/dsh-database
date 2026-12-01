@@ -4,14 +4,19 @@ import { createPortal } from 'react-dom'
 import { useWorkbenchTheme } from '../workspace/parts/theme/use-workbench-theme.ts'
 import { placeCopyMenu, type MenuPlacement } from './placement.ts'
 
-export type CopyAction = 'cell' | 'field' | 'rows' | 'insert' | 'tsv-fields' | 'tsv-values' | 'tsv-both' | 'comma-fields' | 'comma-values' | 'comma-both'
+export type CopyAction = 'cell' | 'field' | 'rows' | 'insert' | 'update' | 'tsv-fields' | 'tsv-values' | 'tsv-both' | 'comma-fields' | 'comma-values' | 'comma-both'
 type Submenu = 'tsv' | 'comma'
 
-export function GridCopyMenu({ x, y, anchor, header, extra, onPick, onClose }: {
+export function GridCopyMenu({ x, y, anchor, header, rowMode, insertHint, updateHint, extra, onPick, onClose }: {
   x: number
   y: number
   anchor: HTMLElement | null
   header?: boolean
+  /** 行号区右键：菜单只保留「整行」语义的能力，不出现单元格级的复制/字段名。 */
+  rowMode?: boolean
+  /** 只是提示，不阻止点击：生成一份要手改的 SQL 也好过什么都不给。 */
+  insertHint?: string
+  updateHint?: string
   extra?: React.ReactNode
   onPick(action: CopyAction): void
   onClose(): void
@@ -42,7 +47,8 @@ export function GridCopyMenu({ x, y, anchor, header, extra, onPick, onClose }: {
       const height=Math.min(window.innerHeight,boundary?.bottom??window.innerHeight)-origin.top
       const local = placeCopyMenu(x-origin.left, y-origin.top, mainRect, active ? { width: flyRect?.width ?? 156, height: flyRect?.height ?? 0 } : undefined,
         itemRect ? itemRect.top - mainRect.top : 0, {width,height})
-      const next={...local,left:local.left+origin.left,top:local.top+origin.top,flyLeft:local.flyLeft+origin.left,flyTop:local.flyTop+origin.top}
+      // 指针坐标与工作台原点都可能是小数，取整后菜单文字才不会落到半像素。
+      const next={...local,left:Math.round(local.left+origin.left),top:Math.round(local.top+origin.top),flyLeft:Math.round(local.flyLeft+origin.left),flyTop:Math.round(local.flyTop+origin.top)}
       setPlace(current => Object.keys(next).every(key => next[key as keyof MenuPlacement] === current[key as keyof MenuPlacement]) ? current : next)
     }
     measure()
@@ -91,11 +97,12 @@ export function GridCopyMenu({ x, y, anchor, header, extra, onPick, onClose }: {
   const theme = useWorkbenchTheme(anchor)
   return createPortal(<div ref={layer} {...theme.attributes} style={theme.style} data-db-parent-dialog={anchor?.closest('[data-db-dialog-id]')?.getAttribute('data-db-dialog-id')} className={`db-workbench db-grid-menu-layer${theme.dark ? ' db-dark' : ''}`} onKeyDown={onKeyDown} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
     <div ref={main} className="db-dropdown db-context-menu db-grid-copy-menu" style={{left:place.left,top:place.top,maxWidth:Math.max(0,(workbenchBoundary(anchor)?.clientWidth??window.innerWidth)-16),maxHeight:Math.max(0,(workbenchBoundary(anchor)?.clientHeight??window.innerHeight)-16)}} role="menu" aria-label="结果复制菜单">
-      <button type="button" role="menuitem" onClick={() => pick(header ? 'tsv-values' : 'cell')}>复制</button>
-      <button type="button" role="menuitem" onClick={() => pick('field')}>复制字段名</button>
+      {!rowMode && <button type="button" role="menuitem" onClick={() => pick(header ? 'tsv-values' : 'cell')}>复制</button>}
+      {!rowMode && <button type="button" role="menuitem" onClick={() => pick('field')}>复制字段名</button>}
       {!header && <>
         <button type="button" role="menuitem" onClick={() => pick('rows')}>复制整行内容</button>
-        <button type="button" role="menuitem" onClick={() => pick('insert')}>整行复制为 INSERT</button>
+        <button type="button" role="menuitem" title={insertHint} onClick={() => pick('insert')}>整行复制为 INSERT{insertHint && <small> · {insertHint}</small>}</button>
+        <button type="button" role="menuitem" title={updateHint} onClick={() => pick('update')}>整行复制为 UPDATE{updateHint && <small> · {updateHint}</small>}</button>
       </>}
       <div className="db-grid-menu-divider" role="separator" />
       {(['tsv', 'comma'] as const).map(kind => <div className="db-grid-copy-sub" key={kind} onMouseEnter={() => show(kind)} onMouseLeave={hide}>

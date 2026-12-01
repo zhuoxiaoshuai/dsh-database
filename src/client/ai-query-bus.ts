@@ -1,8 +1,9 @@
+import {useWorkspaceUsage} from './workspace/parts/retained-workspace.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge, WorkspaceStorageStatus } from '../shared/workbench.ts'
 import { sameDocumentResultTarget, documentResult, ownsDocumentResult, preferLiveGrid, sqlDisplay } from '../shared/query-sync.ts'
 import type { ExecutionDocument } from '../shared/execution-document.ts'
-import { inferExecutionType, isInternalExecutionType, type DocumentExecutionResult, type DisplayResult, type ExecutionRecord, type WorkbenchEvent } from '../shared/execution.ts'
+import { inferExecutionType, isInternalExecutionType, type DocumentExecutionResult, type ExecutionRecord, type WorkbenchEvent } from '../shared/execution.ts'
 
 type ExecutionPage = { revision?: number; items: ExecutionRecord[]; events?: WorkbenchEvent[]; gap?: boolean; storage?: WorkspaceStorageStatus }
 type ExecutionListener = (page: ExecutionPage, error: string) => void
@@ -57,7 +58,7 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
   bridge: WorkspaceBridge; connection?: Connection; document: ExecutionDocument; unsaved?: boolean; conversationId?: string
 }) {
   const [current, setCurrent] = useState<DocumentExecutionResult>()
-  const [peer, setPeer] = useState<{ connectionId: string; name?: string; status: string; executionId?: string }>()
+  useWorkspaceUsage(current,false,unsaved)
   const owner = { connectionId: connection?.id || '', generation: connection?.generation, conversationId, document, unsaved }
   const ownerRef = useRef(owner); ownerRef.current = owner
   const currentRef = useRef(current)
@@ -99,10 +100,6 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
           ? { columns: [], rows: [], elapsedMs: 0, truncated: false, message: event.message } : undefined)
         accept({ identity: event.identity, executionId: event.executionId, result: payload, kind: event.kind, message: event.message })
       }
-      if (event.connectionId && event.connectionId !== ownerRef.current.connectionId && ['EXECUTION_STARTED', 'EXECUTION_FINISHED', 'EXECUTION_FAILED'].includes(event.type)) {
-        setPeer({ connectionId: event.connectionId, name: page.items.find(item => item.connectionId === event.connectionId)?.connectionName,
-          executionId: event.executionId, status: event.type === 'EXECUTION_STARTED' ? 'running' : 'done' })
-      }
     }
     if (page.gap) void hydrate()
   }, () => { void hydrate() })
@@ -110,13 +107,7 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
     if (current && !sameDocumentResultTarget(current.identity, ownerRef.current)) setCurrent(undefined)
     if (!unsaved) void hydrate()
   }, [key])
-  useEffect(() => { setPeer(undefined) }, [connection?.id, connection?.generation])
-  useEffect(() => {
-    if (!peer || peer.status !== 'done') return
-    const timer = setTimeout(() => setPeer(undefined), 8000)
-    return () => clearTimeout(timer)
-  }, [peer?.connectionId, peer?.executionId, peer?.status])
-  return { items, current: visible, stale, display: sqlDisplay(visible), accept, hydrate, peer, error, dismissPeer: () => setPeer(undefined) }
+  return { items, current: visible, stale, display: sqlDisplay(visible), accept, hydrate, error }
 }
 
 export { historyItemsForConnection } from '../shared/execution.ts'

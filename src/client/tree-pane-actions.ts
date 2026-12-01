@@ -1,6 +1,5 @@
-import type { MutableRefObject } from 'react'
-import { takePendingSchema, type PendingSchemaPick } from '../shared/workbench.ts'
 import type { TreeFocus } from './tree-focus.ts'
+import type { KnowledgeTreeAction, QueriesScope } from './workspace/workspace-action.ts'
 
 export type ObjectKind = 'table' | 'view'
 
@@ -12,16 +11,10 @@ export type TreePaneActions = {
   openObject(schema: string, table: string, kind: ObjectKind): void
   openContextMenu(event: { clientX: number; clientY: number; currentTarget?: EventTarget | null }, schema: string, table: string, kind: ObjectKind): void
   refresh(): void
-  openSql(sql?: string): void
-  openNamed(kind: 'ai' | 'templates'): void
-}
-
-export function consumePendingSchema(pendingRef: MutableRefObject<PendingSchemaPick | undefined>, connectionId: string): {
-  schema: string
-  folder?: ObjectKind
-  open?: { table: string; kind: ObjectKind }
-} {
-  const { schema, folder, open, rest } = takePendingSchema(pendingRef.current, connectionId)
-  pendingRef.current = rest
-  return { schema, folder, open }
+  /** 点左树「查询」分组：开对应库的查询列表页签；连接级没有查询入口。 */
+  openQueries(scope: QueriesScope): void
+  /** 树上的「新建查询」：复用现有新建 SQL 页签路径。 */
+  openNewQuery(): void
+  /** 树上查询条目的动作；条目内容由工作区按连接读取。 */
+  knowledge(id: string, action: KnowledgeTreeAction): void
 }
