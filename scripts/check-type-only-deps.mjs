@@ -35,6 +35,13 @@ const TYPE_ONLY_PROVIDERS = [
     ],
     impact: '插槽增强声明落空，槽位 props 退化为 any，注册方与消费方都不再有类型约束',
   },
+  {
+    name: '@deepseek-ai/dsh-client-ui-sidebar-right',
+    referencedBy: [
+      'src/client/index.tsx 通过 /client 类型入口取得 sidebarRightTabs、sidebarRight 与 PropsRuntime<sidebar.right.pane.tab> 增强',
+    ],
+    impact: '右侧栏服务与 keyed tab body 的 props 失去官方约束，注册可能再次退化为宽泛结构断言',
+  },
 ]
 
 function readManifest() {

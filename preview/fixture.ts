@@ -36,7 +36,7 @@ export const mysqlTables = tables
 export const oracleTables = tables.map(t => ({ ...t, name: t.name.toUpperCase(), columns: t.columns.map(c => ({ ...c, name: c.name.toUpperCase(), type: c.type.replace('BIGINT', 'NUMBER(19)').replace('DECIMAL', 'NUMBER').replace('VARCHAR', 'VARCHAR2').replace('DATETIME', 'TIMESTAMP').replace(/^INT$/, 'NUMBER(10)') })) }))
 const orders = Array.from({ length: 12 }, (_, i) => [String(10081 + i), `ORD-20260912-${String(81 + i).padStart(4, '0')}`, ['张**', '李**', '王**', '陈**'][i % 4], ['299.00', '1280.00', '86.50', '459.00', '199.00', '2399.00'][i % 6], ['paid', 'pending', 'paid', 'shipped'][i % 4], `2026-09-12 ${String(10 - Math.floor(i / 4)).padStart(2, '0')}:${String(58 - i * 3).padStart(2, '0')}:00`])
 export const previewBridge: WorkspaceBridge = {
-  mode: 'preview', connections,
+  mode: 'preview',
   tables(connection) { return connection.dialect === 'mysql' ? mysqlTables : oracleTables },
   async execute(connection, query, signal) {
     await new Promise<void>((resolve, reject) => { const timer = setTimeout(resolve, 350); signal.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('已取消演示查询')) }, { once: true }) })

@@ -1,5 +1,6 @@
 node_modules/
 lib/
+!scripts/lib/
 artifacts/
 .env*
 *.tgz
@@ -9,3 +10,4 @@ artifacts/
 打包.cmd
 .trae/
 .workbuddy/
+.tmp/
