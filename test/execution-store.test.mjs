@@ -14,6 +14,29 @@ function store(t) {
   return { executions, directory }
 }
 
+test('task id is stored and filters execution history', t => {
+  const { executions } = store(t)
+  const one = executions.create({ conversationId: 'c1', taskId: 'task-20261202-aaaa', callId: 'call-a', operation: 'database_execute_sql', sql: 'SELECT 1', initiator: 'ai' })
+  executions.create({ conversationId: 'c1', taskId: 'task-20261202-bbbb', callId: 'call-b', operation: 'database_execute_sql', sql: 'SELECT 2', initiator: 'ai' })
+  assert.equal(one.taskId, 'task-20261202-aaaa')
+  assert.equal(executions.list('c1', 'task-20261202-aaaa').length, 1)
+  assert.equal(executions.list('c1', 'task-20261202-aaaa')[0].executionId, one.executionId)
+  assert.equal(executions.list('c1', 'task-20261202-missing').length, 0)
+  assert.equal(executions.get(one.executionId).taskId, 'task-20261202-aaaa')
+})
+
+
+test('task id survives a plugin restart', async t => {
+  const { directory, cleanup } = temporaryDirectory('ai-exec-')
+  const first = new ExecutionStore(directory)
+  const record = first.create({ conversationId: 'c1', taskId: 'task-20261202-restart', callId: 'call-restart', operation: 'database_execute_sql', sql: 'SELECT 1', initiator: 'ai' })
+  await first.dispose()
+  const second = new ExecutionStore(directory)
+  t.after(async () => { await second.dispose(); cleanup() })
+  assert.equal(second.get(record.executionId)?.taskId, 'task-20261202-restart')
+  assert.equal(second.list('c1', 'task-20261202-restart').length, 1)
+})
+
 test('execution status machine rejects backward transitions', () => {
   assert.equal(canTransition('preparing', 'checking'), true)
   assert.equal(canTransition('checking', 'running'), true)
@@ -37,6 +60,14 @@ test('result previews clip columns and every row to 64 cells', () => {
   })
   assert.equal(batched?.batch?.length, 2)
   assert.equal(batched?.batch?.[0].sql, 'SELECT 1')
+})
+
+test('result previews survive records missing columns or sqlSource columns', () => {
+  // 历史记录里的残缺结果不能让整段历史读取抛错：同函数 273/281/287/290 行都已兜底，这两处必须一致。
+  const missingColumns = clipResultPreview({ rows: [['x']], truncated: false, elapsedMs: 1, sqlSource: { dialect: 'mysql', columns: [] } })
+  assert.deepEqual(missingColumns?.columns, [])
+  const missingSourceColumns = clipResultPreview({ columns: ['a'], rows: [['x']], truncated: false, elapsedMs: 1, sqlSource: { dialect: 'mysql' } })
+  assert.deepEqual(missingSourceColumns?.sqlSource?.columns, [])
 })
 
 test('execution store isolates conversations, keeps call ids, and persists a clipped preview', async t => {
@@ -277,4 +308,46 @@ test('disk serialization budget and persistence retry do not evict live facts', 
   await executions.retryPersistence()
   assert.deepEqual(executions.list('owner').map(record=>executions.get(record.executionId,true)),before)
   assert.equal(before.length,5)
+})
+
+test('large preview budget is trimmed in one serialization pass instead of one pass per dropped preview', async t => {
+  const { directory, cleanup } = temporaryDirectory('ai-exec-big-')
+  // 2000 条终态记录、合计约 2.4MB 预览：复现评审里 annotate 触发秒级阻塞的规模。
+  const rows = Array.from({ length: 10 }, () => ['x'.repeat(30), 'y'.repeat(30), 'z'.repeat(30), 'w'.repeat(30)])
+  const records = Array.from({ length: 2000 }, (_, index) => {
+    const updatedAt = new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString()
+    return {
+      executionId: `e${index}`, conversationId: `c${index % 20}`, callId: '', rootCallId: '', connectionId: 'db1', generation: 'g1',
+      operation: 'database_query_readonly', status: 'succeeded', createdAt: updatedAt, updatedAt, events: [], revision: 1,
+      initiator: 'ai', historyVisible: false,
+      resultPreview: { columns: ['a', 'b', 'c', 'd'], rows, truncated: false, elapsedMs: 1 },
+      resultMeta: { columns: ['a', 'b', 'c', 'd'], rowCount: rows.length, truncated: false, elapsedMs: 1 },
+    }
+  })
+  writeFileSync(join(directory, 'ai-executions.json'), JSON.stringify({ version: 2, records }))
+  const executions = new ExecutionStore(directory)
+  t.after(async () => { await executions.dispose(); cleanup() })
+  assert.equal(executions.list('c0').length, 100)
+
+  // 整表序列化次数是复杂度指标：旧实现每丢一条预览就重跑一次。
+  let wholeDocumentPasses = 0
+  const original = JSON.stringify
+  JSON.stringify = function (value, ...rest) {
+    if (value && typeof value === 'object' && Array.isArray(value.records) && value.records.length > 1) wholeDocumentPasses += 1
+    return original.call(this, value, ...rest)
+  }
+  const started = performance.now()
+  try {
+    executions.annotate('e0', { verdict: 'pass', checks: [] })
+  } finally {
+    JSON.stringify = original
+  }
+  const elapsed = performance.now() - started
+
+  assert.equal(wholeDocumentPasses, 0, '预算裁剪不得整表重复序列化')
+  assert.ok(elapsed < 1000, `2000 条 / 2.4MB 时 annotate 仍耗时 ${elapsed.toFixed(1)}ms，已进入秒级`)
+  const disk = readFileSync(join(directory, 'ai-executions.json'), 'utf8')
+  assert.ok(Buffer.byteLength(disk) <= 2 * 1024 * 1024, '落盘必须回到 2MB 预算内')
+  // 落盘裁剪只影响磁盘，内存事实（含预览）不能被驱逐。
+  assert.equal(executions.get('e0', true)?.result?.rows.length, rows.length)
 })

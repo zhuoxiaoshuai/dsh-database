@@ -211,7 +211,7 @@ async function measureOverflowLayout(page, { record, viewport, stripShot }) {
   record.add('layout', { id: 'GA-03-L11', item: '溢出时页签仍 26 满高', designValue: '26px', designSource: TAB_SOURCE.height, measured: { [viewport]: round(overflow.tabHeight) }, diff: round(diffOf(overflow.tabHeight, 26)), verdict: diffOf(overflow.tabHeight, 26) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
 }
 
-/** 溢出动作：任务列表折叠菜单、新建任务菜单、横向滚轮。 */
+/** 溢出动作：任务列表折叠菜单、新建入口直达、横向滚轮。 */
 async function measureOverflowActions(page, { record, key }) {
   const listButton = page.locator('#app .db-task-actions button[aria-label="任务列表"]')
   const exists = await listButton.count()
@@ -228,10 +228,12 @@ async function measureOverflowActions(page, { record, key }) {
 
   const newTask = page.locator('#app .db-task-actions button[aria-label="新建任务"]')
   const hasNew = await newTask.count()
-  if (hasNew) { await newTask.first().click(); await page.waitForTimeout(150) }
-  const newItems = hasNew ? await page.locator('[role=menuitem]').count() : 0
+  const tabsBefore = await page.locator('#app .db-query-tabs [role=tab]').count()
+  if (hasNew) { await newTask.first().click(); await page.waitForTimeout(300) }
+  const tabsAfter = await page.locator('#app .db-query-tabs [role=tab]').count()
+  const created = tabsAfter > tabsBefore
   await page.keyboard.press('Escape')
-  record.add('function', { id: 'GA-03-F05', item: '「新建任务」菜单可打开', designValue: '新建入口可用', designSource: 'main-v2#L82 / workspace-tabs.tsx#L23', measured: { [key]: hasNew ? `菜单项 ${newItems}` : '按钮不存在（actions 为空）' }, diff: null, verdict: newItems > 0 ? 'PASS' : 'FAIL', evidence: '' })
+  record.add('function', { id: 'GA-03-F05', item: '「新建任务」入口直达新建', designValue: '新建入口可用', designSource: 'main-v2#L82 / workspace-tabs.tsx#L23', measured: { [key]: hasNew ? `页签 ${tabsBefore}→${tabsAfter}` : '按钮不存在（actions 为空）' }, diff: null, verdict: created ? 'PASS' : 'FAIL', evidence: '' })
 
   const strip = await page.locator('#app .db-query-tabs').boundingBox()
   await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)

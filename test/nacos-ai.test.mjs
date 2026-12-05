@@ -9,7 +9,7 @@ function fixture(connections = []) {
   const service = {
     list: () => connections,
 
-    nacosRequest: async ({connectionId:id,generation,action}) => {
+    sourceNative: async ({connectionId:id,generation,action}) => {
       calls.push({ id, generation, action })
       return { id, generation, action }
     },

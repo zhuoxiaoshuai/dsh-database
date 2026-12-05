@@ -32,7 +32,7 @@ const OWNER_RULES = [
   ['m10', ['db-object', 'db-field-detail', 'db-structure', 'db-create-fields', 'db-table-tree']],
   ['m08', ['db-grid-search', 'db-cell-detail', 'db-cell-preview', 'db-sql-result-foot', 'db-query-result-foot', 'db-object-result-foot', 'db-unknown']],
   ['m07', ['db-grid', 'db-data-grid', 'db-row-number', 'db-cell-text', 'db-column-head', 'db-column-comment', 'db-column-resizer', 'db-result-summary', 'db-table']],
-  ['m06', ['db-result-tabs', 'db-query-result-tabs', 'db-query-tabs', 'db-query-tab', 'db-query-result-head', 'db-result-restore', 'db-sql-result', 'db-query-result-frame', 'db-query-result-status', 'db-query-result-actions', 'db-query-result-secondary', 'db-query-result-body', 'db-query-result-summary', 'db-query-result-hint', 'db-query-result-search-slot']],
+  ['m06', ['db-result-tabs', 'db-query-result-tabs', 'db-query-tabs', 'db-query-tab', 'db-tab-pinned', 'db-tab-scroller', 'db-query-result-head', 'db-result-restore', 'db-sql-result', 'db-query-result-frame', 'db-query-result-status', 'db-query-result-actions', 'db-query-result-secondary', 'db-query-result-body', 'db-query-result-summary', 'db-query-result-hint', 'db-query-result-search-slot']],
   ['m05', ['db-editor', 'cm-', 'db-sql-editor']],
   ['m04', ['db-search-select', 'db-listbox', 'db-floating', 'db-popover', 'db-dropdown', 'db-template-picker', 'db-folder-choice', 'db-schema', 'db-operation-menu', 'db-menu-owner', 'db-table-picker']],
   ['m02', ['db-tree', 'db-conn-tree', 'db-catalog', 'db-search-tree', 'db-dialect', 'db-schema-tree', 'db-twist']],

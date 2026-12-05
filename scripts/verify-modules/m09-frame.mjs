@@ -44,6 +44,16 @@ const DOCK = { panel: 264, drawer: 280, compactMax: 760 }
 
 /** 只命中最外层可见工作区：隐藏的保留挂载副本不参与单例断言。 */
 const VISIBLE = '.db-retained-workspace:not([hidden])'
+/**
+ * 外层工作台页签条：SQL 查询页签已迁到 .db-shell-pane 的直接子节点。
+ * 内层 .db-retained-workspace 里的 .db-task-strip 只保留 home/object/ai（源侧 keepTab 白名单），
+ * 不应再用它验证查询页签的增删、激活、关闭与颜色。
+ */
+const OUTER_STRIP = '.db-shell .db-shell-pane > .db-task-strip'
+const OUTER_TABS = `${OUTER_STRIP} .db-query-tabs`
+const OUTER_TAB = `${OUTER_TABS} .db-query-tab`
+/** 外层条跨连接混排，三个夹具连接都有名为「查询 1」的持久化页签：按 id 定位主连接，避免文案歧义。 */
+const APP_QUERY = (id) => `${OUTER_TAB}[data-tab-id="app-mysql-live:${id}"]`
 /** 只命中当前可见页签内容：同一工作区里其它页签用 [hidden] 保留挂载。 */
 const ACTIVE_TAB_BODY = `${VISIBLE} .db-tab-body:not([hidden])`
 const ROWS = 60
@@ -127,20 +137,20 @@ const reloadRestore = async ({ page, theme, fixture }) => {
 }
 
 export const checks = [
-  // ---------------------------- layout 8 ----------------------------
+  // ---------------------------- layout 9 ----------------------------
   {
     id: 'V1 页签条几何',
     dim: 'layout',
-    expected: `页签条 ${TABS.strip}、页签高 ${TABS.tab}、页签关闭位 ${TABS.close}（脏点 ${TABS.dirty} 需绑定页签，见 E §10 未覆盖项）`,
+    expected: `外层页签条 ${TABS.strip}、页签高 ${TABS.tab}、页签关闭位 ${TABS.close}（脏点 ${TABS.dirty} 需绑定页签，见 E §10 未覆盖项）`,
     designRef: 'main-v2 L22-25 / L86 / L91 / L101',
     async run({ page }) {
       await focusWorkspace(page)
-      const m = await page.evaluate(([visible]) => {
+      const m = await page.evaluate(([stripSelector]) => {
         // 页签条是外层 .db-task-strip（含左侧「＋新建任务」），页签行是其中的 .db-query-tabs：
         // 两个都要量——只量内层时，外层加高不会被任何断言发现（2026-11-15 变异取证抓到的假绿）。
-        const strip = document.querySelector(`${visible} .db-task-strip`)
+        const strip = document.querySelector(stripSelector)
         const tabs = strip?.querySelector('.db-query-tabs')
-        // 首页签不可关闭（无关闭位），取第一个带关闭按钮的页签量关闭位。
+        // 外层条只列 SQL 查询页签，全部可关闭，取第一个带关闭按钮的页签量关闭位。
         const tab = tabs?.querySelector('.db-query-tab')
         const closable = Array.from(tabs?.querySelectorAll('.db-query-tab') ?? []).find(node => node.querySelector('.db-icon-button'))
         const closeBox = closable?.querySelector('.db-icon-button')
@@ -153,7 +163,7 @@ export const checks = [
           close: rect(closeBox)?.width ?? null,
           dirty: rect(dirty)?.width ?? null,
         }
-      }, [VISIBLE])
+      }, [OUTER_STRIP])
       // 脏点只出现在「已绑定知识查询」的 SQL 页签，夹具无 binding 不产生该形态。
       // 评审 B-06/B-07：断言里不许留 NOT-QUANTIFIABLE 出口——三条可测几何照常判，
       // 脏点只作证据记录，缺形态由 E §10「未覆盖项」显式声明，不在这里放行。
@@ -169,17 +179,55 @@ export const checks = [
     designRef: 'main-v2 L91-96',
     async run({ page }) {
       await focusWorkspace(page)
-      const m = await page.evaluate(([visible]) => {
-        const tabs = document.querySelector(`${visible} .db-task-strip .db-query-tabs`)
+      const m = await page.evaluate(([stripSelector]) => {
+        // 页签条已上移到外层工作台条：内层在无详情页签时不渲染，必须量外层。
+        const tabs = document.querySelector(`${stripSelector} .db-query-tabs`)
         // 内边距在页签内的按钮上（.db-query-tab 自身只管 gap 与关闭位）。
         const tab = tabs?.querySelector('.db-query-tab > button[role=tab]')
         if (!tabs || !tab) return null
         const style = getComputedStyle(tabs)
         const tabStyle = getComputedStyle(tab)
         return { gap: parseFloat(style.columnGap), paddingLeft: parseFloat(tabStyle.paddingLeft), paddingRight: parseFloat(tabStyle.paddingRight) }
-      }, [VISIBLE])
+      }, [OUTER_STRIP])
       if (!m) return { pass: false, actual: null, expected: '页签条存在' }
       return ok(m.gap === 2 && m.paddingLeft === 8 && m.paddingRight === 8, m, { gap: 2, paddingLeft: 8, paddingRight: 8 })
+    },
+  },
+  {
+    id: 'V9 外层工作台页签条与外层关闭位',
+    dim: 'layout',
+    expected: `外层 .db-shell-pane > .db-task-strip 高 ${TABS.strip}、页签高 ${TABS.tab}；唯一「对象」页签不可关闭，其余 SQL 页签都有 ${TABS.close}px 关闭位（aria-label="关闭页签"）`,
+    designRef: 'main-v2 L86-101（页签条/页签/关闭位）；workbench-shell.tsx L522（外层 WorkspaceTabs 承载对象页签 + sqlStrip）',
+    async run({ page }) {
+      await focusWorkspace(page)
+      // 外层条是 .db-shell-pane 的直接子节点；内层条在 .db-retained-workspace 里，不会命中。
+      const m = await page.evaluate(([visible]) => {
+        const strip = document.querySelector('.db-shell .db-shell-pane > .db-task-strip')
+        const tabs = strip?.querySelector('.db-query-tabs')
+        const rows = Array.from(tabs?.querySelectorAll('.db-query-tab') ?? [])
+        const listRow = rows.find(node => node.dataset.tabKind === 'objects')
+        const sqlRows = rows.filter(node => node.dataset.tabKind === 'sql')
+        const closeWidths = sqlRows.map(node => node.querySelector('.db-icon-button')?.getBoundingClientRect().width ?? null)
+        return {
+          visible: !!document.querySelector(visible),
+          present: !!strip,
+          strip: strip?.getBoundingClientRect().height ?? null,
+          tabs: tabs?.getBoundingClientRect().height ?? null,
+          tab: rows[0]?.getBoundingClientRect().height ?? null,
+          count: rows.length,
+          listCount: listRow ? 1 : 0,
+          listClosable: !!listRow?.querySelector('.db-icon-button'),
+          sqlCount: sqlRows.length,
+          closeWidths,
+        }
+      }, [VISIBLE])
+      const geometry = Math.abs((m.strip ?? 0) - TABS.strip) <= 1 && Math.abs((m.tabs ?? 0) - TABS.strip) <= 1 &&
+        Math.abs((m.tab ?? 0) - TABS.tab) <= 1
+      // 回归点：外层页签关闭按钮曾整体消失。对象页签是全局固定项，不可关闭；
+      // 其余 SQL 页签必须逐个带 20px 关闭位，不能因为多了一条对象页签就放宽成「有就行」。
+      const closable = m.listCount === 1 && !m.listClosable && m.sqlCount > 0 &&
+        m.closeWidths.every(width => Math.abs((width ?? 0) - TABS.close) <= 1)
+      return ok(m.present && geometry && closable, m, { strip: TABS.strip, tabs: TABS.strip, tab: TABS.tab, close: TABS.close, listCount: 1, sqlCloseWidths: `${m.sqlCount} × ${TABS.close}` })
     },
   },
   {
@@ -298,6 +346,14 @@ export const checks = [
       if (!(await offline.count())) return nq('未找到 sit-mysql 连接行', '连接行', '夹具连接行 DOM 未渲染或选择器不匹配')
       await offline.click()
       await page.waitForTimeout(200)
+      // 「修复左树点击被吞与对象页签不可达」之后：点连接行不切 active，外层只有一条全局「对象」页签。
+      // 必须点它让第二个连接成为可见 scope，状态行才有意义。
+      await focusWorkspace(page)
+      const otherHome = page.locator(`${OUTER_TAB}[data-tab-kind="objects"]`).first()
+      await otherHome.waitFor({ state: 'visible', timeout: 4000 })
+      await otherHome.locator('button[role=tab]').click({ timeout: 4000 })
+      await page.waitForFunction(name => [...document.querySelectorAll('.db-shell-status-name')]
+        .some(node => node.getClientRects().length > 0 && (node.textContent || '').trim() === name), 'sit-mysql', { timeout: 15000 })
       const m = await page.evaluate(() => {
         const bars = Array.from(document.querySelectorAll('.db-shell-status'))
         const visible = bars.filter(bar => bar.getClientRects().length > 0)
@@ -321,7 +377,14 @@ export const checks = [
     // 切回主连接，后续用例仍按原工作区断言。
     restore: async ({ page }) => {
       const live = page.locator('.db-tree-conn-row', { hasText: 'app-mysql' }).first()
-      if (await live.count()) await live.click()
+      if (!(await live.count())) return
+      await ensureSidebar(page)
+      await live.click()
+      await page.waitForTimeout(200)
+      await focusWorkspace(page)
+      // 点连接行不再切 active；点外层唯一的「对象」页签把主连接重新置为可见 scope。
+      const liveHome = page.locator(`${OUTER_TAB}[data-tab-kind="objects"]`).first()
+      if (await liveHome.count()) await liveHome.locator('button[role=tab]').click({ timeout: 4000 })
       await page.waitForTimeout(200)
       await focusWorkspace(page)
     },
@@ -368,8 +431,10 @@ export const checks = [
     expected: '激活页签底色 = --db-panel',
     designRef: 'main-v2 L94',
     async run({ page }) {
-      const m = await probeColor(page, `${VISIBLE} .db-query-tab.is-active`, '--db-panel')
-      if (!m) return { pass: false, actual: null, expected: '存在激活页签' }
+      await focusWorkspace(page)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
+      const m = await probeColor(page, `${OUTER_TAB}.is-active`, '--db-panel')
+      if (!m) return { pass: false, actual: null, expected: '存在外层激活页签' }
       return ok(sameRgba(m.actual, m.expected), { actual: m.actual, expected: m.expected }, { backgroundColor: '--db-panel' })
     },
   },
@@ -379,20 +444,25 @@ export const checks = [
     expected: '激活页签文字色 = --db-text',
     designRef: 'main-v2 L94',
     async run({ page }) {
-      const m = await probeColor(page, `${VISIBLE} .db-query-tab.is-active > button[role=tab]`, '--db-text')
-      if (!m) return { pass: false, actual: null, expected: '存在激活页签' }
+      await focusWorkspace(page)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
+      const m = await probeColor(page, `${OUTER_TAB}.is-active > button[role=tab]`, '--db-text')
+      if (!m) return { pass: false, actual: null, expected: '存在外层激活页签' }
       return ok(sameRgba(m.color, m.tokenColor), { actual: m.color, expected: m.tokenColor }, { color: '--db-text' })
     },
   },
   {
     id: 'C3 激活页签底线 2px 强调色',
     dim: 'color',
-    expected: '激活页签底部 2px 强调线 = --db-accent，宽度 = 页签宽',
+    expected: '激活页签底部 2px 强调线 = --db-accent，宽度 = 页签宽（容 1px 右边框与压缩后的亚像素）',
     designRef: 'main-v2 L95',
     async run({ page }) {
-      const m = await probeColor(page, `${VISIBLE} .db-query-tab.is-active`, '--db-accent', '::after')
-      if (!m) return { pass: false, actual: null, expected: '存在激活页签' }
-      const pass = Math.abs(m.height - 2) <= 0.5 && sameRgba(m.actual, m.expected) && Math.abs(m.width - m.nodeWidth) <= 1
+      await focusWorkspace(page)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
+      const m = await probeColor(page, `${OUTER_TAB}.is-active`, '--db-accent', '::after')
+      if (!m) return { pass: false, actual: null, expected: '存在外层激活页签' }
+      // after 定位在 padding box 上，天然比页签窄 1px（border-right）；压缩后页签宽度带亚像素，再留 0.5px 余量。
+      const pass = Math.abs(m.height - 2) <= 0.5 && sameRgba(m.actual, m.expected) && Math.abs(m.width - m.nodeWidth) <= 1.5
       return ok(pass, { height: m.height, actual: m.actual, expected: m.expected, width: m.width, nodeWidth: m.nodeWidth },
         { height: 2, color: '--db-accent', width: '= 页签宽' })
     },
@@ -402,15 +472,14 @@ export const checks = [
   {
     id: 'F1 新建页签 +1',
     dim: 'function',
-    expected: '点击「新建任务 → 新建查询」后页签数 +1',
+    expected: '点击「＋」后页签数 +1（入口只剩一个动作，点下去直接建查询，不再弹菜单）',
     designRef: 'main-v2 L86-101',
     async run({ page }) {
       await focusWorkspace(page)
-      const count = () => page.evaluate(([visible]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length, [VISIBLE])
+      const count = () => page.evaluate(([selector]) => document.querySelectorAll(selector).length, [OUTER_TAB])
       const before = await count()
-      await page.click(`${VISIBLE} .db-task-actions button[aria-label="新建任务"]`)
-      await page.click('[role=menuitem]:has-text("新建查询")')
-      await page.waitForFunction(([visible, n]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length === n, [VISIBLE, before + 1])
+      await page.click(`${OUTER_STRIP} .db-task-actions button[aria-label="新建任务"]`)
+      await page.waitForFunction(([selector, n]) => document.querySelectorAll(selector).length === n, [OUTER_TAB, before + 1])
       const after = await count()
       return ok(after === before + 1, { before, after }, { after: before + 1 })
     },
@@ -427,18 +496,18 @@ export const checks = [
       // 报告里只剩「超时」两个字，定位不到是哪一步被挡。逐步短超时能把步骤名带进实测值。
       const step = {}
       const act = async (name, fn) => { step.name = name; try { return await fn() } catch (error) { step.error = String(error?.message ?? error).split('\n')[0].slice(0, 160); return null } }
-      const clickedTab = await act('激活页签', () => page.click(`${VISIBLE} .db-task-strip .db-query-tab.is-active > button[role=tab]`, { timeout: 4000 }))
+      const clickedTab = await act('激活页签', () => page.click(`${OUTER_TAB}.is-active > button[role=tab]`, { timeout: 4000 }))
       const editor = clickedTab === null ? null : await act('聚焦编辑器', () => page.click(`${VISIBLE} .cm-content`, { timeout: 4000 }))
       // 编辑器不可聚焦时不硬等：仍然验证「无脏点 ⇒ 关闭不拦截」，但把未输入作为证据写进实测。
       if (editor !== null) await act('输入 SQL', () => page.keyboard.type('select 1', { delay: 15 }))
       // dirty 只在「绑定知识查询」的 SQL 页签成立；夹具页签没有 binding，改动不会产生脏点。
       // 评审 B-06：不设 NQ 出口，改判「无脏点 → 不得拦截」这条可测行为；
       // 脏点确认分支由 E §10 未覆盖项声明（需 binding 夹具，跨 m09/知识库两片）。
-      const dirty = await page.evaluate(([visible]) => !!document.querySelector(`${visible} .db-task-strip .db-unsaved-dot`), [VISIBLE])
+      const dirty = await page.evaluate(([selector]) => !!document.querySelector(selector), [`${OUTER_TAB} .db-unsaved-dot`])
       if (dirty) return { pass: false, actual: sceneOf({ ...step, dirty }), expected: '夹具页签无 binding，不应出现脏点' }
-      const count = () => page.evaluate(([visible]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length, [VISIBLE])
+      const count = () => page.evaluate(([selector]) => document.querySelectorAll(selector).length, [OUTER_TAB])
       const before = await count()
-      await act('点关闭', () => page.click(`${VISIBLE} .db-task-strip .db-query-tab.is-active .db-icon-button`, { timeout: 4000 }))
+      await act('点关闭', () => page.click(`${OUTER_TAB}.is-active .db-icon-button`, { timeout: 4000 }))
       await page.waitForTimeout(300)
       const dialog = await page.$('[role=dialog]')
       const after = await count()
@@ -449,16 +518,19 @@ export const checks = [
   {
     id: 'F3 刷新后页签恢复',
     dim: 'function',
-    expected: '刷新后页签数 = 夹具声明（首页 + 3 个查询），激活项回到夹具 activeTabId',
+    expected: '刷新后页签数 = 全部持久化查询（5，跨连接常驻）+ 全局对象页签 + 当前连接 AI 页签；内层不再重复列表页签，激活项回到夹具 activeTabId',
     designRef: 'main-v2 L86-101',
     async run({ page }) {
       await page.reload()
-      await page.waitForSelector(`${VISIBLE} .db-task-strip .db-query-tab`)
-      const m = await page.evaluate(([visible]) => ({
-        count: document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length,
-        active: document.querySelector(`${visible} .db-query-tab.is-active`)?.textContent?.trim() ?? '',
-      }), [VISIBLE])
-      return ok(m.count === 4 && m.active.includes('查询 1'), m, { count: 4, active: '含「查询 1」' })
+      await page.waitForSelector(OUTER_TAB)
+      const m = await page.evaluate(([outer, visible]) => ({
+        count: document.querySelectorAll(outer).length,
+        lists: document.querySelectorAll(`${outer}[data-tab-kind="objects"]`).length,
+        innerLists: document.querySelectorAll(`${visible} .db-task-strip .db-query-tab[data-tab-kind="objects"]`).length,
+        active: document.querySelector(`${outer}.is-active`)?.textContent?.trim() ?? '',
+      }), [OUTER_TAB, VISIBLE])
+      // 外层条只列当前浏览连接的页签：3 个本连接查询 + 全局对象 + 本连接 AI = 5。
+      return ok(m.count === 7 && m.lists === 1 && m.innerLists === 0 && m.active.includes('查询 1'), m, { count: 7, lists: 1, innerLists: 0, active: '含「查询 1」' })
     },
   },
   {
@@ -489,7 +561,7 @@ export const checks = [
     designRef: 'main-v2 L913；narrow-v2 L589',
     async run({ page }) {
       await focusWorkspace(page)
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("查询 1") > button[role=tab]`)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
       await page.waitForFunction(() => {
         const bar = Array.from(document.querySelectorAll('.db-shell-status')).find(node => node.getClientRects().length > 0)
         const detail = bar?.querySelector('.db-shell-status-detail')?.textContent ?? ''
@@ -526,7 +598,7 @@ export const checks = [
     },
     async run({ page }) {
       await focusWorkspace(page)
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("查询 1") > button[role=tab]`)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
       await page.waitForFunction(() => {
         const bar = Array.from(document.querySelectorAll('.db-shell-status')).find(node => node.getClientRects().length > 0)
         const detail = bar?.querySelector('.db-shell-status-detail')?.textContent ?? ''
@@ -549,13 +621,13 @@ export const checks = [
   {
     id: 'F6 压缩档详情抽屉保留三段入口',
     dim: 'function',
-    expected: '575 下对象页点「详情」：抽屉内有 对象/字段/AI 三个页签，可切到 AI 段',
+    expected: '575 下对象页点「详情」：抽屉内有 对象/字段/AI 三个页签，可切到 AI 段（对象页签在外层按 data-tab-kind=objects 定位）',
     designRef: 'narrow-v2 L580-586',
     async run({ page }) {
       await focusWorkspace(page)
       const compact = await page.evaluate(([visible]) => !!document.querySelector(`${visible} .db-object-home.is-detail-compact, ${visible} .is-detail-compact`), [VISIBLE])
       if (!compact) return nq('非压缩档视口', '抽屉模式', '容器 ≥760，三入口由常驻页签条承担')
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab:first-child > button[role=tab]`)
+      await page.click(`${OUTER_TAB}[data-tab-kind="objects"] > button[role=tab]`)
       await page.waitForSelector(`${VISIBLE} .db-object-home.is-detail-compact`)
       await page.click(`${VISIBLE} .db-object-home button[aria-label="打开对象详情"]`)
       await page.waitForSelector(`${VISIBLE} .db-object-home .db-object-home-detail.is-open .db-detail-tabs [role=tab]`)
@@ -576,8 +648,8 @@ export const checks = [
         const bar = Array.from(document.querySelectorAll('.db-shell-status')).find(node => node.getClientRects().length > 0)
         return bar?.querySelector('.db-shell-status-detail')?.textContent?.trim() ?? ''
       })
-      const pick = (name) => page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("${name}") > button[role=tab]`)
-      await pick('查询 1')
+      const pick = (id) => page.click(`${APP_QUERY(id)} > button[role=tab]`)
+      await pick('q1')
       // 主动重跑一次，保证本用例不依赖前面用例是否留下结果。
       await page.click(`${VISIBLE} .db-sql-toolbar button:has-text("运行")`)
       await page.waitForFunction(() => {
@@ -586,10 +658,10 @@ export const checks = [
         return /\d+\s*行/.test(text) && /ms/.test(text)
       }, null, { timeout: 15000 })
       const first = await detail()
-      await pick('查询 2')
+      await pick('q2')
       await page.waitForTimeout(300)
       const other = await detail()
-      await pick('查询 1')
+      await pick('q1')
       await page.waitForTimeout(300)
       const back = await detail()
       // 只判 other !== first 是假绿（2026-11-15 变异取证抓到）：状态行第二组本身就带页签名，
@@ -612,7 +684,7 @@ export const checks = [
     // 或让恢复条 onExpand 不调 setResultOpen(true) → 点了恢复条仍不消失，F9 必红。
     async run({ page }) {
       await focusWorkspace(page)
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("查询 1") > button[role=tab]`)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
       // 主动重跑，保证本用例不依赖前面用例是否留下结果。
       await page.click(`${VISIBLE} .db-sql-toolbar button:has-text("运行")`)
       await page.waitForSelector(`${ACTIVE_TAB_BODY} [aria-label="收起结果"]`, { timeout: 15000 })
@@ -652,7 +724,7 @@ export const checks = [
     // 变异判法：删掉运行成功后那行 setResultOpen(true) → 运行完恢复条仍在，F10 必红。
     async run({ page }) {
       await focusWorkspace(page)
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("查询 1") > button[role=tab]`)
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
       await page.click(`${VISIBLE} .db-sql-toolbar button:has-text("运行")`)
       await page.waitForSelector(`${ACTIVE_TAB_BODY} [aria-label="收起结果"]`, { timeout: 15000 })
       await page.click(`${ACTIVE_TAB_BODY} [aria-label="收起结果"]`)
@@ -678,13 +750,15 @@ export const checks = [
     // 写/状态机：全局对话框壳（-heading / -body / -footer 三段）+ Esc 关闭 + 焦点归还触发按钮。
     id: 'F11 对话框三段壳 + Esc 关闭 + 焦点归位',
     dim: 'function',
-    expected: '点「新建连接」出 .db-dialog（heading / body / footer 三段均有宽高、role=dialog、aria-modal），Esc 关闭后焦点回到触发按钮',
-    designRef: 'dialog-frame.tsx L16-19（三段壳 + role/aria-modal）；dialog.ts L37-61（Esc 关 + 焦点归还原位）',
+    expected: '点「新建连接」出 .db-dialog（heading / body / footer 三段均有宽高、role=dialog、aria-modal），Esc 只关闭最上层对话框（连接抽屉保持打开），关闭后焦点回到触发按钮',
+    designRef: 'dialog-frame.tsx L16-19（三段壳 + role/aria-modal）；dialog.ts L37-61（Esc 关 + 焦点归还原位）；dialog.ts（全局模态栈：Esc 仅栈顶响应）',
     // 变异判法：把 DialogFrame 的 footer 段去掉 → 三段缺一，F11 必红；
     // 或删掉 useDialog 清理里的 destination.focus() → 焦点停在 body，F11 必红。
     async run({ page }) {
       await ensureSidebar(page)
       const trigger = 'button[aria-label="新建连接"]'
+      // 窄档下抽屉是对话框的宿主：Esc 只关对话框，抽屉必须保持原状。
+      const drawerBefore = await page.evaluate(() => document.querySelectorAll('.db-connection-backdrop').length)
       await page.click(trigger, { timeout: 5000 })
       await page.waitForSelector('.db-dialog', { timeout: 5000 })
       const opened = await page.evaluate(() => {
@@ -708,12 +782,13 @@ export const checks = [
       const closed = await page.evaluate(() => ({
         dialog: !!document.querySelector('.db-dialog'),
         focusLabel: document.activeElement?.getAttribute?.('aria-label') ?? '',
+        drawer: document.querySelectorAll('.db-connection-backdrop').length,
       }))
       const segments = opened && [opened.heading, opened.body, opened.footer]
         .every(part => part && part.width > 0 && part.height > 0)
       const pass = !!opened && opened.role === 'dialog' && opened.modal === 'true' && segments &&
-        closed.dialog === false && closed.focusLabel === '新建连接'
-      return ok(pass, { opened, closed }, { role: 'dialog', modal: 'true', segments: 'heading/body/footer 宽高 > 0', focus: '新建连接' })
+        closed.dialog === false && closed.focusLabel === '新建连接' && closed.drawer === drawerBefore
+      return ok(pass, { opened, closed, drawerBefore }, { role: 'dialog', modal: 'true', segments: 'heading/body/footer 宽高 > 0', focus: '新建连接', drawer: '保持打开' })
     },
     restore: reloadRestore,
   },
@@ -721,23 +796,19 @@ export const checks = [
     // 负向：无结果页签不得出现「N 行」（第二组只由 rows / elapsedMs 决定，见 workspace-bindings L469-476）。
     id: 'F12 无结果页签状态行不出现「N 行」',
     dim: 'function',
-    expected: '新建查询（无结果）成为激活项后，可见状态行第二组非空且不含「N 行」、不含「Nms」',
+    expected: '新建查询（无结果）成为激活项后，可见状态行第二组非空且不含「N 行」、不含「Nms」；「＋」直接建页签，不弹菜单',
     designRef: 'workspace-bindings.tsx L469-476（只有 rows/elapsedMs 存在时才拼进第二组）',
     // 变异判法：把第二组改成恒拼 `${activeStatus.rows ?? 0} 行` → 空结果也出现「0 行」，F12 必红。
     async run({ page }) {
       await focusWorkspace(page)
-      const count = () => page.evaluate(([visible]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length, [VISIBLE])
+      const count = () => page.evaluate(([selector]) => document.querySelectorAll(selector).length, [OUTER_TAB])
       const before = await count()
-      await page.click(`${VISIBLE} .db-task-actions button[aria-label="新建任务"]`)
-      await page.waitForSelector('.db-operation-menu', { timeout: 4000 })
-      const menu = await page.evaluate(() => {
-        const node = document.querySelector('.db-operation-menu')
-        return node ? Array.from(node.querySelectorAll('[role=menuitem]')).map(item => `${item.textContent.trim()}${item.disabled ? '(禁用)' : ''}`) : []
-      })
-      await page.locator('.db-operation-menu [role=menuitem]', { hasText: '新建查询' }).first().click({ timeout: 4000 })
-      await page.waitForFunction(([visible, n]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length === n, [VISIBLE, before + 1], { timeout: 8000 })
-      const m = await page.evaluate(([visible]) => {
-        const rows = Array.from(document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`))
+      await page.click(`${OUTER_STRIP} .db-task-actions button[aria-label="新建任务"]`)
+      // 新建入口只剩一个动作：点下去必须直接建页签，不能再退回成菜单。
+      const menu = await page.evaluate(() => Array.from(document.querySelectorAll('.db-operation-menu [role=menuitem]')).map(item => item.textContent.trim()))
+      await page.waitForFunction(([selector, n]) => document.querySelectorAll(selector).length === n, [OUTER_TAB, before + 1], { timeout: 8000 })
+      const m = await page.evaluate(([selector]) => {
+        const rows = Array.from(document.querySelectorAll(selector))
         const bar = Array.from(document.querySelectorAll('.db-shell-status')).find(node => node.getClientRects().length > 0)
         return {
           count: rows.length,
@@ -745,10 +816,10 @@ export const checks = [
           detail: bar?.querySelector('.db-shell-status-detail')?.textContent?.trim() ?? '',
           bar: !!bar,
         }
-      }, [VISIBLE])
-      const pass = m.count === before + 1 && m.activeIndex === m.count - 1 && m.bar &&
+      }, [OUTER_TAB])
+      const pass = m.count === before + 1 && m.activeIndex === m.count - 1 && m.bar && menu.length === 0 &&
         m.detail.length > 0 && !/\d+\s*行/.test(m.detail) && !/\d+\s*ms/.test(m.detail)
-      return ok(pass, { ...m, menu }, { count: before + 1, activeIndex: m.count - 1, detail: '非空且不含「N 行」「Nms」' })
+      return ok(pass, { ...m, menu }, { count: before + 1, activeIndex: m.count - 1, menu: '无菜单', detail: '非空且不含「N 行」「Nms」' })
     },
     restore: reloadRestore,
   },
@@ -756,54 +827,52 @@ export const checks = [
     // 写/状态机：关闭激活页签后的激活项迁移（workspace-navigation close 的落点规则）。
     id: 'F13 关闭激活页签后激活项落到剩余末位',
     dim: 'function',
-    expected: '关闭激活的「查询 1」：页签数 4→3，激活项迁移到剩余最后一个页签（查询 3），不留空白页',
-    designRef: 'workspace-navigation.ts L33（current === id ? removed.at(-1).id : current）',
+    expected: '关闭激活的「查询 1」：查询页签数 5→4，激活项迁移到同源剩余末位 app-mysql-live:q3（查询 3），不留空白页',
+    designRef: 'navigation-policy.ts L37-42（closeFallbackId 取同源剩余末位，无同源才落 fallback）；workspace-navigation.ts L31-36（close 用它算回退落点）',
     // 变异判法：关掉激活页签后把 active 改成 home → 激活项落在首页而非「查询 3」，F13 必红。
     async run({ page }) {
       await focusWorkspace(page)
-      const read = () => page.evaluate(([visible]) => {
-        const rows = Array.from(document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`))
+      const read = () => page.evaluate(([selector]) => {
+        // 只数服务页签：外层条还有全局「对象」与常驻「AI」，都不参与 3→2 的计数。
+        const rows = Array.from(document.querySelectorAll(`${selector}:not([data-tab-kind="objects"]):not([data-tab-kind="ai"])`))
         const active = rows.find(row => row.classList.contains('is-active'))
-        return { total: rows.length, index: rows.indexOf(active), label: active?.textContent?.trim() ?? '' }
-      }, [VISIBLE])
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("查询 1") > button[role=tab]`)
+        return { total: rows.length, index: rows.indexOf(active), id: active?.getAttribute('data-tab-id') ?? '', label: active?.textContent?.trim() ?? '' }
+      }, [OUTER_TAB])
+      await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
       const before = await read()
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab.is-active .db-icon-button`, { timeout: 4000 })
-      await page.waitForFunction(([visible, n]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length === n, [VISIBLE, before.total - 1], { timeout: 5000 })
+      await page.click(`${OUTER_TAB}.is-active .db-icon-button`, { timeout: 4000 })
+      await page.waitForFunction(([selector, n]) => document.querySelectorAll(`${selector}:not([data-tab-kind="objects"]):not([data-tab-kind="ai"])`).length === n, [OUTER_TAB, before.total - 1], { timeout: 5000 })
       const after = await read()
-      const pass = before.total === 4 && after.total === 3 && after.index === after.total - 1 && after.label.includes('查询 3')
-      return ok(pass, { before, after }, { total: 3, activeIndex: 2, active: '含「查询 3」' })
+      // 外层条跨连接混排：只判「同源剩余末位」这个回退落点，不要求它是整条的最后一项。
+      const pass = before.total === 5 && after.total === 4 && after.id === 'app-mysql-live:q3' && after.label.includes('查询 3')
+      return ok(pass, { before, after }, { total: 4, active: 'app-mysql-live:q3（查询 3）' })
     },
     restore: reloadRestore,
   },
   {
     id: 'F14 新建查询后新页签成为激活项',
     dim: 'function',
-    expected: '「新建任务 → 新建查询」后页签数 +1，激活项切到新增的末位页签',
-    designRef: 'workspace-navigation.ts L19-22（open 时 setActive(item.id)）',
+    expected: '点「＋」后页签数 +1，激活项切到新增的末位页签（入口直达，不弹菜单）',
+    designRef: 'workspace-navigation.ts L20-23（open 时 setActive(item.id)）；workbench-shell.tsx L228-235（新建查询经 openQuery 调 open）',
     // 变异判法：open 里去掉 setActive(item.id) → 激活项仍停在「查询 1」，F14 必红。
+    // 生产新建查询走 workbenchShell.openQuery → navigation.open，workspace-bindings 的 openSql 在传了 openQuery 时提前返回，不能作为变异落点。
     async run({ page }) {
       await focusWorkspace(page)
-      const read = () => page.evaluate(([visible]) => {
-        const rows = Array.from(document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`))
+      const read = () => page.evaluate(([selector]) => {
+        const rows = Array.from(document.querySelectorAll(selector))
         const active = rows.find(row => row.classList.contains('is-active'))
         return { total: rows.length, index: rows.indexOf(active), label: active?.textContent?.trim() ?? '' }
-      }, [VISIBLE])
+      }, [OUTER_TAB])
       const before = await read()
-      await page.click(`${VISIBLE} .db-task-actions button[aria-label="新建任务"]`)
-      await page.waitForSelector('.db-operation-menu', { timeout: 4000 })
-      const menu = await page.evaluate(() => {
-        const node = document.querySelector('.db-operation-menu')
-        return node ? Array.from(node.querySelectorAll('[role=menuitem]')).map(item => `${item.textContent.trim()}${item.disabled ? '(禁用)' : ''}`) : []
-      })
-      await page.locator('.db-operation-menu [role=menuitem]', { hasText: '新建查询' }).first().click({ timeout: 4000 })
-      await page.waitForFunction(([visible, n]) => document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`).length === n, [VISIBLE, before.total + 1], { timeout: 8000 })
+      await page.click(`${OUTER_STRIP} .db-task-actions button[aria-label="新建任务"]`)
+      const menu = await page.evaluate(() => Array.from(document.querySelectorAll('.db-operation-menu [role=menuitem]')).map(item => item.textContent.trim()))
+      await page.waitForFunction(([selector, n]) => document.querySelectorAll(selector).length === n, [OUTER_TAB, before.total + 1], { timeout: 8000 })
       const after = await read()
       // 新页签名字由 openSql 生成（如 SQL-4），这里只判「末位 + 激活 + 换了一个页签」，
       // 不把命名细节（SQL-N）钉进断言，避免命名策略变化就误红。
-      const pass = after.total === before.total + 1 && after.index === after.total - 1 &&
+      const pass = after.total === before.total + 1 && after.index === after.total - 1 && menu.length === 0 &&
         after.label.length > 0 && after.label !== before.label
-      return ok(pass, { before, after, menu }, { total: before.total + 1, activeIndex: after.total - 1, active: '末位且非原激活页签' })
+      return ok(pass, { before, after, menu }, { total: before.total + 1, activeIndex: after.total - 1, menu: '无菜单', active: '末位且非原激活页签' })
     },
     restore: reloadRestore,
   },
@@ -873,11 +942,11 @@ export const checks = [
     designRef: 'E §10 I3',
     async run({ page }) {
       await focusWorkspace(page)
-      await page.click(`${VISIBLE} .db-task-strip .db-query-tab > button[role=tab]`)
-      const read = () => page.evaluate(([visible]) => {
-        const rows = Array.from(document.querySelectorAll(`${visible} .db-task-strip .db-query-tab`))
+      await page.click(`${OUTER_TAB} > button[role=tab]`)
+      const read = () => page.evaluate(([selector]) => {
+        const rows = Array.from(document.querySelectorAll(selector))
         return { index: rows.findIndex(row => row.classList.contains('is-active')), total: rows.length }
-      }, [VISIBLE])
+      }, [OUTER_TAB])
       const before = await read()
       await page.keyboard.press('Control+Tab')
       const after = await read()
@@ -1062,7 +1131,7 @@ export const checks = [
       await focusWorkspace(page)
       const original = { width: viewport.width, height: viewport.height ?? 900 }
       try {
-        await page.click(`${VISIBLE} .db-task-strip .db-query-tab:has-text("查询 1") > button[role=tab]`)
+        await page.click(`${APP_QUERY('q1')} > button[role=tab]`)
         // 三档视口都不天然紧凑（分栏 535 宽、~700 高），把视口压矮最省事；restore 负责还原。
         await page.setViewportSize({ width: original.width, height: 400 })
         await page.waitForSelector(`${VISIBLE} .db-execution-view-switch`, { timeout: 6000 })
@@ -1125,6 +1194,10 @@ const MUTATIONS = {
     mutation: '页签文字左右内边距 8 → 14',
     mutate: { file: 'src/client/style.css', find: '.db-query-tab>button[role=tab]{font-size:12px;gap:8px;flex:1;justify-content:flex-start;height:100%;padding:0 8px}', replace: '.db-query-tab>button[role=tab]{font-size:12px;gap:8px;flex:1;justify-content:flex-start;height:100%;padding:0 14px}', description: '页签内边距加宽 → V2 必须红' },
   },
+  'V9 外层工作台页签条与外层关闭位': {
+    mutation: '外层页签 closable true → false（关闭按钮消失）',
+    mutate: { file: 'src/client/workspace/shell/workbench-shell.tsx', find: "kind: 'sql', closable: true", replace: "kind: 'sql', closable: false", description: '外层 sqlStrip 页签不再渲染关闭位 → V9 必须红' },
+  },
   'V3 横向分隔条几何': {
     mutation: '横向 gutter 4 → 9px',
     mutate: { file: 'src/client/style.css', find: '.db-pane-gutter-y{height:4px;width:100%', replace: '.db-pane-gutter-y{height:9px;width:100%', description: '分隔条加粗 → V3 必须红' },
@@ -1151,7 +1224,7 @@ const MUTATIONS = {
   },
   'C2 页签激活文字色': {
     mutation: '激活页签文字 --db-text → --db-muted',
-    mutate: { file: 'src/client/style.css', find: '.db-workbench .db-query-tab.is-active>button[role=tab]{color:var(--db-text);font-weight:600}', replace: '.db-workbench .db-query-tab.is-active>button[role=tab]{color:var(--db-muted);font-weight:600}', description: '激活页签文字弱化 → C2 必须红' },
+    mutate: { file: 'src/client/style.css', find: '.db-workbench .db-query-tab.is-active>button[role=tab]{color:var(--db-text);text-shadow:0 0 .35px currentColor}', replace: '.db-workbench .db-query-tab.is-active>button[role=tab]{color:var(--db-muted);text-shadow:0 0 .35px currentColor}', description: '激活页签文字弱化 → C2 必须红' },
   },
   'C3 激活页签底线 2px 强调色': {
     mutation: '激活底线 2 → 6px',
@@ -1166,8 +1239,8 @@ const MUTATIONS = {
     mutate: { file: 'src/client/workspace/parts/layout/workspace-tabs.tsx', find: 'onClose?.(tab.id)', replace: 'void 0', description: '关闭按钮失效 → F2 必须红' },
   },
   'F3 刷新后页签恢复': {
-    mutation: '恢复时忽略 activeTabId（回到 home）',
-    mutate: { file: 'src/client/sql/workspace-bindings.tsx', find: "const initialActive = restored && sql.some(tab => tab.id === restored) ? restored : 'home'", replace: "const initialActive = 'home'", description: '激活页签不恢复 → F3 必须红' },
+    mutation: '恢复时把激活项设成第二个持久化页签（查询 2）而非 activeTabId（查询 1）',
+    mutate: { file: 'src/client/workspace/shell/workbench-shell.tsx', find: 'if (persistedActiveTabId && restored.some(tab => tab.id === persistedActiveTabId)) return persistedActiveTabId', replace: 'if (persistedActiveTabId && restored.some(tab => tab.id === persistedActiveTabId)) return restored[1].id', description: '恢复后激活项变成查询 2 而不是持久化 activeTabId（查询 1）→ F3 必须红。原先改 workspace-bindings 的 initialActive 会被本 effect 覆盖，属不可达落点。' },
   },
   'F4 搜索过滤连接行': {
     mutation: '搜索词恒为空（不过滤）',
@@ -1221,12 +1294,12 @@ const MUTATIONS = {
     mutate: { file: 'src/client/sql/workspace-bindings.tsx', find: "activeStatus.rows !== undefined ? `${activeStatus.rows} 行` : ''", replace: '`${activeStatus.rows ?? 0} 行`', description: '空结果出现 0 行 → F12 必须红' },
   },
   'F13 关闭激活页签后激活项落到剩余末位': {
-    mutation: '关闭激活页签回退到 home 而非剩余末位',
-    mutate: { file: 'src/client/workspace/source/workspace-navigation.ts', find: "current === id ? removed.at(-1)?.id || config.current?.fallback || '' : current", replace: "current === id ? config.current?.fallback || '' : current", description: '激活项落回首页 → F13 必须红' },
+    mutation: '关闭激活页签回退到 home 而非同源剩余末位',
+    mutate: { file: 'src/client/workspace/source/navigation-policy.ts', find: '  return sameOwner.at(-1)?.id ?? fallback', replace: '  return fallback', description: '激活项落回默认首页 → F13 必须红' },
   },
   'F14 新建查询后新页签成为激活项': {
-    mutation: 'openSql 新建页签后不切激活',
-    mutate: { file: 'src/client/sql/workspace-bindings.tsx', find: "setTabs(old => [...old, { id, kind: 'sql', name, sql }])\n    setActive(id)", replace: "setTabs(old => [...old, { id, kind: 'sql', name, sql }])", description: '新建查询后激活停在原页签 → F14 必须红（workspace-navigation.open 的 setActive 不承担该路径）' },
+    mutation: 'open 新建页签后不切激活',
+    mutate: { file: 'src/client/workspace/source/workspace-navigation.ts', find: '    setActive(item.id)', replace: '    void 0', description: 'open 只追加页签不切激活 → 激活项仍停在原页签，F14 必须红' },
   },
   'I4 窄档连接抽屉开合 + 遮罩关闭 + 焦点回位': {
     mutation: '抽屉 aria-expanded 恒 false',

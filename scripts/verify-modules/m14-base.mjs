@@ -273,7 +273,7 @@ const MUTATION_SPECS = Object.freeze({
   },
   'm14-V6': {
     file: 'src/client/theme.css',
-    find: '--db-info:#5FA8E6;',
+    find: '--db-info:#79BCF2;',
     replace: '',
     description: '删掉深色 token 块里的 --db-info → 仅浅色键集合多一项，V6 红',
   },

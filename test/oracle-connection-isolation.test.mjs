@@ -63,7 +63,7 @@ test('healthy slow Oracle metadata respects the aggregate budget and does not re
   const connection=await service.open(connectionInput({dialect:'oracle',database:'APP',port:1521}),false)
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000})
   let finished=false
-  const pending=service.request(connection.id,connection.generation,'catalog',{kind:'table',schema:'APP',table:'SLOW'}).finally(()=>{finished=true})
+  const pending=service.request(connection.id,connection.generation,'catalog',{kind:'table',schema:'APP',table:'SLOW',detailScope:'full'}).finally(()=>{finished=true})
   await tick()
   for(let i=0;i<9 && !finished;i++){t.mock.timers.tick(1800);await tick()}
   const result=await pending

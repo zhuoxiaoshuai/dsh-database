@@ -93,8 +93,8 @@ try {
   const editor = page.locator('[aria-label="SQL 编辑器"]:visible')
   await editor.waitFor()
   if (mode === 'full-ai') {
-    await page.getByRole('button', { name: '新建任务', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'AI 查询', exact: true }).click()
+    // AI 是常驻页签，不再经由「新建任务」菜单打开。
+    await page.getByRole('tab', { name: 'AI', exact: true }).click()
     await editor.waitFor()
   }
   await editor.click()

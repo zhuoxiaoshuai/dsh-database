@@ -381,6 +381,26 @@ test('aborted table load rolls back and does not store an error', async () => {
   assert.notEqual(cache.tablesStatus(connection, 'biz')?.status, 'error')
 })
 
+test('cancelling a schema refresh keeps the cached directory without an error state', async () => {
+  let calls = 0
+  const catalog = async (_connection, _input, signal) => {
+    calls += 1
+    if (calls > 1) await waitUntilAborted(signal)
+    return { items: [{ name: 'app' }], more: false, collectedAt: '', source: 'test' }
+  }
+  const cache = new SchemaCache(catalog, { emitCoalesceMs: 0 })
+  const connection = { id: 'cancel-refresh', generation: 'g1', dialect: 'mysql', name: 'n', environment: 'sit', database: 'biz', version: '8' }
+  await cache.loadSchemas(connection)
+  const controller = new AbortController()
+  const pending = cache.loadSchemas(connection, { signal: controller.signal, refresh: true })
+  await Promise.resolve()
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  await waitFor(() => cache.schemasStatus(connection)?.status !== 'loading')
+  assert.deepEqual(cache.schemasSnapshot(connection).map(row => row.name), ['app'], '取消刷新必须保留已渲染的目录')
+  assert.equal(cache.schemasStatus(connection)?.status, 'ready')
+})
+
 test('a later catalog load retries after the previous request was aborted', async () => {
   let calls = 0
   const catalog = async (_connection, _input, signal) => {
@@ -627,51 +647,51 @@ async function waitFor(predicate, timeoutMs = 2000) {
   }
 }
 
-test('stale snapshot renders first and keeps refreshing until the refresh succeeds', async () => {
-  let finishRefresh
+test('stale snapshot renders immediately and waits for a manual refresh', async () => {
   const calls = []
   const cache = new SchemaCache(async (_connection, input) => {
     calls.push(input)
     if (!input.refresh) return { items: [{ name: 'cached', kind: 'BASE TABLE' }], stale: true, collectedAt: '', source: 'cache' }
-    return await new Promise(resolve => { finishRefresh = resolve })
+    return { items: [{ name: 'fresh', kind: 'BASE TABLE' }], collectedAt: '', source: 'show' }
   })
   const connection = { id: 'stale-hit', generation: 'g', dialect: 'mysql' }
   const first = await cache.loadTables(connection, 'app')
-  // 命中即渲染：内容立刻可见，同时状态标记“缓存 + 刷新中”。
+  // 命中即渲染：内容立刻可见，且不自动发后台刷新。
   assert.deepEqual(first.map(row => row.name), ['cached'])
   const during = cache.tablesStatus(connection, 'app')
   assert.equal(during.status, 'ready')
-  assert.equal(during.stale, true)
-  assert.equal(during.refreshing, true)
-  // 后台刷新只发一次，且带 refresh + background。
-  await waitFor(() => calls.length === 2)
+  assert.equal(during.refreshing, undefined)
+  assert.equal(calls.length, 1, '自动调用不得因服务端 stale 标记发请求')
+  await new Promise(resolve => setTimeout(resolve, 40))
+  await cache.loadTables(connection, 'app')
+  assert.equal(calls.length, 1, '再次展开/自动调用仍不刷新')
+  // 只有显式刷新才访问数据库。
+  await cache.loadTables(connection, 'app', { refresh: true })
+  assert.equal(calls.length, 2)
   assert.equal(calls[1].refresh, true)
-  assert.equal(calls[1].background, true)
-  finishRefresh({ items: [{ name: 'fresh', kind: 'BASE TABLE' }], collectedAt: '', source: 'show' })
-  await waitFor(() => cache.tablesStatus(connection, 'app').status === 'ready' && !cache.tablesStatus(connection, 'app').refreshing)
-  const after = cache.tablesStatus(connection, 'app')
-  assert.equal(after.stale, undefined, '刷新成功后清除过期标记')
   assert.deepEqual(cache.tablesSnapshot(connection, 'app').map(row => row.name), ['fresh'])
   cache.cancelPending()
 })
 
-test('a failed background refresh stops spinning, keeps rows and marks stale', async () => {
+test('a failed manual refresh keeps rows and exposes a retryable error', async () => {
+  const calls = []
   const cache = new SchemaCache(async (_connection, input) => {
+    calls.push(input)
     if (!input.refresh) return { items: [{ name: 'cached', kind: 'BASE TABLE' }], stale: true, collectedAt: '', source: 'cache' }
     throw new Error('PD server timeout')
   })
   const connection = { id: 'stale-fail', generation: 'g', dialect: 'mysql' }
   await cache.loadTables(connection, 'app')
-  await waitFor(() => cache.tablesStatus(connection, 'app').status === 'error')
+  assert.equal(calls.length, 1, '命中缓存不自动刷新')
+  await assert.rejects(cache.loadTables(connection, 'app', { refresh: true }))
   const status = cache.tablesStatus(connection, 'app')
-  assert.equal(status.refreshing, undefined, '刷新失败必须停转圈')
-  assert.equal(status.stale, true, '保留“可能已过期”标记供重试提示')
+  assert.equal(status.refreshing, undefined, '失败必须停止加载态')
   assert.match(status.error, /PD server timeout/)
   assert.deepEqual(cache.tablesSnapshot(connection, 'app').map(row => row.name), ['cached'], '失败不得清空已渲染内容')
   cache.cancelPending()
 })
 
-test('retry after a failed refresh recovers to fresh data', async () => {
+test('retry after a failed manual refresh recovers to fresh data', async () => {
   let fail = true
   const cache = new SchemaCache(async (_connection, input) => {
     if (!input.refresh) return { items: [{ name: 'cached', kind: 'BASE TABLE' }], stale: true, collectedAt: '', source: 'cache' }
@@ -680,7 +700,8 @@ test('retry after a failed refresh recovers to fresh data', async () => {
   })
   const connection = { id: 'stale-retry', generation: 'g', dialect: 'mysql' }
   await cache.loadTables(connection, 'app')
-  await waitFor(() => cache.tablesStatus(connection, 'app').status === 'error')
+  await assert.rejects(cache.loadTables(connection, 'app', { refresh: true }))
+  assert.equal(cache.tablesStatus(connection, 'app').status, 'error')
   fail = false
   // 重试入口走 refresh:true，绕过错误退避。
   await cache.loadTables(connection, 'app', { refresh: true })
@@ -709,7 +730,7 @@ test('first load without a cached snapshot never schedules a refresh', async () 
   cache.cancelPending()
 })
 
-test('carrier generation change keeps loaded directory and makes no extra requests when idle', async () => {
+test('carrier generation change keeps loaded directory and refreshes only on demand', async () => {
   const calls = []
   const catalog = async (_connection, input) => {
     calls.push(input.kind)
@@ -728,16 +749,21 @@ test('carrier generation change keeps loaded directory and makes no extra reques
   assert.deepEqual(cache.tablesSnapshot(next, 'app').map(row => row.name), ['orders'])
   assert.equal(cache.schemasStatus(next).status, 'ready')
   assert.equal(cache.tablesStatus(next, 'app').status, 'ready')
-  // 上层重新挂载后只允许各刷新一次。
+  // 自动调用（重新挂载/展开）只复用已渲染内容，不重发目录请求。
   await cache.loadSchemas(next)
   await cache.loadTables(next, 'app')
-  await waitFor(() => !cache.schemasStatus(next).refreshing && !cache.tablesStatus(next, 'app').refreshing)
-  assert.equal(calls.filter(kind => kind === 'schemas').length, 2)
-  assert.equal(calls.filter(kind => kind === 'tables').length, 2)
-  // 静置 120ms：没有任何自激刷新请求。
   await new Promise(resolve => setTimeout(resolve, 120))
-  assert.equal(calls.length, 4, '静置后不得再发目录请求')
+  assert.equal(calls.length, 2, '自动调用不得因换代重发目录请求')
+  assert.equal(cache.schemasStatus(next).stale, true, '换代内容标记 stale，提示可能已过期')
+  // 手动刷新才换新并清除过期标记。
+  await cache.loadSchemas(next, { refresh: true })
+  await cache.loadTables(next, 'app', { refresh: true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(calls.length, 4, '手动刷新各层各发一次')
   assert.equal(cache.schemasStatus(next).stale, undefined)
+  await cache.loadSchemas(next)
+  await cache.loadTables(next, 'app')
+  assert.equal(calls.length, 4, '刷新后自动调用不再发请求')
   cache.cancelPending()
 })
 
@@ -815,7 +841,7 @@ test('column completion stops after three failed attempts and keeps the error', 
   cache.cancelPending()
 })
 
-test('stale schema list follows the same render-then-refresh path', async () => {
+test('stale schema list renders immediately and refreshes only on demand', async () => {
   const calls = []
   const cache = new SchemaCache(async (_connection, input) => {
     calls.push(input)
@@ -825,9 +851,14 @@ test('stale schema list follows the same render-then-refresh path', async () => 
   const connection = { id: 'stale-schemas', generation: 'g', dialect: 'mysql' }
   const schemas = await cache.loadSchemas(connection)
   assert.equal(schemas.length, 1)
-  assert.equal(cache.schemasStatus(connection).refreshing, true)
-  await waitFor(() => cache.schemasSnapshot(connection)?.length === 2 && !cache.schemasStatus(connection).refreshing)
+  assert.equal(cache.schemasStatus(connection).refreshing, undefined)
+  assert.equal(calls.length, 1)
+  await cache.loadSchemas(connection)
+  assert.equal(calls.length, 1, '自动调用不刷新 stale 快照')
+  await cache.loadSchemas(connection, { refresh: true })
+  assert.equal(cache.schemasSnapshot(connection)?.length, 2)
   assert.equal(cache.schemasStatus(connection).stale, undefined)
+  assert.equal(calls.length, 2)
   cache.cancelPending()
 })
 

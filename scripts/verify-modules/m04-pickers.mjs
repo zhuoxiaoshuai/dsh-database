@@ -413,8 +413,8 @@ async function run() {
         + '两档都按「左右各留 ≥8」判；480 档结果单列在 actual 的【取证件·无设计依据】里。',
       mutate: {
         file: 'src/client/workspace/parts/overlay/floating-surface.tsx',
-        find: 'left:Math.max(left,Math.min(x,right-actualWidth))',
-        replace: 'left:Math.max(left,x)',
+        find: 'Math.max(left,Math.min(x,right-actualWidth))',
+        replace: 'Math.max(left,x)',
         description: '去掉右界夹紧（Math.min）→ 480 取证件越界 → 本条红（575 设计档本身不需夹紧，取不到红）',
       },
       run: async ({ page, viewport }) => {
@@ -482,8 +482,8 @@ async function run() {
       mutation: 'placeholder 色 --db-placeholder→--db-muted → 本条红',
       mutate: {
         file: 'src/client/style.css',
-        find: '.db-workbench input:not([type=checkbox])::placeholder,.db-workbench textarea::placeholder{color:var(--db-placeholder)}',
-        replace: '.db-workbench input:not([type=checkbox])::placeholder,.db-workbench textarea::placeholder{color:var(--db-muted)}',
+        find: '.db-workbench input:not([type=checkbox])::placeholder,.db-workbench textarea::placeholder{color:var(--db-placeholder);-webkit-text-fill-color:var(--db-placeholder);opacity:.55}',
+        replace: '.db-workbench input:not([type=checkbox])::placeholder,.db-workbench textarea::placeholder{color:var(--db-muted);-webkit-text-fill-color:var(--db-muted);opacity:.55}',
         description: 'placeholder 色 --db-placeholder(#7C8896)→--db-muted(#5F6B78) → 两主题读数都变 → 本条红',
       },
       run: async ({ page, theme }) => {

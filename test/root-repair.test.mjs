@@ -221,7 +221,7 @@ for (const source of ['mysql', 'oracle']) for (const stage of ['open', 'prepare'
     prepareWrite: async () => { calls.push('prepare'); if (stage === 'prepare') abort.abort() },
     verifyWritableTargets: async () => { calls.push('verify'); if (stage === 'verify') abort.abort() },
     cancel: () => calls.push('cancel'), executeWrite: async () => { calls.push('write'); return 1 }, destroy: async db => { assert.equal(db, connection); calls.push('destroy') } }
-  const run = new Function('getDialect', 'isWritableEnvironment', 'authorizeStatement', 'cancelledError', 'assertWritableTargets', functionText + '; return executeDml')(
+  const run = new Function('getDialect', 'canAiWrite', 'authorizeStatement', 'cancelledError', 'assertWritableTargets', functionText + '; return executeDml')(
     () => driver, () => true, async () => ({ kind: 'write', sql: 'UPDATE records SET id=2', targets: [{ schema: 'app', name: 'records' }] }), message => new Error(message), () => {})
   await assert.rejects(run({ lane: 'manual', sql: 'UPDATE records SET id=2', schema: 'app' }, { dialect: source }, abort.signal), error => error.effect === 'none' && error.cancelled)
   assert.ok(!calls.includes('write')); assert.equal(calls.at(-1), 'destroy')

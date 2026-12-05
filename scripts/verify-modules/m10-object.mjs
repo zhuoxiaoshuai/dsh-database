@@ -155,13 +155,14 @@ const ok = (pass, actual, expected, extra = {}) => ({ pass, actual, expected, ..
 
 /**
  * fixtureConnection 默认 activeTabId='q1'，首屏落在 SQL 页签，对象首页是隐藏的。
- * 所有对象页断言都得先把「表」页签点亮，否则 .db-object-list 存在但不可见，
+ * 所有对象页断言都得先把外层唯一的「对象」页签点亮，否则 .db-object-list 存在但不可见，
  * waitForSelector 默认等 visible 会直接超时（不是页面没渲染）。
  */
 async function activateHome(page) {
-  const tab = page.getByRole('tab', { name: '表', exact: true })
+  // 外层页签条（aria-label="查询页签"）里唯一的「对象」页签；不受详情抽屉里的「对象」页签干扰。
+  const tab = page.locator('.db-query-tabs[aria-label="查询页签"] [role="tab"]', { hasText: '对象' }).first()
   if (await tab.count()) await tab.click()
-  else await page.locator('.db-tab', { hasText: '表' }).first().click()
+  else await page.locator('.db-query-tab[data-tab-kind="objects"]', { hasText: '对象' }).first().click()
   // 不能用 waitForSelector：切过连接后 DOM 里会同时留下上一个连接的隐藏列表，
   // waitForSelector 只认「第一个匹配元素」，会对着隐藏行空等到超时。
   await page.waitForFunction(
@@ -182,7 +183,8 @@ async function openFacts(page) {
     await page.getByRole('button', { name: '打开对象详情' }).click()
     await page.waitForFunction(() => document.querySelector('.db-object-home-detail')?.getAttribute('aria-hidden') !== 'true')
   }
-  await page.getByRole('tab', { name: '对象', exact: true }).click()
+  // 抽屉内的「对象」页签：外层也有一个同名的全局对象页签，必须限定在抽屉页签条里。
+  await page.locator('.db-detail-tab', { hasText: '对象' }).first().click()
   await page.waitForSelector('.db-detail-object dl > div')
 }
 
@@ -498,6 +500,8 @@ export const checks = [
       }
       await expand('展开 mysql-app')
       await expand('展开 app')
+      // 表/视图是常驻分类层，表节点在「表」分组下；必须先展开分组才可见。
+      await expand('展开表')
       const tableRow = tree.locator('.db-tree-row')
         .filter({ has: page.locator('.db-tree-label', { hasText: new RegExp(`^${TABLE_A}$`) }) })
         .first()
@@ -716,8 +720,8 @@ export const checks = [
     // 变异取证：字段名按钮加 tabIndex=-1 移出 Tab 序列，循环 40 次也到不了目标 → reached 恒 false。
     mutate: {
       file: 'src/client/object-workspace.tsx',
-      find: '<td><button className="db-text-button" title={String(column.name)} onContextMenu=',
-      replace: '<td><button className="db-text-button" tabIndex={-1} title={String(column.name)} onContextMenu=',
+      find: '\r\n          <td><button className="db-text-button" title={String(column.name)} onContextMenu=',
+      replace: '\r\n          <td><button className="db-text-button" tabIndex={-1} title={String(column.name)} onContextMenu=',
       description: '字段名按钮 tabIndex=-1 不可 Tab 聚焦，实测 reached=false → I3 必须红',
     },
     async run({ page }) {

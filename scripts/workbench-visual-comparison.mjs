@@ -23,8 +23,9 @@ await new Promise(done=>server.listen(0,'127.0.0.1',done))
 const browser=await launchBrowser({headless:true});const page=await browser.newPage({viewport:{width:944,height:434}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
 try{
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.getByRole('tab',{name:'总览',exact:true}).waitFor()
- for(const label of ['查询','AI 查询'])if(!await page.getByRole('tab',{name:label,exact:true}).count()){
-  await page.getByRole('button',{name:'新建任务',exact:true}).click();await page.getByRole('menuitem',{name:label,exact:true}).click()
+ // 「＋」只有一个动作，点下去直接建查询；AI 已是常驻页签，不需要手动打开。
+ for(const label of ['查询'])if(!await page.getByRole('tab',{name:label,exact:true}).count()){
+  await page.getByRole('button',{name:'新建任务',exact:true}).click()
  }
  await page.getByRole('tab',{name:'总览',exact:true}).click();await page.mouse.move(930,420);await page.waitForTimeout(200)
  assert.equal(await page.locator('.db-shell').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)

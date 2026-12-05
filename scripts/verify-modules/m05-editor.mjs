@@ -294,9 +294,9 @@ async function run() {
       expected: `底部整行条：.cm-panels-bottom 高 ${FIND_BAR.height}（±${FIND_BAR.tolerance}）、position:static、宽 = 编辑器宽、顶边贴 .cm-content 底边（相交面积 0）`,
       mutation: '把 editor.tsx 的 search({ top: false }) 改成 search({ top: true })（面板移到编辑器顶部，class 变 cm-panels-top）→ 本条必红',
       mutate: {
-        file: 'src/client/editor.tsx',
-        find: 'search({ top: false }),',
-        replace: 'search({ top: true }),',
+        file: 'src/client/workspace/parts/controls/editor-search.ts',
+        find: 'search({top: false}),',
+        replace: 'search({top: true}),',
         description: '查找条从编辑器底移到顶（不再是底部整行条）',
       },
       run: async ({ page }) => {
@@ -347,8 +347,8 @@ async function run() {
       mutation: '把 style.css 里关闭钮的 grid-area:1/1 改成 1/10（关闭钮回到条尾）→ 关闭钮不再是第一列，本条必红',
       mutate: {
         file: 'src/client/style.css',
-        find: '.db-workbench .db-editor .cm-search>button[name=close]{grid-area:1/1;position:static}',
-        replace: '.db-workbench .db-editor .cm-search>button[name=close]{grid-area:1/10;position:static}',
+        find: '.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=close]{grid-area:1/1;position:static}',
+        replace: '.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=close]{grid-area:1/10;position:static}',
         description: '关闭钮移回条尾（不再前置）',
       },
       async run({ page }) {
@@ -465,7 +465,7 @@ async function run() {
       expected: '可见 × 关闭钮（title=关闭查找）点击后面板消失、高亮清空、焦点回正文；Ctrl+F 重开时输入值/计数均为空',
       mutation: '把 closeEditorSearch 的 closeSearchPanel(editor) 改成 editor.focus()（只清空不关）→ 点 × 后面板仍在，本条红',
       mutate: {
-        file: 'src/client/editor.tsx',
+        file: 'src/client/workspace/parts/controls/editor-search.ts',
         find: '  closeSearchPanel(editor)',
         replace: '  editor.focus()',
         description: '关闭钮只清空不收起面板',
@@ -578,8 +578,8 @@ async function run() {
       mutation: '给扩展注入 EditorState.readOnly.of(true) → 键入不落地，本条红',
       mutate: {
         file: 'src/client/editor.tsx',
-        find: '      search({ top: false }),',
-        replace: '      EditorState.readOnly.of(true), search({ top: false }),',
+        find: '      lineNumbers(), history(), drawSelection(), EditorView.lineWrapping, ...interaction.extensions,',
+        replace: '      EditorView.editable.of(false), lineNumbers(), history(), drawSelection(), EditorView.lineWrapping, ...interaction.extensions,',
         description: '编辑器被置为只读，200 字符键入不生效',
       },
       run: async ({ page }) => {
@@ -612,8 +612,8 @@ async function run() {
       expected: 'Ctrl+F 由 CM 真实注册 1 个 .cm-search（.cm-panels-bottom、五类输入齐全），且 searchPanelExtras 补出计数与可见关闭钮；替换区默认收起，点「替换」开关后在第二行展开（不与查找同行），再点收起',
       mutation: '从扩展列表移除 searchPanelExtras（计数/关闭钮增强路径）→ 面板仍开但无计数与关闭钮，本条红',
       mutate: {
-        file: 'src/client/editor.tsx',
-        find: '      searchPanelExtras,',
+        file: 'src/client/workspace/parts/controls/editor-search.ts',
+        find: '    searchPanelExtras(replace),',
         replace: '      // searchPanelExtras,',
         description: '移除查找条增强（计数与关闭钮），面板不再具备可关闭入口',
       },
@@ -666,7 +666,7 @@ async function run() {
       expected: '查找框真实键入 select 后计数 0/0 → 1/1，高亮 1 处',
       mutation: '把计数文本固定写成 `0 / 0` → 键入后计数不更新，本条红',
       mutate: {
-        file: 'src/client/editor.tsx',
+        file: 'src/client/workspace/parts/controls/editor-search.ts',
         find: 'count.textContent = `${current} / ${total}`',
         replace: "count.textContent = '0 / 0'",
         description: '查找计数不再同步真实匹配数',
@@ -703,9 +703,9 @@ async function run() {
       expected: 'Ctrl+Alt+F 被产品键位消费（事件 defaultPrevented）；Esc 后焦点回编辑器正文',
       mutation: '把 Mod-Alt-f 改成 return false（不消费按键）→ Ctrl+Alt+F 不再被产品键位处理，本条红',
       mutate: {
-        file: 'src/client/editor.tsx',
-        find: "{ key: 'Mod-Alt-f', run: editor => { openEditorSearch(editor); return true } },",
-        replace: "{ key: 'Mod-Alt-f', run: () => false },",
+        file: 'src/client/workspace/parts/controls/editor-search.ts',
+        find: "{key: 'Mod-Alt-f', run: editor => { openEditorSearch(editor); return true }},",
+        replace: "{key: 'Mod-Alt-f', run: () => false},",
         description: '摘除 Ctrl+Alt+F 键位绑定',
       },
       run: async ({ page }) => {
@@ -737,8 +737,8 @@ async function run() {
       mutation: '摘掉补全交互扩展（...interaction.extensions）→ Ctrl+Space 不再弹列表，本条红',
       mutate: {
         file: 'src/client/editor.tsx',
-        find: 'lineNumbers(), history(), drawSelection(), ...interaction.extensions,',
-        replace: 'lineNumbers(), history(), drawSelection(),',
+        find: 'lineNumbers(), history(), drawSelection(), EditorView.lineWrapping, ...interaction.extensions,',
+        replace: 'lineNumbers(), history(), drawSelection(), EditorView.lineWrapping,',
         description: '移除补全交互扩展，Ctrl+Space 无列表',
       },
       run: async ({ page, fixture }) => {

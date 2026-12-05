@@ -312,7 +312,7 @@ runModule('m07', {
       dim: 'V',
       expected: '575 窄栏横向溢出只发生在网格内，页面不横向滚动',
       designRef: 'spec-v2 L882',
-      mutate: { file: 'src/client/workspace/parts/layout/db-table.ts', find: 'budget <= 0 || total <= budget) return [...widths]', replace: 'budget <= 0 || total > 0) return [...widths]', description: '取消按预算压缩（永远返回测量宽），V7 窄栏应横溢', },
+      mutate: { file: 'src/client/data-grid.tsx', find: 'const tableWidth = GRID_ROW_NUMBER_WIDTH + effectiveWidths.reduce((sum, width) => sum + width, 0)', replace: 'const tableWidth = GRID_ROW_NUMBER_WIDTH + effectiveWidths.reduce((sum, width) => sum + width, 0) + 240', description: '取消按预算压缩（表宽额外加 240），V7 窄栏应横溢', },
       restore: async ({ page, viewport }) => {
         await page.setViewportSize({ width: viewport.width, height: viewport.height ?? 775 })
       },
@@ -349,7 +349,7 @@ runModule('m07', {
       dim: 'V',
       expected: `预算 ≥ 行号列 ${DESIGN.rownumWidth} + ${DESIGN.columnMin}×列数 时每列 ≥ ${DESIGN.columnMin}；预算不足时表宽 ≤ 结果框且零横向溢出`,
       designRef: 'spec-v2 L882（零横向溢出）/ L855（表宽 = 前置列 + Σ列宽）/ L851（列宽下限）；main-v2 L239（行号列 36）',
-      mutate: { file: 'src/client/workspace/parts/layout/db-table.ts', find: 'budget <= 0 || total <= budget) return [...widths]', replace: 'budget <= 0 || total > 0) return [...widths]', description: '取消按预算压缩，表宽应超出结果框', },
+      mutate: { file: 'src/client/data-grid.tsx', find: 'const tableWidth = GRID_ROW_NUMBER_WIDTH + effectiveWidths.reduce((sum, width) => sum + width, 0)', replace: 'const tableWidth = GRID_ROW_NUMBER_WIDTH + effectiveWidths.reduce((sum, width) => sum + width, 0) + 240', description: '取消按预算压缩，表宽额外加 240 应超出结果框', },
       async run({ page }) {
         const actual = await page.evaluate(({ grid, scroll }) => {
           const table = document.querySelector(grid)
@@ -532,7 +532,7 @@ runModule('m07', {
       dim: 'F',
       expected: '50 行可见行文本与序号正确、可滚动到底',
       designRef: 'spec-v2 21.4 结果网格密度',
-      mutate: { file: 'src/client/data-grid.tsx', find: '{result.rows.map((row, r) => <tr key={r}', replace: '{result.rows.slice(0, 10).map((row, r) => <tr key={r}', description: '只渲染前 10 行，F1 的 50 行判据应红' },
+      mutate: { file: 'src/client/data-grid.tsx', find: '{result.rows.slice(visibleRange.start, visibleRange.end).map((row, offset) => {', replace: '{result.rows.slice(visibleRange.start, visibleRange.end).slice(0, 10).map((row, offset) => {', description: '只渲染前 10 行，F1 的 50 行判据应红' },
       async run({ page }) {
         const actual = await page.evaluate((grid) => {
           const rows = [...document.querySelectorAll(`${grid} tbody tr`)]

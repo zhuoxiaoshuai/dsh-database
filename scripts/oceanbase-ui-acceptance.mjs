@@ -80,7 +80,6 @@ try{
   for(const width of [420,768,1200]){
     await page.setViewportSize({width,height:850})
     await page.getByRole('button',{name:'新建任务',exact:true}).click()
-    await page.getByRole('menuitem',{name:'新建查询',exact:true}).click()
     const visible=page.locator('.db-tab-body:not([hidden])')
     const editView=page.getByRole('tablist',{name:'编辑与结果',exact:true}).getByRole('tab',{name:'编辑',exact:true});if(await editView.isVisible())await editView.click()
     const editor=visible.locator('.cm-content[contenteditable=true]').first()

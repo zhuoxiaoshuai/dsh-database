@@ -1095,8 +1095,8 @@ async function run() {
       expected: `拖分隔条上移 40px，面板高度 +40（150→190），误差 ≤1`,
       mutate: {
         file: 'src/client/cell-detail-viewer.tsx',
-        find: '    onHeightChange(dragOrigin.current + start.clientY - current.clientY)',
-        replace: '    onHeightChange(dragOrigin.current + (start.clientY - current.clientY) * 2)',
+        find: '    onHeightChange(Math.round(dragOrigin.current + start.clientY - current.clientY))',
+        replace: '    onHeightChange(Math.round(dragOrigin.current + (start.clientY - current.clientY) * 2))',
         description: '把拖动位移换算改成 ×2，40px 拖动变成 80px，1:1 断言必须变红',
       },
       run: async ({ page }) => {

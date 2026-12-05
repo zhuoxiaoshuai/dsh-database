@@ -128,7 +128,7 @@ try{
   for(const width of [639,640]){await resize(width);assert.equal(await root.getByRole('button',{name:'打开连接导航'}).isVisible(),width<640)}
   await resize(420);const trigger=root.getByRole('button',{name:'打开连接导航'});await trigger.click();await root.getByRole('button',{name:'关闭连接导航',exact:true}).last().waitFor();await page.keyboard.press('Escape');assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
   checks.push('six source mounts and shared shell at 420/768/944/1200, both modes; 639/640 container breakpoint and drawer focus')
-  await resize(1200);await page.evaluate(()=>window.fixture.setSource('kafka'));await root.getByRole('button',{name:'新建任务',exact:true}).click();await page.getByRole('menuitem',{name:'查询',exact:true}).click()
+  await resize(1200);await page.evaluate(()=>window.fixture.setSource('kafka'));await root.getByRole('button',{name:'新建任务',exact:true}).click()
   const editor=root.getByRole('textbox',{name:'Kafka 命令',exact:true});await editor.fill('TOPICS draft');const identity=await editor.evaluate(el=>{window.editorNode=el;return true});await root.getByRole('tab',{name:'总览',exact:true}).click();await root.getByRole('tab',{name:'查询',exact:true}).click();assert.equal(await editor.evaluate(el=>el===window.editorNode),identity);assert.equal(await editor.innerText(),'TOPICS draft')
   await root.getByRole('tab',{name:'查询',exact:true}).press('Home');assert.equal(await root.getByRole('tab',{name:'总览',exact:true}).getAttribute('aria-selected'),'true')
   assert.equal(await root.getByRole('button',{name:'任务列表',exact:true}).count(),0)

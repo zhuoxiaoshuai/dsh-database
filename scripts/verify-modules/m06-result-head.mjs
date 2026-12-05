@@ -1024,8 +1024,8 @@ async function run() {
       id: 'M06-A35', dim: 'V', mutation: '改成两级显隐 / 改成 14×14 / 改成常显 / 绑 Ctrl+W / tooltip 写回 Ctrl+W，任一都必须变红',
       mutate: {
         file: 'src/client/style.css',
-        find: '.db-query-result-tabs>button>button.rtab-close{width:16px;height:16px',
-        replace: '.db-query-result-tabs>button>button.rtab-close{width:14px;height:14px',
+        find: '.db-query-result-tabs>.rtab-item>button.rtab-close{width:16px;height:16px',
+        replace: '.db-query-result-tabs>.rtab-item>button.rtab-close{width:14px;height:14px',
         description: '关闭位 16×16 → 14×14（与顶部页签 .tab-close 混淆的那种错）',
       },
       designRef: '设计 main-v2#L231-235（16×16、字形 9、opacity:0，:hover/:active/.tab-running 为 1）；L1739 权威规则（Ctrl+W 全局与区级都不绑，title/aria-label 不写键位）',

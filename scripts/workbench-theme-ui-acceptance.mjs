@@ -68,10 +68,10 @@ try {
   const main=page.locator('[data-instance=main]')
   const source=async dialect=>{await page.evaluate(d=>window.fixture.setSource(d),dialect);await main.getByLabel(dialect==='kafka'?'Kafka 工作区':dialect==='redis'?'Redis 工作区':'Nacos 工作区',{exact:true}).waitFor()}
   // 产品裁决：默认页签为 overview|ai|knowledge，查询页签不再默认打开（OPEN_QUERY_TAB_BY_DEFAULT=false）。
-  // 这里显式走手动入口「新建任务 → 查询」，顺带证明查询入口仍可手动打开；不可达则直接失败。
+  // 这里显式走手动入口「＋」，顺带证明查询入口仍可手动打开；不可达则直接失败。
   const openQueryTab=async()=>{
     const tab=main.getByRole('tab',{name:'查询',exact:true})
-    if(!await tab.count()){await main.getByRole('button',{name:'新建任务',exact:true}).click();await page.getByRole('menuitem',{name:'查询',exact:true}).click()}
+    if(!await tab.count()){await main.getByRole('button',{name:'新建任务',exact:true}).click()}
     await tab.waitFor()
     assert.equal(await tab.count(),1,'查询页签必须能从手动入口打开')
   }

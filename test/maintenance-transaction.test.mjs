@@ -58,7 +58,14 @@ test('affected row count must match before a transaction may commit', () => {
   assert.throws(() => assertExpectedAffectedRows(0, 1), /实际影响 0 行/)
   assert.throws(() => assertExpectedAffectedRows(2, 1), /实际影响 2 行/)
   const source = readFileSync(new URL('../src/host/maintenance.mjs', import.meta.url), 'utf8')
-  assert.ok(source.indexOf('assertExpectedAffectedRows(affected, plan.expectedRows)') < source.indexOf('await this.operations.commit(db)'))
+  // indexOf 未命中返回 -1，直接比大小会让“被测串消失”恒过；先各自断言存在，再比较顺序。
+  const guardCall = 'assertExpectedAffectedRows(affected, plan.expectedRows)'
+  const commitCall = 'await this.operations.commit(db)'
+  const guardAt = source.indexOf(guardCall)
+  const commitAt = source.indexOf(commitCall)
+  assert.ok(guardAt >= 0, `源码中找不到影响行数校验调用：${guardCall}`)
+  assert.ok(commitAt >= 0, `源码中找不到提交调用：${commitCall}`)
+  assert.ok(guardAt < commitAt, '影响行数校验必须出现在 commit 之前')
 })
 
 test('schema-level CRUD grants can enable table maintenance without global TRIGGER', async () => {
@@ -215,11 +222,16 @@ test('connection without an environment gets an explicit prompt instead of silen
   )
 })
 
-test('non-SIT environments still reject structured writes with a readable reason', async () => {
-  const maintenance = new Maintenance(mysqlMaintenanceConnection(), { environment: 'uat', dialect: 'mysql' })
+test('UAT allows structured writes while PVT rejects them with a readable reason', async () => {
+  // 旧契约（仅 SIT 可做结构维护）已随 2026-12-03 权限矩阵裁决失效：UAT 人工可写，结构维护随之放开。
+  // 保留能区分新旧行为的断言：PVT 人工只读，仍必须拒绝并给出可读原因。
+  const uat = new Maintenance(mysqlMaintenanceConnection(), { environment: 'uat', dialect: 'mysql' })
+  const capability = await uat.request({ kind: 'capability', source: 'table', schema: 'app', table: 'user' })
+  assert.equal(capability.canEnable, true)
+  const pvt = new Maintenance(mysqlMaintenanceConnection(), { environment: 'pvt', dialect: 'mysql' })
   await assert.rejects(
-    maintenance.request({ kind: 'capability', source: 'table', schema: 'app', table: 'user' }),
-    /只允许 SIT/,
+    pvt.request({ kind: 'capability', source: 'table', schema: 'app', table: 'user' }),
+    /只允许 SIT 或 UAT/,
   )
 })
 

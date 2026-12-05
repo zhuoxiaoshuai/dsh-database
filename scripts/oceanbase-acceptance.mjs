@@ -8,10 +8,16 @@ const report={scope:'OceanBase Oracle direct connection',status:'NOT_RUN',at:new
 await mkdir('artifacts/oceanbase',{recursive:true})
 const output=resolve('artifacts/oceanbase/live-acceptance.json')
 const required=['DSH_OB_HOST','DSH_OB_PORT','DSH_OB_TENANT','DSH_OB_USER','DSH_OB_PASSWORD']
+const live=process.env.DSH_OB_LIVE==='1'
 const missing=required.filter(key=>!process.env[key])
-if(missing.length) {
-  report.reason='No explicitly supplied OB test instance: '+missing.join(', ')
-  await writeFile(output,JSON.stringify(report,null,2));console.log(JSON.stringify(report));process.exit(0)
+if(!live||missing.length) {
+  report.reason=!live
+    ? 'DSH_OB_LIVE 未设为 1：实连验收未执行'
+    : 'No explicitly supplied OB test instance: '+missing.join(', ')
+  await writeFile(output,JSON.stringify(report,null,2));console.log(JSON.stringify(report))
+  // NOT_RUN 不是通过：没跑就退出非 0，不能让 CI/脚本把「未执行」当绿。
+  console.error(`NOT_RUN: OceanBase 实连验收未执行（${report.reason}）。设置 DSH_OB_LIVE=1 并提供 DSH_OB_HOST/PORT/TENANT/USER/PASSWORD 后重跑。`)
+  process.exit(1)
 }
 const credentials={name:'OB acceptance',dialect:'oceanbase-oracle',host:process.env.DSH_OB_HOST,port:Number(process.env.DSH_OB_PORT),tenant:process.env.DSH_OB_TENANT,cluster:process.env.DSH_OB_CLUSTER||'',database:process.env.DSH_OB_SCHEMA||'',username:process.env.DSH_OB_USER,password:process.env.DSH_OB_PASSWORD,environment:'sit',oracleMode:'service'}
 const directory=await mkdtemp(join(resolve('artifacts/oceanbase'),'run-'))

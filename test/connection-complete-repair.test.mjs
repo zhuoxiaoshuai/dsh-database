@@ -144,7 +144,7 @@ test('common runtime and Oracle optional budget return completed fields before t
     if(allowance<3000)throw Object.assign(new Error('DPI-1067 call timeout'),{code:'DPI-1067'})
     return {rows:/^SELECT\s+(?:\/\*\+\s*NO_PARALLEL\s*\*\/\s+)?c\.column_name/.test(sql)?[{NAME:'ID',TYPE:'NUMBER'}]:[]}
   }}
-  const runtime=createSourceRuntime({port,resourceFor:()=> 'catalog',adapter:sourceAdapter(async(_request,context)=>({result:await readOracleCatalog(db,{kind:'table',schema:'APP',table:'T'},context.signal)}),{initialize:async()=>{}})})
+  const runtime=createSourceRuntime({port,resourceFor:()=> 'catalog',adapter:sourceAdapter(async(_request,context)=>({result:await readOracleCatalog(db,{kind:'table',schema:'APP',table:'T',detailScope:'full'},context.signal)}),{initialize:async()=>{}})})
   t.after(()=>runtime.close());await runtime.start()
   port.emit('message',{requestId:'budget',action:'catalog'});await tick()
   for(let index=0;index<3;index++){t.mock.timers.tick(3000);await tick()}

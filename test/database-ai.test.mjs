@@ -20,7 +20,6 @@ function fixture(t) {
   process.env.APPDATA = join(directory, 'appdata')
   const routes = new Map(), tools = new Map()
   const ctx = {
-    get: name => name === 'approval' ? {request:async()=> 'allowed-once'} : undefined,
     sessions: { get: id => id === 'conversation-a' || id === 'conversation-b' ? { id } : undefined },
     connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
@@ -83,6 +82,58 @@ async function fails(promise, pattern) {
   if (pattern) assert.match(body.message || body.error || '', pattern)
   return body
 }
+
+test('AI DML executes directly in SIT without an approval step', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  for (const sql of ['INSERT INTO records (id) VALUES (2)', "UPDATE records SET note = 'x'", 'DELETE FROM records WHERE id = 3']) {
+    const output = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, taskId: 'task-20261202-sit-write', sql }))
+    assert.equal(output.status, 'succeeded', sql)
+    assert.equal(output.executed, true, sql)
+  }
+})
+
+test('AI writes remain read-only outside SIT', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: connectionInput({ environment: 'uat' }) } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  const blocked = await fails(exec(tools.get('database_execute_sql'), { ...args, sql: 'INSERT INTO records (id) VALUES (2)' }), /只读权限连接不能提交写入/)
+  assert.equal(blocked.category, 'permission-denied')
+  const read = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }))
+  assert.equal(read.status, 'succeeded')
+})
+
+
+
+
+
+test('history returns stored results without a 20-row cap and stays queryable by task id', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const taskId = 'task-20261202-history'
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, generation: connected.generation, schema: 'app', taskId, sql: 'SELECT MANY_ROWS' }))
+  assert.equal(run.rowCount, 25)
+  const detail = JSON.parse(await exec(tools.get('database_history'), { executionId: run.executionId, includeResult: true }))
+  assert.equal(detail.entry.result.rows.length, 25)
+  assert.equal(detail.entry.result.truncated, false)
+  const listed = JSON.parse(await exec(tools.get('database_history'), { taskId }))
+  assert.equal(listed.total, 1)
+  assert.equal(listed.entries[0].taskId, taskId)
+})
+
+test('single history entry never ships both result and resultEnvelope', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, generation: connected.generation, schema: 'app', sql: 'SELECT id FROM records' }))
+  const detail = JSON.parse(await exec(tools.get('database_history'), { executionId: run.executionId, includeResult: true }))
+  assert.ok(detail.entry.result)
+  assert.equal(Object.hasOwn(detail.entry, 'resultEnvelope'), false)
+})
 
 test('registered local tool record is isolated by authenticated conversation and leaves ordinary queries unrecorded', async t => {
   const { routes, tools } = fixture(t), route = routes.get('/plugins/database/connections')
@@ -196,10 +247,11 @@ test('AI cannot publish or tidy experiences; the library stays human-owned', asy
 test('database tool schemas stay short and route once from status', t => {
   const { tools } = fixture(t)
   const databaseTools = [...tools.values()].filter(tool => tool.name.startsWith('database_'))
-  assert.equal(databaseTools.length, 5)
+  assert.equal(databaseTools.length, 6)
   assert.deepEqual(databaseTools.map(tool => tool.name).sort(), [
     'database_catalog',
     'database_execute_sql',
+    'database_history',
     'database_import_connections',
     'database_status',
     'database_templates',
@@ -612,7 +664,6 @@ test('SIT query returns raw cell values without redaction', async t => {
   process.env.APPDATA = join(directory, 'appdata')
   const routes = new Map(), tools = new Map()
   const ctx = {
-    get: name => name === 'approval' ? {request:async()=> 'allowed-once'} : undefined,
     sessions: { get: id => id === 'conversation-a' ? { id } : undefined },
     connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
@@ -710,4 +761,68 @@ test('execution-latest hydrates the last displayable result for a connection', a
   assert.equal(takeover.sharedQuery.controller, 'user')
   const formatted = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-update', id: connected.id, source: 'format', patch: { sql: 'SELECT id FROM records' } } })).body)
   assert.equal(formatted.sharedQuery.controller, 'user')
+})
+
+test('database expect returns pass/fail/unknown and persists the verdict with the task id', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  const taskId = 'task-20261202-db-expect'
+
+  const passed = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    taskId,
+    sql: 'SELECT id, note FROM records',
+    expect: { rowCount: 1, firstRow: { id: 1, note: 'secret-value' } },
+  }))
+  assert.equal(passed.verdict, 'pass')
+  assert.equal(passed.checks.length, 3)
+  assert.ok(passed.checks.every(check => check.pass === true))
+
+  const failed = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    taskId,
+    sql: 'SELECT id, note FROM records',
+    expect: { firstRow: { id: 2 } },
+  }))
+  assert.equal(failed.verdict, 'fail')
+
+  const unknown = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    sql: 'SELECT id, note FROM records',
+  }))
+  assert.equal(unknown.verdict, 'unknown')
+  assert.deepEqual(unknown.checks, [])
+
+  const listed = JSON.parse(await exec(tools.get('database_history'), { taskId }))
+  assert.equal(listed.entries.length, 2)
+  assert.deepEqual(new Set(listed.entries.map(entry => entry.verdict)), new Set(['pass', 'fail']))
+  const detail = JSON.parse(await exec(tools.get('database_history'), { executionId: passed.executionId }))
+  assert.equal(detail.entry.verdict, 'pass')
+  assert.equal(detail.entry.checks.length, 3)
+
+  const bad = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    sql: 'SELECT id FROM records',
+    expect: 'rowCount=1',
+  }))
+  assert.equal(bad.ok, false)
+  assert.match(bad.message || bad.error, /expect 必须是对象/)
+})
+
+test('failed database execution records an unknown verdict under the task id', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  const taskId = 'task-20261202-failed-expect'
+  await fails(exec(tools.get('database_execute_sql'), {
+    ...args,
+    taskId,
+    sql: 'INSERT INTO records (id) VALUES (7); SELECT missing_column FROM records',
+  }))
+  const history = JSON.parse(await exec(tools.get('database_history'), { taskId }))
+  assert.equal(history.total, 1)
+  assert.equal(history.entries[0].verdict, 'unknown')
 })

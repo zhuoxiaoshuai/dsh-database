@@ -128,7 +128,7 @@ const cases = {
   async 'b45'() {
     await openCase('b45')
     for (const root of ['connection-a', 'connection-b']) {
-      await page.locator(`[data-fixture-root="${root}"]`).getByRole('button', { name: '展开 Topics', exact: true }).click()
+      await page.locator(`[data-fixture-root="${root}"]`).getByRole('button', { name: '展开 Topic', exact: true }).click()
       await page.locator(`[data-fixture-root="${root}"] [data-object-ref="topic:orders"]`).waitFor()
     }
     await page.evaluate(() => {

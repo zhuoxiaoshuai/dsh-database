@@ -254,7 +254,11 @@ try {
         await body.getByRole('button', { name: '关闭表结构', exact: true }).click()
         assert.equal(await body.locator('.db-structure-pane').count(), 0)
       }
-      const openTask = async name => { await page.getByRole('button', { name: '新建任务', exact: true }).click(); await page.getByRole('menuitem', { name, exact: true }).click() }
+      // 「新建查询」走页签条左侧的「＋」（单动作，点下去直接建）；「AI 查询」点常驻的 AI 页签。
+      const openTask = async name => {
+        if (name === 'AI 查询') { await page.getByRole('tab', { name: 'AI', exact: true }).click(); return }
+        await page.getByRole('button', { name: '新建任务', exact: true }).click()
+      }
       const tabSchema = source === 'oracle' ? 'APP' : 'app'
       // 「查询」入口在左树；本夹具不渲染连接树，直接调用树分组的等价动作。
       const openQueries = async (schemaName = tabSchema) => { await page.evaluate(name => window.fixture.openQueries(name), schemaName); await page.locator('.db-tab-body:not([hidden]) .db-queries-page').waitFor() }
@@ -366,7 +370,7 @@ try {
       assert.equal(await page.getByRole('button', { name: '仅重试此条', exact: true }).count(), 0, 'unknown receipt cannot offer a falsely safe statement retry')
       assert.equal(await page.getByRole('button', { name: '从此条继续', exact: true }).count(), 0)
       // SQL 页签 ↔ 查询列表审批联动：unknown 回执在切走审批、再切回后仍然保留。
-      const scriptTab = await page.getByRole('tab', { name: /^SQL-/ }).innerText()
+      const scriptTab = await page.getByRole('tab', { name: new RegExp(`^${sourceId}\\s+\\d+$`) }).innerText()
       await page.evaluate(() => {
         window.pendingTidy = [{ id: 'tidy-1', kind: 'update', expectedVersion: 1, risk: 'same',
           before: { title: '经验 A', summary: '旧说明', tags: [], text: 'SELECT 10' },

@@ -81,13 +81,12 @@ const read = (name, input) => page.evaluate(async ({ name, input }) => {
   const reply = await fetch('/fixture-read', { method: 'POST', body: JSON.stringify({ name, args: { connectionId: c.id, generation: c.generation, ...input } }) })
   return { status: reply.status, body: await reply.json() }
 }, { name, input })
-// 命令台页签不是常驻 tab（default-tabs.ts OPEN_QUERY_TAB_BY_DEFAULT=false），
-// 未打开时走「新建任务」菜单；切换连接后页签会重置，所以按需判断。
+// 命令台页签与 SQL 查询同壳（名字是「连接名 N」），按 kind 定位而不是按文案；
+// 未打开时点页签条左侧的「＋」直接建；切换连接后页签会重置，所以按需判断。
 const openCommandTab = async () => {
-  const tab = page.getByRole('tab', { name: '命令台', exact: true })
+  const tab = page.locator('.db-query-tab[data-tab-kind="query"] button[role=tab]').first()
   if (await tab.count()) { await tab.click(); return }
   await page.getByRole('button', { name: '新建任务' }).click()
-  await page.getByRole('menuitem', { name: '命令台', exact: true }).click()
 }
 try {
   assert.equal((await fetch(origin + '/plugins/database/connections')).status, 401)

@@ -117,7 +117,7 @@ const dump = async (name) => { await page.screenshot({ path: resolve(outdir, nam
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.getByText('Kafka · 127.0.0.1').waitFor()
-  await sidebar().getByText('Topics', { exact: true }).waitFor()
+  await sidebar().getByText('Topic', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'orders' }).waitFor()
   await shot('workbench.png')
   await page.getByRole('button', { name: 'orders' }).click()

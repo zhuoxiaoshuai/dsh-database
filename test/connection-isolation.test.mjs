@@ -5,6 +5,7 @@ import { ConnectionService } from '../src/host/connection-service.ts'
 import { memoryPasswordProtector } from './helpers/memory-password-protector.ts'
 import { connectionInput, temporaryDirectory } from './helpers.mjs'
 import { mergeWorkspaceConnections } from '../src/client/schema/refresh.ts'
+import { HOST_TIMEOUTS } from '../src/host/request-timeouts.mjs'
 
 function setup(t) {
   const workers = [], gates = new Map()
@@ -245,7 +246,7 @@ test('catalog timeout with a cleanup receipt preserves the Worker, generation an
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000})
   const metadata=service.request(a.id,a.generation,'catalog',{kind:'table',schema:'app',table:'slow'})
   const rejected=assert.rejects(metadata,/元数据超过/)
-  await tick();t.mock.timers.tick(15000);await rejected
+  await tick();t.mock.timers.tick(HOST_TIMEOUTS.catalog);await rejected
   assert.equal(workers[0].terminated,false)
   assert.equal(service.list().find(row=>row.id===a.id).generation,a.generation)
   workers[0].requests=[]

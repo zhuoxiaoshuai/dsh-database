@@ -264,18 +264,23 @@ const bridge = {
 }
 
 /**
- * 走真实入口新建一个空查询页签：「新建任务」菜单 → 「新建查询」。
+ * 走真实入口新建一个空查询页签：点页签条左侧的「＋」。
  * 新 shell 的页签是受控 prop，运行期往连接上追加 queryTabs 不会进页签条，
  * 所以空态/切页签这类场景只能通过产品自身的入口制造。
+ *
+ * 入口只剩一个动作，点下去直接建页签；仍保留菜单兜底（源侧动作多于一个时会弹菜单）。
  */
 const openNewQuery = () => new Promise((resolve) => {
   const trigger = [...document.querySelectorAll('button')].find((node) => node.getAttribute('aria-label') === '新建任务')
   if (!trigger) { resolve(false); return }
+  const count = () => document.querySelectorAll('.db-query-tabs [role=tab]').length
+  const before = count()
   trigger.click()
   let tries = 0
   const timer = setInterval(() => {
     const item = [...document.querySelectorAll('[role=menuitem]')].find((node) => (node.textContent || '').trim() === '新建查询')
-    if (item) { clearInterval(timer); item.click(); resolve(true); return }
+    if (item) { clearInterval(timer); item.click(); setTimeout(() => resolve(true), 120); return }
+    if (count() > before) { clearInterval(timer); resolve(true); return }
     if (++tries > 40) { clearInterval(timer); resolve(false) }
   }, 25)
 })
@@ -403,7 +408,7 @@ function Host() {
      * 场景本身也必须是真实交互路径，否则等于自己给自己搭假场景。
      *
      * 注意：新 shell 的页签来自受控 tabs prop，运行期往连接上追加 queryTabs 不会出现在页签条；
-     * 只有一个页签时先走真实入口「新建任务 → 新建查询」补一个，再做切走/切回。
+     * 只有一个页签时先走真实入口「＋」补一个，再做切走/切回。
      */
     switchTab: async () => {
       if (document.querySelectorAll('.db-query-tabs [role=tab]').length < 2) {

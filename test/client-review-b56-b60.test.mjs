@@ -292,13 +292,18 @@ test('B-59 list refresh invalidates the shared statistics key as well as reloadi
   const bridge = { explorer: async () => emptyPage }
   const props = { bridge, connection: connection(), mode: 'groups', refreshToken: 0, active: true, onOpen() {} }
   const tree = runtime.render(mod.KafkaCatalogList, props)
-  const find = node => {
+  // 刷新按钮由统一外壳的 actions 描述，不在列表组件里直接渲染。
+  const findShell = node => {
     if (!node || typeof node !== 'object') return undefined
-    if (node.props?.children === '刷新') return node
-    for (const value of Object.values(node)) { const hit = find(value); if (hit) return hit }
+    if (Array.isArray(node.props?.actions) && node.props.actions.some(action => action.id === 'refresh')) return node
+    for (const value of Object.values(node)) { const hit = findShell(value); if (hit) return hit }
   }
+  const shell = findShell(tree)
+  assert.ok(shell, '统一外壳应提供刷新动作')
+  const refresh = shell.props.actions.find(action => action.id === 'refresh')
+  assert.equal(refresh.label, '刷新')
   assert.equal(retries.at(-1), 0)
-  find(tree).props.onClick()
+  refresh.onClick()
   runtime.render(mod.KafkaCatalogList, props)
   assert.equal(retries.at(-1), 1)
 })

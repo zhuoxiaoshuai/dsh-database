@@ -422,29 +422,12 @@ async function ensureSidebar(page) {
 }
 
 /** 侧栏「查询」分组标题（树行没有 role=treeitem，按可见文本定位）。 */
-function queriesLabel(page) {
-  return page.locator('.db-object-sidebar .db-tree-label').filter({ hasText: /^查询/ }).first()
-}
-
-/** 展开库节点（连接行默认已展开，库节点默认折叠）。 */
-async function expandSchema(page, schemaName) {
-  const label = page.locator('.db-object-sidebar .db-tree-label').filter({ hasText: new RegExp('^' + schemaName + '$') }).first()
-  if (!(await label.count())) return
-  const row = label.locator('xpath=ancestor::div[contains(@class,"db-tree-row")][1]')
-  const twist = row.locator('.db-tree-twist').first()
-  if (await twist.count()) await twist.click()
-}
-
 /** 切回 SQL 连接（经验库在 redis 连接上，两者互斥渲染）。 */
 async function enterSql(page) {
   await page.evaluate(() => window.__m11.pick('m11-sql'))
   await ensureSidebar(page)
-  const label = queriesLabel(page)
-  if (!(await label.isVisible().catch(() => false))) {
-    await expandSchema(page, 'app')
-    await page.waitForTimeout(300)
-  }
-  await queriesLabel(page).waitFor({ state: 'visible', timeout: 8000 })
+  // 左树不再有查询分组，连接树就绪即可；查询列表在对象页签内打开。
+  await page.locator('.db-object-sidebar .db-tree-row').first().waitFor({ state: 'visible', timeout: 8000 })
 }
 
 /** 575 档侧栏是覆盖式抽屉：它开着时列表被 backdrop 挡住，点行会一直等不到可点。
@@ -457,10 +440,11 @@ async function closeSidebarDrawer(page) {
   }
 }
 
-/** 打开「查询」页（树节点 查询 → 列表）。 */
+/** 打开「查询」页（对象页签 → 类型筛选 查询）。左树不再有重复的查询分组。 */
 async function openQueries(page) {
   await enterSql(page)
-  await queriesLabel(page).click()
+  await page.locator('.db-query-tab[data-tab-kind="objects"] > button[role=tab]').first().click()
+  await page.locator('.db-object-list-tabs [role="tab"]', { hasText: '查询' }).first().click()
   await page.locator('.db-queries-page').waitFor({ state: 'visible', timeout: 8000 })
   await closeSidebarDrawer(page)
 }
@@ -600,8 +584,8 @@ const checks = [
     mutation: '把拖动映射改回 columns.bottom - clientY 绝对值 → V3 必须转红（按下瞬间掉 30px+）',
     mutate: {
       file: 'src/client/workspace/knowledge/merge-panel.tsx',
-      find: 'const nextPercent = startPercent + ((startY - next.clientY) / box.height) * 100',
-      replace: 'const nextPercent = ((box.bottom - next.clientY) / box.height) * 100',
+      find: 'const nextPercent = startPercentRef.current + ((start.clientY - current.clientY) / box.height) * 100',
+      replace: 'const nextPercent = ((box.bottom - current.clientY) / box.height) * 100',
       description: '拖动改回 columns.bottom 绝对映射'
     },
     async run({ page }) {
@@ -772,14 +756,12 @@ const checks = [
   {
     id: 'V7',
     dim: 'layout',
-    // 定性：同类互证（窄档单行 == 宽档单行），不是设计对照。26 是宽档当前实现值，设计稿无此页出处。
-    // 真实边界（实测，非设计值）：单行区间 = 容器 462–520；容器 521–620 仍两行，因为
-    //   `.db-queries-heading>.db-muted` 只在容器 ≤520 隐藏，>520 元信息恢复后标题组 172，
-    //   合计 602 > 556（620 视口/容器 556），仅调 541 这个基宽阈值救不回来。
-    //   要让 521–620 单行须把元信息隐藏阈值 520→620（分片改动，本轮分片冻结，未做）。
+    // 定性：同类互证（窄档单行 == 宽档单行），不是设计对照。
+    // 标题组已移到统一外壳 `.db-object-list-head`，`.db-queries-head` 只承载 search/sort/新建/刷新，
+    // 三档都应在 26px 单行内排下；窄档搜索基宽 160→240 会在 560 档折行，V7 必须转红。
     designRef: '同类互证（实现）：宽档容器 1160 实测 headH=26，窄档须同为 26；26 来自实现，不是设计值',
-    expected: '575（容器 511）/560（容器 496）headH=26 单行；620（容器 556）为文档化两行：元信息在容器 >520 恢复显示，标题组 172 + 搜索 160 + 86 + 88 + 64 + 4×8 = 602 > 556',
-    mutation: '窄档搜索基宽 160 改回 240 → 575 档折行，V7 必须转红',
+    expected: '575（容器 511）/560（容器 496）/620（容器 556）查询工具条 headH=26 单行；四控件不被挤成两行',
+    mutation: '窄档搜索基宽 160 改回 240 → 560 档折行，V7 必须转红',
     mutate: {
       file: 'src/client/style.css',
       find: '.db-queries-head>.db-catalog-search{flex:1 1 160px}',
@@ -816,17 +798,17 @@ const checks = [
       const single = (at) => Math.abs(at.h - 26) <= 1 && at.rows === 1
       const actual = `575(${at575.w})=${at575.h}/${at575.rows}行 560(${at560.w})=${at560.h}/${at560.rows}行 620(${at620.w})=${at620.h}/${at620.rows}行`
       return {
-        pass: single(at575) && single(at560) && at620.rows === 2,
+        pass: single(at575) && single(at560) && single(at620),
         actual,
-        expected: '575=26/1行 560=26/1行 620=2行（元信息恢复显示）'
+        expected: '575=26/1行 560=26/1行 620=26/1行'
       }
     }
   },
   {
     id: 'V8',
     dim: 'structure',
-    designRef: '实现不变式：工具条控件集合固定为 标题组 / 搜索 / 排序 / 新建 / 刷新 五项，窄档不得少渲染',
-    expected: '575 档 .db-queries-head 恰好 5 个子项，身份依次为 heading → search → sort → 新建查询 → 刷新',
+    designRef: '实现不变式：统一外壳标题组 + 工具条控件集合固定为 标题 / 搜索 / 排序 / 新建 / 刷新 五项，窄档不得少渲染',
+    expected: '575 档统一外壳有标题组「查询」；.db-queries-head 恰好 4 个子项，身份依次为 search → sort → 新建查询 → 刷新',
     mutation: '不渲染刷新按钮 → V8 必须转红',
     mutate: {
       file: 'src/client/sql/queries-page.tsx',
@@ -838,19 +820,23 @@ const checks = [
       await openQueries(page)
       await page.locator('.db-queries-page .db-grid tbody tr').first().waitFor({ state: 'visible', timeout: 8000 })
       const got = await page.evaluate(() => {
+        const heading = document.querySelector('.db-object-list-head > .db-resource-heading h3')?.textContent?.trim() ?? null
         const head = document.querySelector('.db-queries-head')
         if (!head) return null
-        return Array.from(head.children).map(element => {
-          const cls = String(element.className)
-          if (cls.includes('db-queries-heading')) return 'heading'
-          if (cls.includes('db-catalog-search')) return 'search'
-          if (cls.includes('db-queries-sort')) return 'sort'
-          return (element.textContent || '').replace(/\s+/g, '')
-        })
+        return {
+          heading,
+          items: Array.from(head.children).map(element => {
+            const cls = String(element.className)
+            if (cls.includes('db-catalog-search')) return 'search'
+            if (cls.includes('db-queries-sort')) return 'sort'
+            return (element.textContent || '').replace(/\s+/g, '')
+          }),
+        }
       })
-      const expected = ['heading', 'search', 'sort', '新建查询', '刷新']
-      const pass = Array.isArray(got) && got.length === expected.length && got.every((item, index) => item === expected[index])
-      return { pass, actual: JSON.stringify(got), expected: expected.join(' → ') }
+      const expected = ['search', 'sort', '新建查询', '刷新']
+      const pass = !!got && got.heading === '查询' && Array.isArray(got.items) &&
+        got.items.length === expected.length && got.items.every((item, index) => item === expected[index])
+      return { pass, actual: JSON.stringify(got), expected: `查询 → ${expected.join(' → ')}` }
     }
   },
   {

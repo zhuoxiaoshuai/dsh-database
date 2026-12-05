@@ -92,11 +92,11 @@ async function contractChecks() {
     try {
       const mod = await importTsModule(TABS_FILE)
       const tabs = [...(mod.DEFAULT_COMMAND_TABS || [])]
-      const ok = mod.OPEN_QUERY_TAB_BY_DEFAULT === false && tabs.join('|') === 'overview|ai|knowledge'
+      const ok = mod.OPEN_QUERY_TAB_BY_DEFAULT === false && tabs.join('|') === 'objects|ai'
       items.push({
         id: 'GA03-B14', region: 'GA-03', dimension: 'function', channel: 'C',
         name: '默认命令页签不含查询', status: ok ? 'pass' : 'fail', reason: ok ? '' : '默认页签契约不符',
-        expected: 'OPEN_QUERY_TAB_BY_DEFAULT=false，默认 = overview|ai|knowledge',
+        expected: 'OPEN_QUERY_TAB_BY_DEFAULT=false，默认 = objects|ai（对象唯一 + 每连接一条 AI）',
         actual: `OPEN_QUERY_TAB_BY_DEFAULT=${mod.OPEN_QUERY_TAB_BY_DEFAULT}，默认 = ${tabs.join('|') || '（模块未导出）'}`,
       })
     } catch (error) {
@@ -115,14 +115,15 @@ async function contractChecks() {
       name: '查询页签按需仍可打开', status: 'na', reason: `无文件：${WORKSPACE_FILE} 不存在`, expected: '文件存在', actual: '文件缺失',
     })
   } else {
-    const usesConstant = /initialItems:\s*DEFAULT_COMMAND_TABS/.test(workspace)
-    const opensOnDemand = /navigation\.open\(\{id:\s*'query'\}\)/.test(workspace)
+    // 默认项只剩「对象 + AI」；查询页签按需用 newQueryTabId 新建，经验库并入了对象页签的分类。
+    const usesConstant = /initialItems:\s*\[[\s\S]{0,240}OBJECT_LIST_TAB_ID/.test(workspace)
+    const opensOnDemand = /newQueryTabId\(\)/.test(workspace)
     const ok = usesConstant && opensOnDemand
     items.push({
       id: 'GA03-B15', region: 'GA-03', dimension: 'function', channel: 'C',
       name: '查询页签按需仍可打开', status: ok ? 'pass' : 'fail', reason: ok ? '' : '按需打开契约不符',
-      expected: 'initialItems 引用 DEFAULT_COMMAND_TABS，且保留 navigation.open({id:\'query\'})',
-      actual: `引用常量=${usesConstant}，按需打开=${opensOnDemand}`,
+      expected: '默认页签只有对象与 AI，查询页签由 newQueryTabId() 按需创建',
+      actual: `默认项含对象=${usesConstant}，按需创建=${opensOnDemand}`,
     })
   }
   return items

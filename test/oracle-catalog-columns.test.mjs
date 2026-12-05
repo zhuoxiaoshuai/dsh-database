@@ -73,6 +73,19 @@ test('should load the query page table structure through SchemaCache when VIRTUA
   } finally { cache.cancelPending() }
 })
 
+test('should fetch the whole 501-row dictionary window in one round trip', async () => {
+  const options = []
+  const db = {
+    callTimeout: 5000,
+    execute: async (_sql, _params, runOptions) => { options.push(runOptions); return { rows: [] } },
+  }
+  await read(db, { kind: 'columns', schema: 'APP', table: 'ORDERS' })
+  assert.equal(options[0]?.maxRows, 501)
+  // 高延迟链路上按驱动默认 100 行分多次往返会成倍放大 RTT；一次取满可显著缩短元数据耗时。
+  assert.equal(options[0]?.prefetchRows, 501)
+  assert.equal(options[0]?.fetchArraySize, 501)
+})
+
 test('should query only the index dictionary for the indexes kind', async () => {
   const executed = []
   const db = {
@@ -143,4 +156,62 @@ test('Oracle catalog tool consumers surface partial key metadata instead of clai
   const outcome = await tool.read(async input => input.kind === 'table' ? result : { indexes: result.indexes, collectedAt: result.collectedAt, source: result.source }, () => {})
   assert.equal(outcome.value.indexes.status, 'partial')
   assert.match(outcome.conclusion, /不完整|上限/)
+})
+
+test('should default a table detail read to keys without querying DBMS_METADATA', async () => {
+  const executed = []
+  const db = {
+    callTimeout: 5000,
+    async execute(sql) {
+      executed.push(sql)
+      if (/FROM all_tab_columns c/i.test(sql)) return { rows: columnRows }
+      if (/FROM all_tab_cols/i.test(sql)) return { rows: [] }
+      if (/FROM all_indexes/i.test(sql)) return { rows: oracleKeyRows('indexes', 1) }
+      if (/FROM all_constraints/i.test(sql)) return { rows: oracleKeyRows('constraints', 1) }
+      return { rows: [] }
+    },
+  }
+  const result = await read(db, { kind: 'table', schema: 'APP', table: 'ORDERS' })
+  assert.equal(executed.some(sql => /DBMS_METADATA/i.test(sql)), false, '默认表详情不应执行 DDL 查询')
+  assert.deepEqual(result.columns.map(column => column.name), ['ID', 'TOTAL'])
+  assert.equal(result.indexes.status, 'actual')
+  assert.equal(result.constraints.status, 'actual')
+  assert.equal(result.definition, undefined)
+  assert.equal(result.storage, undefined)
+})
+
+test('should still return the table definition when detailScope is explicitly full', async () => {
+  const executed = []
+  const db = {
+    callTimeout: 5000,
+    async execute(sql) {
+      executed.push(sql)
+      if (/DBMS_METADATA/i.test(sql)) return { rows: [[{ length: 12, getData: async () => 'CREATE TABLE', close: async () => {} }]] }
+      if (/FROM all_tab_columns c/i.test(sql)) return { rows: columnRows }
+      if (/FROM all_tab_cols/i.test(sql)) return { rows: [] }
+      if (/FROM all_indexes/i.test(sql)) return { rows: oracleKeyRows('indexes', 1) }
+      if (/FROM all_constraints/i.test(sql)) return { rows: oracleKeyRows('constraints', 1) }
+      return { rows: [] }
+    },
+  }
+  const result = await read(db, { kind: 'table', schema: 'APP', table: 'ORDERS', detailScope: 'full' })
+  assert.equal(executed.some(sql => /DBMS_METADATA/i.test(sql)), true, '显式 full 仍应取建表语句')
+  assert.equal(result.definition.status, 'actual')
+  assert.equal(result.definition.values[0].ddl, 'CREATE TABLE')
+})
+
+test('should forward full detail when the catalog tool is called with brief=false', async () => {
+  const { prepareCatalogTool } = await import('../src/host/sql-catalog-operation.ts')
+  const tool = prepareCatalogTool({ name: 'fixture', dialect: 'oracle' }, { kind: 'table', schema: 'APP', table: 'ORDERS', brief: false })
+  assert.equal(tool.input.detailScope, 'full')
+  const briefTool = prepareCatalogTool({ name: 'fixture', dialect: 'oracle' }, { kind: 'table', schema: 'APP', table: 'ORDERS' })
+  assert.equal(briefTool.input.detailScope, undefined, '默认 brief 不应触发重查询')
+})
+
+test('should forward full detail when the catalog tool is called with detailScope=full', async () => {
+  // AI 要完整结构最自然的写法是 detailScope:'full'。旧实现把它排除成 undefined 后落到 brief 默认值，
+  // 静默返回精简列（丢 precision/scale/length/storage/definition），AI 拿到不完整数据却不自知。
+  const { prepareCatalogTool } = await import('../src/host/sql-catalog-operation.ts')
+  const tool = prepareCatalogTool({ name: 'fixture', dialect: 'oracle' }, { kind: 'table', schema: 'APP', table: 'ORDERS', detailScope: 'full' })
+  assert.equal(tool.input.detailScope, 'full')
 })

@@ -7,7 +7,7 @@ import { authorizeRedisCommand } from '../src/host/redis-policy.ts'
 import { commandMetadata, encodeReply, geohashScore, redisLiteralScanPattern, routingKey } from '../src/host/data-sources/redis/index.mjs'
 import { publicConnection } from '../src/host/saved-connections.ts'
 import { clientWorkspaceDescriptor, supportedAllDataSources } from '../src/shared/data-sources/registry.ts'
-import { redisCommandDatabase, redisDatabaseIds, redisDatabaseLabel, redisSelectedDatabase } from '../src/shared/data-sources/redis.ts'
+import { redisCommandDatabase, redisDatabaseIds, redisDatabaseLabel, redisQueryRoot, redisRootDatabase, redisRootIsQueries, redisSelectedDatabase } from '../src/shared/data-sources/redis.ts'
 import { readFileSync } from 'node:fs'
 
 const input = { name: '', dialect: 'redis', host: 'localhost', port: 6379, database: '0', oracleMode: 'service', username: '', password: '', environment: 'sit', tls: false }
@@ -79,6 +79,19 @@ test('Redis database nodes are db0, db1… and a click selects one', () => {
   assert.equal(redisCommandDatabase({ database: 0, databases: [0, 1, 2] }, ''), '0')
 })
 
+test('Redis tree encodes the saved-query node without leaving the database scope', () => {
+  const listed = { database: '0', databases: ['0', '1'], settings: { redisMode: 'standalone' } }
+  assert.equal(redisQueryRoot('1'), '1#queries')
+  assert.equal(redisRootDatabase('1#queries'), '1')
+  assert.equal(redisRootDatabase('1'), '1')
+  assert.equal(redisRootIsQueries('1#queries'), true)
+  assert.equal(redisRootIsQueries('1'), false)
+  // 查询节点高亮、命令台库与页签恢复都按所属库解析，不能把 #queries 当作库名。
+  assert.equal(redisSelectedDatabase(listed, redisQueryRoot('1')), '1')
+  assert.equal(redisCommandDatabase(listed, redisQueryRoot('1')), '1')
+  assert.equal(redisSelectedDatabase(listed, redisQueryRoot('9')), '')
+})
+
 test('Redis lists server databases without using the shared client SELECT', async () => {
   const driver = getRedisDataSource('redis').driver
   const configured = redisMock(command => {
@@ -99,6 +112,42 @@ test('Redis lists server databases without using the shared client SELECT', asyn
   assert.equal(fallback[2], '2')
   const cluster = redisMock(() => { throw new Error('should not query') })
   assert.deepEqual(await driver.databases(cluster.client, { database: '0', redisMode: 'cluster' }), ['0'])
+})
+
+test('scan can hydrate key types for the current page', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const mock = redisMock((command, args) => {
+    if (command === 'SCAN') return ['0', ['user:1', 'user:2']]
+    if (command === 'TYPE') return args[1] === 'user:1' ? 'hash' : 'string'
+    throw new Error(command)
+  })
+  const page = await driver.scan(mock.client, { cursor: '0', match: '*', withTypes: true })
+  assert.deepEqual(page.keys, ['user:1', 'user:2'])
+  assert.deepEqual(page.types, { 'user:1': 'hash', 'user:2': 'string' })
+  const plain = await driver.scan(mock.client, { cursor: '0', match: '*' })
+  assert.equal(plain.types, undefined)
+})
+
+test('probe reads per-database key counts from INFO keyspace', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const mock = redisMock((command, args) => {
+    if (command === 'PING') return 'PONG'
+    if (command === 'INFO' && args[1] === 'server') return 'redis_version:7.2.0\r\n'
+    if (command === 'INFO' && args[1] === 'keyspace') return 'db0:keys=12,expires=1,avg_ttl=0\r\ndb1:keys=3,expires=0,avg_ttl=0\r\n'
+    throw new Error(command)
+  })
+  const probe = await driver.probe(mock.client, { database: '0' })
+  assert.deepEqual(probe.databaseKeyCounts, { '0': 12, '1': 3 })
+})
+
+test('redis explorer forwards type metadata when requested', async () => {
+  const { redisExplorer } = await import('../src/host/data-sources/redis/explorer.ts')
+  const calls = []
+  const transport = { request: async (action, input) => { calls.push([action, input]); return { keys: ['a'], types: { a: 'hash' }, cursor: '0' } } }
+  const page = await redisExplorer.list(transport, { withTypes: true, database: '0' })
+  assert.equal(calls[0][0], 'redis-scan')
+  assert.equal(calls[0][1].withTypes, true)
+  assert.equal(page.nodes[0].metadata.type, 'hash')
 })
 
 test('cluster SCAN pages each master with a nodeIndex:nodeCursor', async () => {

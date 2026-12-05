@@ -79,9 +79,8 @@ try {
   await page.getByText('sample value', { exact: true }).waitFor()
   assert.ok(Number(await page.locator('body').getAttribute('data-explorer-calls')) >= 1)
   assert.ok(Number(await page.locator('body').getAttribute('data-key-read-calls')) >= 1)
-  // 命令台页签不是常驻 tab（default-tabs.ts OPEN_QUERY_TAB_BY_DEFAULT=false），由「新建任务」菜单打开。
+  // 命令台页签不是常驻 tab，由页签条左侧的「＋」直接打开（单动作入口，不再弹菜单）。
   await page.getByRole('button', { name: '新建任务' }).click()
-  await page.getByRole('menuitem', { name: '命令台', exact: true }).click()
   const command = page.locator('.db-tab-body:not([hidden])').getByLabel('Redis 命令')
   await command.fill('GET ')
   await command.press('Control+Shift+Space')

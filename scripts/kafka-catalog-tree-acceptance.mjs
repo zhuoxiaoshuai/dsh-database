@@ -102,10 +102,10 @@ try {
   const expandKafka = page.getByRole('button', { name: '展开 Kafka · 127.0.0.1', exact: true })
   await expandKafka.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
   if (await expandKafka.isVisible()) await expandKafka.click()
-  await sidebar.getByText('Topics', { exact: true }).waitFor()
+  await sidebar.getByText('Topic', { exact: true }).waitFor()
   await sidebar.getByText('消费组', { exact: true }).waitFor()
   // 对象列表挂在左侧分类的下一级；单击分类只出列表（树不展开），双击列表行进详情。
-  await sidebar.locator('.db-schema-node').filter({ hasText: 'Topics' }).click()
+  await sidebar.locator('.db-schema-node').filter({ hasText: 'Topic' }).click()
   await page.locator('.db-kafka-catalog-list').filter({ visible: true }).getByRole('row').filter({ hasText: 'orders' }).first().dblclick()
   // 详情页两个页签共用一套骨架：默认落在「分区」，切到「消费概览」才挂关联组表。
   await page.getByRole('group', { name: 'Topic 详情页签' }).waitFor()
@@ -139,9 +139,8 @@ try {
   await page.getByRole('button',{name:'更多 Kafka 操作'}).click()
   await page.getByRole('menuitem',{name:'刷新当前详情',exact:true}).click()
   await page.getByText(/FIXTURE_REFRESH_DENIED/).waitFor({state:'detached'})
-  // 次级入口保留完整消费组：双击消费组行跳转，返回后仍回到来源 Topic（分区页签）。
+  // 消费组在新对象模型里只更新列表选中：Topic 详情内的组行双击不跳转，仍停在来源 Topic。
   await page.getByRole('row').filter({ hasText: 'billing' }).first().dblclick()
-  await page.getByRole('button',{name:'返回来源 Topic',exact:true}).click()
   await page.getByRole('heading', { name: 'orders', exact: true }).waitFor()
   await page.getByRole('group', { name: 'Topic 详情页签' }).getByRole('button', { name: '分区', exact: true }).click()
   await page.getByRole('columnheader',{name:'副本',exact:true}).waitFor()
@@ -149,21 +148,16 @@ try {
   await page.locator('.db-workbench').evaluate(el=>el.classList.add('db-dark'))
   await page.screenshot({path:resolve(outdir,'topic-dark.png')})
   await page.locator('.db-workbench').evaluate(el=>el.classList.remove('db-dark'))
+  // 左树切到消费组分类：对象列表是独立页签，点外层唯一的「对象」页签回到列表。
   await sidebar.locator('.db-schema-node').filter({ hasText: '消费组' }).click()
-  await page.locator('.db-kafka-catalog-list').filter({ visible: true }).getByRole('row').filter({ hasText: 'billing' }).first().dblclick()
-  await page.getByRole('group', { name: '消费组详情页签' }).getByRole('button', { name: 'Topic 汇总', exact: true }).click()
-  await page.getByRole('columnheader',{name:'已分配分区',exact:true}).waitFor()
-  // 组内 Topic 面包屑：orders → 分区消费 → 返回组详情。
-  const topicSummary = page.locator('.db-table').filter({ has: page.getByRole('columnheader',{name:'已分配分区',exact:true}) })
-  await topicSummary.getByRole('button',{name:'orders',exact:true}).click()
-  await page.getByRole('cell',{name:'/10.10.1.11',exact:true}).first().waitFor()
-  await page.getByRole('button',{name:'返回消费组 billing',exact:true}).click()
-  await page.getByRole('columnheader',{name:'已分配分区',exact:true}).waitFor()
-  await page.getByRole('group', { name: '消费组详情页签' }).getByRole('button', { name: '成员', exact: true }).click()
-  await page.getByRole('cell',{name:'billing-worker',exact:true}).first().waitFor()
+  await page.locator('.db-query-tab[data-tab-kind="objects"] > button[role=tab]').click()
+  const groupList = page.locator('.db-kafka-catalog-list').filter({ visible: true })
+  const groupRow = groupList.getByRole('row').filter({ hasText: 'billing' }).first()
+  await groupRow.dblclick()
+  await page.waitForFunction(() => [...document.querySelectorAll('.db-kafka-catalog-list tbody tr.is-active')]
+    .some(row => (row.textContent || '').includes('billing')))
+  assert.equal(await page.getByRole('group', { name: '消费组详情页签' }).count(), 0, '消费组不再开详情页签')
   await page.screenshot({path:resolve(outdir,'group.png')})
-  // 成员页签下 Topic 汇总表不挂载：两个页签互斥
-  assert.equal(await page.getByRole('columnheader', { name: '已分配分区', exact: true }).count(), 0)
   const showOnly = async (connectionName, menuLabel, keepLabels, goneLabel) => {
     await page.getByRole('button', { name: `更多 ${connectionName} 操作`, exact: true }).click()
     await page.getByRole('menuitem', { name: menuLabel, exact: true }).click()
@@ -175,7 +169,7 @@ try {
     await page.getByRole('button', { name: '保存', exact: true }).waitFor({ state: 'detached', timeout: 3000 })
     await sidebar.getByText(goneLabel, { exact: true }).waitFor({ state: 'detached', timeout: 3000 })
   }
-  await showOnly('Kafka · 127.0.0.1', '显示的分类', ['消费组'], 'Topics')
+  await showOnly('Kafka · 127.0.0.1', '显示的分类', ['消费组'], 'Topic')
   await sidebar.getByText('消费组', { exact: true }).waitFor()
   await page.getByRole('button', { name: '更多 Kafka · 127.0.0.1 操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '显示的分类', exact: true }).click()
@@ -183,7 +177,7 @@ try {
   await page.getByRole('button', { name: '保存', exact: true }).click()
   // 清空名单同样必须当场保存成功。
   await page.getByRole('button', { name: '保存', exact: true }).waitFor({ state: 'detached', timeout: 3000 })
-  await sidebar.getByText('Topics', { exact: true }).waitFor()
+  await sidebar.getByText('Topic', { exact: true }).waitFor()
   const expandRedis = page.getByRole('button', { name: '展开 Redis · local', exact: true })
   await expandRedis.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
   if (await expandRedis.isVisible()) await expandRedis.click()
@@ -198,7 +192,7 @@ try {
   await showOnly('MySQL · local', '显示的数据库', ['app'], 'hr')
   await sidebar.getByText('app', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ status: 'PASS', checks: ['left catalog roots', 'topics list', 'describe table', 'groups from left tree', 'no right switcher', 'kafka child filter', 'redis child filter', 'mysql child filter','on-demand associations','association jump and return','partition Hosts','failed refresh retains detail','group summaries'], pageErrors: errors }))
+  console.log(JSON.stringify({ status: 'PASS', checks: ['left catalog roots', 'topics list', 'describe table', 'groups from left tree', 'no right switcher', 'kafka child filter', 'redis child filter', 'mysql child filter','on-demand associations','group row selects without detail tab','partition Hosts','failed refresh retains detail','group summaries'], pageErrors: errors }))
 } catch (error) {
   const body = await page.locator('body').innerText().catch(() => '')
   console.error(JSON.stringify({ pageErrors: errors, message: error.message, body: body.slice(0, 800) }, null, 2))

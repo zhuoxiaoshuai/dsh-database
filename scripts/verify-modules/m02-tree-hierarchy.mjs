@@ -225,7 +225,7 @@ export const checks = [
     id: 'A04 导轨 x 1–7 级',
     dim: 'layout',
     mutation: '第 2 级 --tree-rail 29 改 30',
-    mutate: { file: 'src/client/style.css', find: '--tree-rail:29px', replace: '--tree-rail:30px', description: '第 2 级导轨 x 29→30' },
+    mutate: { file: 'src/client/style.css', find: '.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids{--tree-rail:33px}', replace: '.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids{--tree-rail:34px}', description: '第 2 级导轨 x 33→34' },
     statement: 'kids 第 1..7 级 ::before.left = 15 + 14×(level−1)，且高 > 0；缺任一等级即红',
     async run({ page }) {
       const got = await page.evaluate(inPage`
@@ -251,7 +251,7 @@ export const checks = [
     id: 'A05 导轨宽与主题色',
     dim: 'color',
     mutation: '浅色 --tree-line 换成 --db-line-strong',
-    mutate: { file: 'src/client/style.css', find: '.db-conn-tree{--tree-step:14px;--tree-rail:1px;--tree-line:var(--db-line)}', replace: '.db-conn-tree{--tree-step:14px;--tree-rail:1px;--tree-line:var(--db-line-strong)}', description: '浅色导轨线换 --db-line-strong' },
+    mutate: { file: 'src/client/style.css', find: '.db-conn-tree{--tree-step:18px;--tree-rail:1px;--tree-line:var(--db-line)}', replace: '.db-conn-tree{--tree-step:18px;--tree-rail:1px;--tree-line:var(--db-line-strong)}', description: '浅色导轨线换 --db-line-strong' },
     statement: '导轨宽 1px；浅色像素 = --db-line，深色像素 = --db-line-strong',
     async run({ page, theme }) {
       const token = theme === 'dark' ? '--db-line-strong' : '--db-line'
@@ -269,7 +269,7 @@ export const checks = [
     id: 'A06 横臂 7px / top 10 / 高 1',
     dim: 'layout',
     mutation: '横臂宽 7 改 6',
-    mutate: { file: 'src/client/style.css', find: 'top:10px;width:7px;height:1px', replace: 'top:10px;width:6px;height:1px', description: '横臂宽 7→6' },
+    mutate: { file: 'src/client/style.css', find: 'top:10px;width:11px;height:1px', replace: 'top:10px;width:10px;height:1px', description: '横臂宽 11→10' },
     statement: '非末子项 ::after 的 width = 7、height = 1；top 按行型取 10（叶）/11（连接）/15（文件夹）',
     async run({ page }) {
       const got = await page.evaluate(inPage`
@@ -290,7 +290,7 @@ export const checks = [
     id: 'A07 末子项拐角 8×11 r8',
     dim: 'layout',
     mutation: '拐角 height 11 改 10',
-    mutate: { file: 'src/client/style.css', find: 'bottom:auto;height:11px;width:8px;box-sizing:border-box', replace: 'bottom:auto;height:10px;width:8px;box-sizing:border-box', description: '末子项拐角高 11→10' },
+    mutate: { file: 'src/client/style.css', find: 'bottom:auto;height:11px;width:12px;box-sizing:border-box', replace: 'bottom:auto;height:10px;width:12px;box-sizing:border-box', description: '末子项拐角高 11→10' },
     statement: '每个 kids 的 :last-child::before 的 width = 8、border-bottom-left-radius = 8；height 按行型取 11（叶）/12（连接）/16（文件夹）',
     async run({ page }) {
       const got = await page.evaluate(inPage`
@@ -312,7 +312,7 @@ export const checks = [
     id: 'A08 根层无导轨 / 各档 x 两两不等',
     dim: 'layout',
     mutation: '第 3 级 --tree-rail 改成与第 2 级同值',
-    mutate: { file: 'src/client/style.css', find: '--tree-rail:43px', replace: '--tree-rail:29px', description: '第 3 级导轨 x 43→29（与第 2 级重复）' },
+    mutate: { file: 'src/client/style.css', find: '.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:51px}', replace: '.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids{--tree-rail:33px}', description: '第 3 级导轨 x 51→33（与第 2 级重复）' },
     statement: 'depth0 行无 ::before 导轨；各 kids 等级的导轨 x 两两不等（差集非空）',
     async run({ page }) {
       const got = await page.evaluate(inPage`
@@ -1166,10 +1166,9 @@ export const checks = [
   {
     id: 'A37b 连接行箭头即缩进',
     dim: 'layout',
-    // 变异必须落在「制造该行为的规则」上：把 display:none 翻回 display:grid，占位重新吃 14px，未连接行 x 回落到 50/64。
-    // 注意不能用 visibility:hidden→visible：元素已是 display:none，visibility 翻转对布局零影响，属于无效变异（假绿）。
-    mutation: '连接行去槽规则 display:none 改 display:grid（占位重新占 14px）',
-    mutate: { file: 'src/client/style.css', find: '.db-object-tree.db-conn-tree .db-tree-conn-row>.db-tree-conn>.db-tree-row>.db-tree-twist-empty{display:none}', replace: '.db-object-tree.db-conn-tree .db-tree-conn-row>.db-tree-conn>.db-tree-row>.db-tree-twist-empty{display:grid}', description: '连接行去槽失效（占位恢复 14px）' },
+    // 变异必须落在「制造该行为的规则」上：让连接行无条件渲染三角槽，未连接行重新占 14px，x 右移。
+    mutation: '连接行 showTwist 恒真（未连接行也占三角槽 14px）',
+    mutate: { file: 'src/client/workspace/shell/connection-tree-branch.tsx', find: 'showTwist={canExpand || open}', replace: 'showTwist={true}', description: '连接行去槽失效（未连接行重新占 14px）' },
     statement: '连接行（顶层与文件夹内）：未连接/连接中/失败无箭头且占位 display=none，名称 x=32+14d；已连接有箭头、名称 x=50+14d；已连接行的子级名称 x=64（+14）',
     async run({ page }) {
       const got = await page.evaluate(inPage`
@@ -1300,7 +1299,7 @@ export const checks = [
     id: 'A40 --tree-* 变量域',
     dim: 'layout',
     mutation: '--tree-step 14 改 13',
-    mutate: { file: 'src/client/style.css', find: '.db-conn-tree{--tree-step:14px', replace: '.db-conn-tree{--tree-step:13px', description: '缩进步长 14→13' },
+    mutate: { file: 'src/client/style.css', find: '.db-conn-tree{--tree-step:18px', replace: '.db-conn-tree{--tree-step:17px', description: '缩进步长 18→17' },
     statement: '.db-conn-tree 的 --tree-step = 14、--tree-rail/--tree-line 非空；树外 --tree-step 为空串',
     async run({ page }) {
       const got = await page.evaluate(inPage`
@@ -1404,7 +1403,7 @@ export const checks = [
     // 该声明被 `.db-workbench p{margin:0}`（(0,1,1) > (0,1,0)）从未生效，实测四边恒为 0——
     // 按「实现不变式」判 0，不按源码里的死声明判 2/0/4。见 verify-report/style-rebuild-queue.md。
     designRef: '无设计依据（实现不变式）',
-    mutate: { file: 'src/client/style.css', find: 'padding-left:22px;font-size:12px}', replace: 'padding-left:22px;font-size:14px}', description: '目录空提示字号 12 → 14' },
+    mutate: { file: 'src/client/style.css', find: '.db-tree-hint{padding-left:26px;font-size:12px}', replace: '.db-tree-hint{padding-left:26px;font-size:14px}', description: '目录空提示字号 12 → 14' },
     statement: '目录过滤为空时该连接下的 .db-tree-hint 数量 === 1、font-size === 12、padding-left === 22、margin 四边 === 0（实现不变式，原 2/0/4 声明被全局 p reset 压穿、从未生效）；有可见项时数量 === 0',
     async run({ page }) {
       // 构造路径：左树搜索框输入只命中连接名、不命中其分类根的关键词（kafka-root → Topics/消费组），

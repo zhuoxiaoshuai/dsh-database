@@ -6,6 +6,7 @@ import { mysqlDialect } from '../src/host/data-sources/mysql/driver.mjs'
 import { oracleDialect } from '../src/host/data-sources/oracle/driver.mjs'
 import { oceanbaseOracleDialect } from '../src/host/data-sources/oceanbase-oracle/driver.mjs'
 import { statement as oracleStatement } from '../src/host/data-sources/oracle/catalog-statement.mjs'
+import { statement as oceanbaseStatement } from '../src/host/data-sources/oceanbase-oracle/catalog-statement.mjs'
 
 const options = { sourceKind: 'sql', entry: 'manual-query' }
 
@@ -101,8 +102,19 @@ test('Oracle and OceanBase stop every session preparation path when the schema d
 
 test('oracle schema catalog only lists real users so PUBLIC cannot be chosen', () => {
   const schemas = oracleStatement({ kind: 'schemas', search: '' })
-  assert.match(schemas.sql, /all_users u WHERE u\.username = owner/)
-  assert.match(schemas.sql, /GROUP BY owner/)
+  // 主表必须是 all_users（PUBLIC 是角色，不是可切换用户）；all_objects 只做存在性探测，
+  // 不能再对全库对象做 GROUP BY 聚合，否则大实例或高延迟链路上会被元数据预算直接判超时。
+  assert.match(schemas.sql, /FROM all_users u/i)
+  assert.match(schemas.sql, /EXISTS \(SELECT 1 FROM all_objects o/i)
+  assert.doesNotMatch(schemas.sql, /GROUP BY/i)
+})
+
+test('oceanbase schema catalog aligns with oracle and skips the full GROUP BY scan', () => {
+  const schemas = oceanbaseStatement({ kind: 'schemas', search: '' })
+  // 与 Oracle 对齐：all_users 作主表，all_objects 只做 EXISTS 存在性探测，不能出现全库 GROUP BY。
+  assert.match(schemas.sql, /FROM all_users/i)
+  assert.match(schemas.sql, /EXISTS \(SELECT 1 FROM all_objects/i)
+  assert.doesNotMatch(schemas.sql, /GROUP BY/i)
 })
 
 test('read acquisitions prepare read-only sessions; only write goes through prepareWrite', () => {

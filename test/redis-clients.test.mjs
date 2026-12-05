@@ -48,6 +48,37 @@ test('an unexpected Redis socket end degrades the generation and the next acquir
   await clients.close()
 })
 
+test('should degrade sentinel state on a master client error but ignore replica errors', async () => {
+  const events = [], reports = []
+  const provider = { driver: {
+    async open({ database }) {
+      const client = new EventEmitter()
+      client.database = database
+      // 哨兵门面：没有 end/disconnect，只能靠 client-error 感知主节点损失。
+      client.redisMode = 'sentinel'
+      client.destroy = () => { if (client.closed) return; client.closed = true; events.push(`close:${database}`) }
+      events.push(`open:${database}`)
+      return client
+    },
+    async close(client) { client?.destroy() },
+  } }
+  const clients = createRedisClients({ provider, credentials: {}, homeDatabase: '0', report: (...args) => reports.push(args) })
+  await clients.initializeHome()
+  const first = await clients.acquire('0')
+  first.client.emit('client-error', { type: 'REPLICA', error: new Error('replica down') })
+  assert.equal(clients.isReady('0'), true)
+  assert.equal(reports.some(([id, state]) => id === 'transport' && state === 'degraded'), false)
+  first.client.emit('client-error', { type: 'MASTER', error: new Error('master down') })
+  assert.equal(clients.isReady('0'), false)
+  assert.ok(reports.some(([id, state]) => id === 'transport' && state === 'degraded'))
+  first.release()
+  const second = await clients.acquire('0')
+  assert.notEqual(first.client, second.client)
+  assert.equal(events.filter(event => event === 'open:0').length, 2)
+  second.release()
+  await clients.close()
+})
+
 test('extra Redis databases are evicted only when idle', async () => {
   const { provider, events } = fixture()
   const clients = createRedisClients({ provider, credentials: {}, homeDatabase: '0', maxExtras: 1 })

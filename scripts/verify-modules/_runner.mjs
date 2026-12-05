@@ -1313,8 +1313,7 @@ const MUTATION_VERDICTS = {
   ok: '看起来有效',
 }
 
-// 冻结守卫锚点（2026-11-15 重新冻结：编辑器那路最后一次 `style:build` 的产物，`style:build:check` exit 0）。
-// 该轮产物 = `b6a223e820217104df49375c99927c04a47ca824d649aef8e22dd9f3cb90e926` / 220138B，theme.css 仍 3017B。
+// 冻结守卫锚点（2026-12-02 重新冻结：本批页签与样式分片整理后最后一次 `style:build` 的产物，`style:build:check` exit 0）。
 // 体检只在冻结产物上才有意义：变异进行中读到的可能是「改坏未还原」的中间态，产物漂移则说明基线已不是这份。
 // **每次重新冻结基线都必须同步更新这里**，三个字段缺一不可（少更一个，守卫就会永远报偏离）：
 //   styleCssSha       → src/client/style.css 的 sha256（构建产物，实际注入页面的那份）
@@ -1322,9 +1321,9 @@ const MUTATION_VERDICTS = {
 //   slicesManifestSha → src/client/styles/ 下 manifest.json + 全部分片，按文件名升序串联「文件名\0内容\0」后的 sha256
 // 取值口径：先 `npm run style:build`，确认 `npm run style:build:check` exit 0，再实测；不得手抄历史值。
 const FROZEN_BASELINE = {
-  styleCssSha: 'b6a223e820217104df49375c99927c04a47ca824d649aef8e22dd9f3cb90e926',
-  styleCssTsSha: 'd193af8ae70e90ccc964084341ea2babf1b835b8ebd87c2fa0c7cc92b8177db8',
-  slicesManifestSha: '21839eaffe880ccb712426b81b05034a9dc1064eb5dd7dc830502ffe82c3f464',
+  styleCssSha: 'd0509df35de39d37a2940b1ddaa69110080683ebf7a777543cecc5408944f97e',
+  styleCssTsSha: 'f13b57fe93f41f04f01dc8ccc10aff7f6267092ddf4ec8cff1c7c0c9f8cd5da8',
+  slicesManifestSha: '5bd8c1c3382427494e15d6d8419fed4a5f62233f44077b8733a1a7c5ec1b06aa',
 }
 
 /**

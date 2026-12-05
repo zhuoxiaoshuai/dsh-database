@@ -45,7 +45,7 @@ await build({
       const connections = Object.fromEntries(['kafka', 'redis', 'nacos'].map(dialect => [dialect, { id: dialect, generation: 'g1', name: dialect, dialect, environment: 'sit', database: dialect === 'redis' ? '0' : '', live: true, health: 'ready' }]))
       const executionRecord = { executionId: 'fixture-ai-exec', title: 'fixture AI 记录', connectionId: 'kafka', generation: 'g1', connectionName: 'kafka', dialect: 'kafka', environment: 'sit', operation: 'LIST TOPICS', type: 'query', status: 'succeeded', initiator: 'ai', historyVisible: true, createdAt: new Date(Date.now() - 60000).toISOString(), updatedAt: new Date(Date.now() - 59000).toISOString(), sql: 'TOPICS', tables: [], events: [] }
       const executionDocument = { sourceId: 'kafka', text: 'TOPICS', context: {}, revision: 1, controller: 'ai' }
-      const knowledgeItems = [{ id: 'k1', title: '查看主题列表', summary: '列出集群主题', text: 'TOPICS', tags: ['查询'], version: 2, analysis: { operation: 'LIST' }, createdAt: new Date(Date.now() - 120000).toISOString() }]
+      const knowledgeItems = [{ id: 'k1', title: '查看 Topic 列表', summary: '列出集群 Topic', text: 'TOPICS', tags: ['查询'], version: 2, analysis: { operation: 'LIST' }, createdAt: new Date(Date.now() - 120000).toISOString() }]
       const templateItems = [{ id: 't1', title: '每日订单统计', schema: 'app', summary: '按天汇总订单量', tags: ['查询', '统计'], version: 1, dialect: 'mysql', updatedAt: '2026-11-07T00:00:00.000Z', features: { tables: ['records'] }, originalSql: 'SELECT COUNT(*) FROM records' }]
       const hashValue = { result: { type: 'map', value: [['name', 'Alice'], ['role', 'admin'], ['team', 'platform']].map(([field, text]) => [{ type: 'string', value: field }, { type: 'string', value: text }]) } }
       const bridge = {
@@ -65,7 +65,7 @@ await build({
           if (ref.startsWith('group-summary:')) return { kind: 'group-summary', groupId: 'orders-consumer', topics: [{ topic: 'orders', assignedPartitions: 1, totalLag: '2', knownLag: '2', knownPartitions: 1, partitionCount: 1, complete: false, abnormalPartitions: 1, uncommittedPartitions: 0 }], topicCount: 1, totalLag: '2', knownLag: '2', knownPartitions: 1, partitionCount: 1, complete: false, abnormalPartitions: 1, uncommittedPartitions: 0, resultTruncated: true, warning: '消费组 Topic 汇总不完整，请刷新后核对。', collectedAt: '2026-11-07T02:00:00.000Z' }
           if (ref.startsWith('group:')) return { kind: 'group', groupId: 'orders-consumer', state: 'Stable', protocol: 'range', protocolType: 'consumer', members: [{ memberId: 'member-1', clientId: 'consumer-app', clientHost: '/10.0.0.8', assignment: { orders: [0] } }], complete: false, resultTruncated: true, warning: '消费组成员或分区分配信息不完整，请刷新后核对。', collectedAt: '2026-11-07T02:00:00.000Z' }
           const topic = ref.startsWith('topic:') ? decodeURIComponent(ref.slice('topic:'.length)) : 'orders'
-          return { kind: 'topic', topic, partitions: [{ partition: 0, leader: 1, replicas: [1, 2], low: '0', high: '10' }], resultTruncated: true, warning: '主题详情达到大小上限，仅显示部分分区。' }
+          return { kind: 'topic', topic, partitions: [{ partition: 0, leader: 1, replicas: [1, 2], low: '0', high: '10' }], resultTruncated: true, warning: 'Topic 详情达到大小上限，仅显示部分分区。' }
         },
         // 签名 redis(connection, action, input, signal)；redis-key 才携带 key。
         redis: async (c, action, input) => {
@@ -363,8 +363,6 @@ const setups = {
     const queryTab = main.getByRole('tab', { name: '查询', exact: true })
     if (!(await queryTab.count())) {
       await main.getByRole('button', { name: '新建任务', exact: true }).click()
-      // 菜单用 portal 渲染到 document.body，不在 [data-instance] 容器内，必须从 page 层查找。
-      await page.getByRole('menuitem', { name: '查询', exact: true }).click()
     }
     await queryTab.waitFor()
     assert.equal(await queryTab.count(), 1, '查询页签必须能从手动入口打开')
@@ -381,7 +379,7 @@ const setups = {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
     await main.getByRole('tab', { name: '经验库', exact: true }).click()
     await openKnowledgeDrawer()
-    await main.getByText('查看主题列表', { exact: false }).first().waitFor()
+    await main.getByText('查看 Topic 列表', { exact: false }).first().waitFor()
   },
   'redis-overview': async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()

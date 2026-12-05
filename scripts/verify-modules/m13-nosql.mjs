@@ -606,7 +606,7 @@ const checks = [
     mutation: '脏标记恒 false',
     // 证明力：I2 读编辑后 .db-resource-badge 文案（需「未保存」）与 .db-unsaved-dot 数量。
     // dirty 恒 false 后徽章停在「已同步」，圆点不出现。
-    mutate: { file: 'src/client/nacos/workspace.tsx', find: `const dirty=creating ? !!text : !!baseline && (text!==baseline.content || type!==(baseline.type || 'text'))`, replace: `const dirty=false`, description: '徽章停「已同步」，unsaved-dot 0' },
+    mutate: { file: 'src/client/nacos/workspace.tsx', find: `  const dirty=!readOnly && draftDirty`, replace: `  const dirty=false`, description: '徽章停「已同步」，unsaved-dot 0' },
     async run(ctx) {
       const config = await openNacosConfig(ctx)
       const before = await config.locator('.db-resource-badge').innerText()
@@ -635,18 +635,12 @@ const checks = [
     mutation: 'Esc 不再收起命令历史',
     // 证明力：I3 按 Esc 后读 details.open（需 false）。删掉 panel.open=false 后按键处理仍 preventDefault，
     // 但面板保持展开，closedAfterEscape 从 true 变 false。
-    mutate: { file: 'src/client/redis/workspace.tsx', find: `      event.stopPropagation()
-      panel.open = false`, replace: `      event.stopPropagation()`, description: '去掉 panel.open=false，open 保持 true' },
+    mutate: { file: 'src/client/redis/workspace.tsx', find: `      panel.open = false`, replace: `      void 0`, description: '去掉 panel.open=false，open 保持 true' },
     async run(ctx) {
       const pane = await openRedis(ctx)
-      // 命令台页签不是常驻 tab，由「新建任务」菜单打开（workspace-tabs.tsx:35-37）
-      const menu = ctx.page.getByRole('button', { name: '新建任务' })
-      if ((await menu.count()) > 0) {
-        await menu.first().click()
-        const item = ctx.page.getByRole('menuitem', { name: '命令台', exact: true })
-        await item.waitFor({ state: 'visible', timeout: 10000 })
-        await item.click()
-      }
+      // 命令台页签不是常驻 tab，由页签条左侧的「＋」直接打开（workspace-tabs.tsx 单动作入口）
+      const trigger = ctx.page.getByRole('button', { name: '新建任务' })
+      if ((await trigger.count()) > 0) await trigger.first().click()
       const editor = pane.locator('.db-command-editor .cm-content')
       await editor.waitFor({ state: 'visible', timeout: 15000 })
       await editor.click()

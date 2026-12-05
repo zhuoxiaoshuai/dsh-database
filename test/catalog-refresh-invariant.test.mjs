@@ -90,10 +90,10 @@ test('should reject a late snapshot that would adopt the carrier backwards', asy
   await cache.loadTables(first, 'app')
   cache.adoptGeneration(first, next)
   assert.deepEqual(cache.schemasSnapshot(next).map(row => row.name), ['app'])
-  // 换代后允许各层自动刷新一次，等它落定再记录基线。
+  // 换代后自动调用只复用已渲染内容，不重发目录请求；刷新留给手动入口。
   await cache.loadSchemas(next)
   await cache.loadTables(next, 'app')
-  await waitFor(() => !cache.schemasStatus(next).refreshing && !cache.tablesStatus(next, 'app').refreshing)
+  assert.equal(calls.length, 2, '换代后的自动调用不得重发目录请求')
   const before = calls.length
   // 迟到的旧快照（g2 -> g1）：不得反向换代。
   cache.adoptGeneration(next, first)
@@ -106,7 +106,7 @@ test('should reject a late snapshot that would adopt the carrier backwards', asy
   assert.equal(calls.length, before, '旧快照到达后不得重发目录请求')
 })
 
-test('should not re-arm a stale refresh after it already failed', async () => {
+test('should not automatically refresh a snapshot the server marks stale', async () => {
   const calls = []
   const catalog = async (_connection, input) => {
     calls.push({ ...input })
@@ -116,14 +116,14 @@ test('should not re-arm a stale refresh after it already failed', async () => {
   const cache = new SchemaCache(catalog, { emitCoalesceMs: 0 })
   const connection = mysql('stale-once')
   await cache.loadTables(connection, 'app')
-  await waitFor(() => cache.tablesStatus(connection, 'app').status === 'error')
   assert.deepEqual(cache.tablesSnapshot(connection, 'app').map(row => row.name), ['cached'])
-  const afterFailure = calls.length
-  // 静置与反复自动调用：一次都不再请求。
+  assert.equal(calls.length, 1, '首次加载只发一次请求，不因 stale 标记自动刷新')
+  // 静置与反复自动调用：一次都不再请求；内容与就绪态保持不变。
   await delay(60)
   for (let index = 0; index < 5; index += 1) await cache.loadTables(connection, 'app')
-  assert.equal(calls.length, afterFailure, 'stale 刷新失败后不得被自动调用重新武装')
-  assert.equal(cache.tablesStatus(connection, 'app').error !== undefined, true)
+  assert.equal(calls.length, 1, 'stale 快照只能靠手动刷新更新')
+  assert.equal(cache.tablesStatus(connection, 'app').status, 'ready')
+  assert.equal(cache.tablesStatus(connection, 'app').refreshing, undefined)
 })
 
 test('should issue no catalog request for 60 seconds of idling', async () => {

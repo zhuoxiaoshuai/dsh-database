@@ -235,8 +235,8 @@ export const checks = [
     designRef: '用户 2026-11-15：选词后整条工具栏右移，主按钮必须定宽；用户 2026-11-16 裁决：按钮缩小 1/3，高 25→17、定宽 72→48；main-v2 L26 --h-ctl:25 / L148 .btn{height:var(--h-ctl)}',
     mutate: {
       file: 'src/client/sql-cmdbar.tsx',
-      find: `: <Button variant="primary" disabled={runDisabled} style={{ minWidth: primaryWidth }} onClick={onRun}>{hasSelection ? '执行选中' : '运行'}</Button>)}`,
-      replace: `: <Button variant="primary" disabled={runDisabled} style={{ minWidth: primaryWidth, width: '120px' }} onClick={onRun}>{hasSelection ? '执行选中' : '运行'}</Button>)}`,
+      find: `: <Button variant="primary" disabled={runDisabled} style={primaryStyle} onClick={onRun}><FitLabel text={runLabel} /></Button>)}`,
+      replace: `: <Button variant="primary" disabled={runDisabled} style={{ ...primaryStyle, width: 120 }} onClick={onRun}><FitLabel text={runLabel} /></Button>)}`,
       description: '给主按钮写死内联 width:120px，宽度不再等于 72，V2 判红',
     },
     async run({ page, viewport }) {
@@ -408,8 +408,8 @@ export const checks = [
     designRef: 'main-v2 L151 .btn.primary{background:var(--db-accent);color:var(--db-on-accent)}',
     mutate: {
       file: 'src/client/sql-cmdbar.tsx',
-      find: 'disabled={runDisabled} style={{ minWidth: primaryWidth }} onClick={onRun}',
-      replace: "disabled={runDisabled} style={{ minWidth: primaryWidth, background: 'var(--db-text)' }} onClick={onRun}",
+      find: 'disabled={runDisabled} style={primaryStyle} onClick={onRun}',
+      replace: "disabled={runDisabled} style={{ ...primaryStyle, background: 'var(--db-text)' }} onClick={onRun}",
       description: '把主按钮底色改成正文色 token，C1 的 background 读数偏离 --db-accent，判红',
     },
     async run({ page }) {
@@ -451,8 +451,8 @@ export const checks = [
     designRef: 'main-v2 L206 .btn[disabled],.icon-btn[disabled]{opacity:.45}',
     mutate: {
       file: 'src/client/sql-cmdbar.tsx',
-      find: 'disabled={runDisabled} style={{ minWidth: primaryWidth }} onClick={onRun}',
-      replace: 'disabled={runDisabled} style={{ minWidth: primaryWidth, opacity: 1 }} onClick={onRun}',
+      find: 'disabled={runDisabled} style={primaryStyle} onClick={onRun}',
+      replace: 'disabled={runDisabled} style={{ ...primaryStyle, opacity: 1 }} onClick={onRun}',
       description: '把禁用主按钮内联透明度改成 1，C3 的 opacity 读数从 0.45 变红',
     },
     async run({ page }) {
@@ -487,7 +487,8 @@ export const checks = [
     designRef: 'E §4 F1；结果行数由夹具 result 固定 10 行',
     mutate: {
       file: 'src/client/data-grid.tsx',
-      find: `{result.rows.map((row, r) => <tr key={r} className={selected?.row === r ? 'is-active' : ''}>`,
+      find: `{result.rows.slice(visibleRange.start, visibleRange.end).map((row, offset) => {`,
+      replace: `{result.rows.slice(visibleRange.start, visibleRange.end).slice(0, -1).map((row, offset) => {`,
       replace: `{result.rows.slice(0, -1).map((row, r) => <tr key={r} className={selected?.row === r ? 'is-active' : ''}>`,
       description: '结果网格少渲染最后一行（10→9），F1 的 rows 读数变红',
     },
@@ -618,7 +619,7 @@ export const checks = [
     designRef: 'E §4 I1；editor.tsx keymap Mod-Enter → onRun',
     mutate: {
       file: 'src/client/editor.tsx',
-      find: crlf(
+      find: lf(
         "        { key: 'Mod-Enter', run: editor => {",
         '          const selection = editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)',
         "          current.current.onRun(selection.trim() ? selection : undefined, selection.trim() ? 'current' : 'all')",
@@ -646,12 +647,12 @@ export const checks = [
     mutate: {
       file: 'src/client/sql-cmdbar.tsx',
       find: lf(
-        '    {actions.run && (busy && actions.cancel && onCancel',
-        '      ? <Button variant="primary" style={{ minWidth: primaryWidth }} onClick={onCancel}>停止</Button>',
-        `      : <Button variant="primary" disabled={runDisabled} style={{ minWidth: primaryWidth }} onClick={onRun}>{hasSelection ? '执行选中' : '运行'}</Button>)}`,
+        '    {actions.run && (cancelling',
+        '      ? <Button variant="primary" style={primaryStyle} onClick={() => onCancel?.()}><FitLabel text={runLabel} /></Button>',
+        `      : <Button variant="primary" disabled={runDisabled} style={primaryStyle} onClick={onRun}><FitLabel text={runLabel} /></Button>)}`,
       ),
       replace: lf(
-        `    {actions.run && <Button variant="primary" disabled={runDisabled} style={{ minWidth: primaryWidth }} onClick={onRun}>{hasSelection ? '执行选中' : '运行'}</Button>}`,
+        `    {actions.run && <Button variant="primary" disabled={runDisabled} style={primaryStyle} onClick={onRun}><FitLabel text={runLabel} /></Button>}`,
       ),
       description: '删掉执行中的「停止」分支，按钮恒定显示「运行」，I2 的 running 读数变红',
     },
@@ -683,9 +684,9 @@ export const checks = [
         '    const text = runSelection?.trim() ? runSelection : mode === \'current\' && selection.trim() ? selection : sql',
         '    if (!text.trim()) return',
         '    executionLock.current = true',
-        '    try {',
-        '      await runBatch(createSqlBatch([text]), { keep: keepResults })',
-        '    } finally { executionLock.current = false }',
+        '    const run = runBatch(createSqlBatch([text]), { keep: keepResults })',
+        '    const sequence = runSeq.current',
+        '    try { await run } finally { if (runSeq.current === sequence) executionLock.current = false }',
         '  }',
       ),
       replace: crlf(

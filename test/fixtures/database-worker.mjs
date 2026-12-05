@@ -10,6 +10,9 @@ const inserted = new Set(['1'])
 let catalogBusy = false
 
 function statementResult(sql) {
+  if (/MANY_ROWS/.test(String(sql || ''))) {
+    return { result: { columns: ['n'], rows: Array.from({ length: 25 }, (_, index) => [String(index + 1)]), truncated: false, elapsedMs: 1 } }
+  }
   const parts = String(sql || '').split(';').map(part => part.trim()).filter(Boolean)
   const apply = part => {
     const created = part.match(/INSERT INTO records \(id\) VALUES \((\d+)\)/i)

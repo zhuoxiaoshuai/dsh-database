@@ -66,9 +66,8 @@ try {
       await workspace.getByRole('button', { name: '消费概览', exact: true }).waitFor()
       await workspace.getByText('积压合计', { exact: true }).waitFor()
       assert.equal(await workspace.getByRole('button', { name: '消费概览', exact: true }).getAttribute('aria-pressed'), 'true')
-      // 查询页签不是常驻 tab（default-tabs.ts OPEN_QUERY_TAB_BY_DEFAULT=false），由「新建任务」菜单打开。
+      // 查询页签不是常驻 tab，由页签条左侧的「＋」直接打开（单动作入口，不再弹菜单）。
       await workspace.getByRole('button', { name: '新建任务', exact: true }).click()
-      await page.getByRole('menuitem', { name: '查询', exact: true }).click()
       const editor = () => workspace.locator('.db-tab-body:not([hidden])').getByLabel('Kafka 命令')
       const fillEditor = async text => { const editView=workspace.getByRole('tablist',{name:'编辑与结果'}).getByRole('tab',{name:'编辑',exact:true}); if(width<480)await editView.waitFor(); if(await editView.isVisible())await editView.click(); await editor().fill(text) }
       const names = async () => {

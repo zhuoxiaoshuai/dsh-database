@@ -44,9 +44,8 @@ export async function installedRedis(page, sessionId) {
     const redis = page.locator('[aria-label="Redis 工作区"]')
     await redis.waitFor({ timeout: 15000 })
     stage = 'Redis command and Key browser'
-    // 命令台页签不是常驻 tab（default-tabs.ts OPEN_QUERY_TAB_BY_DEFAULT=false），由「新建任务」菜单打开。
+    // 命令台页签不是常驻 tab，由页签条左侧的「＋」直接打开（单动作入口，不再弹菜单）。
     await redis.getByRole('button', { name: '新建任务' }).click()
-    await page.getByRole('menuitem', { name: '命令台', exact: true }).click()
     const commandEditor = redis.getByLabel('Redis 命令')
     await commandEditor.fill('PI')
     await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'PING' }).first().waitFor()
@@ -92,12 +91,15 @@ export async function installedRedis(page, sessionId) {
     await redis.getByText('PONG', { exact: false }).first().waitFor()
     await redis.getByRole('button', { name: '归还 AI' }).click()
     stage = 'Redis shared knowledge'
-    await redis.getByRole('tab', { name: '经验库' }).click()
+    // 经验库已并入对象页签的「查询」分类，不再单独占页签。
+    await redis.locator('.db-query-tab[data-tab-kind="objects"] button[role=tab]').first().click()
+    await redis.getByRole('tab', { name: '查询', exact: true }).click()
     await redis.getByLabel('Redis 命令').fill(`GET ${key}`)
     await redis.getByLabel('标题').fill('Redis fixture GET')
     await redis.getByRole('button', { name: '保存', exact: true }).click()
     await redis.getByText('Redis fixture GET', { exact: true }).first().waitFor()
-    await redis.getByRole('tab', { name: '命令台' }).click()
+    // 命令台页签与 SQL 查询同壳：名字是「连接名 N」，按 kind 定位而不是按文案。
+    await redis.locator('.db-query-tab[data-tab-kind="query"] button[role=tab]').first().click()
     await commandEditor.fill(reuse ? `DEL ${key}` : 'FLUSHDB')
     await redis.getByRole('button', { name: '执行', exact: true }).click()
     return 'Redis installed Web UI: connection form, command, SCAN, Key details, AI document, knowledge, history and SQL/Redis isolation passed'

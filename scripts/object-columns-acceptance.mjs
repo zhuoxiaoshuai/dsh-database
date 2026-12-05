@@ -65,7 +65,7 @@ try {
   checks.push('575: default column widths, 1280000 fully visible in 行/自动递增值, updatedAt not clipped, no title when not clipped')
   // 页头一行化：标题与搜索/操作同处 36px 横带，标题 14px，且不产生横向溢出。
   const head = await narrow.evaluate(() => {
-    const box = document.querySelector('.db-object-home-head')
+    const box = document.querySelector('.db-object-list-head')
     const rect = box.getBoundingClientRect()
     const th = document.querySelector('.db-object-list thead th').getBoundingClientRect()
     return {
