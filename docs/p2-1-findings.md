@@ -19,6 +19,8 @@
 
 这是**策略口径**问题：要么产品应在 `EXPLAIN` 内层非 SELECT 时拒绝并给明确提示，要么更新策略与验收断言。当前不改断言、不改产品，留作决策项。
 
+决策（2026-12-06）：选择“拒绝”。`authorizeStatement` 已改为 `EXPLAIN 仅支持查询语句。`（`f9beed0`，query-policy 与 OB workflow 单测通过）。但实测（`artifacts/probe-mysql-one.mjs`，容器 6068）手工 `manual-query` 仍返回 `ACCEPTED` 且数据未变：**手工 SQL 路径不经过 `authorizeStatement`**，EXPLAIN 直接由服务器执行（MySQL 只出计划不写），批量 `UPDATE; EXPLAIN UPDATE` 则先执行第一条 UPDATE 再报错。是否要求手工多语句批次也 fail-closed 预检（拒绝而不是部分执行），是第二个待决策点；在此之前该验收断言不会变绿。
+
 ## Redis
 
 脚本旧签名已对齐（`redisRequest/explorerList/explorerRead/getExecutionDocument/controlExecutionDocument/disconnect`）。重跑后卡在 `src/host/connection-service.ts:1087`：
