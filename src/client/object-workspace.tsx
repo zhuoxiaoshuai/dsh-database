@@ -15,7 +15,7 @@ import { QueryResultGrid } from './query-result-grid.tsx'
 import { ConfirmWriteDialog } from './confirm-write-dialog.tsx'
 import { executeDmlOp } from './execute-dml.ts'
 import { useGridSave } from './sql/use-grid-save.ts'
-import { environmentLabel, isCatalogView, isWritableEnvironment, normalizeEnvironment, type CatalogResult, type Connection, type Result, type WorkspaceBridge } from '../shared/workbench.ts'
+import { environmentLabel, isCatalogView, canManualWrite, normalizeEnvironment, type CatalogResult, type Connection, type Result, type WorkspaceBridge } from '../shared/workbench.ts'
 import { resolvePrimaryKeys } from '../shared/primary-keys.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import { indexRowsFromCatalog } from './catalog-indexes.ts'
@@ -61,8 +61,8 @@ export function ObjectWorkspace({
   const catalogView = (cache?.tablesSnapshot(connection, schema) || []).some(item => item.name.toLowerCase() === table.toLowerCase() && (item.kind === 'view' || isCatalogView(item.record.kind)))
   const viewOnly = isView || catalogView || isCatalogView(detail?.kind)
   // 视图是否可写交给宿主/数据库判定（可更新视图允许编辑），这里只按环境判断权限。
-  const writable = isWritableEnvironment(connection.environment)
-  // 表结构维护：仅 SQL、SIT、非视图且数据源支持结构变更时可进入
+  const writable = canManualWrite(connection.environment)
+  // 表结构维护：仅 SQL、SIT/UAT 可写环境、非视图且数据源支持结构变更时可进入
   const canMaintainStructure = writable && !viewOnly && !!bridge.maintenance
     && clientWorkspaceDescriptor(connection.dialect).family === 'sql'
     && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false
@@ -295,8 +295,8 @@ export function ObjectWorkspace({
     if (uncertainSave.current) return { ok: false, reason: '结果未知，先丢弃旧草稿并成功刷新。' }
     if (!writable) {
       const reason = normalizeEnvironment(connection.environment) === 'unset'
-        ? '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT。'
-        : '只读权限连接不支持网格维护，请改用 SIT 连接。'
+        ? '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT 或 UAT。'
+        : '只读权限连接不支持网格维护，请改用 SIT 或 UAT 连接。'
       setMaintenanceReason(reason)
       return { ok: false, reason }
     }
@@ -382,7 +382,7 @@ export function ObjectWorkspace({
   const blockedEditHint = (pos: { row: number, col: number }, reason?: string) => {
     if (reason) { setHint(reason); return }
     if (!writable) {
-      setHint(normalizeEnvironment(connection.environment) === 'unset' ? '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT。' : '只读权限连接不支持网格维护，请改用 SIT 连接。')
+      setHint(normalizeEnvironment(connection.environment) === 'unset' ? '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT 或 UAT。' : '只读权限连接不支持网格维护，请改用 SIT 或 UAT 连接。')
       return
     }
     if (!ownsResult() || uncertainSave.current) { setHint('原结果已失效，刷新后可继续编辑。'); return }
@@ -440,8 +440,8 @@ export function ObjectWorkspace({
         ]}/>
       </ResourceFilters>
       {!writable && <p className="db-info-note">{normalizeEnvironment(connection.environment) === 'unset'
-        ? '该连接未设置环境，当前只读；请在连接设置中显式选择 SIT 后再编辑。'
-        : `当前连接权限为 ${environmentLabel[normalizeEnvironment(connection.environment)]}，对象页数据只读；如需编辑请在连接设置中改用 SIT 连接。`}</p>}
+        ? '该连接未设置环境，当前只读；请在连接设置中显式选择 SIT 或 UAT 后再编辑。'
+        : `当前连接权限为 ${environmentLabel[normalizeEnvironment(connection.environment)]}，对象页数据只读；如需编辑请在连接设置中改用 SIT 或 UAT 连接。`}</p>}
       <ResourceReadState busy={busy} error={error} hasContent={!!result}/>
       {result && resultIdentity.current !== viewIdentity && !busy && <p className="db-info-note">历史结果，刷新后可恢复维护。</p>}
       <QueryResultFrame
@@ -515,7 +515,7 @@ export function ObjectWorkspace({
         {id:'refresh',label:'刷新',disabled:metaBusy||!connection.live,onClick:()=>void loadMeta(true, true)},
         {id:'copy',label:'复制表结构',onClick:()=>void copy(structureText)},
       ]}/>
-      {!writable && <p className="db-info-note">{viewOnly ? '视图结构只允许查看。' : '只读权限连接不能修改表结构；需改用 SIT 连接。'}</p>}
+      {!writable && <p className="db-info-note">{viewOnly ? '视图结构只允许查看。' : '只读权限连接不能修改表结构；需改用 SIT 或 UAT 连接。'}</p>}
       <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!detail?.columns?.length}/>
       <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th><th>注释</th></tr></thead>
         <tbody>{(detail?.columns || []).map(column => <tr key={String(column.name)}>
@@ -541,7 +541,7 @@ export function ObjectWorkspace({
         {id:'refresh',label:'刷新',disabled:metaBusy||!connection.live,onClick:()=>void loadStructure(true)},
         {id:'copy',label:'复制表结构',onClick:()=>void copy(structureText)},
       ]}/>
-      {!writable && <p className="db-info-note">{viewOnly ? '视图结构只允许查看。' : '只读权限连接不能修改表结构；需改用 SIT 连接。'}</p>}
+      {!writable && <p className="db-info-note">{viewOnly ? '视图结构只允许查看。' : '只读权限连接不能修改表结构；需改用 SIT 或 UAT 连接。'}</p>}
       <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!detail?.columns?.length}/>
       {/* 一个滚动口装两张表：结构页要整页滚动，否则第二张表会被 .db-meta-pane 的 overflow:hidden 裁掉。 */}
       <div className="db-grid-scroll">

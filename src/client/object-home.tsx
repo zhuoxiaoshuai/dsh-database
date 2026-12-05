@@ -1,8 +1,6 @@
 import { ResourceReadState } from './workspace/parts/feedback/resource-read-state.tsx'
-import { ResourceHeading } from './workspace/parts/layout/resource-list.tsx'
 import { memo, useCallback, useEffect } from 'react'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
-import {ResourceToolbar} from './workspace/parts/layout/resource-toolbar.tsx'
 import {SearchField} from './workspace/parts/controls/search-field.tsx'
 import {EmptyState} from './workspace/parts/feedback/empty-state.tsx'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -15,6 +13,7 @@ import { useColumnResize, COLUMN_RESIZE_MAX_WIDTH } from './workspace/parts/hook
 import { usePanelSize } from './workspace/parts/hooks/use-panel-size.ts'
 import { formatBytesText } from './table-structure.tsx'
 import { DetailAiHint, ObjectDetailResizer, ObjectDetailSurface, ObjectFacts, formatDate, statText, useObjectDetailState } from './object-detail-pane.tsx'
+import { ObjectListShell, type ObjectListShellTab } from './workspace/parts/layout/object-list-shell.tsx'
 
 type ObjectKind = 'table' | 'view'
 
@@ -45,7 +44,7 @@ const OBJECT_VIRTUAL_INITIAL = 60
 const OBJECT_ROW_HEIGHT_FALLBACK = 23
 
 function ObjectHomeContents({
-  schema, folder, objects, busy, historical, highlight, connection, cache, treeFocus, onHighlight, onOpen, onHint,
+  schema, folder, objects, busy, historical, highlight, connection, cache, treeFocus, onHighlight, onOpen, tabs, activeTab, onTab,
 }: {
   schema: string
   folder: ObjectKind
@@ -58,7 +57,10 @@ function ObjectHomeContents({
   treeFocus?: TreeFocus
   onHighlight(name: string, kind: ObjectKind): void
   onOpen(name: string, kind: ObjectKind): void
-  onHint(text: string): void
+  /** 类型筛选（表/视图/查询）由对象页签统一提供，列表只负责渲染与回调。 */
+  tabs?: readonly ObjectListShellTab[]
+  activeTab?: string
+  onTab?(id: string): void
 }) {
   const [query, setQuery] = useState('')
   const [columnWidths, setColumnWidths] = useState<Record<ObjectColumnId, number>>(initialColumnWidths)
@@ -163,18 +165,22 @@ function ObjectHomeContents({
     }
   }, [rows, columnWidths, range.start, range.end])
   return <div className={`db-object-home${compact ? ' is-object-compact is-detail-compact' : ''}${detail.open ? ' is-detail-open' : ''}`}>
-    <div className="db-object-home-head">
-      <ResourceHeading title={folder === 'view' ? '视图' : '表'} summary={schema} trailing={collectedAt != null ? <span className="db-meta-tail" title={`数据库目录统计 · 采集于 ${formatDate(collectedAt)}`}>库端统计 · {formatDate(collectedAt)}</span> : undefined}/>
-      <ResourceToolbar label="对象工具栏" actionsLabel="更多对象操作" tools={<>
+    <ObjectListShell
+      title={folder === 'view' ? '视图' : '表'}
+      summary={schema}
+      count={rows.length}
+      trailing={collectedAt != null ? <span className="db-meta-tail" title={`数据库目录统计 · 采集于 ${formatDate(collectedAt)}`}>库端统计 · {formatDate(collectedAt)}</span> : undefined}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTab={onTab}
+      tools={<>
         <SearchField label="搜索对象" value={query} onChange={setQuery} clearLabel="清空对象搜索"/>
         {compact&&<button ref={detail.triggerRef} type="button" className="db-text-button" aria-label="打开对象详情" aria-expanded={detail.open} onClick={()=>detail.setOpen(true)}>详情</button>}
-      </>} actions={[
+      </>}
+      actions={[
         {id:'open',label:folder==='view'?'打开视图':'打开表',priority:'primary',disabled:!selected||historical||!connection.live,onClick:()=>selected&&onOpen(String(selected.name),folder)},
         {id:'refresh',label:'刷新',disabled:busy||refreshing||!connection.live||!schema,onClick:()=>void cache.loadTables(connection,schema,{refresh:true}).catch(()=>{})},
-        {id:'import',label:'导入向导',priority:'overflow',onClick:()=>onHint('请使用 Navicat 导入/导出')},
-        {id:'export',label:'导出向导',priority:'overflow',onClick:()=>onHint('请使用 Navicat 导入/导出')},
-      ]}/>
-    </div>
+      ]}>
     {historical && <p className="db-muted db-info-note">显示上次目录</p>}
     <ResourceReadState busy={busy || refreshing} error={status?.status === 'error' ? status.error : undefined} hasContent={!!objects.length}/>
     <div className="db-object-home-split" ref={splitRef}>
@@ -225,6 +231,7 @@ function ObjectHomeContents({
         : tab === 'object' ? <ObjectFacts selected={selected as Record<string, unknown> | undefined} stats={selectedStats} folder={folder}/>
         : <DetailAiHint/>}/>
     </div>
+    </ObjectListShell>
   </div>
 }
 

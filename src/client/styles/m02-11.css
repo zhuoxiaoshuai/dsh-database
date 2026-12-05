@@ -1,16 +1,39 @@
 /* slice: m02-11.css (frozen 597-620) */
 .db-tree-folder-row{position:relative;display:block;min-width:0}
 .db-tree-folder-row>.db-tree-folder{min-width:0}
-.db-tree-folder>.db-tree-row{padding-right:28px;font-weight:500;color:var(--db-text)}
+/* 文件夹行：30px 单行，对齐 exec；操作槽与连接行共用 m02-10 的行内固定槽。 */
+.db-conn-tree .db-tree-folder>.db-tree-row{padding:0 4px 0 8px;min-height:30px;line-height:20px;border-radius:6px;margin-bottom:1px;font-weight:500;color:var(--db-text)}
+/* 文件夹图标：18px（实心路径已撑满 viewBox，视觉大于 17px 的树内其它图标）。 */
 .db-tree-folder>.db-tree-row .db-tree-icon{color:var(--db-warn)}
-.db-tree-folder-actions{position:absolute;top:2px;right:2px;display:flex;align-items:center;z-index:1;visibility:hidden}
-.db-tree-folder-actions .db-icon-button{width:24px;height:24px}
-.db-tree-folder-row:hover>.db-tree-folder-actions,.db-tree-folder-row:focus-within>.db-tree-folder-actions{visibility:visible}
-@media(hover:none){.db-tree-folder-actions{visibility:visible}}
+.db-tree-folder>.db-tree-row .db-tree-icon,.db-tree-draft-row .db-tree-icon{width:18px;height:18px}
 /* 拖拽源行从布局中移除：插入线以“拿起后”的布局为基准，不预留大块空白 */
 .db-tree-conn-row.is-drag-source{display:none}
 /* 文件夹拖起时连同子树整体隐藏，落点按“移动后”的布局计算 */
 .db-tree-folder-row.is-drag-source{display:none}
+/* 行首多选槽：常驻 14px 占位（+ 行 gap 4px），默认隐藏；悬停、已选中、键盘聚焦或已勾选时可见。
+   名称起点随之变为 8 + 14 + 4 + 14 + 4 + 20 + 4 = 68 + 18×depth（缩进阶梯与导轨几何保持原值）。 */
+.db-tree-pick{display:flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;visibility:hidden}
+.db-tree-pick>input{width:12px;height:12px;margin:0;padding:0;accent-color:var(--db-accent);cursor:pointer}
+.db-tree-row:hover .db-tree-pick,
+.db-tree-row:focus-within .db-tree-pick,
+.db-tree-row.is-selected .db-tree-pick,
+.db-tree-row:has(.db-tree-pick>input:checked) .db-tree-pick{visibility:visible}
+@media(hover:none){.db-tree-pick{visibility:visible}}
+.db-tree-pick-empty{visibility:hidden}
+/* 多选：淡 accent 底，与当前连接的实心选中底区分。 */
+.db-tree-conn-row.is-picked>.db-tree-conn>.db-tree-row,
+.db-tree-folder-row.is-picked>.db-tree-folder>.db-tree-row{background:color-mix(in srgb,var(--db-accent) 11%,transparent);border-radius:6px}
+.db-tree-conn-row.is-picked>.db-tree-conn>.db-tree-row .db-tree-label,
+.db-tree-folder-row.is-picked>.db-tree-folder>.db-tree-row .db-tree-label{color:var(--db-text)}
+/* 批量操作条：贴在搜索行下方，固定高度不参与树的滚动区。只留「全选 / 删除 / 取消」。 */
+.db-tree-selection{display:flex;align-items:center;gap:2px;padding:3px 8px;border-bottom:var(--db-border-width) solid var(--db-line);font-size:12px;flex:none;min-width:0}
+.db-tree-selection-pick{display:flex;align-items:center;gap:4px;flex:1;min-width:0;color:var(--db-muted);cursor:pointer;white-space:nowrap;overflow:hidden}
+.db-tree-selection-pick>input{width:12px;height:12px;margin:0;padding:0;accent-color:var(--db-accent);cursor:pointer;flex:none}
+.db-workbench .db-tree-selection button{min-height:24px;padding:0 6px;border-radius:4px;font-size:12px;gap:4px}
+.db-workbench .db-tree-selection button:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-workbench .db-tree-selection .db-stop{color:var(--db-danger)}
+/* 整组拖拽卡片上的数量徽标。 */
+.db-tree-drag-count{min-width:14px;height:14px;padding:0 3px;box-sizing:border-box;border-radius:7px;background:color-mix(in srgb,var(--db-accent) 16%,transparent);color:var(--db-accent);font-size:9px;font-weight:600;display:grid;place-items:center;flex:none}
 .db-conn-tree{position:relative}
 .db-tree-insert{position:absolute;right:6px;height:10px;display:flex;align-items:center;pointer-events:none;z-index:3;border-radius:3px;background:color-mix(in srgb,var(--db-accent) 12%,transparent)}
 .db-tree-insert-line{display:block;width:100%;height:2px;border-radius:1px;background:var(--db-accent)}
@@ -21,5 +44,7 @@
 .db-tree-drag-card{position:fixed;z-index:70;max-width:220px;padding:6px 10px;border:1px solid var(--db-line);border-radius:8px;background:var(--db-panel);box-shadow:0 8px 20px rgb(0 0 0 / .12);color:var(--db-text);font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .db-tree-draft-row{cursor:default}
 .db-tree-draft-input{flex:1;min-width:0;height:22px;padding:0 6px;border:1px solid var(--db-accent);border-radius:4px;background:var(--db-panel);color:var(--db-text);font:inherit;outline:none}
-.db-tree-draft-error{margin:2px 8px 0 26px;color:var(--db-danger);font-size:11px;line-height:1.4}
+/* .db-tree-draft-error 的 margin 声明此前从未生效（被 .db-workbench p{margin:0} 压穿），已删；全局 reset 保留。
+   设计缺口：六稿与 navicat 均未定义草稿校验报错行，故不补缩进，详见 verify-report/style-rebuild-queue.md。 */
+.db-tree-draft-error{color:var(--db-danger);font-size:11px;line-height:1.4}
 body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}

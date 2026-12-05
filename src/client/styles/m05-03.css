@@ -4,74 +4,92 @@
 .db-workbench .db-editor .cm-lineNumbers .cm-gutterElement{width:100%;min-width:0;box-sizing:border-box;padding:0 7px 0 0;color:var(--db-placeholder)}
 .db-workbench .db-editor .cm-content{padding-left:10px;padding-right:10px}
 @media (max-width:1024px){
-  .db-workbench .db-editor .cm-gutters{width:32px;min-width:32px}
   .db-workbench .db-editor .cm-lineNumbers .cm-gutterElement{padding-right:5px}
-  .db-workbench .db-editor .cm-content{padding-left:8px;padding-right:8px}
+  /* 窄档不再单独收紧正文内距：设计 narrow-v2 L165 行号栏 38 + L167 .code padding:6px 10px，
+     正文起点恒为 48；此处曾降到 8 使起点变成 46，收窄由行号栏自身完成。 */
 }
 
-/* GA-05-C04：命中底色用设计值 #F4EDDD/#3A3323（--db-warn-tint），不再用旧的 --db-search-match。 */
-.db-workbench .db-editor .cm-searchMatch,
-.db-workbench .db-editor .cm-searchMatch.cm-searchMatch-selected{background:var(--db-warn-tint)!important}
+/* GA-05-C04：命中底色用设计值 #F4EDDD/#3A3323（--db-warn-tint），不再用旧的 --db-search-match。
+   去描边（navicat 实测无 border/outline）：普通命中暖底，当前命中改用选区绿 --db-selection 区分。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-searchMatch{background:var(--db-warn-tint)}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-searchMatch.cm-searchMatch-selected{background:var(--db-selection)}
 
-/* GA-05-L06~L13（设计：main-v2 L446-456 / L784-798；窄稿 L300-310 / L563-576）。
-   面板 = 编辑器右上浮层：326 宽；查找行 28 / 替换行 28 / 快捷键栏 18。
-   两行控件按列对齐，快捷键提示独占底栏，不再与 Aa / .* / W 同排。 */
-.db-workbench .db-editor .cm-panels{position:absolute;left:auto;top:6px;right:10px;width:326px;z-index:5;border:1px solid var(--db-line-strong);background:var(--db-panel);box-shadow:0 6px 18px rgba(38,53,47,.16)}
-.db-workbench[data-db-scheme=dark] .db-editor .cm-panels{box-shadow:0 6px 18px rgba(0,0,0,.42)}
-.db-workbench .db-editor .cm-search{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 30px 19px 19px 19px 20px 20px 20px 19px;grid-template-rows:28px 28px 18px;row-gap:0;align-items:center;column-gap:4px;padding:0 5px;box-sizing:border-box;background:var(--db-panel)}
-/* 设计 .cmf-row 每行带底分隔线（main-v2 L449）；用伪元素画，不改 DOM。 */
-.db-workbench .db-editor .cm-search::before{content:'';position:absolute;left:0;right:0;top:28px;height:1px;background:var(--db-line);pointer-events:none}
-.db-workbench .db-editor .cm-search>br{display:none}
-.db-workbench .db-editor .cm-search>input,
-.db-workbench .db-editor .cm-search>button,
-.db-workbench .db-editor .cm-search>label,
-.db-workbench .db-editor .cm-search>.db-cm-search-count,
-.db-workbench .db-editor .cm-search>.db-cm-search-foot{margin:0}
-/* 输入框：设计 .cmf-field（main-v2 L450-451）20 高、5px 内距、11px 字。 */
-.db-workbench .db-editor .cm-search>input{height:20px;min-width:0;box-sizing:border-box;padding:0 5px;border:1px solid var(--db-line);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:11px;outline:none}
-.db-workbench .db-editor .cm-search>input:focus{border-color:var(--db-accent)}
-.db-workbench .db-editor .cm-search>input[name=search]{grid-area:1/1}
-.db-workbench .db-editor .cm-search>.db-cm-search-count{grid-area:1/2;font:10px/1 var(--db-mono);color:var(--db-placeholder);text-align:right;white-space:nowrap}
-/* 按钮：设计 .cmf-act（main-v2 L452-453）19 高、10px 字；图标键收成 19 方框，避免原生文本挤在一起。 */
-.db-workbench .db-editor .cm-search>button{height:19px;padding:0 6px;box-sizing:border-box;border:1px solid var(--db-line);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:10px;line-height:1;white-space:nowrap}
-.db-workbench .db-editor .cm-search>button:hover{background:var(--db-hover)}
-.db-workbench .db-editor .cm-search>button[name=prev],
-.db-workbench .db-editor .cm-search>button[name=next],
-.db-workbench .db-editor .cm-search>button[name=select]{width:19px;padding:0;font-size:0}
-.db-workbench .db-editor .cm-search>button[name=prev]::before{content:'↑';font-size:11px;line-height:1}
-.db-workbench .db-editor .cm-search>button[name=next]::before{content:'↓';font-size:11px;line-height:1}
-.db-workbench .db-editor .cm-search>button[name=select]::before{content:'≡';font-size:11px;line-height:1}
-.db-workbench .db-editor .cm-search>button[name=prev]{grid-area:1/3}
-.db-workbench .db-editor .cm-search>button[name=next]{grid-area:1/4}
-.db-workbench .db-editor .cm-search>button[name=select]{grid-area:1/5}
-/* 三个开关：原生 checkbox 隐藏，::after 显示 Aa / .* / W；选中态用强调色（对应设计 Aa 按钮语义）。 */
-.db-workbench .db-editor .cm-search>label{position:relative;height:19px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;border:1px solid var(--db-line);background:var(--db-surface);color:var(--db-muted);font-size:0;line-height:1;cursor:pointer}
-.db-workbench .db-editor .cm-search>label>input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
-.db-workbench .db-editor .cm-search>label::after{font-size:10px;line-height:1}
-.db-workbench .db-editor .cm-search>label:has(input:checked){border-color:var(--db-accent);background:var(--db-accent);color:var(--db-on-accent)}
-.db-workbench .db-editor .cm-search>label:nth-of-type(1){grid-area:1/6}
-.db-workbench .db-editor .cm-search>label:nth-of-type(2){grid-area:1/7}
-.db-workbench .db-editor .cm-search>label:nth-of-type(3){grid-area:1/8}
-.db-workbench .db-editor .cm-search>label:nth-of-type(1)::after{content:'Aa'}
-.db-workbench .db-editor .cm-search>label:nth-of-type(2)::after{content:'.*'}
-.db-workbench .db-editor .cm-search>label:nth-of-type(3)::after{content:'W'}
-.db-workbench .db-editor .cm-search>input[name=replace]{grid-area:2/1/3/5}
-.db-workbench .db-editor .cm-search>button[name=replace]{grid-area:2/5/3/7}
-.db-workbench .db-editor .cm-search>button[name=replaceAll]{grid-area:2/7/3/10}
-.db-workbench .db-editor .cm-search>button[name=close]{grid-area:1/9;position:static;width:19px;height:19px;padding:0;border:1px solid var(--db-line);background:var(--db-surface);font-size:11px;line-height:1}
-.db-workbench .db-editor .cm-search>.db-cm-search-foot{grid-area:3/1/4/10;margin:0 -5px;height:18px;display:flex;align-items:center;padding:0 6px;border-top:1px solid var(--db-line);background:var(--db-nav);font-size:9px;line-height:1;color:var(--db-muted);white-space:nowrap;overflow:hidden}
-/* 窄档（spec-v2 L692：300 宽；C-08 裁决行高与宽档一致 28/28/18），控件整体降 1px。 */
-@media (max-width:1024px){
-  .db-workbench .db-editor .cm-panels{top:5px;right:6px;width:300px;box-shadow:var(--db-shadow)}
-  .db-workbench .db-editor .cm-search{grid-template-columns:minmax(0,1fr) 26px 18px 18px 18px 18px 18px 18px 18px;grid-template-rows:28px 28px 18px;row-gap:0;column-gap:3px;padding:0 4px}
-  .db-workbench .db-editor .cm-search::before{top:28px}
-  .db-workbench .db-editor .cm-search>input{height:19px;font-size:12px}
-  .db-workbench .db-editor .cm-search>button{height:18px;font-size:9.5px}
-  .db-workbench .db-editor .cm-search>button[name=prev],
-  .db-workbench .db-editor .cm-search>button[name=next],
-  .db-workbench .db-editor .cm-search>button[name=select],
-  .db-workbench .db-editor .cm-search>button[name=close]{width:18px;height:18px}
-  .db-workbench .db-editor .cm-search>label{height:18px}
-  .db-workbench .db-editor .cm-search>.db-cm-search-count{font-size:9.5px}
-  .db-workbench .db-editor .cm-search>.db-cm-search-foot{height:18px;margin:0 -4px;padding:0 5px;font-size:8.5px}
-}
+/* 窄档查找条不再按「编辑区宽度」另开 @container：替换区已改为显式开关 + 第二行展开（用户 2026-11-15 裁决），
+   查找列 minmax(0,320px) 本身可收缩，窄宽度下由栅格自动让位，不需要容器查询参与。
+   （样式闸门 container-runtime-participation 要求每条具名 @container 至少命中一次，此处已无必要。） */
+
+/* GA-05-L06~L13（设计：主稿 L437-483 / L844-856；窄档隐藏 L592-597。spec-v2 未同步，
+   行号待最终行号表回填）。
+   查找条 = 贴编辑器底部的整行 26px 常驻条，与代码区相交面积 0，不再是右上浮层。
+   ⚠ 两处必须同批改：editor.tsx 的 search({top:false}) + 这里删掉旧的 .cm-panels absolute 外框。
+   只改一处会被 position:absolute;right:10px 拽回右上角（已实测复现）。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-panels.cm-panels-bottom{position:static;left:auto;right:auto;top:auto;bottom:auto;width:auto;height:auto;min-height:26px;z-index:auto;border:0;border-top:1px solid var(--db-line);background:var(--db-bg);box-shadow:none;flex:none;box-sizing:border-box}
+/* 单行结构：关闭 19 · 查找框 最长 320 · 计数 minmax(34,max-content) · 上/下/全选/Aa/.* /W 各 19 · 替换开关（内容宽）
+   末列必须用 max-content：auto 会把行内剩余空间均分给计数列和末列，把「替换」开关拉成一条长条。 */
+/* 关闭钮前置（用户 2026-11-15 裁决）；查找与替换共用同一列宽，上下等长。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search{position:relative;display:grid;grid-template-columns:19px minmax(0,320px) minmax(34px,max-content) repeat(6,19px) max-content;grid-template-rows:1fr;align-items:center;column-gap:5px;height:25px;padding:0 8px;box-sizing:border-box;background:var(--db-bg)}
+/* 替换区默认收起：只有选中「替换」开关后才出现（用户 2026-11-15 裁决），与编辑区宽度无关。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>input[name=replace],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=replace],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=replaceAll]{display:none}
+/* 展开替换区后换行：第一行保持查找条原布局，第二行放「替换框 / 替换 / 全部替换」（用户 2026-11-15 裁决）。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on{grid-template-rows:20px 19px;row-gap:5px;align-content:center;height:49px}
+/* 两行时面板高度由 .cm-search 自身（49px + 1px 上边框）撑开，外框保持 height:auto ——
+   不再依赖 :has()，宿主 WebView 支不支持都成立。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on>input[name=replace],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on>button[name=replace],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on>button[name=replaceAll]{display:block}
+/* 第二行按现有列跨格：替换框与查找框同列等长（第 2 列），替换吃 3-4 列，全部替换吃 5-7 列，避免文字溢出。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on>input[name=replace]{grid-area:2/2/3/3}
+/* 两个文字按钮贴左排布（grid 默认 stretch 会把它们拉满跨格，宽度跟着行宽漂移）。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on>button[name=replace]{grid-area:2/3/3/5;justify-self:start}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search.db-replace-on>button[name=replaceAll]{grid-area:2/5/3/8;justify-self:start}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>br{display:none}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>input,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>.db-cm-search-count{margin:0}
+/* 输入框：设计 .fb-field（主稿 L439-440）20 高、5px 内距、11px 字、边 --db-line-strong。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>input{height:20px;min-width:0;box-sizing:border-box;padding:0 5px;border:1px solid var(--db-line-strong);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:11px;outline:none}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>input:focus{border-color:var(--db-accent)}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>input[name=search]{grid-area:1/2}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>.db-cm-search-count{grid-area:1/3;font:12px/1 var(--db-mono);color:var(--db-muted);text-align:right;white-space:nowrap}
+/* 图标按钮：设计 .fb-btn（主稿 L444）19×19、无边框、--db-muted。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=prev],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=next],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=select],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=close]{width:19px;height:19px;padding:0;box-sizing:border-box;border:0;border-radius:0;background:transparent;color:var(--db-muted);font-size:0;line-height:1}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=prev]:hover,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=next]:hover,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=select]:hover,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=close]:hover{background:var(--db-hover);color:var(--db-text)}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=prev]::before{content:'↑';font-size:11px;line-height:1}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=next]::before{content:'↓';font-size:11px;line-height:1}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=select]::before{content:'≡';font-size:11px;line-height:1}
+/* 关闭钮：字号闸门要求 ::before 12px。原生 × 是按钮文本、被上面 font-size:0 吃掉，
+   所以这里必须真的生成字形，否则按钮 19×19 但看不见内容（实测 computed ::before = 0px）。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=close]::before{content:'×';font-size:12px;line-height:1}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=prev]{grid-area:1/4}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=next]{grid-area:1/5}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=select]{grid-area:1/6}
+/* 文字按钮：设计 .fb-act（主稿 L479-481）19 高、6px 内距；设计字号 11，按样式闸门统一 12。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=replace],
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=replaceAll]{height:19px;padding:0 6px;box-sizing:border-box;border:1px solid var(--db-line);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:12px;line-height:1;white-space:nowrap}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=replace]:hover,
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=replaceAll]:hover{background:var(--db-hover)}
+/* 三个开关：原生 checkbox 隐藏，::after 显示 Aa / .* / W；选中态按 .fb-act[aria-pressed]（主稿 L482）。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label{position:relative;height:19px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;border:1px solid var(--db-line);background:var(--db-surface);color:var(--db-muted);font-size:0;line-height:1;cursor:pointer}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label>input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label::after{font-size:11px;line-height:1}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:has(input:checked){border-color:var(--db-line-strong);background:var(--db-tint);color:var(--db-accent);font-weight:600}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:nth-of-type(1){grid-area:1/7}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:nth-of-type(2){grid-area:1/8}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:nth-of-type(3){grid-area:1/9}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:nth-of-type(1)::after{content:'Aa'}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:nth-of-type(2)::after{content:'.*'}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>label:nth-of-type(3)::after{content:'W'}
+/* 「替换」开关：文字按钮形态，与替换类按钮同高；选中态反转底色，提示替换区已展开。 */
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button.db-cm-replace-toggle{grid-area:1/10;height:19px;padding:0 6px;box-sizing:border-box;border:1px solid var(--db-line);border-radius:0;background:var(--db-surface);color:var(--db-text);font-size:12px;line-height:1;white-space:nowrap}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button.db-cm-replace-toggle:hover{background:var(--db-hover)}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button.db-cm-replace-toggle[aria-pressed=true]{border-color:var(--db-line-strong);background:var(--db-tint);color:var(--db-accent);font-weight:600}
+.db-workbench :is(.db-editor,.db-nacos-editor) .cm-search>button[name=close]{grid-area:1/1;position:static}

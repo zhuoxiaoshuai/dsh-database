@@ -8,7 +8,7 @@ import { KnowledgeTidyBanner, KnowledgeTidyReview, tidyRiskLabel } from './knowl
 import type { KnowledgeTidyController } from './use-knowledge-tidy.ts'
 
 /** Source modules supply the editor and result; list, draft metadata and actions stay the same. */
-export function KnowledgeLibrary({ sourceName, items, selectedId, onSelect, search, onSearch, title, onTitle, summary, onSummary,
+export function KnowledgeLibrary({ sourceName, sectionTitle = '经验库', items, selectedId, onSelect, search, onSearch, title, onTitle, summary, onSummary,
   tags, onTags, editor, result, error, runError, busy, canRun, onRun, onSave, onUse, onArchive,
   analysis, actions, note, contextLabel, executionInfo, onSearchSubmit, onRefresh, searchLabel = '搜索经验库', draftLabel = '＋ 新建', archiveLabel = '归档', empty = '还没有已保存的知识条目。', embedded = true, onClose,
   tidy, editorDisabled = false,
@@ -16,8 +16,8 @@ export function KnowledgeLibrary({ sourceName, items, selectedId, onSelect, sear
   const [resultOpen, setResultOpen] = useState(true)
   useEffect(() => { if (runError) setResultOpen(true) }, [runError])
   const review = tidy?.changes.find(change => change.id === tidy.selectedId)
-  return <KnowledgeLayout label={`${sourceName} 经验库`} className="db-knowledge-library" error={error} embedded={embedded} onClose={onClose} onRefresh={onRefresh}
-    listHeader={<><strong>经验库</strong><span className="db-template-list-count">{items.length}</span><form className="db-template-list-search" onSubmit={event => { event.preventDefault(); onSearchSubmit?.() }}><input aria-label={searchLabel} value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索标题或命令" /></form></>}
+  return <KnowledgeLayout label={`${sourceName} ${sectionTitle}`} className="db-knowledge-library" error={error} embedded={embedded} onClose={onClose} onRefresh={onRefresh}
+    listHeader={<><strong>{sectionTitle}</strong><span className="db-template-list-count">{items.length}</span><form className="db-template-list-search" onSubmit={event => { event.preventDefault(); onSearchSubmit?.() }}><input aria-label={searchLabel} value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索标题或命令" /></form></>}
     listBody={<>
           {tidy && <KnowledgeTidyBanner tidy={tidy} hideError={!!error} />}
           {tidy?.changes.map(change => {
@@ -57,6 +57,8 @@ export function KnowledgeLibrary({ sourceName, items, selectedId, onSelect, sear
 
 export type KnowledgeLibraryProps = {
   sourceName: string
+  /** 这一栏的名字：默认「经验库」，并入对象页签后叫「查询」。 */
+  sectionTitle?: string
   items: readonly KnowledgeListRow[]
   selectedId?: string
   onSelect(id: string): void

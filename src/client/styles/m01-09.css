@@ -1,4 +1,4 @@
 /* slice: m01-09.css (frozen 1359-1359) */
 /* 头部不在滚动容器内（滚动的是其后的 .db-object-tree），原先的 position:sticky/z-index:2 是空转，
    且与 z-index:2 的抽屉关闭按钮同级会压住后者；按设计 L109 只保留与侧栏同色的底与零外边距。 */
-.db-connection-search-toolbar{background:var(--db-nav);margin:0;min-width:0}
+.db-connection-search-toolbar{background:var(--db-panel);margin:0;min-width:0}

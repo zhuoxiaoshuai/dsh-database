@@ -17,7 +17,7 @@ type PrefetchJob = { key: string; connection: Connection; work(signal: AbortSign
 
 type LoadTask<T> = {controller:AbortController; promise:Promise<T>; waiters:number; settled:boolean}
 type LoadOptions = {refresh?:boolean;signal?:AbortSignal;background?:boolean;batched?:boolean;quiet?:boolean;detailScope?:'keys'|'full'}
-type LoadState<T> = { status: 'loading' | 'ready' | 'error'; value?: T; error?: string; epoch: number; promise?: Promise<void>; failedAt?: number; task?: LoadTask<T>; partial?: boolean; stale?: boolean; refreshing?: boolean; refreshFailed?: boolean }
+type LoadState<T> = { status: 'loading' | 'ready' | 'error'; value?: T; error?: string; epoch: number; promise?: Promise<void>; failedAt?: number; task?: LoadTask<T>; partial?: boolean; stale?: boolean; refreshing?: boolean }
 type StatsQueue = { connection: Connection; schema: string; pending: string[]; running: boolean; attempts: number }
 
 function restoreCancelled<T>(map: Map<string, LoadState<T>>): void {
@@ -567,27 +567,6 @@ export class SchemaCache {
   #revoke<T>(map:Map<string,LoadState<T>>,key:string):void {
     const entry=map.get(key);map.delete(key);entry?.task?.controller.abort()
   }
-  /**
-   * 落盘快照命中：先按 ready 发布已有内容，再后台刷新一次。
-   * 成功换新并停转圈；失败保留旧值并标记 stale，UI 据此显示“可能已过期”和重试入口。
-   */
-  #refreshStale<T>(map:Map<string,LoadState<T>>,key:string,run:()=>Promise<T>):void {
-    const entry=map.get(key)
-    // refreshFailed：本代次的一次自动刷新已经失败过，后续自动调用不再重新武装，避免“失败→再刷新”的往复。
-    if(!entry?.value||entry.refreshing||entry.refreshFailed)return
-    map.set(key,{...entry,stale:true,refreshing:true,error:undefined})
-    this.#emit()
-    // 让调用方先拿到并渲染旧内容，再开始后台请求，避免同一帧内又退回 loading。
-    const timer=setTimeout(()=>{void run().catch(()=>{}).finally(()=>{
-      const current=map.get(key)
-      if(!current)return
-      // 无论成功、失败还是被新任务替换，都必须落定 refreshing，避免转圈永不停止。
-      if(current.refreshing)map.set(key,{...current,refreshing:false,stale:current.status!=='ready'||current.stale===true})
-      else if(current.status==='error'&&current.value)map.set(key,{...current,stale:true})
-      this.#emit()
-    })},0)
-    unrefTimer(timer)
-  }
   async #waitTask<T>(task:LoadTask<T>,signal?:AbortSignal):Promise<T> {
     this.#throwIfAborted(signal);task.waiters++
     let abort:(()=>void)|undefined
@@ -636,9 +615,7 @@ export class SchemaCache {
             if(previous.status==='loading')restored.status='ready'
             map.set(key,restored)
           }else map.delete(key)
-        }else map.set(key,{status:'error',value:kept,epoch,failedAt:this.#now(),error:describeCatalogError(error,fallback),
-          // 有内容时的失败只加错误标记，同时关闭本轮自动刷新，等待用户显式刷新或下一次换代。
-          ...(kept===undefined?{}:{refreshFailed:true})})
+        }else map.set(key,{status:'error',value:kept,epoch,failedAt:this.#now(),error:describeCatalogError(error,fallback)})
         notify()
       }
       throw error
@@ -649,17 +626,13 @@ export class SchemaCache {
   async loadSchemas(connection:Connection,options:LoadOptions={}):Promise<Record<string,unknown>[]> {
     this.#prune(connection)
     const key=this.#generationKey(connection)
-    let stale=false
-    const value=await this.#load(this.#schemas,key,options,'无法读取数据库列表',async signal=>{
+    return this.#load(this.#schemas,key,options,'无法读取数据库列表',async signal=>{
       const items:Record<string,unknown>[]=[]
       for(let offset=0;offset<=SQL_CATALOG_MAX_OFFSET;offset+=100){
         const page=await this.#fetchCatalog(connection,{kind:'schemas',offset,refresh:options.refresh&&offset===0,background:options.background},signal)
-        if(offset===0)stale=page.stale===true
         items.push(...(page.items||[]));if(!page.more)break
       }return items
     })
-    if((stale||this.#schemas.get(key)?.stale===true)&&!options.refresh)this.#refreshStale(this.#schemas,key,()=>this.loadSchemas(connection,{refresh:true,background:true,quiet:true}))
-    return value
   }
   async loadSchemaInfo(connection:Connection,schema:string,options:LoadOptions={}):Promise<CatalogResult>{
     this.#prune(connection)
@@ -669,13 +642,11 @@ export class SchemaCache {
   async loadTables(connection:Connection,schema:string,options:LoadOptions={}):Promise<CachedTable[]>{
     this.#prune(connection)
     const key=this.#tablesKey(connection,schema)
-    let stale=false
-    const value=await this.#load(this.#tables,key,options,'无法读取对象',async(signal,epoch)=>{
+    return this.#load(this.#tables,key,options,'无法读取对象',async(signal,epoch)=>{
       const items:CachedTable[]=[]
       let pageIndex=0
       for(let offset=0;offset<=SQL_CATALOG_MAX_OFFSET;offset+=100){
         const page=await this.#fetchCatalog(connection,{kind:'tables',schema,offset,refresh:options.refresh&&offset===0,background:options.background},signal)
-        if(offset===0)stale=page.stale===true
         for(const row of page.items||[]){const name=String(row.name||'');if(name)items.push({name,kind:isCatalogView(row.kind)?'view':'table',comment:String(row.comment||''),record:row})}
         // 每页立即发布，表名可用时间只受首页 RTT 影响，不被后续分页拖住。
         if(this.#publishPartial(this.#tables,key,epoch,items.slice())&&(!options.quiet||options.refresh)){
@@ -685,8 +656,6 @@ export class SchemaCache {
         if(!page.more)break
       }return items
     })
-    if((stale||this.#tables.get(key)?.stale===true)&&!options.refresh)this.#refreshStale(this.#tables,key,()=>this.loadTables(connection,schema,{refresh:true,background:true,quiet:true}))
-    return value
   }
   async loadColumns(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CatalogResult>{
     this.#prune(connection);this.#throwIfAborted(options.signal)
@@ -748,7 +717,8 @@ export class SchemaCache {
   }
   /**
    * 同一条逻辑连接换了载体代次（worker 崩溃重连、空闲重连）：只中止旧代次在途任务，
-   * 把已渲染的目录内容搬到新代次并标记 stale，由上层刷新一次；绝不因为重连清空已加载的数据。
+   * 把已渲染的目录内容搬到新代次并标记 stale；自动挂载/展开只复用内容，刷新由用户手动触发，
+   * 绝不因为重连清空已加载的数据。
    */
   adoptGeneration(previous: Connection, next: Connection): void {
     if (previous.id !== next.id) return

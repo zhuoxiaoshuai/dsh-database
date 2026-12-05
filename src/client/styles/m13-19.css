@@ -13,4 +13,5 @@
 .db-merge-block-state{margin-left:6px;padding:0 4px;border-radius:3px;background:color-mix(in srgb,var(--db-accent) 18%,transparent);color:var(--db-accent);font-style:normal}
 .db-merge-same-fold{margin:2px 0;color:var(--db-muted);font-size:12px}
 .db-merge-same-fold summary{cursor:pointer;padding:2px 6px;border-radius:3px;background:color-mix(in srgb,var(--db-line) 40%,transparent)}
-.db-merge-result-error{margin:2px 0;color:var(--db-warn);font-size:12px}
+/* .db-merge-result-error 的 margin 声明此前从未生效（被 .db-workbench p{margin:0} 压穿），已删；全局 reset 保留。 */
+.db-merge-result-error{color:var(--db-warn);font-size:12px}

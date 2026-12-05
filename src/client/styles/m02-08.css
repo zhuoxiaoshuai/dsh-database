@@ -1,7 +1,11 @@
 /* slice: m02-08.css (frozen 549-554) */
 .db-dialect-logo{display:block;width:32px;height:32px;flex-shrink:0}
 .db-tree-dialect-mark{position:relative;display:flex;flex-direction:column;align-items:center;width:20px;flex-shrink:0;gap:1px;line-height:1}
-.db-workbench .db-tree-dialect{display:block;width:16px;height:16px;flex-shrink:0}
+.db-workbench .db-tree-dialect{display:block;width:var(--db-tree-icon);height:var(--db-tree-icon);flex-shrink:0}
 
-/* 连接树行的统一列：扭转 16 + 图标 36，名称从同一竖线起排。只作用于侧边栏连接树，其它复用节点的树保持原布局。 */
+/* 深色下品牌原色过暗（MySQL #00618A、Redis #912626 在 #22272F 上几乎不可见）：
+   对整枚品牌图做亮度/饱和度提升；Oracle 等 currentColor 图标已足够亮，保持原样。 */
+:is(.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench,html.dark .db-workbench,html[data-theme=dark] .db-workbench) :is(.db-tree-dialect,.db-dialect-logo):not(.db-dialect-oracle){filter:brightness(2.1) saturate(1.15)}
+
+/* 空图标列不占位：无图标的行（Kafka 组 / 主题）直接省掉整列，名称不额外右移。列宽 20 见 m02-29 共享层。 */
 .db-tree-mark:empty{display:none}

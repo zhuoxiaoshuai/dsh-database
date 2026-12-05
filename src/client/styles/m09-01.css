@@ -1,3 +1,6 @@
 /* slice: m09-01.css (frozen 4-5) */
-.db-task-strip::after{content:'';position:absolute;left:0;right:0;bottom:0;height:var(--db-border-width);background:var(--db-line);pointer-events:none}
-.db-task-strip>.db-query-tabs{flex:1;min-width:0;border:0;scrollbar-width:thin;align-self:stretch}
+/* 条底 1px 线由 .db-task-strip::after 承担，并显式抬到页签之上（z-index:2）：
+   页签本体仍是 26 满高（设计裁决 26/26），若把线改成条的 border-bottom，内容盒只剩 25，
+   页签会溢出 1px 盖住这条线、激活页签白底压到条外，看上去「页签被压住、没有边框」。 */
+.db-task-strip::after{content:'';position:absolute;left:0;right:0;bottom:0;height:var(--db-border-width);background:var(--db-line);pointer-events:none;z-index:2}
+.db-task-strip>.db-query-tabs{flex:1;min-width:0;border:0;scrollbar-width:none;align-self:stretch}

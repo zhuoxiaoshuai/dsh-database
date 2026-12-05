@@ -4,17 +4,24 @@
 .db-resource-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
 /* Unified resource chrome. Geometry stays stable when only the palette changes. */
-.db-workbench button,.db-workbench input,.db-workbench select,.db-workbench textarea,.db-search-select-menu>button{transition:background-color var(--db-transition),color var(--db-transition)}
-.db-workbench .db-primary,.db-workbench .db-btn,.db-workbench .db-redis-btn,.db-workbench .db-btn.db-primary,.db-workbench .db-redis-btn.db-primary,.db-workbench .db-danger-button{display:inline-flex;align-items:center;gap:6px;border-style:solid;min-height:var(--db-control-height);height:var(--db-control-height);line-height:1.4;padding:0 10px;font-size:12px;font-weight:500;border-radius:var(--db-radius-control);border-width:var(--db-border-width);box-shadow:none}
+.db-workbench button,.db-workbench input,.db-workbench select,.db-workbench textarea,.db-search-select-menu>button{transition:color var(--db-transition)}
+.db-workbench .db-primary,.db-workbench .db-btn,.db-workbench .db-redis-btn,.db-workbench .db-btn.db-primary,.db-workbench .db-redis-btn.db-primary,.db-workbench .db-danger-button{display:inline-flex;align-items:center;gap:4px;border-style:solid;min-height:var(--db-control-height);height:var(--db-control-height);line-height:1.4;padding:0 8px;font-size:12px;font-weight:500;border-radius:var(--db-radius-control);border-width:var(--db-border-width);box-shadow:none}
 .db-workbench .db-primary{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}
 .db-workbench .db-primary:hover:not(:disabled){background:var(--db-accent-hover);border-color:var(--db-accent-hover)}
 .db-workbench .db-primary:active:not(:disabled){background:var(--db-accent-active);border-color:var(--db-accent-active)}
 .db-workbench .db-text-button{color:var(--db-muted);gap:6px;min-height:24px;font-size:12px;padding:3px 6px;border-radius:var(--db-radius-control)}
+/* 裸 `.db-grid` 与数据网格同属一格高体系：设计 `.grid td` 以 height/line-height = 22 定义 23px 行
+   （--row-grid 23 - 1），行内文字按钮不得用工具栏 24px 最小高度把行撑高。
+   查询表不是 .db-grid 数据网格：它的 26px 行高由 25px 图标按钮撑开，文字按钮保持默认 24，本规则不作用过去。 */
+.db-workbench .db-grid td .db-text-button{min-height:0;height:calc(var(--db-row-height) - 1px);padding-top:0;padding-bottom:0;line-height:inherit}
 
 .db-workbench input:not([type=checkbox]):not([type=radio]),.db-workbench select{border-radius:var(--db-radius-control);border-color:var(--db-control-line)}
-.db-workbench input:not([type=checkbox])::placeholder,.db-workbench textarea::placeholder{color:var(--db-placeholder)}
+/* 占位文本必须比正文淡：输入框在 m14-05 上设了 -webkit-text-fill-color:var(--db-text)，
+   Chromium 里该属性同样作用于 ::placeholder 且优先于 color，只改 color 会让占位文本保持正文黑。
+   这里同时覆盖 text-fill-color 并降透明度，才真正变淡。 */
+.db-workbench input:not([type=checkbox])::placeholder,.db-workbench textarea::placeholder{color:var(--db-placeholder);-webkit-text-fill-color:var(--db-placeholder);opacity:.55}
 .db-workbench input:disabled,.db-workbench select:disabled,.db-workbench textarea:disabled,.db-workbench input[aria-disabled=true],.db-workbench select[aria-disabled=true],.db-workbench textarea[aria-disabled=true]{color:var(--db-disabled-text);-webkit-text-fill-color:var(--db-disabled-text);background:var(--db-disabled-bg);border-color:var(--db-disabled-line)}
-.db-workbench textarea:focus-visible,.db-workbench summary:focus-visible,.db-workbench [tabindex="0"]:focus-visible{outline:2px solid var(--db-accent);outline-offset:2px}.db-workbench .db-danger-button{color:var(--db-on-danger);-webkit-text-fill-color:var(--db-on-danger);background:var(--db-danger);border-color:var(--db-danger);border-radius:var(--db-radius-control)}
+:where(.db-workbench) :where(textarea):focus-visible,:where(.db-workbench) :where(summary):focus-visible,:where(.db-workbench) :where([tabindex="0"]):focus-visible{outline:2px solid var(--db-accent);outline-offset:2px}.db-workbench .db-danger-button{color:var(--db-on-danger);-webkit-text-fill-color:var(--db-on-danger);background:var(--db-danger);border-color:var(--db-danger);border-radius:var(--db-radius-control)}
 
 .db-workbench .db-btn.db-ok,.db-workbench .db-redis-btn.db-ok{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-on-accent)}
-.db-workbench button:disabled,.db-workbench button[aria-disabled=true],.db-workbench .db-primary:disabled,.db-workbench .db-btn:disabled,.db-workbench .db-redis-btn:disabled{opacity:1;color:var(--db-disabled-text);-webkit-text-fill-color:var(--db-disabled-text);background:var(--db-disabled-bg);border-color:var(--db-disabled-line);box-shadow:none;cursor:not-allowed}
+.db-workbench button:disabled,.db-workbench button[aria-disabled=true],.db-workbench .db-primary:disabled,.db-workbench .db-btn:disabled,.db-workbench .db-redis-btn:disabled{opacity:.45;color:var(--db-disabled-text);-webkit-text-fill-color:var(--db-disabled-text);background:var(--db-disabled-bg);border-color:var(--db-disabled-line);box-shadow:none;cursor:not-allowed}

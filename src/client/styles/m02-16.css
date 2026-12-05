@@ -1,5 +1,7 @@
 /* slice: m02-16.css (frozen 843-849) */
-.db-search-tree-foot{display:flex;flex-wrap:nowrap;gap:4px 6px;padding:6px 8px;border-top:var(--db-border-width) solid var(--db-line);flex-shrink:0}
+/* 底栏高度是设计参数 P-SEARCH-FOOT-H = 6 + 6 内距 + 内容 25 + 1 边框 = 38，常驻栅格第三行。
+   内容 25 就是正常档控件高；≤1024 档把 --db-control-height 压到 24，会让底栏掉到 37，故在底栏内钉回 25（≤264 的紧凑内距分支不动）。 */
+.db-search-tree-foot{--db-control-height:25px;display:flex;flex-wrap:nowrap;gap:4px 6px;padding:6px 8px;border-top:var(--db-border-width) solid var(--db-line);flex-shrink:0}
 /* 底栏恒定单行：数量文本可收缩并省略，按钮组不参与压缩，窄树下不会把按钮挤到第二行，也不会横向溢出。 */
 .db-tree-foot-note{flex:1 1 auto;min-width:0;align-self:center;font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .db-tree-foot-actions{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}

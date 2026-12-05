@@ -3,3 +3,27 @@
 .db-grid-search-field>svg{position:absolute;left:6px;top:50%;transform:translateY(-50%);color:var(--db-placeholder);pointer-events:none}
 .db-grid-search-field>.db-grid-search-count{position:absolute;right:6px;top:50%;transform:translateY(-50%);pointer-events:none}
 /* 键盘焦点：设计 .fb-field:focus-within 只改边框为 accent（main-v2 #L414），不加额外 outline。 */
+/* 查找条件下的锚定菜单（main-v2 #L454-467 / #L921-931）：只补弹出层最小布局，颜色沿用现有 token。 */
+.db-grid-search-scope{position:relative;display:inline-flex;flex:none}
+.db-workbench .db-grid-search-scope>button.db-grid-search-btn{display:inline-flex;align-items:center;gap:3px;height:19px;min-height:19px;padding:0 5px;border:0;background:transparent;color:var(--db-muted);font-size:10px;white-space:nowrap}
+.db-workbench .db-grid-search-scope>button.db-grid-search-btn:hover{background:var(--db-hover);color:var(--db-text)}
+.db-grid-search-scope>button[aria-expanded=true]{background:var(--db-hover);color:var(--db-text)}
+.db-grid-search-menu{position:absolute;z-index:20;right:0;bottom:calc(100% + 4px);display:flex;flex-direction:column;gap:1px;width:186px;padding:4px;border:var(--db-border-width) solid var(--db-line-strong);border-radius:var(--db-radius-panel);background:var(--db-panel);box-shadow:var(--db-shadow)}
+.db-grid-search-menu>label{display:flex;align-items:center;gap:6px;height:24px;padding:0 6px;border-radius:var(--db-radius-control);color:var(--db-text);font-size:12px;white-space:nowrap;cursor:pointer}
+.db-grid-search-menu>label:hover{background:var(--db-hover)}
+.db-grid-search-menu>label>input{margin:0}
+.db-grid-search-menu-sep{height:1px;margin:3px 2px;background:var(--db-line)}
+/* 「查找字段」候选浮层：输入即过滤，键盘上下选、回车确认；空态给明确文案，不留空白浮层。 */
+.db-grid-search-fields{position:absolute;z-index:22;left:0;bottom:calc(100% + 4px);display:flex;flex-direction:column;gap:1px;min-width:172px;max-width:300px;max-height:240px;overflow-y:auto;padding:4px;border:var(--db-border-width) solid var(--db-line-strong);border-radius:var(--db-radius-panel);background:var(--db-panel);box-shadow:var(--db-shadow)}
+.db-grid-search-fields-item{display:block;height:24px;line-height:24px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:var(--db-radius-control);color:var(--db-text);font-size:12px;cursor:pointer}
+.db-grid-search-fields-item.is-active{background:var(--db-hover);color:var(--db-accent)}
+.db-grid-search-fields-empty{padding:6px;color:var(--db-muted);font-size:12px;white-space:nowrap}
+/* 「查找字段」命中的列头：独立类名，不占用单元格命中的 .is-cell-match，
+   只给列名加 accent 下划线与浅底，避免把列头亮读成整列命中；列选中的实底优先级更高。 */
+.db-workbench .db-data-grid th.is-column-header-match:not(.is-column-selected){background:color-mix(in srgb,var(--db-accent) 10%,transparent);box-shadow:inset 0 -2px var(--db-accent)}
+.db-workbench .db-data-grid th.is-column-header-match:not(.is-column-selected) .db-grid-column-label{color:var(--db-accent)}
+/* 320 窄档（m08 V4）：新增条件按钮后各段固定宽度合计超出行宽，提示被顶出容器。
+   只让查找输入段收缩，上下条/条件按钮与 Esc 提示保持原宽；弹出菜单是绝对定位层，
+   祖先一律不加 overflow:hidden，否则会裁掉向上弹出的条件菜单。 */
+.db-query-result-search-slot .db-grid-search-field{flex:0 1 auto;min-width:0}
+.db-workbench .db-query-result-search-slot .db-grid-search-field>.db-grid-search-input{flex:0 1 172px;min-width:0}

@@ -1,11 +1,11 @@
 /* slice: m10-05.css (frozen 416-425) */
-.db-object-sidebar{position:relative;flex-shrink:0;border-right:var(--db-border-width) solid var(--db-line);display:flex;flex-direction:column;background:var(--db-nav);min-width:0}
-.db-object-sidebar:not(.is-collapsed){display:grid;grid-template-columns:minmax(0,1fr) 14px;grid-template-rows:auto minmax(0,1fr)}
+.db-object-sidebar{position:relative;flex-shrink:0;border-right:var(--db-border-width) solid var(--db-line);display:flex;flex-direction:column;background:var(--db-panel);min-width:0}
+.db-object-sidebar:not(.is-collapsed){display:grid;grid-template-columns:minmax(0,1fr) 5px;grid-template-rows:auto minmax(0,1fr)}
 .db-object-sidebar:not(.is-collapsed)>.db-sidebar-toolbar{grid-column:1;grid-row:1}
 .db-object-sidebar:not(.is-collapsed)>.db-object-tree{grid-column:1;grid-row:2}
-/* v4：侧栏宽度按树内容定义；14px 拖拽缝 + 15px 滚动条槽另占，树内容恒为侧栏内容宽。 */
+/* 侧栏宽度按树内容定义；5px 拖拽线与 15px 滚动条槽另占，树内容恒为侧栏内容宽。 */
 .db-object-sidebar .db-object-tree{scrollbar-gutter:stable}
-.db-object-sidebar:not(.is-collapsed)>.db-pane-gutter-x{position:relative;inset:auto;grid-column:2;grid-row:1/-1;width:14px;height:100%}
+.db-object-sidebar:not(.is-collapsed)>.db-pane-gutter-x{position:relative;inset:auto;grid-column:2;grid-row:1/-1;width:5px;height:100%}
 /* 收起态是 40 图标轨（设计稿），不是拖拽命中带 14；展开/收起按钮在轨内居中。 */
 .db-object-sidebar.is-collapsed{width:40px;border-right:var(--db-border-width) solid var(--db-line);overflow:visible}
 .db-object-sidebar.is-collapsed>.db-pane-gutter-x{left:0;width:auto;border-right:0}

@@ -21,15 +21,20 @@ export function useBackdropDismiss(close: () => void) {
   }
 }
 
-const stacks = new WeakMap<Element, HTMLElement[]>()
-/** Modal keyboard ownership is scoped to one workbench; portal children belong to the active dialog. */
+/**
+ * 全局模态栈：抽屉、对话框、portal 出去的弹框共用一份。
+ * 弹框会挂到 body 下的 `.db-dialog-layer`，若按最近的 `.db-workbench` 分栈，
+ * 对话框与打开它的抽屉会落在两个互不相识的栈里，Esc 会一次关掉两层。
+ * 栈按打开顺序排列，Esc/Tab 只由栈顶（最上层）接管。
+ */
+const stack: HTMLElement[] = []
+/** Modal keyboard ownership is shared document-wide; only the topmost layer handles Escape/Tab. */
 export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void, active = true, returnFocus?: RefObject<HTMLElement | null>) {
   const latestClose = useRef(close); latestClose.current = close
   useEffect(() => {
     const node=ref.current
     if(!node||!active)return
-    const owner=node.closest('.db-workbench')??node.parentElement!
-    const stack=stacks.get(owner)??[];stack.push(node);stacks.set(owner,stack)
+    stack.push(node)
     const previous=document.activeElement as HTMLElement|null
     const owned=()=>[node,...Array.from(document.querySelectorAll<HTMLElement>('[data-db-parent-dialog]')).filter(el=>el.dataset.dbParentDialog===node.dataset.dbDialogId)]
     const controls=()=>owned().flatMap(el=>Array.from(el.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]'))).filter(el=>el.getClientRects().length&&!el.closest('[aria-hidden="true"],[inert]'))
@@ -49,7 +54,8 @@ export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void,
     const focus=(event:FocusEvent)=>{
       if(stack.filter(item=>item.getClientRects().length).at(-1)!==node)return
       const target=event.target as Node
-      if(owner.contains(target)&&!owned().some(el=>el.contains(target)))(controls()[0]??node).focus({preventScroll:true})
+      if(owned().some(el=>el.contains(target)))return
+      ;(controls()[0]??node).focus({preventScroll:true})
     }
     document.addEventListener('keydown',keyboard);document.addEventListener('focusin',focus)
     return()=>{

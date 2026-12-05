@@ -9,4 +9,4 @@
    图标与计数靠 m06-16 的内距让位、绝对定位画在框内。改这里的 172 = 改字段外框，不是改文字宽。 */
 .db-workbench .db-query-result-search-slot .db-grid-search-input{width:172px;min-width:172px;max-width:172px;height:20px;min-height:20px;max-height:20px;padding:0 5px;border-color:var(--db-line-strong);background:var(--db-surface);font-size:11px}
 .db-query-result-search-slot .db-grid-search-count{min-width:34px;font-size:10px}
-.db-workbench .db-query-result-search-slot .db-grid-search>button{height:19px;padding:0 5px;font-size:10px}
+.db-workbench .db-query-result-search-slot .db-grid-search>button.db-grid-search-btn{height:19px;padding:0 5px;font-size:10px}

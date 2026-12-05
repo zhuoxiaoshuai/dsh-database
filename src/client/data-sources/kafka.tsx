@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { kafkaSource } from '../../shared/data-sources/kafka.ts'
 import { kafkaConnectionForm } from '../kafka/connection-fields.tsx'
 import { KafkaOverview } from '../kafka/overview.tsx'
+import { KafkaObjectList } from '../kafka/object-list.tsx'
 import { KafkaCatalogTree } from '../kafka/catalog-tree.tsx'
 import { KafkaCommandEditor } from '../kafka/editor.tsx'
 import { KafkaQueryWorkspace } from '../kafka/query-workspace.tsx'
@@ -15,6 +16,7 @@ import type { StandardSourceBindings } from './types.ts'
 import type { ClientSourceModule } from './types.ts'
 import { kafkaHistory } from '../kafka/history-view.tsx'
 import type { ExplorerPage } from '../../shared/explorer.ts'
+import { OBJECT_LIST_TAB_ID, readHomeList } from '../workspace/source/object-list.ts'
 
 const logo = { viewBox: '0 0 32 32', artwork: (
 <><circle cx="7" cy="16" r="4" fill="currentColor"/><circle cx="24" cy="7" r="4" fill="currentColor"/><circle cx="24" cy="25" r="4" fill="currentColor"/><path d="M10 14 21 8M10 18l11 6" stroke="currentColor" strokeWidth="2"/></>
@@ -35,15 +37,21 @@ function confirmPublish(text: string,confirm:(options:ConfirmOptions)=>Promise<b
   return confirm({title:`确认 ${match[1].toUpperCase()}`,body:`在 SIT 执行 ${match[1].toUpperCase()}：${detail}？\n写入结果未知时请先核对，勿直接重试。`,confirmLabel:`执行 ${match[1].toUpperCase()}`,danger:true})
 }
 
-function useKafkaBindings({ host, connection, catalogRoot, catalogSelection, refreshToken, onCatalogRoot, onCatalogObject }: WorkspaceSourceContext): StandardSourceBindings {
+function useKafkaBindings({ host, connection, navigation, refreshToken, onHomeList, onCatalogRoot }: WorkspaceSourceContext): StandardSourceBindings {
   const {confirm,confirmation}=useWorkbenchConfirm()
   const identity = `${connection.id}\0${connection.generation || ''}`
-  const [jump, setJump] = useState<{ identity: string; groupId: string; topic: string; sequence: number }>()
-  const [returnTopic, setReturnTopic] = useState(false)
-  useEffect(() => { if (catalogRoot !== 'groups') setReturnTopic(false) }, [catalogRoot])
-  const jumpSequence = useRef(0)
-  const navigateGroup = (groupId: string, topic: string) => {
-    setJump({ identity, groupId, topic, sequence: ++jumpSequence.current }); setReturnTopic(true); onCatalogRoot?.('groups')
+  const homeList = readHomeList(navigation?.tabs ?? [], connection.id)
+  const category = homeList?.category === 'groups' ? 'groups' : 'topics'
+  // 对象列表页签全工作台唯一（方案 A），内容跟随当前浏览连接。
+  const homeId = OBJECT_LIST_TAB_ID
+  /** 列表状态只写 home 页签；根分类同步给左树高亮。 */
+  const patchList = (list: { category: 'topics' | 'groups'; name?: string }) => {
+    onHomeList?.(list)
+    onCatalogRoot?.(list.category)
+  }
+  const openTopic = (topic: string) => {
+    patchList({ category: 'topics', name: topic })
+    navigation?.open({ id: `object:${connection.id}:topics:topic:${topic}`, kind: 'object', ownerConnectionId: connection.id, schema: 'topics', name: topic, objectKind: 'topic' } as { id: string })
   }
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
@@ -88,22 +96,27 @@ function useKafkaBindings({ host, connection, catalogRoot, catalogSelection, ref
     }, [props.result])
     return <KafkaResultView {...props} canWrite={connection.environment === 'sit' && !!props.onUse} />
   }, [onNames, connection.environment])
-  // 一套页面：Topic 与消费组共用同一个工作区实例，切分类只是换 catalog（=换数据），
-  // 不再挂两份 overview 靠 display 切换——那样两边各有一份表格/搜索/滚动状态，切换就是换一屏。
-  const root = catalogRoot === 'groups' ? 'groups' : 'topics'
+  // 对象页签只放列表；Topic 详情另开 object 页签，消费组只更新列表选中。
   return { sourceName: 'Kafka', editorContext: names,
-    overview: onUse => <KafkaOverview bridge={host} connection={connection} catalog={root} refreshToken={refreshToken} onUse={onUse}
-      // 选中对象属于另一分类时不传：切分类的瞬间不能拿上一类的选择去打开详情
-      selection={catalogSelection?.root === root ? catalogSelection : undefined}
-      // 右侧列表双击同样走这条上报：让左树切分类、高亮并定位到该对象，和点左树是同一条链路
-      onSelectObject={onCatalogObject}
-      jump={jump?.identity === identity ? jump : undefined} onNavigate={navigateGroup}
-      // 返回来源 Topic：单实例下切分类会清掉选中态，所以要顺势把来源 Topic 重新选中，回到它的详情
-      onReturn={returnTopic && jump?.identity === identity ? () => {
-        setReturnTopic(false)
-        if (jump && onCatalogObject) onCatalogObject('topics', { ref: `topic:${encodeURIComponent(jump.topic)}`, title: jump.topic, kind: 'topic' })
-        else onCatalogRoot?.('topics')
-      } : undefined}/>,
+    homeTab: { id: homeId, label: '对象' },
+    // 命令源的共享 overview 属于 Redis/Nacos；Kafka 的对象列表是全局唯一的对象页签。
+    keepTab: item => item.id !== 'overview',
+    overview: (_onUse, active) => <KafkaObjectList bridge={host} connection={connection} category={category} refreshToken={refreshToken} active={active}
+      selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={openTopic}
+      onSelectGroup={name => patchList({ category: 'groups', name })}/>,
+    extraTabs: {
+      describe: item => {
+        if (item.kind !== 'object') return undefined
+        const tab = item as { id: string; schema?: string; name?: string }
+        return { id: tab.id, label: `${tab.schema || 'topics'}.${tab.name || ''}`, title: `${connection.name} · ${tab.name || ''}`, closable: true, kind: 'object' }
+      },
+      content: (item, active, onUse) => {
+        if (item.kind !== 'object') return undefined
+        const tab = item as { id: string; name?: string }
+        if (!tab.name) return undefined
+        return <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="topics" topic={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
+      },
+    },
     Editor: KafkaCommandEditor, ManualQuery: KafkaQueryWorkspace, Result, hint: kafkaParameterHint, confirmDocumentRun:text=>confirmPublish(text,confirm), extra:confirmation,
     runText: async (text, signal) => {
       if (!host.executeText) throw new Error('Kafka 执行通道不可用。')
@@ -116,6 +129,6 @@ function useKafkaBindings({ host, connection, catalogRoot, catalogSelection, ref
 
 export const kafkaModule: ClientSourceModule = {
   id: 'kafka', descriptor: kafkaSource, connection: kafkaConnectionForm, history: kafkaHistory, logo,
-  tree: { filterNoun: '分类', render: KafkaCatalogTree, roots: [{ id: 'topics', label: 'Topics' }, { id: 'groups', label: '消费组' }] },
+  tree: { filterNoun: '分类', render: KafkaCatalogTree, roots: [{ id: 'topics', label: 'Topic' }, { id: 'groups', label: '消费组' }] },
   workspace: { mode: 'standard', useBindings: useKafkaBindings },
 }

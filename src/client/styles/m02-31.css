@@ -1,0 +1,6 @@
+/* slice: m02-31.css (added 2026-11-30) */
+/* 连接行加载角标（用户 2026-11-30 裁决：加载中只换角标，不换方言图标）。
+   锚点与状态点同一处（方言图标的右下外沿）：空心细描边、无实心底，
+   叠加 1px 面板色气隙，压在品牌图上也不糊。连接中 / 自动恢复 / 目录读取共用这一枚。 */
+.db-tree-dialect-mark>.db-tree-conn-busy{position:absolute;right:-3px;bottom:-3px;width:9px;height:9px;display:block;color:var(--db-muted);filter:drop-shadow(0 0 1px var(--db-panel))}
+.db-tree-dialect-mark>.db-tree-conn-busy>svg{display:block;width:9px;height:9px;stroke-width:2.5}

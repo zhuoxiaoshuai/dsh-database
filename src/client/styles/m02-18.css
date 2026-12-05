@@ -1,2 +1,13 @@
 /* slice: m02-18.css (frozen 1128-1128) */
-.db-search-tree .db-kafka-lag-chip{margin:2px 12px 4px 26px;width:max-content;max-width:calc(100% - 38px)}
+/* Kafka 目录树对象行两行布局：名称与统计同在一个纵向盒子里，共用左边界，缩进随树层级走。
+   第二行刻意不加底色、不加粗、不抬高字号，只比正文低一档（muted + 12px），
+   和连接树其余行保持同一密度，不把侧栏做成仪表盘。 */
+.db-object-tree.db-conn-tree .db-kafka-row-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px;padding:2px 0}
+.db-object-tree.db-conn-tree .db-kafka-row-text>.db-tree-label{line-height:18px}
+.db-object-tree.db-conn-tree .db-kafka-row-meta{min-width:0;font-size:12px;line-height:15px;color:var(--db-muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 悬停/选中时第二行跟随行状态深一档，避免高亮行里留一行发灰的残字。 */
+.db-object-tree.db-conn-tree .db-tree-row:hover>.db-kafka-row-text>.db-kafka-row-meta,
+.db-object-tree.db-conn-tree .db-tree-row.is-selected>.db-kafka-row-text>.db-kafka-row-meta{color:var(--db-muted-strong)}
+/* SearchTree 的通用第二行：Kafka 已迁到连接树，规则留给仍在用 SearchTree 的数据源。 */
+.db-search-tree .db-tree-row:has(> .db-tree-subline){flex-wrap:wrap}
+.db-search-tree .db-tree-subline{flex-basis:100%;display:inline-flex;align-items:center;gap:5px;min-width:0;padding-left:26px;line-height:16px;font-size:12px;color:var(--db-muted)}

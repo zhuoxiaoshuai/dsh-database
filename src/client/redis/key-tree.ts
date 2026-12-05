@@ -1,9 +1,9 @@
 import { displayBytes } from '../../shared/redis-bytes.ts'
 
-export type KeyFolder = { label: string; path: string; key?: string; children: KeyFolder[] }
-type MutableFolder = { label: string; key?: string; kids: Map<string, MutableFolder> }
+export type KeyFolder = { label: string; path: string; key?: string; children: KeyFolder[]; count: number }
+type MutableFolder = { label: string; key?: string; kids: Map<string, MutableFolder>; count: number }
 
-/** Group already-loaded key names by ":". Virtual folders do not carry a count. */
+/** 按 ":" 归组已加载的 Key；count 为该前缀下已加载 Key 的数量。 */
 export function buildKeyTree(names: string[]): { folders: KeyFolder[]; leaves: string[] } {
   const root = new Map<string, MutableFolder>()
   const leaves: string[] = []
@@ -16,7 +16,8 @@ export function buildKeyTree(names: string[]): { folders: KeyFolder[]; leaves: s
     let node: MutableFolder | undefined
     for (const part of name.split(':')) {
       node = kids.get(part)
-      if (!node) { node = { label: part, kids: new Map() }; kids.set(part, node) }
+      if (!node) { node = { label: part, kids: new Map(), count: 0 }; kids.set(part, node) }
+      node.count += 1
       kids = node.kids
     }
     if (node) node.key = name
@@ -25,7 +26,7 @@ export function buildKeyTree(names: string[]): { folders: KeyFolder[]; leaves: s
     // 原值用于拼接上一级路径（字节层面切分），展示值再转义，避免二进制段造成路径碰撞。
     const rawPath = prefix ? `${prefix}:${node.label}` : node.label
     const children = [...node.kids.values()].map(child => freeze(child, rawPath))
-    return { label: displayBytes(node.label), path: displayBytes(rawPath), ...(node.key ? { key: node.key } : {}), children }
+    return { label: displayBytes(node.label), path: displayBytes(rawPath), ...(node.key ? { key: node.key } : {}), children, count: node.count }
   }
   return { folders: [...root.values()].map(node => freeze(node, '')), leaves }
 }

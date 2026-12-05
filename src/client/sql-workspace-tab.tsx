@@ -28,7 +28,7 @@ import { useQueryMaintenance } from './sql/use-query-maintenance.ts'
 import { canReplaySqlRun, type SqlRunSnapshot} from './sql/run-snapshot.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import { createSqlBatch, resultTabLabel, runSqlBatch, resolveRunStatements, summarizeBatchOutcome, type SqlStep } from '../shared/sql-batch.ts'
-import { executionTargetSchema, isWritableEnvironment, type Connection, type KnowledgeTabBinding, type Result, type WorkspaceBridge } from '../shared/workbench.ts'
+import { executionTargetSchema, canManualWrite, environmentLabel, normalizeEnvironment, type Connection, type KnowledgeTabBinding, type Result, type WorkspaceBridge } from '../shared/workbench.ts'
 import { classifyManualSql, stripLeadingComments, wrapExplainSql } from '../shared/sql-text.ts'
 import { gridDraftOperations, commitCellChange, applySavedEdits, rowKey as gridRowKey, selectedCellValue as gridSelectedCellValue, type CellChanges } from './editable-grid-state.ts'
 import { SQL_SPLIT_RATIO_DEFAULT } from './sql-pane-layout.ts'
@@ -122,7 +122,7 @@ function SqlWorkspaceTabContents({
   onSqlRef.current = onSql
   const contentRef = useRef({ sql, title, meta })
   contentRef.current = { sql, title, meta }
-  const writable = isWritableEnvironment(connection.environment)
+  const writable = canManualWrite(connection.environment)
   const [changed, setChanged] = useState<Record<string, Record<string, string | null>>>({})
   const [draftRows, setDraftRows] = useState<{ id: string; values: Record<string, string | null> }[]>([])
   const workspaceVisible=useWorkspaceVisible();active=active&&workspaceVisible
@@ -162,7 +162,9 @@ function SqlWorkspaceTabContents({
   saveOwner.current = JSON.stringify([viewIdentity, binding?.entryId, binding?.version, contentEpoch])
   const { busy, setBusy, steps, setSteps, activeStep, setActiveStep, running, runSeq, viewRef, mounted,
     resultSnapshot, setResultSnapshot, snapshotRef, ownsSnapshot, staleResult, applyBatch } = useTabExecution(viewIdentity, onStatus)
-  useEffect(()=>{if(steps.length)setPane('result')},[])
+  // 重挂恢复出已释放的历史步骤时自动展开结果区：否则只看到编辑器，不知道结果为何没了。
+  // 仍保留「打开已有结果不自动展开」的既有行为——那类页签不会卸载重挂。
+  useEffect(()=>{if(!steps.length)return;setPane('result');setResultOpen(true)},[])
   const { capability, setCapability, capabilityBusy, maintenanceReason, detectEditable: checkEditable, ensureMaintenance, invalidateCapability } = useQueryMaintenance(bridge, connection, viewIdentity, ownsSnapshot)
   useEffect(() => {
     setBusy(false)
@@ -525,7 +527,9 @@ function SqlWorkspaceTabContents({
     if (reason) { setGridHint(reason); return }
     if (!singleSelect) { setGridHint('批量结果仅支持查看，请单独运行该查询后再维护。'); return }
     if (!writable) {
-      setGridHint(isWritableEnvironment(connection.environment) ? '只读权限连接不支持网格维护。' : '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT。')
+      setGridHint(normalizeEnvironment(connection.environment) === 'unset'
+        ? '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT 或 UAT。'
+        : `当前连接权限为 ${environmentLabel[normalizeEnvironment(connection.environment)]}，网格维护已禁用。`)
       return
     }
     setGridHint(pos.row >= 0 ? (capability?.updateReason || capability?.reason || '当前结果仅支持查看。') : (capability?.insertReason || capability?.reason || '当前结果不允许新增。'))

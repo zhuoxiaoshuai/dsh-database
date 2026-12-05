@@ -6,11 +6,12 @@
 .db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-icon-button{gap:4px}
 .db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-icon-button>svg{width:13px;height:13px}
 @media (min-width:1025px){
-  .db-workbench .db-sql-toolbar .db-text-button{padding-inline:10px;border:1px solid transparent}
+  /* 用户 2026-11-15：文字按钮偏宽，内距 10 → 6，与窄档保持一致，整条工具栏更紧凑。 */
+  .db-workbench .db-sql-toolbar .db-text-button{padding-inline:6px;border:1px solid transparent}
 }
 /* GA-04-L02/L10：窄档命令条水平内边距 6；L03 间距 4。picker 外框宽度归 m04。 */
 @media (max-width:1024px){
-  .db-workbench .db-catalog-tools.db-sql-toolbar{padding:1.5px 6px;gap:4px}
+  .db-workbench .db-catalog-tools.db-sql-toolbar{padding:1.5px 6px;gap:3px}
   /* GA-04-L12：picker 内图标（库/表 + caret），caret 绝对定位不占输入宽度。 */
   .db-workbench .db-sql-toolbar .db-search-select{position:relative;display:inline-flex;align-items:center;min-width:0}
   .db-workbench .db-sql-toolbar .db-search-select>.db-picker-icon{position:absolute;left:5px;color:var(--db-placeholder);pointer-events:none}
@@ -35,3 +36,8 @@
 }
 
 /* GA-05-L01/L02：行号栏 38（窄 32），正文起点 48（窄 40）；行号色/栏底按设计 token。 */
+/* 用户 2026-11-16：命令条五个动作按钮（运行/解释/格式化/保存/清空）整体缩小 1/3——
+   高 25→17、横向内距 6→4、主按钮定宽 72→48；图标按钮与 picker 不在此列。
+   17 低于闸门 24px 命中区下限，按具名豁免放行（scripts/style-gate-metrics.mjs HEIGHT_EXEMPTIONS）。 */
+.db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-primary,
+.db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-text-button{height:17px;min-height:17px;padding-inline:4px;line-height:1.2}

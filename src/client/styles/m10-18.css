@@ -1,3 +1,20 @@
 /* slice: m10-18.css (frozen 1245-1246) */
 .db-workbench .db-object-tab>.db-resource-heading{padding:12px 12px 6px}
-.db-workbench .db-object-home>.db-resource-heading{padding:12px 12px 5px}
+/* 对象列表统一外壳：标题+计数 / 类型筛选 / 搜索 / 操作共用一条头部，列表体各自保留列。 */
+.db-object-list-shell{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.db-object-list-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:0 12px;min-height:36px;flex:none;border-bottom:var(--db-border-width) solid color-mix(in srgb,var(--db-muted) 30%,transparent)}
+.db-object-list-head>.db-resource-heading{flex:1 1 120px;min-width:0;flex-wrap:nowrap;min-height:0;padding:0;border-bottom:0}
+.db-object-list-head .db-resource-heading h3{font-size:14px;font-weight:600}
+.db-object-list-head .db-resource-title{flex-wrap:nowrap;min-width:0}
+.db-object-list-head .db-resource-summary{flex:0 1 auto;min-width:0;flex-wrap:nowrap;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+.db-object-list-head>.db-resource-toolbar{flex:0 0 auto;flex-wrap:nowrap;padding:0}
+.db-object-list-count{flex:none;color:var(--db-muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.db-object-list-tabs{display:flex;align-items:center;gap:4px;flex:none}
+.db-object-list-tab-count{margin-left:4px;color:var(--db-muted);font-size:11px}
+.db-object-list-body{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.db-object-list-body>.db-table{flex:1;min-height:0;overflow:hidden}
+.db-object-list-body>.db-table .db-grid-scroll{height:100%}
+.db-object-list-paging{flex:none;padding:6px 12px}
+/* 查询列表沿用自身容器留白：外层层距已有 12px，外壳头部不再重复加内边距。 */
+.db-queries-page .db-object-list-head{padding:0}
+.db-queries-page .db-object-list-body>.db-table .db-grid{table-layout:fixed}

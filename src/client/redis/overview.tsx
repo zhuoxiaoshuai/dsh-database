@@ -65,15 +65,29 @@ function flagText(payload: Record<string, unknown> | undefined): string {
   return String(encoded?.result?.value ?? '')
 }
 
-function RedisKeyBranch({ folder, depth, active, onOpen }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void }): React.ReactElement {
+/** Redis TYPE 原始值 → 展示用短名（模块类型收敛为常见名称）。 */
+function keyTypeText(type: string | undefined): string {
+  if (!type) return ''
+  const value = type.toLowerCase()
+  if (value === 'rejson-rl' || value === 'json') return 'json'
+  if (value === 'tsdb-type' || value === 'timeseries') return 'timeseries'
+  if (value.includes('bloom')) return 'bloom'
+  return value
+}
+function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void; keyTypes: Record<string, string> }): React.ReactElement {
   const icon = <SolidFolder className="db-search-tree-icon" />
   const keyIcon = <SolidIndex className="db-search-tree-icon" />
-  if (!folder.children.length && folder.key) {
-    return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={keyIcon} onSelect={() => onOpen(folder.key!)} />
+  const typeTrailing = (name: string) => {
+    const label = keyTypeText(keyTypes[name])
+    return label ? <span className="db-muted">{label}</span> : undefined
   }
-  return <SearchTreeNode folder defaultOpen text={folder.label} depth={depth} icon={icon}>
-    {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={keyIcon} onSelect={() => onOpen(folder.key!)} />}
-    {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} />)}
+  if (!folder.children.length && folder.key) {
+    return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={keyIcon} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />
+  }
+  // 目录默认收起；数量是当前已加载 Key 数，未扫完时由面板标题标注。
+  return <SearchTreeNode folder text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}>
+    {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={keyIcon} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />}
+    {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} />)}
   </SearchTreeNode>
 }
 
@@ -90,6 +104,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   const [created, setCreated] = useState<string[]>([])
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [started, setStarted] = useState(false)
+  const [keyTypes, setKeyTypes] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState<string>()
   const [draft, setDraft] = useState<KeyDraft>()
   const [reading, setReading] = useState(false)
@@ -128,14 +143,22 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     const match = redisScanMatch(patternRef.current)
     let next = cursor ?? '0'
     const items: string[] = []
+    const types: Record<string, string> = {}
     for (let page = 0; page < (all ? SCAN_ALL_PAGES : SCAN_PAGE_LIMIT); page++) {
       if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
-      const result = await bridge.explorer(connection, 'list', { cursor: next, search: match, database: databaseRef.current }, signal)
+      const result = await bridge.explorer(connection, 'list', { cursor: next, search: match, database: databaseRef.current, withTypes: true }, signal)
       items.push(...result.nodes.map(node => node.title).filter(name => redisKeyMatches(displayBytes(name), patternRef.current)))
+      for (const node of result.nodes) {
+        const type = typeof node.metadata?.type === 'string' ? node.metadata.type : ''
+        if (type) types[node.title] = type
+      }
       next = result.nextCursor || '0'
       if (next === '0' || (!all && items.length > 0)) break
     }
-    if (!signal.aborted) onKeys?.(items)
+    if (!signal.aborted) {
+      if (Object.keys(types).length) setKeyTypes(previous => ({ ...previous, ...types }))
+      onKeys?.(items)
+    }
     return { items, nextCursor: next === '0' ? undefined : next }
   }
   const paged = usePagedList(loadKeys, `${connection.id}:${connection.generation}:${database}`)
@@ -186,6 +209,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     setDraft(undefined)
     shownKey.current = ''
     setDetailError('')
+    setKeyTypes({})
     setCreating(false)
     loadedIdentity.current = ''
     refreshGate.current = { id: refreshGate.current.id, queued: false }
@@ -277,6 +301,14 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
         shownKey.current = next
         setRemoved(previous => new Set(previous).add(name))
         setCreated(previous => [...previous.filter(key => key !== name && key !== next), next])
+        setKeyTypes(previous => {
+          const type = previous[name]
+          if (type === undefined) return previous
+          const nextTypes = { ...previous }
+          delete nextTypes[name]
+          nextTypes[next] = type
+          return nextTypes
+        })
         onKeyChange?.({ operation: 'rename', name, next })
         setSelected(next)
         setDraft(blankDraft(next))
@@ -288,6 +320,12 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
       if (operation === 'delete') {
         setRemoved(previous => new Set(previous).add(name))
         setCreated(previous => previous.filter(key => key !== name))
+        setKeyTypes(previous => {
+          if (!(name in previous)) return previous
+          const nextTypes = { ...previous }
+          delete nextTypes[name]
+          return nextTypes
+        })
         onKeyChange?.({ operation: 'remove', name })
         if (shownKey.current === name) { shownKey.current = ''; setSelected(undefined); setDraft(undefined) }
         return { ok: true as const, result: written }
@@ -321,6 +359,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
       if (currentKeyOwner.current !== owner) return
       setRemoved(previous => { const next = new Set(previous); next.delete(name); return next })
       setCreated(previous => previous.includes(name) ? previous : [...previous, name])
+      setKeyTypes(previous => ({ ...previous, [name]: newType }))
       onKeyChange?.({ operation: 'add', name })
       shownKey.current = name
       setSelected(name)
@@ -338,6 +377,13 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   }
   const names = [...new Set([...paged.items, ...created].filter(name => !removed.has(name) && redisKeyMatches(displayBytes(name), pattern)))]
   const tree = buildKeyTree(names)
+  // 库级总量来自连接时的 INFO keyspace；已加载数来自当前 SCAN 结果。
+  const dbTotal = database ? connection.databaseKeyCounts?.[database] : undefined
+  // 连接时统计可能落后于本地新增的 Key，展示值不小于已加载数，避免出现 101/100。
+  const dbTotalShown = dbTotal === undefined ? undefined : Math.max(dbTotal, names.length)
+  const dbTitle = database
+    ? `db${database}${started ? ` · ${names.length}${dbTotalShown === undefined ? '' : `/${dbTotalShown}`}${paged.nextCursor ? ' · 未扫完' : ''}` : dbTotalShown === undefined ? '' : ` · 共 ${dbTotalShown} 个 Key`}`
+    : '数据库'
   const keyType = String(draft?.detail?.keyType || '')
   const kind = draft?.detail ? viewKind(keyType, draft.view) : undefined
   // 列定义同时用于表头与新增行表单，只按类型算一次。
@@ -408,22 +454,26 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   return <>
     {!connection.live && <p className="db-context-line" aria-label="Key 总览状态">总览状态：连接未就绪</p>}
     <SearchTreeSplit available={!!connection.live} open={drawerOpen} onOpenChange={setDrawerOpen} openLabel="打开 Key 列表" toggle={<><KeyRound size={13} />Key</>}
-      tree={<SearchTree label="搜索 Key" searchPlaceholder="搜索 Key" resetSearchValue="" refreshLabel="重新扫描" title={database ? `db${database}${started ? ` · ${names.length}${paged.nextCursor ? ' · 未扫完' : ''}` : ''}` : '数据库'}
+      tree={<SearchTree label="搜索 Key" searchPlaceholder="搜索 Key" resetSearchValue="" refreshLabel="重新扫描" title={dbTitle}
         width={treeWidth} onResize={startTreeResize} search={pattern} onSearch={setPattern} onSubmitSearch={() => void fresh()} onRefresh={() => void refreshKeys()}
         busy={paged.loading} disabled={!connection.live || !database} error={paged.error}
         onClose={()=>setDrawerOpen(false)} closeLabel="关闭 Key 列表" createAction={{id:'create',label:'新建 Key',disabled:!connection.live||!database||writing,onClick:()=>{setCreateError('');setNewName('');setNewType('string');setNewField('');setNewScore('0');setNewValue('');setCreating(true)}}}
         empty={<p className="db-muted">{!database ? '在左侧选择数据库。' : (paged.loading || !started ? '正在扫描 Key…' : paged.nextCursor ? '本轮尚未找到匹配的 Key，扫描未完成，请继续加载。' : '没有匹配的 Key。')}</p>}
         footer={<><span className="db-muted db-tree-foot-note"
-          title={database ? `db${database}${started ? ` · ${names.length}${paged.nextCursor ? ' · 未扫完' : ''}` : ''}` : undefined}>
-          {started && database ? `${names.length} 个 Key${paged.nextCursor ? ' · 未扫完' : ''}` : ''}
+          title={database ? dbTitle : undefined}>
+          {started && database ? `${names.length}${dbTotalShown === undefined ? '' : `/${dbTotalShown}`} 个 Key${paged.nextCursor ? ' · 未扫完' : ''}` : ''}
         </span>
           <span className="db-tree-foot-actions">
             <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="SCAN 可能返回空页或重复 Key。" onClick={() => void more(false)}>加载更多</button>
             <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="连续 SCAN 直到本轮结束或达到上限。" onClick={() => void more(true)}>加载全部</button>
           </span></>}>
         {names.length ? <>
-          {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} />)}
-          {tree.leaves.map(name => <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={keyIcon} onSelect={() => openKey(name)} />)}
+          {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} keyTypes={keyTypes} />)}
+          {tree.leaves.map(name => {
+            const label = keyTypeText(keyTypes[name])
+            return <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={keyIcon}
+              trailing={label ? <span className="db-muted">{label}</span> : undefined} onSelect={() => openKey(name)} />
+          })}
         </> : null}
       </SearchTree>}
       detail={<div className="db-redis-key-detail">

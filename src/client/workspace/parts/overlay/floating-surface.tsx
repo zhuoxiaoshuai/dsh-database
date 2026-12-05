@@ -20,23 +20,26 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
     if (!open) return
     const owner = workbenchBoundary(anchor.current)
     const place = () => {
-      if (!anchor.current?.isConnected || !anchor.current.getClientRects().length || !surface.current) {latest.current(false); return}
+      const trigger = anchor.current
+      if (!surface.current) {latest.current(false); return}
+      // 点坐标菜单（页签右键）没有锚点元素，不能按「锚点已脱离」处理，否则打开即被关掉。
+      if (!point && (!trigger?.isConnected || !trigger.getClientRects().length)) {latest.current(false); return}
       const bounds = owner?.getBoundingClientRect()
       const left = Math.max(0,bounds?.left ?? 0)+8, right = Math.min(window.innerWidth,bounds?.right ?? window.innerWidth)-8
       const top = Math.max(0,bounds?.top ?? 0)+8, bottom = Math.min(window.innerHeight,bounds?.bottom ?? window.innerHeight)-8
-      const rect = anchor.current.getBoundingClientRect(), actualWidth = Math.max(0,Math.min(width,right-left))
+      const rect = trigger?.getBoundingClientRect(), actualWidth = Math.max(0,Math.min(width,right-left))
       const desired = Math.min(surface.current.scrollHeight,Math.max(0,bottom-top))
-      const x = point?.x ?? (fit || align === 'start' ? rect.left : rect.right-actualWidth)
+      const x = point?.x ?? (fit || align === 'start' ? (rect?.left ?? left) : (rect?.right ?? right)-actualWidth)
       let actualTop: number, maxHeight: number
       if (point) {
         actualTop = Math.max(top,Math.min(point.y+desired>bottom ? bottom-desired : point.y,Math.max(top,bottom-desired)))
         maxHeight = Math.max(0,bottom-actualTop)
-      } else {
+      } else if (rect) {
         // 下拉默认在触发控件下方展开；下方实在不够才上翻，且面板底边不越过触发控件。
         const gap = 4
         // 触发控件所在行（如工具栏）的 padding 不能被面板压住：行底落在间隙内时从行底继续下移。
         let startTop = rect.bottom + gap
-        const row = anchor.current.parentElement?.getBoundingClientRect()
+        const row = trigger?.parentElement?.getBoundingClientRect()
         if (row && row.bottom > rect.bottom && row.bottom <= startTop + 3) startTop = row.bottom + 2
         const below = Math.max(0,bottom-startTop)
         const above = Math.max(0,rect.top-gap-top)
@@ -74,7 +77,7 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
     const observer = new ResizeObserver(place)
     if (owner) observer.observe(owner)
     if (surface.current) observer.observe(surface.current)
-    const mutations=new MutationObserver(()=>{if(!anchor.current?.isConnected||!anchor.current.getClientRects().length)latest.current(false)})
+    const mutations=new MutationObserver(()=>{if(point)return;if(!anchor.current?.isConnected||!anchor.current.getClientRects().length)latest.current(false)})
     if(owner)mutations.observe(owner,{subtree:true,attributes:true,attributeFilter:['hidden','aria-hidden','class'],childList:true})
     window.addEventListener('resize',place); window.addEventListener('scroll',scroll,true)
     return () => {

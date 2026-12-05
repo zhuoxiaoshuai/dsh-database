@@ -15,8 +15,8 @@
    仅作用于 .db-connection-search-toolbar，不涉及其它侧栏工具条。 */
 .db-sidebar-toolbar.db-connection-search-toolbar{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;border-bottom:0;min-width:0}
 .db-connection-search-toolbar .db-sidebar-head{height:26px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 6px 0 9px;min-width:0}
-/* L111 未给 nowrap/省略，此处为 V7（575 窄栏不溢出）补的护栏，不改字号字距 */
-.db-connection-search-toolbar .db-sidebar-title{font-size:10px;font-weight:700;letter-spacing:.7px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 标题改为 exec 口径：12/600 正文色，带连接数「我的连接 · N」；nowrap/省略是窄栏护栏。 */
+.db-connection-search-toolbar .db-sidebar-title{font-size:12px;font-weight:600;letter-spacing:0;color:var(--db-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .db-connection-search-toolbar .db-sidebar-tools{display:flex;align-items:center;gap:0;flex:none}
 .db-connection-search-toolbar .db-sidebar-tools>.db-icon-button{width:20px;height:20px;min-width:20px;min-height:20px}
 .db-connection-search-toolbar .db-sidebar-search{display:flex;flex:none;min-width:0;margin:0 7px 5px}

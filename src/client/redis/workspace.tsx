@@ -7,7 +7,7 @@ import { RedisOverview } from './overview.tsx'
 import { RedisResultView } from './result.tsx'
 import type { RedisKeySuggestResult } from '../../shared/redis-result.ts'
 import { mergeCachedKeys, removeCachedKey } from './key-cache.ts'
-import { redisCommandDatabase, redisSelectedDatabase } from '../../shared/data-sources/redis.ts'
+import { redisCommandDatabase, redisQueryRoot, redisRootIsQueries, redisSelectedDatabase } from '../../shared/data-sources/redis.ts'
 import type { StandardSourceBindings } from '../data-sources/types.ts'
 
 type Suggestion = 'loading' | 'partial' | 'complete' | 'failed'
@@ -44,9 +44,12 @@ function redisStatus(connection: Connection): string {
   return '单机'
 }
 
-export function useRedisBindings(bridge: WorkspaceBridge, connection: Connection, refreshToken = 0, catalogRoot = ''): StandardSourceBindings {
+export function useRedisBindings(bridge: WorkspaceBridge, connection: Connection, refreshToken = 0, catalogRoot = '', onCatalogRoot?: (id: string) => void): StandardSourceBindings {
   const selectedDatabase = redisSelectedDatabase(connection, catalogRoot)
   const commandDatabase = redisCommandDatabase(connection, catalogRoot)
+  // 左树「查询」节点与对象页签的分类共用 catalogRoot：有外部通道时受控，独立面板退回本地状态。
+  const objectScope = redisRootIsQueries(catalogRoot) ? 'queries' : 'objects'
+  const onObjectScope = (scope: 'objects' | 'queries') => onCatalogRoot?.(scope === 'queries' ? redisQueryRoot(commandDatabase) : commandDatabase)
   const [history, setHistory] = useState<string[]>([])
   const [suggestion, setSuggestion] = useState<Suggestion>('partial')
   const [keys, setKeys] = useState<string[]>([])
@@ -79,6 +82,7 @@ export function useRedisBindings(bridge: WorkspaceBridge, connection: Connection
         : removeCachedKey(previous, change.name))
   }
   return { sourceName: 'Redis', queryTabLabel: '命令台', initialQuery: 'PING', status: redisStatus(connection),
+    ...(onCatalogRoot ? { objectScope, onObjectScope } : {}),
     executionContext: { database: commandDatabase }, executionContextKey: commandDatabase, executionContextLabel: `Redis · DB ${commandDatabase}`,
     editorContext: { bridge, connection, database: commandDatabase, keys, metadata, ensureMetadata, onSuggestion: (value: Suggestion) => { if (identityRef.current === identity) setSuggestion(value) } },
     overview: () => <RedisOverview bridge={bridge} connection={connection} refreshToken={refreshToken} database={selectedDatabase || commandDatabase} onKeys={onKeys} onKeyChange={onKeyChange} />,

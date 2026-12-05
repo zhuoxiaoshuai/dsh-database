@@ -28,7 +28,7 @@
 /* 长注释整行块（L131-133）：18 + 1 + 3×20 = 79px，超出夹取，全文挂在 title（L694）。 */
 .db-object-home-detail .db-detail-object dl>div.is-block{display:block;min-height:0}
 .db-object-home-detail .db-detail-object dl>div.is-block dt{line-height:18px}
-.db-object-home-detail .db-detail-object dl>div.is-block dd{margin-top:1px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.db-object-home-detail .db-detail-object dl>div.is-block dd{margin-top:1px;line-height:20px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 
 /* 合并面板：替代编辑区，独立滚动；结构差异高亮、结果框可编辑，不改状态行/结果区高度。 */
 /* 对比页是全宽层：盖住列表与编辑区，布局按容器宽度切换，store 语义不受布局影响。 */

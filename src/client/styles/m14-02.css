@@ -1,6 +1,8 @@
 /* slice: m14-02.css (frozen 6-11) */
 .db-task-actions{display:flex;align-items:center;gap:2px;padding:0 4px;flex:none;border-right:var(--db-border-width) solid var(--db-line)}
-.db-task-label{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 页签文字按内容显示：只有整条放不下时才由 .db-query-tab 的宽度上限去截断，
+   不要一开始就锁在 180px——那样名字后面的连接名/库名在页签很少时也读不全。 */
+.db-task-label{min-width:0;max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .db-task-binding{display:inline-flex;align-items:center;gap:3px;min-width:0;max-width:100%}
 .db-task-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .db-task-icon{flex:none;color:var(--db-muted)}

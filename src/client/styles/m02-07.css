@@ -7,11 +7,16 @@
 .db-conn-tree .db-tree-row{cursor:pointer;font-weight:500}
 .db-tree-twist{width:14px;height:16px;margin:0;padding:0;border:0;background:transparent;display:grid;place-items:center;flex-shrink:0;color:var(--db-muted);cursor:pointer}
 .db-conn-tree .db-tree-twist svg{width:10px;height:10px}
+/* 箭头槽常驻：所有行都预留 14px（+ 行 gap 4px）的展开位，文件夹与已连接行显示箭头，
+   其余行用隐藏占位。行首另有 14px 多选槽（默认隐藏但仍占宽，见 m02-11），
+   名称起点因此恒为 8 + 14 + 4 + 14 + 4 + 20 + 4 = 68 + 18×depth；
+   导轨横臂仍落在子级行首元素（多选槽）左缘，阶梯不需重算。 */
 .db-conn-tree .db-tree-twist-empty{visibility:hidden}
 .db-conn-tree .db-tree-twist .db-twist-open{display:none}
 .db-conn-tree .db-tree-twist[aria-expanded=true] .db-twist-closed{display:none}
 .db-conn-tree .db-tree-twist[aria-expanded=true] .db-twist-open{display:block}
-.db-conn-tree .db-tree-status{position:absolute;right:-1px;bottom:-1px;width:6px;height:6px;border:1px solid var(--db-nav);border-radius:50%;background:var(--db-muted)}
+/* 状态点贴方言图标右下角（exec 对齐）：定位/尺寸由 m02-10 给，这里只保留圆环外观与底色。 */
+.db-conn-tree .db-tree-status{border:1px solid var(--db-panel);border-radius:50%;background:var(--db-muted)}
 .db-conn-tree .db-tree-status.is-live{background:var(--db-ok)}
 .db-conn-tree .db-tree-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 .db-conn-tree .db-tree-icon{flex-shrink:0}

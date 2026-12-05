@@ -7,6 +7,7 @@ import type { ClientSourceModule } from './data-sources/types.ts'
 import { SourceWorkspace } from './workspace/source/source-workspace.tsx'
 import { useWorkspaceNavigation, type WorkspaceNavigation } from './workspace/source/workspace-navigation.ts'
 import type { CatalogObjectSelection } from './workspace/workspace-action.ts'
+import type { ObjectListState } from './workspace/source/object-list.ts'
 
 export type WorkspaceSourceContext = {
   navigation?: WorkspaceNavigation
@@ -25,10 +26,12 @@ export type WorkspaceSourceContext = {
   sql?: ReturnType<typeof import('./sql/catalog-controller.ts').useSqlCatalogController>
   refreshToken: number
   catalogRoot: string
-  /** 左树选中的具体对象；sequence 递增时工作区据此重新打开详情。 */
-  catalogSelection?: CatalogObjectSelection & {root: string; sequence: number}
+  /** 左树分类根（Kafka topics/groups 等），只用于树自身的展开与高亮。 */
   onCatalogRoot?(id: string): void
+  /** 左树具体对象：Topic 打开详情页签，消费组只更新对象列表。 */
   onCatalogObject?(root: string, selection: CatalogObjectSelection): void
+  /** 对象列表状态唯一写入通道：只更新唯一对象页签的 state.lists，不激活。 */
+  onHomeList?(list: ObjectListState): void
   onWorkbench?(id: string, patch: ConnectionWorkbench): void
 
 }

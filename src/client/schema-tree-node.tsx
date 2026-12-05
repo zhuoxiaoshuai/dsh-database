@@ -64,9 +64,8 @@ export function SchemaTreeNode({
 
   useEffect(() => {
     if (!open || !live) return
-    const controller = new AbortController()
-    void cache.loadTables(connection, name, { signal: controller.signal }).catch(() => {})
-    return () => controller.abort()
+    // 折叠不取消在途读取：重新展开时直接命中同一任务，不再出现二次加载态。
+    void cache.loadTables(connection, name).catch(() => {})
   }, [open, live, connection.id, connection.generation, cache, name])
   // 统计延后：表名/类型先渲染，统计从空闲窗口开始、按批补；列表增长时重排但已就绪的行不会重复请求。
   useEffect(() => {

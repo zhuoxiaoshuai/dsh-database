@@ -9,6 +9,7 @@ import { copyText } from '../workspace/parts/feedback/clipboard.ts'
 import { KnowledgeTidyBanner, KnowledgeTidyReview } from '../workspace/knowledge/knowledge-tidy.tsx'
 import { useKnowledgeTidy } from '../workspace/knowledge/use-knowledge-tidy.ts'
 import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
+import { ObjectListShell, type ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
 import { TreeMenu } from '../workspace/tree/tree-menu.tsx'
 import type { MenuAnchor } from '../workspace/parts/overlay/floating-surface.tsx'
 import type { TemplateEntry } from './knowledge-dialogs.tsx'
@@ -67,7 +68,7 @@ function statusOf(row: QuerySummary): string {
  * 「查询」列表页：左树点分组即打开。列表只负责发现与轻量操作，
  * 打开后仍是普通 SQL 页签；搜索/排序/刷新都在本页完成。
  */
-export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew, onSimilar, onArchive, onInsert }: {
+export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew, onSimilar, onArchive, onInsert, tabs, activeTab, onTab }: {
   bridge: WorkspaceBridge
   connection: Connection
   active: boolean
@@ -78,6 +79,10 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   onSimilar(row: QuerySummary): void
   onArchive(row: QuerySummary): void
   onInsert(row: QuerySummary): void
+  /** 类型筛选（表/视图/查询）由对象页签统一提供。 */
+  tabs?: readonly ObjectListShellTab[]
+  activeTab?: string
+  onTab?(id: string): void
 }): React.ReactElement {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('updated')
@@ -187,21 +192,24 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   ]
 
   return <div className="db-queries-page">
-    <div className="db-queries-head">
-      <div className="db-queries-heading">
-        <strong>查询</strong>
-        <span className="db-muted">{schema} · {connection.dialect} · {connection.name}</span>
-      </div>
-      <SearchField label="搜索查询" value={query} onChange={setQuery} placeholder="搜索标题、表或标签" clearLabel="清空搜索" />
-      <select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as SortKey)}>
-        {(['updated', 'title', 'version'] as SortKey[]).map(key => <option key={key} value={key}>{STATUS_LABEL[key]}</option>)}
-      </select>
-      {!!unassigned.length && <button type="button" className="db-sql-toolbar-btn" aria-pressed={showUnassigned}
-        title="历史查询保存时未记录所属库；再次保存会归入当前库"
-        onClick={() => setShowUnassigned(value => !value)}>{showUnassigned ? '隐藏未归属' : `未归属 ${unassigned.length}`}</button>}
-      <button type="button" className="db-sql-toolbar-btn db-primary" onClick={onNew}><Plus size={14} />新建查询</button>
-      <button type="button" className="db-sql-toolbar-btn" onClick={reload}><RefreshCw size={14} />刷新</button>
-    </div>
+    <ObjectListShell
+      title="查询"
+      summary={`${schema} · ${connection.dialect} · ${connection.name}`}
+      count={shown.length}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTab={onTab}
+      tools={<div className="db-queries-head db-queries-head-tools">
+        <SearchField label="搜索查询" value={query} onChange={setQuery} placeholder="搜索标题、表或标签" clearLabel="清空搜索" />
+        <select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as SortKey)}>
+          {(['updated', 'title', 'version'] as SortKey[]).map(key => <option key={key} value={key}>{STATUS_LABEL[key]}</option>)}
+        </select>
+        {!!unassigned.length && <button type="button" className="db-sql-toolbar-btn" aria-pressed={showUnassigned}
+          title="历史查询保存时未记录所属库；再次保存会归入当前库"
+          onClick={() => setShowUnassigned(value => !value)}>{showUnassigned ? '隐藏未归属' : `未归属 ${unassigned.length}`}</button>}
+        <button type="button" className="db-sql-toolbar-btn db-primary" onClick={onNew}><Plus size={14} />新建查询</button>
+        <button type="button" className="db-sql-toolbar-btn" onClick={reload}><RefreshCw size={14} />刷新</button>
+      </div>}>
     <KnowledgeTidyBanner tidy={tidy} />
     {!!tidy.changes.length && <div className="db-catalog-tools db-queries-tidy-picks" aria-label="待审批变更">
       {tidy.changes.slice(0, 3).map(change => <button key={change.id} type="button" className="db-text-button" onClick={() => tidy.select(change.id)}>
@@ -237,5 +245,6 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
       footer={<button type="button" className="db-sql-toolbar-btn" disabled={tidy.busy} onClick={() => tidy.select('')}>关闭</button>}>
       <KnowledgeTidyReview change={tidyChange} busy={tidy.busy} onApprove={() => tidy.approve(tidyChange.id)} onReject={() => tidy.reject(tidyChange.id)} />
     </DialogFrame>}
+    </ObjectListShell>
   </div>
 }

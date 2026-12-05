@@ -26,20 +26,29 @@ export function useWorkspaceUsage(value:unknown,pending=false,dirty=false):void 
 }
 
 /** Existing workspaces keep ownership while their view is hidden; only idle results are evictable. */
-export function RetainedWorkspaces({scope,connectionId,knownIds,children,render}:{scope:string;connectionId:string;knownIds:readonly string[];children:React.ReactNode;render?(scope:string,node:React.ReactNode):React.ReactNode}) {
+export function RetainedWorkspaces({scope,connectionId,knownIds,mounted,children,render}:{scope:string;connectionId:string;knownIds:readonly string[];mounted?:readonly string[];children:React.ReactNode;render?(scope:string,node:React.ReactNode):React.ReactNode}) {
   const records=useRef(new Map<string,Pane>()),alive=useRef(true),[,update]=useReducer(value=>value+1,0)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   let current=records.current.get(scope)
   if(!current){current={connectionId,touched:Date.now(),usage:new Map(),memory:new Map(),changed:()=>{queueMicrotask(()=>{if(alive.current)update()})}};records.current.set(scope,current)}
   current.node=children;current.touched=Date.now()
+  // 常驻挂载：这些 key 即使不是当前 scope 也建面板，用来消费隐藏连接上的树动作；
+  // 它们不参与可见性（visible 只认 scope），也不被下面的预算淘汰。
+  const mountedKeys=mounted?new Set(mounted):undefined
+  if(mountedKeys)for(const key of mountedKeys){
+    if(key===scope)continue
+    let pane=records.current.get(key)
+    if(!pane){pane={connectionId:key,touched:Date.now(),usage:new Map(),memory:new Map(),changed:()=>{queueMicrotask(()=>{if(alive.current)update()})}};records.current.set(key,pane)}
+    if(pane.node===undefined)pane.node=children
+  }
   for(const [key,pane]of records.current)if(!knownIds.includes(pane.connectionId))records.current.delete(key)
   const panes=[...records.current]
   let bytes=panes.reduce((total,[,pane])=>total+[...pane.usage.values()].reduce((sum,item)=>sum+item.bytes,0),0)
-  let mounted=panes.filter(([,pane])=>pane.node!==undefined).length
+  let mountedCount=panes.filter(([,pane])=>pane.node!==undefined).length
   for(const [key,pane]of panes.sort((a,b)=>a[1].touched-b[1].touched)){
-    if(bytes<=RESULT_BYTES&&mounted<=20)break
-    if(key===scope||pane.node===undefined||[...pane.usage.values()].some(item=>item.pending||item.dirty))continue
-    bytes-=[...pane.usage.values()].reduce((sum,item)=>sum+item.bytes,0);mounted--
+    if(bytes<=RESULT_BYTES&&mountedCount<=20)break
+    if(key===scope||mountedKeys?.has(key)||pane.node===undefined||[...pane.usage.values()].some(item=>item.pending||item.dirty))continue
+    bytes-=[...pane.usage.values()].reduce((sum,item)=>sum+item.bytes,0);mountedCount--
     pane.node=undefined;pane.usage.clear()
   }
   return <>{[...records.current].filter(([,pane])=>pane.node!==undefined).map(([key,pane])=><RetainedPane key={key} pane={pane} visible={key===scope} node={render?render(key,pane.node):pane.node}/>)}</>

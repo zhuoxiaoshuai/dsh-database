@@ -261,15 +261,15 @@ export function KafkaLagText({ value }: { value: Pick<KafkaGroupSummary, 'totalL
 export function KafkaGroupSummaryMetrics({ summary, loading = false }: { summary?: KafkaGroupSummary; loading?: boolean }) {
   // 指标条先按五格占位撑住高度：数据到了只换数字，整条不会「消失再出现」把下方内容顶动。
   if (!summary) return loading ? <ResourceMetrics items={[
-    {id:'partitions',label:'分区',emphasis:true,value:'—'},
-    {id:'lag',label:'总积压',value:'—'},
+    {id:'partitions',label:'分区',value:'—'},
+    {id:'lag',label:'总积压',emphasis:true,value:'—'},
     {id:'abnormal',label:'异常分区（已知）',value:'—'},
     {id:'uncommitted',label:'未提交分区（已知）',value:'—'},
     {id:'topics',label:'Topic 数',value:'—'},
   ]}/> : null
   return <ResourceMetrics items={[
-    {id:'partitions',label:'分区',emphasis:true,value:summary.partitionCount ?? '-'},
-    {id:'lag',label:'总积压',warning:kafkaLagOverZero(summary),value:summary.complete&&summary.totalLag!=null?summary.totalLag:<small><KafkaLagText value={summary}/></small>},
+    {id:'partitions',label:'分区',value:summary.partitionCount ?? '-'},
+    {id:'lag',label:'总积压',emphasis:true,warning:kafkaLagOverZero(summary),value:summary.complete&&summary.totalLag!=null?summary.totalLag:<small><KafkaLagText value={summary}/></small>},
     {id:'abnormal',label:'异常分区（已知）',value:summary.abnormalPartitions,warning:summary.abnormalPartitions>0},
     {id:'uncommitted',label:'未提交分区（已知）',value:summary.uncommittedPartitions},
     {id:'topics',label:'Topic 数',value:summary.complete?summary.topicCount:'-'},

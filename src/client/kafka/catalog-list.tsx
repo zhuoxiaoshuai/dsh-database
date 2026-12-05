@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { ExplorerNode, ExplorerPage } from '../../shared/explorer.ts'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { DbTable } from '../workspace/parts/layout/db-table.tsx'
+import { ObjectListShell, type ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
+import { SearchField } from '../workspace/parts/controls/search-field.tsx'
 import { ResourceStatus } from '../workspace/parts/feedback/resource-status.tsx'
 import { kafkaHealthTone, kafkaStateTone } from './group-summary.ts'
 import { kafkaInternalTopic } from './describe.ts'
@@ -10,11 +12,11 @@ import { useKafkaCatalogStats } from './catalog-stats.ts'
 type Mode = 'topics' | 'groups'
 
 /**
- * 分类列表页：左树点分类（Topics / 消费组）后占满右侧，替代原来的空白引导。
+ * 分类列表页：左树点分类（Topic / 消费组）后占满右侧，替代原来的空白引导。
  * 与左树的分工：左树做定位（窄、只放名称与一行摘要），列表页做浏览与比较（全宽、可搜索、列更全）。
  * 单击只选中，双击才进详情——避免误触把列表顶掉。
  */
-export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, active = true, onOpen, selectedRef }: {
+export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, active = true, onOpen, selectedRef, tabs, onCategory }: {
   bridge: WorkspaceBridge
   connection: Connection
   mode: Mode
@@ -23,6 +25,9 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
   onOpen(node: ExplorerNode): void
   /** 与左树选中态同步：从左树点进来的对象在列表里高亮 */
   selectedRef?: string
+  /** Topic / 消费组的类型筛选由对象页签统一提供。 */
+  tabs?: readonly ObjectListShellTab[]
+  onCategory?(mode: Mode): void
 }): React.ReactElement {
   const [nodes, setNodes] = useState<ExplorerNode[]>([])
   const [next, setNext] = useState<string>()
@@ -123,32 +128,33 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
     { key: 'lag', title: <span title="该组在全部 Topic 上的积压合计；数据不完整时带 +。">积压</span>, width: '18%', align: 'right' as const, render: (node: ExplorerNode) => lagCell(stats.groups[node.title]) },
   ]
   const noun = topics ? 'Topic' : '消费组'
+  // 回车把词交给服务端，同时清掉本地过滤，避免两个条件叠在一起。
+  const submitSearch = () => {
+    const term = filter
+    setFilter(''); setNodes([]); setNext(undefined)
+    void load(undefined, term)
+  }
+  const refresh = () => { setStatsRetry(value => value + 1); void load(undefined, filter) }
 
-  return <div className="db-kafka-panel db-kafka-catalog-list">
-    <div className="db-kafka-filter-bar">
-      <input aria-label={`筛选 ${noun} 列表`} placeholder={`筛选 ${noun}（回车在服务端搜索）`}
-        value={filter} onChange={event => setFilter(event.target.value)}
-        onKeyDown={event => {
-          if (event.key !== 'Enter') return
-          event.preventDefault()
-          // 回车把词交给服务端，同时清掉本地过滤，避免两个条件叠在一起
-          const term = event.currentTarget.value
-          setFilter(''); setNodes([]); setNext(undefined)
-          void load(undefined, term)
-        }}/>
-      {/* 计数固定宽度：文案从「个 Topic」换成「个组」时不会推着搜索框改宽 */}
-      <span className="db-muted db-kafka-list-count">{counter}</span>
-      <button type="button" className="db-text-button" disabled={busy} onClick={() => { setStatsRetry(value => value + 1); void load(undefined, filter) }}>{busy ? '刷新中…' : '刷新'}</button>
-    </div>
-    {warning && <p className="db-warning-note">{warning}</p>}
-    {error && <p className="db-error" role="alert">{error}</p>}
+  return <ObjectListShell
+    className="db-kafka-catalog-list"
+    title={noun}
+    count={counter}
+    tabs={tabs}
+    activeTab={mode}
+    onTab={id => onCategory?.(id as Mode)}
+    tools={<SearchField label={`筛选 ${noun} 列表`} value={filter} onChange={setFilter} onSubmit={submitSearch}
+      placeholder={`筛选 ${noun}（回车在服务端搜索）`} clearLabel="清空筛选"/>}
+    actions={[{ id: 'refresh', label: busy ? '刷新中…' : '刷新', disabled: busy, onClick: refresh }]}
+    warning={warning || undefined}
+    error={error || undefined}
+    paging={next ? <button type="button" className="db-text-button" disabled={busy} onClick={() => void load(next)}>{busy ? '正在读取…' : '加载更多'}</button> : undefined}>
     <div style={{ minHeight: 360 }}>
       <DbTable fixed rows={rowsNow} rowKey={node => node.ref} activeKey={selectedRef || picked}
         onRowClick={node => setPicked(node.ref)} onRowDoubleClick={open}
         empty={busy && !rowsNow.length ? `正在读取 ${noun}…` : error ? '读取失败' : keyword ? `没有匹配的 ${noun}。` : `没有可见的 ${noun}。`}
         columns={columns}/>
     </div>
-    {next && <button type="button" className="db-text-button" disabled={busy} onClick={() => void load(next)}>{busy ? '正在读取…' : '加载更多'}</button>}
-  </div>
+  </ObjectListShell>
 }
 

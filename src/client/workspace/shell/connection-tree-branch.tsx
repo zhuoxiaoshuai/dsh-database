@@ -1,5 +1,5 @@
 import React from 'react'
-import { Copy, Ellipsis, FolderInput, LoaderCircle, Pencil, Plug, Power, RefreshCw, Settings2, Trash2 } from 'lucide-react'
+import { Copy, Ellipsis, FolderInput, LoaderCircle, Pencil, Plug, Plus, Power, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import { TreeBranch } from '../tree/tree-branch.tsx'
 import { TreePick } from '../tree/tree-pick.tsx'
 import { visibleCatalogChildren, type Connection } from '../../../shared/workbench.ts'
@@ -19,7 +19,7 @@ import { formatConnectionText } from '../../../shared/connection-text.ts'
 
 export function ConnectionTreeBranch({
   item, depth, sourceTree, selected, picked, connecting, actionBlocked, treeBusy, search, catalogRoot, expanded, overflow, drag, onMove,
-  onPick, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
+  onPick, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onNewQuery, newQueryLabel, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
 }: {
   depth: number
   sourceTree?: React.ReactNode
@@ -48,6 +48,9 @@ export function ConnectionTreeBranch({
   onDelete?(): void
   onToggleExpanded(): void
   onRefresh(): void
+  /** 在该连接上新开一个服务页签（SQL 查询 / Redis 命令台 / Kafka 查询），文案见 newQueryLabel。 */
+  onNewQuery?(): void
+  newQueryLabel?: string
   onFilter(): void
   onActivateRoot(id: string): void
   onOpenOverflow(next: MenuAnchor): void
@@ -160,6 +163,7 @@ export function ConnectionTreeBranch({
     </TreeBranch>
     {overflow && capabilities.menu && <TreeMenu anchor={overflow} label={`${item.name} 操作`} close={onCloseOverflow}>
       {item.live && <button type="button" role="menuitem" disabled={treeBusy} title={treeBusy ? '目录正在刷新' : undefined} onClick={()=>{onCloseOverflow();onPick();onRefresh()}}><RefreshCw size={14}/>刷新</button>}
+      {item.live && onNewQuery && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onNewQuery() }}><Plus size={14}/>{newQueryLabel || '新建查询'}</button>}
       {item.recoveryPaused && item.desiredState==='online' && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={()=>{onCloseOverflow();onRecovery?.(true)}}><RefreshCw size={14}/>恢复自动恢复</button>}
       {!item.live && <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onConnect() }}><Plug size={14} />连接</button>}
       {(connecting || !!item.lifecycle?.nextRetryAt) && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); cancel() }}><Power size={14} />{cancelLabel}</button>}

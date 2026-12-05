@@ -11,7 +11,7 @@
 .db-workbench .db-grid tbody tr,
 .db-workbench .db-result-tabs>button,
 .db-workbench summary,
-.db-search-select-menu>button{transition:background-color var(--db-transition),color var(--db-transition),border-color var(--db-transition),box-shadow var(--db-transition),transform var(--db-transition)}
+.db-search-select-menu>button{transition:color var(--db-transition),border-color var(--db-transition),box-shadow var(--db-transition)}
 .db-workbench button:active:not(:disabled),
 .db-search-select-menu>button:active{transform:translateY(1px)}
 .db-workbench details[open]>:not(summary),

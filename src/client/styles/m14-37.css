@@ -22,16 +22,13 @@
 .db-resource-filters input,.db-resource-filters select,.db-resource-form input,.db-resource-form select{height:var(--db-control-height);padding:0 8px;font-size:13px}
 .db-resource-filters input{flex:1 1 130px;max-width:none;min-width:90px}
 .db-resource-filters select{flex:0 1 160px;max-width:100%;min-width:80px}
-.db-resource-filters .db-namespace-filter{order:6;flex:1 0 100%;font-size:12px;color:var(--db-muted)}
-.db-namespace-filter>summary{cursor:pointer;min-height:24px;width:max-content;max-width:100%;padding:2px 0}
-.db-namespace-filter input{width:min(320px,100%);margin-block:4px}
 .db-resource-form{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0;min-width:0}
 .db-resource-form>label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px}
 .db-resource-metadata{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;color:var(--db-muted);border:0;background:transparent;font-size:12px;flex-shrink:0}
 .db-resource-metadata>div{display:flex;align-items:baseline;gap:6px;min-width:0;max-width:100%}
 .db-resource-metadata dt{font-size:12px;color:var(--db-muted)}
 .db-resource-metadata dd{margin:0;font-size:12px;color:var(--db-text);overflow-wrap:anywhere}
-.db-resource-badge{display:inline-flex;align-items:center;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);padding:1px 6px;font-size:12px;color:var(--db-muted);background:var(--db-nav)}
+.db-resource-badge{display:inline-flex;align-items:center;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);padding:0 4px;font-size:12px;color:var(--db-muted);background:var(--db-nav)}
 .db-resource-inline-field{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;white-space:nowrap;flex-shrink:0}
 .db-resource-pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--db-muted);font-size:12px}
 .db-resource-pagination{display:flex;justify-content:flex-end;min-height:28px;border-top:var(--db-border-width) solid var(--db-line);padding-top:4px;margin-top:auto;flex-shrink:0}

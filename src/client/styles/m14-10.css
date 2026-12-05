@@ -3,8 +3,13 @@
 .db-toast-ok{border-color:var(--db-line);background:var(--db-tint);color:var(--db-accent)}
 .db-toast-info{border-color:var(--db-line);background:var(--db-nav);color:var(--db-text)}
 /* Shared dialogs own header/body/footer; business pages only supply content. */
-.db-overlay{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:12px;background:var(--db-backdrop);overflow:hidden}
+/* 视口级弹框层：挂在 body 上，沿用 .db-workbench 类名继承 token/字体/按钮基线。
+   层本身不吃指针（无弹框时不能挡住页面），遮罩层再开回 auto。 */
+.db-workbench.db-dialog-layer{position:fixed;inset:0;z-index:60;display:block;height:auto;min-height:0;padding:0;background:transparent;border:0;box-shadow:none;overflow:hidden;pointer-events:none;isolation:isolate}
+.db-overlay{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:12px;background:var(--db-backdrop);overflow:hidden;pointer-events:auto}
 .db-dialog{display:flex;flex-direction:column;min-width:0;min-height:0;width:min(600px,100%);max-width:100%;max-height:100%;padding:12px;background:var(--db-overlay-panel);color:var(--db-text);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);overflow:hidden;gap:8px}
+/* 表单类弹框（新建/编辑连接、重命名、移动到文件夹）不再被 180–320px 的侧栏夹小。 */
+.db-dialog-form{width:min(680px,100%)}
 .db-dialog-confirm{width:min(400px,100%)}
 .db-dialog-wide{width:min(880px,100%)}
 /* 合并对比 900 档：两栏对比 + 结果抽屉；仍受 100% 上限，窄容器自动回落。 */
@@ -15,6 +20,6 @@
 .db-dialog-heading h2{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;line-height:20px;letter-spacing:normal;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .db-dialog-context{flex:1 1 auto;min-width:0;font-size:12px;line-height:20px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 标题旁的类型徽章：与标题同行，不额外占高 */
-.db-dialog-badge{display:inline-block;margin-left:8px;padding:2px 7px;border-radius:999px;background:var(--db-hover);color:var(--db-muted);font-size:12px;font-weight:550;line-height:1.4;letter-spacing:.2px;vertical-align:middle;white-space:nowrap;max-width:38%;overflow:hidden;text-overflow:ellipsis}
+.db-dialog-badge{display:inline-block;margin-left:8px;padding:2px 7px;border-radius:999px;background:var(--db-hover);color:var(--db-muted-strong);font-size:12px;font-weight:550;line-height:1.4;letter-spacing:.2px;vertical-align:middle;white-space:nowrap;max-width:38%;overflow:hidden;text-overflow:ellipsis}
 .db-dialog-body{flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
 .db-dialog-footer{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;flex-shrink:0;box-sizing:border-box;height:42px;min-height:42px;padding:0;margin:0;border-top:var(--db-border-width) solid var(--db-line)}

@@ -1,5 +1,5 @@
 /* slice: m08-13.css (frozen 1539-1546) */
-@container db-result (max-width:300px){
-  .db-sql-result-foot .db-resource-actions>.db-icon-button{display:none}
-}
+/* ≤300 隐藏维护入口的旧规则已删除（2026-11-15 用户裁决）：页脚四个数据编辑按钮恒定渲染，
+   窄容器下由动作组自身不收缩（m08-10 flex:1 0 auto）+ 提示/查找槽让位保证不被裁切，
+   不得再用 display:none 把功能拿掉。 */
 /* 0 行空态：撑满网格可视区垂直居中；横向滚动时钉在可视区左侧。 */

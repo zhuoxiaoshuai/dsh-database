@@ -15,10 +15,11 @@ import {NACOS_CONFIG_TYPES,resolveNacosConfigType,isSupportedNacosConfigType,nac
 import {SearchTreeNode} from '../workspace/tree/search-tree.tsx'
 import {CatalogRootNode} from '../workspace/shell/catalog-root-node.tsx'
 import {DbTable} from '../workspace/parts/layout/db-table.tsx'
-import {useCallback, useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import type {Connection, WorkspaceBridge} from '../../shared/workbench.ts'
 import type {WorkspaceSourceContext} from '../workspace-sources.tsx'
 import type {StandardSourceBindings} from '../data-sources/types.ts'
+import {OBJECT_LIST_TAB_ID} from '../workspace/source/object-list.ts'
 import {createRequestScope} from '../workspace/parts/request-scope.ts'
 import {ResourceError, ResourceList, ResourceHeading, ResourceMetadata} from '../workspace/parts/layout/resource-list.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
@@ -29,10 +30,14 @@ import {AiQueryFrame} from '../ai-executions.tsx'
 type Target = {namespaceId: string; group: string; dataId?: string; serviceName?: string}
 /** 配置页签内的四个视图：详情与编辑共用一份页面，历史/监听者各自渲染。 */
 type ConfigView = 'detail' | 'config' | 'history' | 'listeners'
-type Page = Target & {id: string; kind: 'home' | ConfigView | 'service' | 'activity'; create?: boolean}
+type Page = Target & {id: string; kind: 'objects' | ConfigView | 'service' | 'activity'; create?: boolean}
+// 页签 id 一律带连接前缀：多个 Nacos 连接共用一条页签条时，同 namespace/group/dataId 不能互相覆盖。
+const configTabId = (connectionId: string, namespaceId: string, group: string, dataId: string | undefined) => JSON.stringify([connectionId, namespaceId, group, dataId])
+const serviceTabId = (connectionId: string, namespaceId: string, group: string, serviceName: string | undefined) => JSON.stringify([connectionId, namespaceId, group, serviceName, 'service'])
+const activityTabId = (connectionId: string) => `activity:${connectionId}`
 // detail（配置详情）只在 ConfigResourcePage 的页签里出现，不进 DetailPage 标题；
 // 补键是为满足 Page.kind 联合的完备索引，运行时 DetailPage 不会被 detail 调用。
-const pageLabels={home:'总览',detail:'详情',config:'配置',history:'历史',listeners:'监听者',service:'服务详情',activity:'操作记录'}
+const pageLabels={objects:'对象',detail:'详情',config:'配置',history:'历史',listeners:'监听者',service:'服务详情',activity:'操作记录'}
 function parseCatalogRoot(value: string | undefined): { namespaceId?: string; feature?: string } {
   try { return value ? JSON.parse(value) : {} } catch { return {} }
 }
@@ -110,8 +115,8 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Work
   const select = (row:any,kind:Page['kind']) => {
     const group=row.group || row.groupName || 'DEFAULT_GROUP'
     const target={namespaceId,group,dataId:row.dataId,serviceName:row.name || row.serviceName}
-    if (kind==='config'||kind==='detail'||kind==='history'||kind==='listeners') openConfig({...target,kind,id:JSON.stringify([namespaceId,group,target.dataId])})
-    else open({...target,kind,id:JSON.stringify([namespaceId,group,target.serviceName,'service'])})
+    if (kind==='config'||kind==='detail'||kind==='history'||kind==='listeners') openConfig({...target,kind,id:configTabId(connection.id,namespaceId,group,target.dataId)})
+    else open({...target,kind,id:serviceTabId(connection.id,namespaceId,group,target.serviceName)})
   }
   const title=`${feature==='config'?'配置管理':'服务发现'} · ${namespaceLabel}`
   return <ResourceList className="db-resource-list db-nacos-overview" title={title} bodyClassName="db-resource-body" loading={read.busy} loadingContent={null} error={read.error || namespaces.error}
@@ -119,7 +124,7 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Work
       {id:'refresh',label:'刷新',icon:<RefreshCw size={14}/>,onClick:read.reload},
       // 功能切换时保留同一个按钮槽位（服务发现下禁用），避免操作区宽度来回变化。
       {id:'create',label:'新增配置',priority:'primary',disabled:feature!=='config',disabledReason:feature!=='config'?'服务发现不提供新增配置。':undefined,onClick:()=>setAdding(true)},
-      {id:'activity',label:'操作记录',priority:'overflow',onClick:()=>open({id:'activity',kind:'activity',namespaceId:'',group:''})},
+      {id:'activity',label:'操作记录',priority:'overflow',onClick:()=>open({id:activityTabId(connection.id),kind:'activity',namespaceId:'',group:''})},
     ]}/><ResourceFilters onSubmit={e=>{e.preventDefault();setQuery({group,search});setPage(1);read.reload()}}><ResourceFilter label={feature==='config'?'Data ID':'服务名'}><input aria-label="资源名称" placeholder={feature==='config'?'Data ID':'服务名'} value={search} onChange={e=>setSearch(e.target.value)}/></ResourceFilter><ResourceFilter label="Group"><input aria-label="Group" placeholder="Group" value={group} onChange={e=>setGroup(e.target.value)}/></ResourceFilter>
       <button className="db-btn" type="submit">搜索</button></ResourceFilters></>}
     paging={<Pagination pageSize={50} page={page} total={total} onPage={setPage}/>}>
@@ -129,7 +134,7 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Work
       {key:'actions',title:'操作',render:(row:any)=>feature==='config'?<><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'config')}>编辑</button><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'history')}>历史</button><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'listeners')}>监听者</button></>:<button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'service')}>详情</button>}
     ]}/>
 
-    {adding&&<DialogFrame title="新增配置" close={()=>setAdding(false)} footer={<button className="db-primary" disabled={!newId||!newGroup} onClick={()=>{openConfig({id:JSON.stringify([namespaceId,newGroup,newId]),kind:'config',namespaceId,group:newGroup,dataId:newId,create:true});setAdding(false)}}>创建草稿</button>}><div className="db-resource-form"><label>Data ID<input value={newId} onChange={e=>setNewId(e.target.value)}/></label><label>Group<input value={newGroup} onChange={e=>setNewGroup(e.target.value)}/></label></div></DialogFrame>}
+    {adding&&<DialogFrame title="新增配置" close={()=>setAdding(false)} footer={<button className="db-primary" disabled={!newId||!newGroup} onClick={()=>{openConfig({id:configTabId(connection.id,namespaceId,newGroup,newId),kind:'config',namespaceId,group:newGroup,dataId:newId,create:true});setAdding(false)}}>创建草稿</button>}><div className="db-resource-form"><label>Data ID<input value={newId} onChange={e=>setNewId(e.target.value)}/></label><label>Group<input value={newGroup} onChange={e=>setNewGroup(e.target.value)}/></label></div></DialogFrame>}
   </ResourceList>
 }
 /** 编辑与详情共用同一份页面：readOnly 只是收掉发布类操作并把正文锁住，读取、草稿和布局都走同一条路径。 */
@@ -334,28 +339,33 @@ function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {
     {page.kind==='listeners' && <DetailPage bridge={bridge} connection={connection} page={{...page,kind:'listeners'}}/>}
   </div>
 }
-export function useNacosBindings({host:bridge,connection,navigation,catalogRoot,onCatalogRoot}:WorkspaceSourceContext):StandardSourceBindings {
+export function useNacosBindings({host:bridge,connection,navigation,catalogRoot}:WorkspaceSourceContext):StandardSourceBindings {
   const {confirm,confirmation}=useWorkbenchConfirm()
   const [dirty,setDirty]=useState<Record<string,boolean>>({})
   const dirtyRef=useRef(dirty);dirtyRef.current=dirty
   const updateDirty=useCallback((id:string,value:boolean)=>setDirty(old=>old[id]===value?old:{...old,[id]:value}),[])
-  const open=(page:Page)=>navigation!.open(page)
+  // 统一页签模型：Nacos 的家是全局「对象」页签（内容跟随当前浏览连接），不再自建 home 页签。
+  const homeId = OBJECT_LIST_TAB_ID
+  const initialItems = useMemo(() => [{ id: OBJECT_LIST_TAB_ID, kind: 'objects' as const }], [])
+  const open=(page:Page)=>navigation!.open({...page, ownerConnectionId: connection.id})
   const openConfig=(page:Page)=>{
-    const id=JSON.stringify([page.namespaceId,page.group,page.dataId])
+    const id=configTabId(connection.id,page.namespaceId,page.group,page.dataId)
     navigation!.setTabs(previous=>previous.some(tab=>tab.id===id)
-      ? previous.map(tab=>tab.id===id?{...(tab as Page),kind:page.kind,create:(tab as Page).create}:tab)
-      : [...previous,{...page,id}])
+      // 同 id 只会在同一连接内命中；owner 仍显式刷新，避免旧页签带着别的连接归属留在共享条上。
+      ? previous.map(tab=>tab.id===id?{...(tab as Page),kind:page.kind,create:(tab as Page).create,ownerConnectionId:connection.id}:tab)
+      : [...previous,{...page,id,ownerConnectionId:connection.id}])
     navigation!.setActive(id)
   }
   const showConfigView=(id:string,kind:ConfigView)=>navigation!.setTabs(previous=>previous.map(tab=>tab.id===id?{...(tab as Page),kind}:tab))
-  return {sourceName:'Nacos',pages:{initialItems:[{id:'home'}],initialActive:'home',fallback:'home',keepMounted:true,
-    taskActions:[{id:'config',label:'配置管理',onOpen:()=>{const root=parseCatalogRoot(catalogRoot);onCatalogRoot?.(JSON.stringify({namespaceId:root.namespaceId||'',feature:'config'}));navigation!.setActive('home')}},{id:'service',label:'服务发现',onOpen:()=>{const root=parseCatalogRoot(catalogRoot);onCatalogRoot?.(JSON.stringify({namespaceId:root.namespaceId||'',feature:'naming'}));navigation!.setActive('home')}},{id:'activity',label:'操作记录',onOpen:()=>open({id:'activity',kind:'activity',namespaceId:'',group:''})}],
+  return {sourceName:'Nacos',pages:{initialItems,initialActive:homeId,fallback:homeId,keepMounted:true,
+    // 只认领 Nacos 自己的页签：对象页签（全局唯一）+ 配置/服务/操作记录。
+    keepTab:item=>['objects','detail','config','history','listeners','service','activity'].includes((item as Page).kind),
     beforeClose:item=>!dirtyRef.current[item.id]||confirm({title:'关闭配置',body:'配置有未保存更改，确定关闭？',confirmLabel:'放弃并关闭'}),
     extra:confirmation,
     onClose:item=>setDirty(old=>{const next={...old};delete next[item.id];return next}),
-    describe:item=>{const page=item as Page;const label=page.id==='home'?'总览':page.id==='activity'?'操作记录':page.kind==='service'?`${page.serviceName} · ${pageLabels.service}`:page.dataId||page.serviceName;return {id:page.id,label,closable:page.id!=='home',dirty:!!dirty[page.id]}},
+    describe:item=>{const page=item as Page;const label=page.kind==='objects'?'对象':page.kind==='activity'?'操作记录':page.kind==='service'?`${page.serviceName} · ${pageLabels.service}`:page.dataId||page.serviceName;return {id:page.id,label,closable:page.kind!=='objects',dirty:!!dirty[page.id]}},
     content:item=>{const page=item as Page
-      if(page.id==='home')return <Overview bridge={bridge} connection={connection} root={catalogRoot} open={open} openConfig={openConfig}/>
+      if(page.kind==='objects')return <Overview bridge={bridge} connection={connection} root={catalogRoot} open={open} openConfig={openConfig}/>
       if(page.kind==='activity')return <AiQueryFrame bridge={bridge} connection={connection}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
       if(page.kind==='service')return <DetailPage bridge={bridge} connection={connection} page={page}/>
       return <ConfigResourcePage bridge={bridge} connection={connection} page={page} onDirty={value=>updateDirty(page.id,value)} onDeleted={()=>{dirtyRef.current={...dirtyRef.current,[page.id]:false};updateDirty(page.id,false);void navigation!.close(page.id)}} onKind={kind=>showConfigView(page.id,kind)}/>}

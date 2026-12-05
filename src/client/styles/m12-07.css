@@ -1,6 +1,7 @@
 /* slice: m12-07.css (frozen 1129-1168) */
-.db-kafka-lag-zero{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:var(--db-disabled-bg);color:var(--db-muted);font-size:12px;font-variant-numeric:tabular-nums}
-.db-kafka-lag-ok{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:color-mix(in srgb,var(--db-ok) var(--db-state-mix),var(--db-panel));color:var(--db-ok);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+/* 与 .db-kafka-lag-chip 同一行高：三种积压状态（有/零/正常）都不能撑高所在行。 */
+.db-kafka-lag-zero{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:var(--db-disabled-bg);color:var(--db-muted);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
+.db-kafka-lag-ok{display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;background:color-mix(in srgb,var(--db-ok) var(--db-state-mix),var(--db-panel));color:var(--db-ok);font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .db-kafka-empty-pill{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--db-disabled-bg);color:var(--db-muted);font-size:12px}
 .db-kafka-relation{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
 
@@ -29,6 +30,12 @@
 
 /* 成员引导式空状态 */
 /* 空态卡：头部（标题+徽章+计数+采集时间）+ 居中说明体，与表格卡片结构对齐 */
+
+/* 消费概览窄屏：筛选条允许换行。 */
+@container db-kafka-detail (max-width:635px){
+  .db-kafka-filter-bar>input{flex-basis:100%}
+  .db-kafka-filter-bar>.db-muted{margin-left:auto}
+}
 
 /* 消息折叠条目 */
 .db-kafka-msg-item{border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);overflow:hidden;margin:0 0 8px}

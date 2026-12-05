@@ -31,10 +31,12 @@ function asGroupTopic(value: TopicDetail | KafkaGroupResult | KafkaGroupTopicRes
   return value
 }
 
-function KafkaOverviewContents({ bridge, connection, catalog = 'topics', refreshToken = 0, onUse, active = true, selection, jump, onNavigate, onReturn, onSelectObject }: {
+function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, refreshToken = 0, onUse, active = true, selection, jump, onNavigate, onReturn, onSelectObject }: {
   bridge: WorkspaceBridge
   connection: Connection
   catalog?: Mode
+  /** 固定展示某个 Topic 的详情；由独立 object 页签传入。 */
+  topic?: string
   refreshToken?: number
   onUse(text: string): void
   active?: boolean
@@ -47,7 +49,8 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', refresh
   onSelectObject?(root: string, selection: CatalogObjectSelection): void
 }): React.ReactElement {
   const mode: Mode = catalog === 'groups' ? 'groups' : 'topics'
-  const [selected, setSelected] = useState<ExplorerNode>()
+  const topicNode = (name: string): ExplorerNode => ({ ref: `topic:${encodeURIComponent(name)}`, title: name, kind: 'topic', hasChildren: false })
+  const [selected, setSelected] = useState<ExplorerNode | undefined>(() => topic ? topicNode(topic) : undefined)
   const [detail, setDetail] = useState<TopicDetail | KafkaGroupResult | KafkaGroupTopicResult>()
   const [detailError, setDetailError] = useState('')
   const [detailBusy, setDetailBusy] = useState(false)
@@ -122,16 +125,21 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', refresh
       scope.current.finish(ticket)
     }
   }
+  // object 详情页签：固定在传入的 Topic 上，不随左树选中态切换。
+  useEffect(() => {
+    if (!topic || !active || !connection.live) return
+    void open(topicNode(topic))
+  }, [topic, connection.id, connection.generation, connection.live, active])
   // 左树选中对象后打开详情；同一对象重复点选时 sequence 递增，重新读取。
   useEffect(() => {
-    if (!active || !selection) return
+    if (topic || !active || !selection) return
     void open({ ref: selection.ref, title: selection.title, kind: selection.kind, hasChildren: selection.kind === 'group' })
   }, [selection?.sequence])
   // 组内 Topic 跳转（消费概览双击）：单实例下 mode 也会从 topics 变成 groups，
   // 因此既要在 sequence 变化时消费一次，也要在切到 groups 后补一次；用 ref 记住已消费的序号避免来回切重复跳。
   const jumpSeen = useRef(-1)
   useEffect(() => {
-    if (!active || mode !== 'groups' || !jump) return
+    if (topic || !active || mode !== 'groups' || !jump) return
     if (jumpSeen.current === jump.sequence) return
     jumpSeen.current = jump.sequence
     void open({ ref: `gtopic:${encodeURIComponent(jump.groupId)}:${encodeURIComponent(jump.topic)}`, title: jump.topic, kind: 'group-topic', hasChildren: false, metadata: { groupId: jump.groupId, topic: jump.topic } })
@@ -230,7 +238,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', refresh
     {/* 列表 ↔ 详情是同一区域的两种状态：返回列表不清搜索、不重置分页以外的东西 */}
     {(onReturn || selected) && <div className="db-kafka-detail-nav">
       {onReturn && <button className="db-text-button" onClick={onReturn}>返回来源 Topic</button>}
-      {selected && <button className="db-text-button" onClick={resetDetails}>返回列表</button>}
+      {selected && !topic && <button className="db-text-button" onClick={resetDetails}>返回列表</button>}
     </div>}
     <ResourceHeading actionLabel={selected ? '更多 Kafka 操作' : undefined}
       title={headingTitle || (selected ? (mode === 'groups' ? '消费组总览' : 'Topic 总览') : (mode === 'groups' ? '消费组列表' : 'Topic 列表'))}
@@ -258,8 +266,8 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', refresh
     {kind !== 'group' && !(detail as { warning?: string } | undefined)?.warning && (detail as { resultTruncated?: boolean } | undefined)?.resultTruncated && <p className="db-warning-note">详情达到大小上限，仅显示部分信息。</p>}
     {kind !== 'group' && (detail as { warning?: string } | undefined)?.warning && <p className="db-warning-note">{(detail as { warning: string }).warning}</p>}
 
-    {/* 列表页常驻挂载，只切显隐：从详情返回时不再重新拉一遍列表（也不会闪） */}
-    <div hidden={!!selected}>
+    {/* 列表页常驻挂载，只切显隐：从详情返回时不再重新拉一遍列表（也不会闪）；object 详情页签不挂列表。 */}
+    {!topic && <div hidden={!!selected}>
       <KafkaCatalogList bridge={bridge} connection={connection} mode={mode} refreshToken={refreshToken} active={active}
         onOpen={node => {
           // 交给外层上报：左树据此展开分类 + 高亮 + 滚动，详情由 selection 变化统一打开
@@ -267,7 +275,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', refresh
           else void open(node)
         }}
         selectedRef={selection?.ref}/>
-    </div>
+    </div>}
     {creating && <DialogFrame title="创建 Topic" close={()=>setCreating(false)}
       context="仅 SIT 可执行 · 生成草稿，不自动创建">
       <div className="db-resource-form db-resource-form-columns"><label>名称<input value={createName} placeholder="例如 orders-events" onChange={event => setCreateName(event.target.value)} /></label>

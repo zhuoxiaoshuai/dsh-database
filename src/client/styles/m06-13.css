@@ -1,6 +1,6 @@
 /* slice: m06-13.css (frozen 1498-1502) */
 .db-query-result-head{background:var(--db-panel)}
 .db-query-result-tabs{gap:0}
-.db-query-result-tabs>button{padding:0 10px}
-.db-query-result-status{display:flex;align-items:center;gap:4px;flex:none;padding:0 6px;font-size:12px;color:var(--db-ok);white-space:nowrap}
+.db-query-result-tabs>button{padding:0 6px 0 10px}
+.db-query-result-status{display:flex;align-items:center;align-self:stretch;gap:4px;flex:none;padding:0 6px;font-size:12px;color:var(--db-ok);white-space:nowrap}
 /* 摘要页签内容：只汇总本次执行已有数据（我方增强，非 Navicat 功能）。 */

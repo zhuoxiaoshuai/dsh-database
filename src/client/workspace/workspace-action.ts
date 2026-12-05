@@ -9,7 +9,7 @@ export type WorkspaceAction = WorkspaceTarget & {actionId:number;payload:
   | {kind:'catalog';root:string;selection?:CatalogObjectSelection}
   | {kind:'focus';focus:import('../tree-focus.ts').TreeFocus}
   | {kind:'menu';schema:string;name:string;objectKind:'table'|'view';event:{clientX:number;clientY:number;currentTarget:EventTarget|null}}
-  /** 左树「查询」分组：点分组等同点表节点，开一个查询列表页签；scope 决定列表里只看哪个库。 */
+  /** 左树「查询」分组：点分组切到对象页签的查询分类；scope 决定列表里只看哪个库。 */
   | {kind:'queries';scope:QueriesScope}
   | {kind:'new-query'}
   /** 左树查询条目的动作；只带 id，具体条目由工作区按当前连接取。 */

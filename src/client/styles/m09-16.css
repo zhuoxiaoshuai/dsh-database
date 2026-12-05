@@ -11,4 +11,17 @@
 /* 新建任务入口在页签左侧：设计 main-v2 L87-88（.task-new 在 .tabs 之前、padding 0 9、gap 4、右侧 1px 分隔）。
    右侧任务列表容器保持 m14-64 的 border-left，两个容器分开，避免左入口继承右侧边线。 */
 .db-task-strip>.db-task-actions.is-new{padding:0 9px;gap:4px;border-left:0;border-right:var(--db-border-width) solid var(--db-line)}
+/* 新建入口只留「＋」：页签条空间优先给页签，文字靠 aria-label / tooltip 表达。 */
+.db-task-strip>.db-task-actions.is-new>button{width:26px;height:26px;min-width:0;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.db-task-strip>.db-task-actions.is-new>button>svg{width:14px;height:14px}
+/* 页签溢出后的左右翻动按钮：紧贴滚动区右侧，去掉两侧边线免得与相邻容器叠成双线。 */
+.db-task-strip>.db-task-actions.is-scroll{padding:0 2px;gap:0;border-left:0;border-right:0}
+.db-task-strip>.db-task-actions.is-scroll>button{width:22px;height:22px;min-width:0;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.db-task-strip>.db-task-actions.is-scroll>button>svg{width:13px;height:13px}
+.db-task-strip>.db-task-actions.is-scroll>button:disabled{opacity:.35}
+/* 对象页签的两栏：对象（各源自己的列表/概览）与查询（已保存的命令）。
+   经验库不再单独占页签，统一落在这一栏里。 */
+.db-object-scope{display:flex;flex-direction:column;height:100%;min-height:0}
+.db-object-scope-tabs{display:flex;align-items:center;gap:2px;padding:0 6px;height:30px;flex:none;border-bottom:var(--db-border-width) solid var(--db-line)}
+.db-object-scope-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 

@@ -48,7 +48,7 @@ function queryMatches(row: QueryRow, needle: string): boolean {
 
 /**
  * 左树「查询」分组：只挂在所属库节点下；连接级不再有查询节点（含历史兜底）。
- * 点分组等同点表节点，开一个查询列表页签；子项单点选中、双击打开。
+ * 点分组切到对象页签的查询分类；子项单点选中、双击打开。
  */
 function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRetry,onQueries,onNewQuery,onKnowledge}:{
   label:string
@@ -149,7 +149,17 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
  const schemasBusy=status?.status==='loading'||!!status?.refreshing, schemasStale=!!status?.stale
  // 有缓存时失败只代表“没刷上”，明确提示可能过期并保留重试入口。
  const schemasError=status?.status==='error'?(status.value?`未能刷新，以下内容可能已过期。${status.error||''}`:status.error||''):''
- useEffect(()=>{if(!item.live)return;const controller=new AbortController();void cache.loadSchemas(item,{signal:controller.signal}).catch(()=>{});return()=>controller.abort()},[cache,item.id,item.generation,item.live])
+ const [cancelled,setCancelled]=useState(false)
+ const controllerRef=useRef<AbortController|null>(null)
+ // 连接、库或代次变化时复位取消态，避免上一次的取消提示串到新目录。
+ useEffect(()=>{setCancelled(false)},[item.id,item.generation,schema])
+ // 外部重新加载（如连接刷新）一进入读取态即清除取消态；点击取消不会触发（busy 未变化）。
+ useEffect(()=>{if(schemasBusy)setCancelled(false)},[schemasBusy])
+ // 折叠连接不取消在途读取：重新展开直接命中同一任务，不会重新发起目录请求。
+ useEffect(()=>{if(!item.live)return;const controller=new AbortController();controllerRef.current=controller;void cache.loadSchemas(item,{signal:controller.signal}).catch(()=>{})},[cache,item.id,item.generation,item.live])
+ const cancelLoad=()=>{controllerRef.current?.abort();setCancelled(true)}
+ // 取消后重试：新的 controller 显式刷新；AbortError 只用于取消本轮，不透出给用户。
+ const retryLoad=()=>{setCancelled(false);const controller=new AbortController();controllerRef.current=controller;void cache.loadSchemas(item,{signal:controller.signal,refresh:true}).catch(()=>{})}
  // 查询按连接取一次再按库分桶：树只做分组，不在每个库节点重复请求。
  const [queryRows,setQueryRows] = useState<QueryRow[]>([])
  const [queryStatus,setQueryStatus] = useState<'idle'|'loading'|'ready'|'error'>('idle')
@@ -221,9 +231,10 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
         />
       })}
       {historical && <p className="db-muted db-tree-hint">显示上次目录</p>}
-      {schemasBusy && !visibleSchemas.length && <p className="db-muted db-tree-hint">{schemasStale ? '显示缓存数据，正在刷新…' : '正在读取数据库…'}</p>}
+      {schemasBusy && !visibleSchemas.length && <p className="db-muted db-tree-hint">{schemasStale ? '显示缓存数据，正在刷新…' : '正在读取数据库…'} <button type="button" className="db-text-button" onClick={event => { event.preventDefault(); event.stopPropagation(); cancelLoad() }}>取消</button></p>}
+      {cancelled && !schemasBusy && !schemasError && !status && <TreeRetryHint text="已取消读取数据库。" onRetry={retryLoad} />}
       {schemasError && <TreeRetryHint text={schemasError} onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} />}
       {queryStatus === 'error' && <TreeRetryHint text={queryError} onRetry={retryQueries}/>}
-      {!schemasBusy && !schemasError && !visibleSchemas.length && <p className="db-muted db-tree-hint">{needle ? '没有匹配的库或表' : sqlCatalogFilterCopy.emptyTree}</p>}
+      {!schemasBusy && !schemasError && !cancelled && !visibleSchemas.length && <p className="db-muted db-tree-hint">{needle ? '没有匹配的库或表' : sqlCatalogFilterCopy.emptyTree}</p>}
   </></TreeCapabilitiesProvider>
 }

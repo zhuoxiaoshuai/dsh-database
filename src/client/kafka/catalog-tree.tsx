@@ -9,7 +9,7 @@ import { useKafkaCatalogStats } from './catalog-stats.ts'
 
 type KafkaRoot = { id: 'topics' | 'groups'; label: string; kind: 'topic' | 'group' }
 const ROOTS: readonly KafkaRoot[] = [
-  { id: 'topics', label: 'Topics', kind: 'topic' },
+  { id: 'topics', label: 'Topic', kind: 'topic' },
   { id: 'groups', label: '消费组', kind: 'group' },
 ]
 const PAGE_HINT = { topics: '没有可见的 Topic。', groups: '没有可见的消费组。' }
@@ -17,7 +17,7 @@ const PAGE_HINT = { topics: '没有可见的 Topic。', groups: '没有可见的
 type LoadedPage = { nodes: ExplorerNode[]; cursor?: string }
 
 /**
- * 连接树里的 Kafka 目录：Topics / 消费组两个分类可展开，按需拉取对象列表。
+ * 连接树里的 Kafka 目录：Topic / 消费组两个分类可展开，按需拉取对象列表。
  * 点具体对象只上报选择，详情由右侧工作区打开；不在这里复制详情逻辑。
  */
 export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject, selectedId, selection, refreshToken = 0 }: {
@@ -110,7 +110,7 @@ export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject,
     if (!selection?.ref) return
     const root = ROOTS.find(item => item.kind === selection.kind)
     if (root) expand(root)
-  }, [selection?.ref, selection?.sequence])
+  }, [selection?.ref])
   useEffect(() => {
     if (!selection?.ref) return
     // pages 在依赖里：分类刚展开时节点还没渲染，加载完成后再定位一次
@@ -119,7 +119,7 @@ export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject,
       label?.scrollIntoView({ block: 'nearest' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [selection?.ref, selection?.sequence, pages])
+  }, [selection?.ref, pages])
 
   useEffect(() => {
     if (!refreshToken) return

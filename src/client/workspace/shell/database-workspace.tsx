@@ -12,7 +12,7 @@ import { mergeSnapshotConnections, blendLiveConnection } from '../../schema/refr
 import { coerceVisibleSchemas, unavailableBridge, type Connection, type ConnectionFolder, type ConnectionStateReceipt, type ConnectionWorkbench, type WorkspaceBridge } from '../../../shared/workbench.ts'
 import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
 import { canReuseSavedLogin } from '../../../shared/connection-input.ts'
-import { databaseCss } from '../../style-css.ts'
+import { ensureDatabaseStyle } from '../../style-runtime.ts'
 import { copyText } from '../parts/feedback/clipboard.ts'
 import { useWorkbenchTheme } from '../parts/theme/use-workbench-theme.ts'
 import {DialogFrame} from '../parts/overlay/dialog-frame.tsx'
@@ -20,14 +20,8 @@ import {Button} from '../parts/controls/button.tsx'
 import { connectionMoveFromArrangement, removeConnectionFolder } from './connection-tree-model.ts'
 
 function ensureStyle(): void {
-  if (typeof document === 'undefined') return
-  let style = document.querySelector('style[data-database-workspace]') as HTMLStyleElement | null
-  if (!style) {
-    style = document.createElement('style')
-    style.dataset.databaseWorkspace = 'true'
-    document.head.appendChild(style)
-  }
-  style.textContent = databaseCss
+  // 样式注入已抽到 style-runtime，对话里的结果卡片也会调用同一份。
+  ensureDatabaseStyle()
 }
 
 type ToastKind = 'error' | 'ok' | 'info'
@@ -94,6 +88,18 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   ensureStyle()
   const [connections, setConnections] = useState<Connection[]>([])
   const connectionsRef = useRef(connections); connectionsRef.current = connections
+  /** 新建连接选择页的“最近使用过的”：按连接列表倒序去重，最多 4 个类型。 */
+  const recentDialects = useMemo(() => {
+    const seen = new Set<Connection['dialect']>()
+    const list: Connection['dialect'][] = []
+    for (const row of [...connections].reverse()) {
+      if (seen.has(row.dialect)) continue
+      seen.add(row.dialect)
+      list.push(row.dialect)
+      if (list.length >= 4) break
+    }
+    return list
+  }, [connections])
   const workbenchSaves = useRef(new Map<string, { revision: number; state: { confirmed?: ConnectionWorkbench; pending?: Promise<void> } }>())
   const workbenchRevision = useRef(0)
   const [folders, setFolders] = useState<ConnectionFolder[]>([])
@@ -593,7 +599,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       if (alive.current) applyReceipt(id, receipt)
     }} onUnavailable={reportUnavailable} onWorkbench={(id, patch) => patchWorkbench(id, patch)} />
       : <EmptyState align="center" title="选择或添加数据库连接" icon={<Database size={24}/>} action={<button className="db-primary" onClick={()=>setForm({})}><Plus size={15}/>添加连接</button>}>连接登录在工作区共享，可在不同对话中使用。</EmptyState>}
-    {form && <ConnectionForm bridge={bridge} editing={form.editing} passwordStorage={passwordStorage} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId) }}     onStarted={started => {
+    {form && <ConnectionForm bridge={bridge} editing={form.editing} passwordStorage={passwordStorage} recentDialects={recentDialects} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId) }}     onStarted={started => {
       const folderId = form.folderId
       applyStarted(started)
       if (folderId && started.connection) updateConnection({ ...started.connection, folderId })

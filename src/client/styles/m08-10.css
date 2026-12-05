@@ -1,7 +1,7 @@
 /* slice: m08-10.css (frozen 1510-1517) */
 .db-query-result-foot.db-sql-result-foot{height:25px;min-height:25px;max-height:25px;flex-wrap:nowrap;overflow:hidden}
 .db-sql-result-foot .db-query-result-summary{flex:0 0 auto;max-width:none;white-space:nowrap}
-.db-sql-result-foot .db-query-result-actions{flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow:hidden}
+.db-sql-result-foot .db-query-result-actions{flex:1 0 auto;min-width:0;flex-wrap:nowrap;overflow:hidden}
 .db-sql-result-foot .db-query-result-actions>*{flex-shrink:0}
 .db-sql-result-foot .db-query-result-hint{flex:0 1 auto;min-width:0;max-width:180px;overflow:hidden;white-space:nowrap}
 /* 省略“整段可省”：说明文案已按 main-v2#L858-863 删除；状态压成短词 + title，绝不切半句。 */

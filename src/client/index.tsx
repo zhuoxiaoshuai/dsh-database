@@ -3,6 +3,7 @@ import './runtime-compat.ts'
 import { createElement as h, useSyncExternalStore } from 'react'
 import { Database } from 'lucide-react'
 import { DatabaseWorkspace } from './workspace/shell/database-workspace.tsx'
+import { AiResultCard } from './ai-result-card.tsx'
 import {WorkspaceErrorBoundary} from './workspace/parts/feedback/workspace-boundary.tsx'
 import { getUiSession, type UiCurrentSnapshot } from './current-resolver.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,6 +19,16 @@ export const name = 'database'
 export const inject = ['slots', 'uiSession', 'sidebarRightTabs', 'sidebarRight']
 
 type TabBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
+
+/**
+ * `tool.call.toolview` 槽位的类型声明在 @deepseek-ai/dsh-client-ui-tool 里，
+ * 本插件没有（也不打算）依赖那个包的 client 半；按同一契约在本地收窄，
+ * key 必须与 wire 工具名逐字一致，写错会静默不渲染。
+ */
+type ToolViewSlots = {
+  inject(name: string, effect: () => () => void): () => void
+  register(options: Record<string, unknown>, component: (props: Record<string, unknown>) => React.ReactElement | null): () => void
+}
 
 export function apply(ctx: Context): void {
   ctx.effect(() => {
@@ -83,6 +94,12 @@ export function apply(ctx: Context): void {
     disposes.push(ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
       name: 'conversation.input.left', id: 'database-entry', order: 95,
     }, entryChip)))
+    // 对话内的查询结果卡片：只接管 database_execute_sql，其余工具仍走宿主通用行。
+    const toolViewSlots = ctx.slots as unknown as ToolViewSlots
+    disposes.push(toolViewSlots.inject('tool.call.toolview', () => toolViewSlots.register(
+      { name: 'tool.call.toolview', key: 'database_execute_sql' },
+      props => <AiResultCard {...(props as { block?: unknown })} />,
+    )))
     disposes.push(ctx.sidebarRightTabs.register({
       id: 'database', kind: 'database', title: () => '数据库',
       guide: [{ id: 'database', order: 95, title: () => '数据库', description: () => 'MySQL、Oracle、Redis 与 Kafka 工作台', icon: nativeGlyph }],
