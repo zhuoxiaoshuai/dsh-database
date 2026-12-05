@@ -1,6 +1,6 @@
 {
   "name": "dsh-database",
-  "version": "0.1.0-alpha.12.399",
+  "version": "0.1.0-alpha.12.432",
   "license": "MIT",
   "author": "liu",
   "description": "MySQL, Oracle, Redis, Kafka and Nacos inside DeepSeek Harness. Written entirely with AI.",
@@ -77,6 +77,7 @@
     "dsh-database.cmd",
     "docs/datasource/oceanbase-oracle.md",
     "docs/datasource/connection-text.md",
+    "docs/能力矩阵.md",
     "lib/runtime-*.js"
   ],
   "dsh": {
@@ -130,9 +131,11 @@
     "verify:m13": "node scripts/verify-modules/_runner.mjs m13",
     "verify:m14": "node scripts/verify-modules/_runner.mjs m14",
     "typecheck": "tsc -p tsconfig.host.json && tsc -p tsconfig.client.json",
+    "docs:matrix": "node --experimental-strip-types scripts/gen-capability-matrix.mjs",
+    "docs:check": "node --experimental-strip-types scripts/check-doc-truth.mjs && node --experimental-strip-types scripts/gen-capability-matrix.mjs --check",
     "test": "node --experimental-strip-types --test --test-concurrency=1 test/*.test.mjs",
     "check:type-only-deps": "node scripts/check-type-only-deps.mjs",
-    "check": "npm run check:type-only-deps && npm run typecheck && npm test && npm run style:build:check && npm run build",
+    "check": "npm run check:type-only-deps && npm run typecheck && npm run docs:check && npm test && npm run style:build:check && npm run build",
     "preview": "node scripts/preview.mjs",
     "probe": "node scripts/probe.mjs",
     "test:ui": "node scripts/query-layout-acceptance.mjs && node scripts/object-columns-acceptance.mjs",
