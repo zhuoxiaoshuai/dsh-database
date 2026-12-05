@@ -57,11 +57,11 @@ node -e "const s=require('fs').readFileSync('lib/client.js','utf8');console.log(
 | 1 | 结果网格全部单元格 | 格线只有 1px 右+下、色值 `#DCE4DF` 压在白底上几乎看不见；Navicat 是四边完整格线、线更实 | m07 | **C**（附 B） | `src/client/styles/m07-01.css:9` 只 `border-bottom`；`m07-10.css:3` 显式 `border-right:0`（把稿的右边线也删了，故附 B） | main-v2 **L254** `.grid td{…border-bottom:1px…border-right:1px…}`；token `theme.css` `--db-line:#DCE4DF` |
 | 2 | 第 4 行 remark 格（绿框） | 选中格是"描边环"，Navicat 是**实心填充 + 文字反白**的整格块；且描边只有 1px（稿 2px） | m07 | **C**（附 B） | `src/client/styles/m07-05.css:12` `outline:1px solid var(--db-accent);outline-offset:-1px` | main-v2 **L207** `.grid td.is-cell{box-shadow:inset 0 0 0 2px var(--db-accent)}`；范围选中 **L258** |
 | 3 | remark 列 | 最后一列吃掉全部剩余宽度，表宽正好等于结果框 → 视觉"撑满"；Navicat 列宽按内容、右侧大片空白 | m07 | **B** | `data-grid.tsx:124` 调 `fitColumnWidths`；`workspace/parts/layout/db-table.ts:71` `fitted[last] += remaining`（表宽 == 预算）；`data-grid.tsx:24` `GRID_COL_MAX_WIDTH=320` 被这一步越过 | main-v2 **L885** `table class="grid" style="width:904px"` + 固定 `colgroup`（紧随其后，容器 924、右侧留 20）；spec-v2 第 1158 行旧/新列宽对照「Σ902，表宽 904」；另有「表宽 = 36 + Σ列宽，容器更宽也不铺满」表述（行号待核） |
-| 4 | 表头 `customer_na…` | 列名被截断；Navicat 表头不截断 | m07 | **C**（附 B） | `data-grid.tsx:19` `GRID_COL_MIN_WIDTH=88`，无"表头最小宽 = 列名宽"规则 | main-v2 **L855** `colgroup` 写死 `108/128/90/274`，`customer_name` 实测需 ≈114（含 16 padding）→ 稿内自截断 |
+| 4 | 表头 `customer_na…` | 列名被截断；Navicat 表头不截断 | m07 | **C**（附 B） | `data-grid.tsx:18` `GRID_COL_MIN_WIDTH=88`，无"表头最小宽 = 列名宽"规则 | main-v2 **L855** `colgroup` 写死 `108/128/90/274`，`customer_name` 实测需 ≈114（含 16 padding）→ 稿内自截断 |
 | 5 | 结果区右上 | 没有"单元格编辑器"按钮；Navicat 有（红框标注处） | m06 | **B**（附 C） | `query-result-frame.tsx:86–96` 动作组只有 复制/导出/删除，无编辑器入口 | main-v2 **L843** 定义了该按钮；但 spec-v2 **L136**（14.2 #11）判"编辑单元格按钮不存在"→ 两稿冲突（C 的来源） |
 | 6 | 结果区右上→浮层 | 没有 420×300 的单元格编辑器浮层；Navicat 有可展开的单元格编辑器面板 | m07 | **B** | 全仓 `cell-editor` 0 命中；本文件 §0.1 已证 | main-v2 **L469** 完整结构（textarea / 字符数 / LONGTEXT / 应用到单元格），CSS **L469** `width:420px;height:300px` |
-| 7 | 双击 remark 长文本 | 长文本双击不进入编辑，直接跳"字段详情"；用户要的是能编辑 | m07 | **A** | `data-grid.tsx:173` `if (isLongCell(value)) { onSelect(pos); onDetailEdit?.(pos); return }` | 三稿 0 命中"长文本双击行为"；主稿 L851 注释写"入口 = 按钮 / 双击单元格"，未区分长短文本 |
-| 8 | 结果子页签 `结果` | 没有关闭 ×；Navicat 结果页签可关（工作区页签有 ×，结果子页签没有） | m06 | **B** | `query-result-frame.tsx:97–110` 三个 `role=tab` 纯按钮，无关闭位；对照 `workspace-tabs.tsx:49`（`aria-label="关闭页签"`）有 | main-v2 **L839** `<span class="rtab-close" aria-label="关闭结果页签" title="关闭结果页签（Ctrl+W）">`；CSS **L457–461**（活跃常显、非活跃 hover 显） |
+| 7 | 双击 remark 长文本 | 长文本双击不进入编辑，直接跳"字段详情"；用户要的是能编辑 | m07 | **A** | `data-grid.tsx:237` `if (isLongCell(value)) { onSelect(pos); onDetailEdit?.(pos); return }` | 三稿 0 命中"长文本双击行为"；主稿 L851 注释写"入口 = 按钮 / 双击单元格"，未区分长短文本 |
+| 8 | 结果子页签 `结果` | 没有关闭 ×；Navicat 结果页签可关（工作区页签有 ×，结果子页签没有） | m06 | **B** | `query-result-frame.tsx:97–110` 三个 `role=tab` 纯按钮，无关闭位；对照 `workspace-tabs.tsx:220`（`aria-label="关闭页签"`）有 | main-v2 **L839** `<span class="rtab-close" aria-label="关闭结果页签" title="关闭结果页签（Ctrl+W）">`；CSS **L457–461**（活跃常显、非活跃 hover 显） |
 | 9 | 编辑器右上浮层（查找/替换） | 查找面板是 326px、带阴影的**覆盖式卡片**，压住 SQL 第 1–5 行；底栏 9px 字；Navicat 是贴网格底的单行条 + 锚定下拉 | m05 | **C** | `src/client/styles` 里 `.cm-panels` 按稿落地；`M05-V6` 把 326/28/18 当设计值锁定 | **判据作废**：旧 `.cm-find{position:absolute;top:6px;right:10px;width:326px}` / `.cmf-*` 右上浮层已在 v4.3 删除（`narrow-v2 L298` `.cm-find / .cmf-* 右上浮层已作废`、`narrow-v2 L299` `.cm-find / .cmf-row / .cmf-field`、`spec-v2 L724` `.cm-find / .cmf-row / .cmf-field`、`spec-v2 L1156` `.findbar.cm-findbar`），新契约 = `main-v2 L441-446` 的 `.findbar{position:relative;height:26px` 26px 整行条，**断言待重写** |
 | 10 | 结果网格底部查找条 | 只有"查询值 + 上/下 + Esc"，没有 Navicat 的"查找数据/查找字段/全部高亮显示/递进搜索/大小写符合"条件菜单 | m08 | **B** | grid-search/bar.tsx 第 46–97 行无 scope 按钮、无条件菜单 | main-v2 **L459** `.fb-scope`「查找数据」+ **L460** `.fb-menu` 五项；spec-v2 L1131 只定义了 Ctrl+F 作用域 |
 | 11 | 结果页脚左侧 | 没有"已选 N 行和 N 列 / 共 N 条"读数；Navicat 状态栏有 | m08 | **B**（附 C） | `query-result-frame.tsx` 页脚只有摘要；`modules.json` m08 自己把「已选/共 N 条」记为"功能缺口" | main-v2 **L459** `已选 3 列 / 共 33,121 条`（只报列，不报行 → 附 C，与 Navicat"5 行和 2 列"不符） |
@@ -112,7 +112,7 @@ node -e "const s=require('fs').readFileSync('lib/client.js','utf8');console.log(
 | 编号 | 问题 | 证据 |
 |---|---|---|
 | S1 | **夹具未接 = 从未真正跑过**。未提供 `fixture.build` 时 runner 输出 `na: 未实现`，**现已改为退出码非 0**（仅 `VERIFY_ALLOW_NA=1` 放行，见 `_runner.mjs` 头部第 4–5 行），整模块不再算"通过"。m07 的 build 至今是注释（原稿引用的 `m07-result-grid.mjs` 第 88–89 行现为 `cellColor` 实现，锚点作废）。 | `scripts/verify-modules/m07-result-grid.mjs`；`_runner.mjs` 头部第 4–5 行 |
-| S2 | **变异取证全欠**。m07 全部 20 条都列在 `unverifiedByMutation`。判据有效性未证明，等于"写了但没验"。 | `m07-result-grid.mjs:523–529` |
+| S2 | **变异取证全欠**。m07 全部 20 条都列在 `unverifiedByMutation`。判据有效性未证明，等于"写了但没验"。 | `m07-result-grid.mjs:688–694` |
 | S3 | **基准 = 稿**。`readDesign()` 用正则从 main-v2/spec-v2 取值，稿错则断言跟着错；本轮所有 C 类缺陷都在这个陷阱里必然通过。 | `m07-result-grid.mjs:14–31` |
 | S4 | **没有跨区断言**。249 条里没有一条同时读编辑器区与结果区的同类件（查找条、动作组、页签刻度），"两套样式"类偏差在单区断言下天然不可见。 | `m05/06/08` 断言各自只在单区取样 |
 
@@ -127,7 +127,7 @@ node -e "const s=require('fs').readFileSync('lib/client.js','utf8');console.log(
 | `m07-V4` | 表头列名截断（#4） | 只扫 tbody 的 `.db-cell-text`（L176–181），不扫 `thead` 的 `.db-grid-column-label`，也不判"列宽 < 列名宽"。表头截断不在取样域内。 |
 | `m07-V5` / `m07-V6` | 初始列宽是否自适应/是否留白（#3） | 只测"拖 60 得 60""拖到底停在上下限""双击复位"，不测初始态是否等于内容宽、是否出现"表宽 == 容器宽"。 |
 | `m07-V8` | 最后列被撑满（#3） | 只判 `table <= box + 1` 且各列 `>= 88`（L291–294）。"表宽正好等于结果框""最后一列 445 > 320 上限"两个都满足它 → 必绿。 |
-| `m07-F4` | 单元格编辑器（#5/#6/#7） | 只测第 2 列（短文本）双击出 `input` 并提交（L441–449）。没测浮层编辑器是否存在、没测长文本分流（`data-grid.tsx:173` 原文 `if (isLongCell(value))`，阈值 ≥ 88）、没测 F2/按钮入口。 |
+| `m07-F4` | 单元格编辑器（#5/#6/#7） | 只测第 2 列（短文本）双击出 `input` 并提交（L441–449）。没测浮层编辑器是否存在、没测长文本分流（`data-grid.tsx:237` 原文 `if (isLongCell(value))`，阈值 ≥ 88）、没测 F2/按钮入口。 |
 | `M06-V5` | 动作组缺「单元格编辑器」（#5） | 定序白名单只有「收起 → 复制 → 导出 → 删除」（L313、L320–321）；稿 L843 的编辑器按钮不在清单里。**缺项（absence）在"只判相对次序"的写法下不可能红**。 |
 | `M06-F3` | 结果页签 ×（#8） | 只测"删除结果 → 页签 −1"（L491–499），不测页签自身关闭位；也没测"非活跃页签 hover 才显 ×"的显隐规则（稿 L457–461）。 |
 | `M05-V6` | 查找面板形态（#9） | 把稿的 `.cm-find` 326 / `.cmf-row` 28 / `.cmf-foot` 18 当设计值锁定（L235–250）。稿与 Navicat 不符时它一定绿，并且**反过来阻止**把浮层改成条状。**→ 判据作废**：v4.3 已删除旧 326×76 右上浮层，新契约为 26px 整行条（见本表第 9 行），断言待重写。 |

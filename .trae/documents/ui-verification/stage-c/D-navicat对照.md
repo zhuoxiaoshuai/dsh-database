@@ -48,7 +48,7 @@
 - 行高 32 → **23**（设计）与 Navicat 22 只差 1，方向一致；
 - 宽 280 → **186**（设计）。Navicat 之所以 210，是因为它多出 16px 图标列与右侧快捷键列；我们的 picker 只有文字列，186 合理，不需要照抄 210；
 - 圆角：设计 `main-v2` L29 定义 `--r-float:2px`（浮层档），当前 `--db-radius-overlay` 也是 2px → **与设计一致**；Navicat 为直角，属参考差异，不据此改（原「设计稿没有圆角」的说法作废，见 `E §15` V3 修正）；
-- 激活项：设计只改底色 + 字重（`main-v2` L416 `.pm-item.is-active{background:var(--db-row-sel);font-weight:600}`；原记 `main-v2:385` 实为 `.rec-tree` 宽度规则，已勘误），当前改成 accent 字色（`style.css` L419 `.db-search-select-menu>button.is-active{background:var(--db-tint); color:var(--db-accent)`；原记 `style.css:390` 已漂移，现为 `.db-object-result-foot .db-result-tools`）→ 与设计不符。
+- 激活项：设计只改底色 + 字重（`main-v2` L416 `.pm-item.is-active{background:var(--db-row-sel);font-weight:600}`；原记 `main-v2:385` 实为 `.rec-tree` 宽度规则，已勘误），当前改成 accent 字色（`style.css` L470 `.db-search-select-menu>button.is-active{background:var(--db-tint); color:var(--db-accent)`；原记 `style.css:390` 已漂移，现为 `.db-object-result-foot .db-result-tools`）→ 与设计不符。
 **依据强度**：A-/B（Navicat）+ 设计稿（目标值）。
 
 ### 1.3 问题 7：左侧搜索框布局乱
@@ -61,7 +61,7 @@
 | 树行内图标 | 16×16，图标→文字 **6~7**，文字左起 x=40（depth1） | B |
 
 **结论**：Navicat 把「搜索」当成**独立一行控件**，有边框、有内距、内嵌图标，且与树的层级区物理分离；不会把搜索框和 3 个工具按钮挤在同一行。
-**对我方的含义**：设计稿选择「搜索放顶部」（`main-v2:119` `.side-search{margin:0 7px 5px;display:flex;align-items:center;gap:5px;height:24px;padding:0 6px;`；标题行 `.side-head{height:26px;flex:none` 在同段），与 Navicat 的「放底部」位置不同，**这一点不照抄 Navicat**；但「独占一行 + 1px 边框 + 0 6 内距 + 12 图标 + 20/13 工具按钮」这套形态有双份依据（设计稿 + Navicat 硬参数）。当前实现把边框和 padding 归零（`style.css` L587 `.db-sidebar-toolbar .db-catalog-search{flex:1;padding:0;border:0;min-width:0}`，**实现侧当前值、无设计依据**），两条依据都不满足。
+**对我方的含义**：设计稿选择「搜索放顶部」（`main-v2:119` `.side-search{margin:0 7px 5px;display:flex;align-items:center;gap:5px;height:24px;padding:0 6px;`；标题行 `.side-head{height:26px;flex:none` 在同段），与 Navicat 的「放底部」位置不同，**这一点不照抄 Navicat**；但「独占一行 + 1px 边框 + 0 6 内距 + 12 图标 + 20/13 工具按钮」这套形态有双份依据（设计稿 + Navicat 硬参数）。当前实现把边框和 padding 归零（`style.css` L646 `.db-sidebar-toolbar .db-catalog-search{flex:1;padding:0;border:0;min-width:0}`，**实现侧当前值、无设计依据**），两条依据都不满足。
 **依据强度**：A（Navicat）/ 设计稿（位置与数值）。
 
 ### 1.4 问题 8：文件夹的下一级与同级分不开
@@ -96,7 +96,7 @@
 | 结果区查找条 | **无**（Navicat 结果区没有内置搜索） | A（控件枚举无搜索框） |
 
 **结论**：Navicat 结果区底部是「一个功能一条带」，高度 26/22，互不挤压；不存在把搜索控件塞进状态栏的做法。
-**对我方的含义**：设计稿的「网格 → 查找条 26 → 分隔条 4 → 详情 150/24 → 页脚 24」（spec-v2 第 338 行「查找条 26 / 26」表行；第 861 行实为单元格编辑器条目，已勘误）就是同一原则；当前把查找条塞进页脚（`style.css` L389 `.db-object-result-foot .db-query-result-search-slot`、`style.css` L396 `.db-query-result-foot .db-query-result-search-slot`、`style.css` L539 `.db-query-result-grid>.db-query-result-search-slot`；原记 366/370 已漂移，现为导出动作与维护开关）违反了它。Navicat 的 26 也支持查找条用 26。
+**对我方的含义**：设计稿的「网格 → 查找条 26 → 分隔条 4 → 详情 150/24 → 页脚 24」（spec-v2 第 338 行「查找条 26 / 26」表行；第 861 行实为单元格编辑器条目，已勘误）就是同一原则；当前把查找条塞进页脚（`style.css` L441 `.db-object-result-foot .db-query-result-search-slot`、`style.css` L448 `.db-query-result-foot .db-query-result-search-slot`、`style.css` L539 `.db-query-result-grid>.db-query-result-search-slot`；原记 366/370 已漂移，现为导出动作与维护开关）违反了它。Navicat 的 26 也支持查找条用 26。
 **依据强度**：B（Navicat）/ 设计稿（目标值）。
 **不照抄**：表头 26（设计 27）、数据行 23（设计 23 ✓）、竖网格线（设计无竖线，采纳设计）。
 

@@ -21,7 +21,7 @@
 | 变异目标 | `mutate.file` 必须是被测运行时**真正加载的文件**：夹具注入的是产物 `src/client/style.css`（含 `theme.css` / `style-css.ts`），CSS 分片只能经 `style:build` 影响渲染。改分片的变异由 runner 直接拒绝（`assertRuntimeTarget`）；确需验分片，先重建产物、再改产物，两种写法都行，但断言里要写明是哪种。反例：m06 A03/A07 原指向 `m06-03.css`，改坏后渲染不变，被误读成「断言不敏感」 |
 | 变异层级 | 变异点必须落在**真正生效的那一层**：行内 `style` 优先于 CSS 规则，改 CSS 不会红不代表断言不敏感（m02 A18 就是刀子砍错层）。取证失败时先查「生效层」，再怀疑判据 |
 | 变异独占 | `--mutate` 运行期持有 `src/client/style.css.mutation.lock`（pid / 时间 / 断言 id）；`style:build` 与 `gen-database-css.cjs` 见锁**拒绝重建**并提示等待。还原后 runner 校验 sha256 与变异前一致，且若文件在变异期间被外部改写（既非变异版也非原版）判 broken、报「还原期间文件被外部修改」，不许静默当成功 |
-| 写入面 | 变异取证期间 **mtime 不是新鲜度信号，sha256 才是**：「sha 一致、mtime 变了」是本装置还原写回的正常现象，不得据此判 stale 或判外部改写（实测 m07 台账 `2026-11-14T20:07:49Z–20:09:41Z` 连续多轮写 `style.css`，sha 恒为 `4E171EF5…`）。全仓写 `style.css` 只有 `scripts/gen-database-css.cjs:47`（`writeFileSync(styleCssPath`），已被变异锁挡住；`--check`（同文件 L26–37）与 `style:freshness`（`scripts/lib/css-freshness.mjs:156` 的 `export function checkFreshness(` / L138–142）纯读，持锁期间也可跑、不必让路。**新增任何 `style.css` 写入口必须先接锁检查** |
+| 写入面 | 变异取证期间 **mtime 不是新鲜度信号，sha256 才是**：「sha 一致、mtime 变了」是本装置还原写回的正常现象，不得据此判 stale 或判外部改写（实测 m07 台账 `2026-11-14T20:07:49Z–20:09:41Z` 连续多轮写 `style.css`，sha 恒为 `4E171EF5…`）。全仓写 `style.css` 只有 `scripts/gen-database-css.cjs:96`（`writeFileSync(styleCssPath`），已被变异锁挡住；`--check`（同文件 L26–37）与 `style:freshness`（`scripts/lib/css-freshness.mjs:163` 的 `export function checkFreshness(` / L138–142）纯读，持锁期间也可跑、不必让路。**新增任何 `style.css` 写入口必须先接锁检查** |
 | **夹具同构** | 夹具挂载必须与真实产品同构：**不许把 `ReadonlyResultGrid` 等帧内容裸挂**到 `ExecutionWorkbench` 或任何自搭容器上，必须像真实面一样包 `QueryResultFrame`。裸挂会让**帧级入口整组消失**（收起结果、复制、导出 CSV/JSON、结果页签、状态 chip），后果是双面的：断言找入口 → **假红**（2026-11-15 `execution-boundary-ui-acceptance.mjs:161` 实例，按钮真不在，不是取不到）；断言「入口不存在」而真实产品其实有 → **假绿**（假红能看见，假绿没人看得见）。三个真实面照抄最近的一个：`source-workspace.tsx`（L179 / L253）、`sql-workspace-tab.tsx`（L680）、redis/kafka `query-workspace.tsx`（L89）。确需裸挂（只为测布局/性能）时必须在脚本注释里写明「本夹具不覆盖帧级入口」，且**不得在该夹具上加帧级断言** |
 | 读数前置 | 读某个态的数值前，必须先确认**当前真的处于该态**，并清干净会污染读数的输入源：m02 A42 触摸态一直读到 hover 值，那条绿是假绿；Chromium 里 `Emulation.setEmulatedMedia({hover:'none'})` 不生效，必须真把指针移开。否则两个态会被混成一个 |
 
@@ -172,7 +172,7 @@
 ## 6. m05 SQL 编辑器与编辑器查找 · 15 条（V5 / C4 / F3 / I3）
 
 - 入口 `npm run verify:m05` → `m05-editor.mjs`
-- **已落地事实（2026-11-15）**：`editor.tsx:191` 已注入官方 `searchKeymap`（提供 `Mod-f`/`Mod-g`/`F3`/`Esc`），并保留 `editor.tsx:187` 的 `key: 'Mod-Alt-f'`；验收链在 `scripts/ui-region-acceptance.mjs:649-690` 的 `editorFind`。本模块按已改状态设计
+- **已落地事实（2026-11-15）**：`editor.tsx:60` 已注入官方 `searchKeymap`（提供 `Mod-f`/`Mod-g`/`F3`/`Esc`），并保留 `editor.tsx:187` 的 `key: 'Mod-Alt-f'`；验收链在 `scripts/ui-region-acceptance.mjs:649-690` 的 `editorFind`。本模块按已改状态设计
 
 | 类 | 验收句 | 设计值 | 状态 |
 |---|---|---|---|

@@ -169,7 +169,7 @@
 | 选择框随内容收缩 | [m04-07.css L23](file:///g:/ai/DSH/dsh-database/src/client/styles/m04-07.css#L23)（`field-sizing:fixed; width:117px`） |
 | 下拉弹层 280/320 宽、32px 行 | [search-select.tsx L78](file:///g:/ai/DSH/dsh-database/src/client/workspace/parts/controls/search-select.tsx#L78) `const close = (restore = false)`、[m04-04.css L5](file:///g:/ai/DSH/dsh-database/src/client/styles/m04-04.css#L5) `.db-search-select-menu>button` |
 | 表结构占位符 | [sql-toolbar-schema-table.tsx L65-L88](file:///g:/ai/DSH/dsh-database/src/client/sql-toolbar-schema-table.tsx#L65-L88) `<SearchSelect` |
-| 左树无连接线、folder-row 块容器 | [m02-11.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m02-11.css#L2) `.db-tree-folder-row{position:relative;display:block`、[connection-tree-list.tsx L146](file:///g:/ai/DSH/dsh-database/src/client/workspace/shell/connection-tree-list.tsx#L146) `folder:${folder.id}` |
+| 左树无连接线、folder-row 块容器 | [m02-11.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m02-11.css#L2) `.db-tree-folder-row{position:relative;display:block`、[connection-tree-list.tsx L254](file:///g:/ai/DSH/dsh-database/src/client/workspace/shell/connection-tree-list.tsx#L146) `folder:${folder.id}` |
 | 结果头/页签/页脚 | [m06-03.css L8](file:///g:/ai/DSH/dsh-database/src/client/styles/m06-03.css#L8) `.db-query-result-tabs{align-self:stretch;display:flex`、[m08-03.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m08-03.css#L2) `.db-query-result-foot{grid-row:4;min-height:24px`、[m08-10.css L2](file:///g:/ai/DSH/dsh-database/src/client/styles/m08-10.css#L2) `.db-sql-result-foot{height:25px` |
 
 ## 6. 本轮未覆盖

@@ -24,7 +24,7 @@
 
 ## 2. m00 前置批次：6 个 seam（符号定位）
 
-> 锚点口径（按 m00 只读核对 `m00-seam-check.md` 修正）：① S2 必须带 `<`，写作 `toolbarExtra={<`（`sql-workspace-tab.tsx:669`）——裸符号 `SqlToolbarSchemaTable` / `SqlToolbarTemplatePicker` 各出现 2 次（import L17/L18 + 使用 L676/L685），裸符号无法定位；② S1 锚点止于 `db-knowledge-tab-head`（L610）之前，`keepFoot`/`footClassName`（L695/L696）不在其内；③ S4 不再涉及 `railRun`（`ExecutionWorkbench` 从不渲染 `rail`，属死代码，见 `deviations.md` D18），只归一两处活定义；④ S5 路径为 `src/client/workspace/shell/connection-tree-toolbar.tsx`（**拆分前**位于 `src/client/workspace/shell/connection-tree-list.tsx` L192-197，拆分后工具条独立成文件；两个路径是同一段代码的前后关系，不是冲突），锚点为 `<div className="db-sidebar-toolbar db-connection-search-toolbar">`（L192-197）。
+> 锚点口径（按 m00 只读核对 `m00-seam-check.md` 修正）：① S2 必须带 `<`，写作 `toolbarExtra={<`（`sql-workspace-tab.tsx:793`）——裸符号 `SqlToolbarSchemaTable` / `SqlToolbarTemplatePicker` 各出现 2 次（import L17/L18 + 使用 L676/L685），裸符号无法定位；② S1 锚点止于 `db-knowledge-tab-head`（L610）之前，`keepFoot`/`footClassName`（L695/L696）不在其内；③ S4 不再涉及 `railRun`（`ExecutionWorkbench` 从不渲染 `rail`，属死代码，见 `deviations.md` D18），只归一两处活定义；④ S5 路径为 `src/client/workspace/shell/connection-tree-toolbar.tsx`（**拆分前**位于 `src/client/workspace/shell/connection-tree-list.tsx` L192-197，拆分后工具条独立成文件；两个路径是同一段代码的前后关系，不是冲突），锚点为 `<div className="db-sidebar-toolbar db-connection-search-toolbar">`（L192-197）。
 
 | seam | 源文件 | 符号 / 锚点（唯一标识） | 当前职责 | 拆后归属 | 一致性判定 |
 |---|---|---|---|---|---|

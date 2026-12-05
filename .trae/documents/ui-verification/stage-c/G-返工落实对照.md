@@ -7,7 +7,7 @@
 
 | # | review-stage2 的结论 | rev4 改法 | 现在的判据（可复验） |
 |---|---|---|---|
-| K1 | S2 锚点 `const toolbarExtra =` 源码不存在；S4 对应三套并行实现 | S2 改为真实 `toolbarExtra={<`（`sql-workspace-tab.tsx:669`），搬迁只认 `<SqlToolbarSchemaTable`（L676）与 `<SqlToolbarTemplatePicker`（L685）；S4 写成 m00 硬任务：以 `ResourceActions items`(L184-192) 为唯一来源，删 `iconToolbar` 字面量(L169-181)，图标行由同一描述符内联渲染 | A §2 表；m00 判据 7：7 个动作 id `{label,disabled,visible}` 在两种呈现逐项一致，`disabledReason`/`busy` 不得退化；`railRun` 是死代码（D18），不做 rail 断言；S2 的 `Pin` 按钮（L670-675）不搬；S1 的 hook 随段迁入、`keepFoot`/`footClassName`（L695/696）归 S3 |
+| K1 | S2 锚点 `const toolbarExtra =` 源码不存在；S4 对应三套并行实现 | S2 改为真实 `toolbarExtra={<`（`sql-workspace-tab.tsx:793`），搬迁只认 `<SqlToolbarSchemaTable`（L676）与 `<SqlToolbarTemplatePicker`（L685）；S4 写成 m00 硬任务：以 `ResourceActions items`(L184-192) 为唯一来源，删 `iconToolbar` 字面量(L169-181)，图标行由同一描述符内联渲染 | A §2 表；m00 判据 7：7 个动作 id `{label,disabled,visible}` 在两种呈现逐项一致，`disabledReason`/`busy` 不得退化；`railRun` 是死代码（D18），不做 rail 断言；S2 的 `Pin` 按钮（L670-675）不搬；S1 的 hook 随段迁入、`keepFoot`/`footClassName`（L695/696）归 S3 |
 | K2 | 162 条跨域规则不可复现，「冻结」只是承诺 | **删除冻结机制**；共用规则抽进 m14 的 base 分片，`manifest.sharedRules` 登记一行理由 | F4：同一选择器+声明不得出现在两个分片（base 片同样参与比较） |
 | K3 | 43 处 `!important` 实为 82 次声明，且跨 5 个 chunk | 行级基线作废；唯一基线 `{file: {total, bySelector}}`，词法归一 `/!\s*important/gi`，只减不增 | F5：文件 total 或任一 selector 计数变大即 `important-count-increased`；同文件内搬移也拦得住 |
 | K4 | E 仍是 BLOCKED，且与 modules.json 数值冲突（7px vs 8px、117/82 vs 140/112） | E 按 decisions 重写：picker **117/82**、导轨 **1px**、拐角 **8px**、横臂 **7px**（=14/2）、步长 **14**；BLOCKED 全部清零 | 全文 `BLOCKED` 0 处（除本对照与 A/B 的「已删除」说明） |

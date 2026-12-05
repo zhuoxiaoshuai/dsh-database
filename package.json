@@ -111,6 +111,8 @@
     "target:check:strict": "node --experimental-strip-types scripts/audit-execution-target.mjs --strict",
     "anchors:check": "node scripts/anchors-check.mjs",
     "anchors:check:migration": "node scripts/anchors-check.mjs --baseline",
+    "anchors:check:ratchet": "node scripts/anchors-check.mjs --ratchet",
+    "anchors:check:ratchet:update": "node scripts/anchors-check.mjs --update-ratchet",
     "verify:modules": "node scripts/verify-modules/_runner.mjs --all --skip-migration",
     "verify:all": "npm run verify:modules",
     "verify:precheck": "node scripts/verify-modules/_runner.mjs --precheck",

@@ -99,7 +99,7 @@ nacos/workspace.tsx:14  import {SearchTreeNode} from '../workspace/tree/search-t
 | S2 | L669-692 = 三个 picker | 实为 `toolbarExtra`：`SqlToolbarSchemaTable`（含库/表两个 picker）+ `SqlToolbarTemplatePicker` + 一个 `Pin` 保留结果按钮 | 基本对，但含非 picker 项 |
 | S3 | L694-712 = QueryResultFrame 的 foot / summary / status | `footClassName` 在 L696，`status` 在 L701，**`summary` 在 L719（区间外）** | 区间缺项 |
 | S4 | L120-213 = 命令条按钮组「运行/解释/格式化/保存/清空」 | L120-213 全是脏标记、远端版本检查、相似命中、template-preview 的 `ref/useEffect`，**没有任何命令条 JSX**；真实按钮在 `sql-run-workspace.tsx:164-189` | **完全错位** |
-| S5 | `connection-tree-list.tsx` L186-215 = searchControl + 三个工具按钮 | 工具条是 L190-197；**L199-211 是树根容器**，带 `onMouseDown`、`onClickCapture`（`drag.consumeClick()`）与 `data-drop-*` 属性，属 m02 拖拽语义 | 区间切穿了别人的逻辑 |
+| S5 | `connection-tree-list.tsx` L350-379 = searchControl + 三个工具按钮 | 工具条是 L190-197；**L199-211 是树根容器**，带 `onMouseDown`、`onClickCapture`（`drag.consumeClick()`）与 `data-drop-*` 属性，属 m02 拖拽语义 | 区间切穿了别人的逻辑 |
 | S6 | `query-result-grid.tsx` 的 Ctrl+F 监听 → `grid-search/use-find-shortcut.ts` | L100-121 `window.addEventListener('keydown', onKey, true)`，靠 `event.stopPropagation()` 抢宿主 | 定位正确，但风险未被判据覆盖 |
 
 S4 这条尤其致命：m00 若照文档区间操作，会把 `dirtyRef` / `remoteSeq` / `lastSavedSql` 一组 ref 的所有权切到新组件，而 `setSql`、`applyRemote`、`saveBound` 仍在原组件，`useEffect` 依赖数组（L204-223）会跟着搬家，**effect 重跑时机改变**。
@@ -144,7 +144,7 @@ R3 判定为「同一规范化选择器出现在两个不同 owner 的文件中�
 .db-workbench .db-grid td{color:var(--db-muted)}
 ```
 
-两条规则命中同一批 `td`，后者靠特异性胜出，R3 完全看不见。**这个绕过不是假设，仓库里己经在用**：`style.css` L1361-1362 注释写「压过下方 .db-workbench .db-grid td 的正文色」，下一行就是 `.db-workbench .db-grid .db-row-number{color:var(--db-placeholder)}`——现有代码就是靠跨段特异性对决工作的。
+两条规则命中同一批 `td`，后者靠特异性胜出，R3 完全看不见。**这个绕过不是假设，仓库里己经在用**：`style.css` L1684-1685 注释写「压过下方 .db-workbench .db-grid td 的正文色」，下一行就是 `.db-workbench .db-grid .db-row-number{color:var(--db-placeholder)}`——现有代码就是靠跨段特异性对决工作的。
 
 同型反例（跨批次越界）：
 
@@ -164,7 +164,7 @@ R3 判定为「同一规范化选择器出现在两个不同 owner 的文件中�
 | prefix | 声明 owner | 实际还会命中 |
 |---|---|---|
 | `.db-sidebar-toolbar` | m01 | `redis/overview.tsx`、`workspace/tree/search-tree.tsx`（Kafka/Redis/Nacos 导航条）；`style.css` L586、L891、L1857-1859 |
-| `\.db-tree-` | m02 | m12/m13 的 search-tree 行；`style.css` L1235 `.db-workbench small.db-kafka-members{font-size:12px`、L1458、L597 |
+| `\.db-tree-` | m02 | m12/m13 的 search-tree 行；`style.css` L1452 `.db-workbench small.db-kafka-members{font-size:12px`、L1458、L597 |
 | `\.db-muted` | m14 | 全站所有模块的次要文字 |
 | `:root` | m14 | `style.css` 中 **0 次**（token 在 `theme.css`，由 `theme-tokens.ts` 生成）——这条 prefix 是空转 |
 
@@ -227,7 +227,7 @@ L237 [m14+m09] .db-workbench .db-ai-list .db-pane-gutter-x
 
 | 模块 | 断言 | 实际由谁决定 | 问题 |
 |---|---|---|---|
-| m01 | 「输入 'app' 后可见连接行数下降」 | `workbench-shell.tsx:194` 装配 `searchControl={<SearchField .../>}`，搜索状态在 m09 | m01 只拿到 `ReactNode` 渲染，过滤逻辑在 m09 的文件里 |
+| m01 | 「输入 'app' 后可见连接行数下降」 | `workbench-shell.tsx:539` 装配 `searchControl={<SearchField .../>}`，搜索状态在 m09 | m01 只拿到 `ReactNode` 渲染，过滤逻辑在 m09 的文件里 |
 | m07 | 「Ctrl+F 焦点在网格内时查找条挂载」 | 判定实现在 `use-find-shortcut.ts`（m08 写集，m00 也写） | m07 断言测的是 m08 的文件 |
 | m08 | 结果条带纵向顺序 | 插槽由 `query-result-frame.tsx`（m06）排布 | m08 只声明依赖 m07，未声明 m06 |
 | m10 | 复用 m06/m07/m08 组件「只读不改」 | 但 m10 的 `object.css` 必然作用于这些组件 | 只读的是 TSX，样式仍在改 |

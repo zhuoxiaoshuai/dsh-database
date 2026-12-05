@@ -21,6 +21,8 @@
  * `--json` 只输出 JSON；`--all` 让文本模式也打印 OK 明细。
  * `--baseline` 与 `verify-report/anchors-baseline.json` 比对，只允许减少，新增 MISMATCH 即 exit 1；
  * `--baseline=<path>` 可换基线文件。`--update-baseline` 把当前 MISMATCH 冻结为新基线（手动入口）。
+ * `--ratchet` 与 `verify-report/anchors-ratchet.json` 比对：四类阻断全部参与、键去行号，只拦新增；
+ * `--update-ratchet` 重冻棘轮基线（手动入口）。棘轮是「不新增债务」，不是「锚点全绿」，严格判定仍用默认模式。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -88,9 +90,22 @@ function walk(dir, out = []) {
   return out
 }
 
+/** 文档树内部文件索引：锚点可以指向验收文档自己的附件（如 stage-c/modules.json）。 */
+let viewIndex = null
+function buildViewIndex() {
+  if (viewIndex) return viewIndex
+  viewIndex = new Map()
+  for (const file of walk(DOC_ROOT)) {
+    const base = path.basename(file)
+    const list = viewIndex.get(base) ?? []
+    list.push(file)
+    viewIndex.set(base, list)
+  }
+  return viewIndex
+}
+
 /** 文件名 → 绝对路径列表，用于解析文档里只写 basename 的代码引用。 */
-function buildBaseIndex() {
-  const index = new Map()
+function buildBaseIndex() {  const index = new Map()
   const files = []
   for (const file of walk(ROOT)) {
     if (!CODE_EXT.test(file)) continue
@@ -326,7 +341,14 @@ function resolveCode(raw, baseIndex) {
   }
   const hits = baseIndex.get(path.basename(cleaned)) ?? []
   if (hits.length === 1) return { file: hits[0] }
-  if (hits.length === 0) return { missing: '文件不存在' }
+  if (hits.length === 0) {
+    // 文档树内部引用（如 `modules.json`）：代码索引跳过 .trae，但它是验收文档自己的附件。
+    const viewRelative = path.join(DOC_ROOT, cleaned)
+    if (fs.existsSync(viewRelative) && fs.statSync(viewRelative).isFile()) return { file: viewRelative }
+    const viewHits = buildViewIndex().get(path.basename(cleaned)) ?? []
+    if (viewHits.length === 1) return { file: viewHits[0] }
+    return { missing: '文件不存在' }
+  }
   // 同名多份时按「层级最浅」消歧（文档写 editor.tsx 时指的是 src/client/editor.tsx，不是 src/client/kafka/editor.tsx）；
   // 层级并列仍算未消歧，不猜。
   const depth = (file) => rel(file).split('/').length
@@ -634,6 +656,14 @@ const UNCOVERED = [
 
 const baselineKey = row => `${row.status} :: ${row.doc} :: ${row.target} :: ${row.fragment ?? ''}`
 
+/**
+ * 棘轮键（P1 门禁收敛）：四类阻断（MISMATCH/DRIFT/NO-FRAGMENT/FILE-MISSING）全部参与，
+ * 去掉行号后再比对——代码位移只会让同一个锚点换行号，不应被算成「新增债务」。
+ * 与 MISMATCH 基线不同，棘轮不豁免任何类别，只拦「新增」，存量必须单调减少。
+ */
+const ratchetKey = row => `${row.status} :: ${row.doc} :: ${String(row.target).replace(/L?\d+(?:\s*[-–—]\s*L?\d+)?/g, '#')} :: ${row.fragment ?? ''}`
+const RATCHET = 'verify-report/anchors-ratchet.json'
+
 const resolvePath = (value, fallback) => path.resolve(ROOT, value ?? fallback)
 
 function loadBaseline(file) {
@@ -676,6 +706,8 @@ function main() {
   const showAll = flag('--all')
   const updateBaseline = flag('--update-baseline')
   const useBaseline = flag('--baseline')
+  const updateRatchet = flag('--update-ratchet')
+  const useRatchet = flag('--ratchet')
 
   const baseIndex = buildBaseIndex()
   const registry = loadFinalLines()
@@ -697,6 +729,45 @@ function main() {
     writeBaseline(file, items)
     console.log(`基线已写入 ${rel(file)}：${items.length} 条 MISMATCH（键 = 状态 + 文件 + 锚点 + 期望片段，不含行号）；DRIFT/NO-FRAGMENT/FILE-MISSING 不允许进入豁免基线`)
     return 0
+  }
+
+  if (updateRatchet) {
+    const file = resolvePath(valueOf('--update-ratchet'), RATCHET)
+    const items = [...new Set(anchorsBlockingRows(anchors).map(ratchetKey))].sort()
+    writeBaseline(file, items)
+    console.log(`棘轮基线已写入 ${rel(file)}：${items.length} 条阻断（MISMATCH ${mismatches.length} / DRIFT ${drifts.length} / NO-FRAGMENT ${noFragment.length} / FILE-MISSING ${missing.length}）；键已去行号，只用于拦「新增」`)
+    return 0
+  }
+
+  if (useRatchet) {
+    const file = resolvePath(valueOf('--ratchet'), RATCHET)
+    const frozen = loadBaseline(file)
+    if (!frozen) {
+      console.error(`棘轮基线不存在：${rel(file)}；先跑 npm run anchors:check:ratchet:update`)
+      return 1
+    }
+    const blocking = anchorsBlockingRows(anchors)
+    const current = new Set(blocking.map(ratchetKey))
+    const added = [...current].filter(key => !frozen.has(key)).sort()
+    const fixed = [...frozen].filter(key => !current.has(key)).sort()
+    if (asJson) {
+      console.log(JSON.stringify({
+        ratchet: rel(file), frozen: frozen.size, current: current.size,
+        totals: { mismatch: mismatches.length, drift: drifts.length, noFragment: noFragment.length, missing: missing.length },
+        added, fixed,
+      }, null, 2))
+    } else {
+      console.log(`棘轮比对：${rel(file)}`)
+      console.log(`存量 ${frozen.size} 条 / 当前 ${current.size} 条 → 新增 ${added.length} 条，减少 ${fixed.length} 条`)
+      console.log(`分项 MISMATCH=${mismatches.length} / DRIFT=${drifts.length} / NO-FRAGMENT=${noFragment.length} / FILE-MISSING=${missing.length}`)
+      if (added.length) {
+        console.log(`\n【新增阻断 ${added.length}】拦下（棘轮不允许新增，必须修掉或先经人工裁决归档）`)
+        for (const key of added) console.log(`+ ${key}`)
+      }
+      if (fixed.length) console.log(`\n【已修掉 ${fixed.length}】（存量单调减少，允许；需要重冻基线时跑 npm run anchors:check:ratchet:update）`)
+      console.log(`\n说明：棘轮只拦新增，不代表文档锚点已全绿；严格闸门仍是 \`npm run anchors:check\`（当前 ${blocking.length} 项阻断清零前保持红）`)
+    }
+    return added.length ? 1 : 0
   }
 
   if (useBaseline) {

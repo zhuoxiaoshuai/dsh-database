@@ -93,7 +93,7 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 | 场景 | 设计值（出处） | 当前实现 | 判定 |
 |---|---|---|---|
 | 结果网格内 Ctrl+F | 打开网格查找条，作用域 `.db-grid-scroll`（`spec-v2` **L684 / L694**；锚点失实已勘误：原记 L662 为空行） | `query-result-grid.tsx` 有 window capture 监听，但 `onKey` 里「焦点在编辑器」直接 return；`inFrame = frame.contains(active) \|\| frame.matches(':hover')` | 需真机复验：焦点在网格内按 Ctrl+F 是否真的能开 |
-| 编辑器内 Ctrl+F | 设计 L664 写「不绑，避让宿主」 | 已落地 `searchKeymap`（`editor.tsx` L191；锚点失实已勘误：原记 L147 现为 `dialect: Dialect`），宿主实测不消费 | **已裁决 DG-03，按落地状态判** |
+| 编辑器内 Ctrl+F | 设计 L664 写「不绑，避让宿主」 | 已落地 `searchKeymap`（`editor.tsx` L60；锚点失实已勘误：原记 L147 现为 `dialect: Dialect`），宿主实测不消费 | **已裁决 DG-03，按落地状态判** |
 | 编辑器内 Ctrl+Alt+F | 打开查找/替换浮层 | 正常 | 一致 |
 
 **DEV-N3 已裁决（DG-03，2026-11-15）**：设计写「Ctrl+F 让给宿主」，真机实测宿主 `preventDefault` 调用 0 次、`defaultPrevented` 全程 false，前提被推翻。裁定：Ctrl+F 打开编辑器查找（CodeMirror 官方 `searchKeymap`），Ctrl+Alt+F 保留兼容。已落地：
@@ -112,7 +112,7 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 |---|---|---|---|---|
 | 数据库框打开时变空 | 打开下拉即清空 `value` 进入搜索态，显示 placeholder「数据库」——这是**设计内的搜索态**，但叠加问题 1 的宽度塌陷，看起来像「框空了」 | 宽度 117 → 67.33 与「显示 placeholder」同时发生 | 设计未定义「打开即清空」；`main-v2` L156-164 的 picker 是「按钮 + 值文本」结构，不是输入框（`.picker{display:flex;align-items:center;gap:4px`） | m04 |
 | 表结构长期显示占位符 | 表结构选项随当前 schema 的表列表为空而变空，下拉里只有一项「没有匹配项。」（高 26） | `sql-toolbar-schema-table.tsx` L69 `placeholder="数据库"`、L81 `placeholder="表"`（实测两处）；真机该状态下下拉仅 1 项 | main-v2 第 820 / 823 行只有**两个** picker（库/表），无第三个；原记 L718-742 实为左树节点 DOM，已勘误 | m04（取值）+ m10（schema-cache 数据源） |
-| 第三个「查询」picker 取值 | `sql-toolbar-template-picker.tsx` L55 打开即 `load('')` 拉全量（锚点失实已勘误：原记 L49 现为 `setError(...)`）；L87-88 只有 `<strong title>` / `<small title>`，**无版本徽标**；**已勘误：无 20 项上限**（原记 L78 `items.slice(0, 20)` 全仓 0 命中，属凭空判据，已删；实际上限在 host 侧 `sql-template-similarity.ts:148` 的 `.slice(0, 30)`，客户端不截断） | 弹层宽 320（比库/表还宽 40） | `main-v2` L820 / L823 命令条上只有库/表两个 `.picker`，**无第三个 picker、也无查询项版本 tag**（L672-675 实为任务条 `.task-new`，已勘误；原记 L718-742 实为左树节点 DOM，一并勘误）；实现同样无版本徽标 → 判据：**不得出现版本 tag** | m04 |
+| 第三个「查询」picker 取值 | `sql-toolbar-template-picker.tsx` L57 打开即 `load('')` 拉全量（锚点失实已勘误：原记 L49 现为 `setError(...)`）；L87-88 只有 `<strong title>` / `<small title>`，**无版本徽标**；**已勘误：无 20 项上限**（原记 L78 `items.slice(0, 20)` 全仓 0 命中，属凭空判据，已删；实际上限在 host 侧 `sql-template-similarity.ts:162` 的 `.slice(0, 30)`，客户端不截断） | 弹层宽 320（比库/表还宽 40） | `main-v2` L820 / L823 命令条上只有库/表两个 `.picker`，**无第三个 picker、也无查询项版本 tag**（L672-675 实为任务条 `.task-new`，已勘误；原记 L718-742 实为左树节点 DOM，一并勘误）；实现同样无版本徽标 → 判据：**不得出现版本 tag** | m04 |
 
 **DEV-N2 已裁决（DG-04）**：保留第三个「查询」picker。用户在用它，反馈是「选不对」不是多余；设计只画两个记为设计缺口（`deviations.md` D17）。要求三个 picker 各自定宽（117/82）且取值正确：查询集合 = 左树查询分组；**不要求版本 tag**（设计稿与本实现均无此元素，判据为「不得出现」）。
 
@@ -155,7 +155,7 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 | 项 | 当前 | 设计值（出处） | 归属 |
 |---|---|---|---|
 | 结构 | `connection-tree-list.tsx` 工具条**单行**：`SearchField` + `Plus(16)` / `FolderPlus(14)` / `RefreshCw(14)` | 两行：`.side-head` 26（`main-v2` L119）+ `.side-search` 24（L119） | m01 |
-| 工具条盒 | `style.css` L586 `gap:4px; padding:6px 8px; border-bottom` | 设计两行各自高度，无 6px 上下 padding | m01 |
+| 工具条盒 | `style.css` L645 `gap:4px; padding:6px 8px; border-bottom` | 设计两行各自高度，无 6px 上下 padding | m01 |
 | 内部 input | L522 `padding:0; border:0`（把输入框边框抹掉） | L115-116 搜索框自身 1px 边、padding 0 6、gap 5 | m01 |
 | 高度 | L1685-1686 高 **24** | 24 ✓ 但被塞进单行致总高 = 6+24+6+1 = 37 | m01 |
 | 冲突规则 | L523 `.db-object-sidebar .db-catalog-search{padding:8px 10px}` 与 L521 打架 | — | m01 |
@@ -175,7 +175,7 @@ Ctrl+Alt+F 则完全正常：`.cm-search` 1 个、浮层 324.7×70、2 个输入
 
 - 缩进步长 14px，**与设计一致**（`main-v2` L128：`padding-left = 8 + depth*14`，箭头列 14）。
 - **连接线数量 = 0**：所有 `.db-tree-row` / `.db-tree-folder-row` 的 `::before` / `::after` 计算值均为 `content:none`、`background-image:none`、`border-left:0`；CSS 里也没有任何阶层线规则。
-- 结构：`.db-tree-folder-row`(relative) > `.db-tree-branch.is-open` > `.db-tree-row` + `.db-tree-kids{margin-left:var(--db-tree-indent)`（`style.css` L597）。
+- 结构：`.db-tree-folder-row`(relative) > `.db-tree-branch.is-open` > `.db-tree-row` + `.db-tree-kids{margin-left:var(--db-tree-indent)`（`style.css` L656）。
 - **`.db-tree-folder-row` 是块级容器，rect 高度包含全部子行**（kafka 80、redis 60、aaa 160）→ 悬浮/拖拽高亮覆盖整棵子树，子行没有独立于父块的视觉边界。
 
 ### 8.2 为什么看起来一样
