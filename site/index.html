@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH Database · 对话里的数据库工作台</title>
+<meta name="description" content="在 DeepSeek Harness 对话右侧边栏连接 MySQL、Oracle、Redis、Kafka 与 Nacos，浏览对象、执行查询，并与 AI 共享查询编辑器。">
+<style>
+  :root {
+    --bg: #080a0e;
+    --bg-soft: #0d1117;
+    --surface: #11161f;
+    --surface-2: #151b26;
+    --line: #212a37;
+    --line-soft: #18202b;
+    --text: #e8eef6;
+    --muted: #8d9aad;
+    --dim: #5d6a7c;
+    --accent: #45d9c4;
+    --accent-soft: rgba(69, 217, 196, 0.12);
+    --violet: #8b8cf7;
+    --amber: #f2b95c;
+    --radius: 14px;
+    --maxw: 1180px;
+    --font: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  a { color: inherit; text-decoration: none; }
+
+  .wrap {
+    width: 100%;
+    max-width: var(--maxw);
+    margin: 0 auto;
+    padding: 0 28px;
+  }
+
+  /* 背景网格与光晕 */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+      radial-gradient(900px 500px at 12% -8%, rgba(69, 217, 196, 0.10), transparent 62%),
+      radial-gradient(800px 520px at 88% 6%, rgba(139, 140, 247, 0.11), transparent 60%),
+      linear-gradient(180deg, #080a0e 0%, #080a0e 55%, #070910 100%);
+  }
+
+  .backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(circle at 50% 0%, #000 0%, transparent 78%);
+  }
+
+  .mono-label {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  /* 顶部导航 */
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    border-bottom: 1px solid transparent;
+    transition: background 0.25s ease, border-color 0.25s ease;
+  }
+
+  .nav.is-scrolled {
+    background: rgba(8, 10, 14, 0.82);
+    backdrop-filter: blur(14px);
+    border-bottom-color: var(--line-soft);
+  }
+
+  .nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 68px;
+    gap: 24px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    font-size: 15.5px;
+  }
+
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    border: 1px solid rgba(69, 217, 196, 0.45);
+    background: linear-gradient(145deg, rgba(69, 217, 196, 0.22), rgba(139, 140, 247, 0.18));
+    position: relative;
+    flex: none;
+  }
+
+  .brand-mark::before,
+  .brand-mark::after {
+    content: "";
+    position: absolute;
+    background: var(--accent);
+    border-radius: 2px;
+    opacity: 0.9;
+  }
+
+  .brand-mark::before { width: 10px; height: 2px; left: 7px; top: 9px; }
+  .brand-mark::after { width: 6px; height: 2px; left: 7px; top: 14px; }
+
+  .brand em {
+    font-style: normal;
+    color: var(--dim);
+    font-weight: 500;
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 30px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .nav-links a:hover { color: var(--text); }
+
+  .nav-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 9px 16px;
+    border-radius: 9px;
+    border: 1px solid rgba(69, 217, 196, 0.4);
+    color: var(--accent);
+    background: var(--accent-soft);
+    transition: transform 0.2s ease, background 0.2s ease;
+  }
+
+  .nav-cta:hover { background: rgba(69, 217, 196, 0.2); transform: translateY(-1px); }
+
+  .nav-toggle {
+    display: none;
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Hero */
+  .hero {
+    padding: 96px 0 84px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 64px;
+    align-items: center;
+  }
+
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 26px;
+  }
+
+  .pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.022);
+    white-space: nowrap;
+  }
+
+  .pill.is-live {
+    color: var(--accent);
+    border-color: rgba(69, 217, 196, 0.32);
+    background: var(--accent-soft);
+  }
+
+  .pill.is-live::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-right: 7px;
+    vertical-align: 1px;
+    box-shadow: 0 0 0 3px rgba(69, 217, 196, 0.16);
+  }
+
+  h1 {
+    font-size: clamp(38px, 5.2vw, 62px);
+    line-height: 1.08;
+    letter-spacing: -0.035em;
+    font-weight: 700;
+    margin: 0 0 22px;
+  }
+
+  h1 .grad {
+    background: linear-gradient(100deg, var(--accent) 0%, #6ee7d8 38%, var(--violet) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .lede {
+    font-size: 17px;
+    color: var(--muted);
+    max-width: 540px;
+    margin: 0 0 32px;
+  }
+
+  .lede strong { color: var(--text); font-weight: 600; }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 34px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 13px 22px;
+    border-radius: 10px;
+    font-size: 14.5px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  }
+
+  .btn-primary {
+    color: #04120f;
+    background: linear-gradient(180deg, #63e6d3, var(--accent));
+    box-shadow: 0 10px 30px -12px rgba(69, 217, 196, 0.7);
+  }
+
+  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 16px 36px -14px rgba(69, 217, 196, 0.8); }
+
+  .btn-ghost {
+    color: var(--text);
+    border-color: var(--line);
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .btn-ghost:hover { background: rgba(255, 255, 255, 0.06); transform: translateY(-2px); }
+
+  .hero-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 34px;
+    padding-top: 26px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .stat b {
+    display: block;
+    font-size: 22px;
+    letter-spacing: -0.02em;
+    font-weight: 650;
+    line-height: 1.3;
+  }
+
+  .stat span { font-size: 12.5px; color: var(--dim); }
+
+  /* 终端卡片 */
+  .console {
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: linear-gradient(180deg, #101620 0%, #0b0f16 100%);
+    box-shadow: 0 40px 90px -40px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    overflow: hidden;
+  }
+
+  .console-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line-soft);
+    background: rgba(255, 255, 255, 0.016);
+  }
+
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #2b3544; }
+  .dot.r { background: #ff6b6b55; }
+  .dot.y { background: #ffd16655; }
+  .dot.g { background: #63e6d355; }
+
+  .console-title {
+    margin-left: 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--dim);
+    letter-spacing: 0.05em;
+  }
+
+  .console-body { padding: 16px 16px 20px; font-family: var(--mono); font-size: 12.5px; }
+
+  .tree-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    color: var(--muted);
+  }
+
+  .tree-row:hover { background: rgba(255, 255, 255, 0.035); }
+
+  .tree-row.active {
+    background: rgba(69, 217, 196, 0.09);
+    color: var(--text);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .tree-indent { padding-left: 26px; }
+  .tree-indent-2 { padding-left: 48px; }
+
+  .tag {
+    margin-left: auto;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    color: var(--dim);
+    text-transform: uppercase;
+  }
+
+  .tag.sit { color: var(--accent); border-color: rgba(69, 217, 196, 0.3); background: var(--accent-soft); }
+  .tag.uat { color: var(--violet); border-color: rgba(139, 140, 247, 0.3); background: rgba(139, 140, 247, 0.1); }
+
+  .console-sql {
+    margin-top: 14px;
+    padding: 13px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line-soft);
+    background: #080b11;
+    color: #b7c7db;
+    line-height: 1.9;
+    overflow-x: auto;
+  }
+
+  .console-sql .kw { color: var(--violet); }
+  .console-sql .num { color: var(--amber); }
+  .console-sql .cursor {
+    display: inline-block;
+    width: 7px;
+    height: 13px;
+    background: var(--accent);
+    vertical-align: -2px;
+    animation: blink 1.1s steps(1) infinite;
+  }
+
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .console-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 13px;
+    font-size: 11.5px;
+    color: var(--dim);
+  }
+
+  .console-foot .ok { color: var(--accent); }
+
+  /* 通用区块 */
+  section { padding: 88px 0; }
+
+  .section-head { max-width: 640px; margin-bottom: 46px; }
+
+  .section-head h2 {
+    font-size: clamp(25px, 3vw, 34px);
+    letter-spacing: -0.025em;
+    font-weight: 680;
+    margin: 12px 0 12px;
+  }
+
+  .section-head p { color: var(--muted); margin: 0; font-size: 15.5px; }
+
+  /* 数据源 */
+  .sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .source-chip {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 18px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    transition: border-color 0.2s ease, transform 0.2s ease;
+  }
+
+  .source-chip:hover { border-color: rgba(69, 217, 196, 0.4); transform: translateY(-2px); }
+
+  .source-initial {
+    width: 34px;
+    height: 34px;
+    flex: none;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid rgba(69, 217, 196, 0.24);
+  }
+
+  .source-initial.violet { color: var(--violet); background: rgba(139, 140, 247, 0.12); border-color: rgba(139, 140, 247, 0.26); }
+  .source-initial.amber { color: var(--amber); background: rgba(242, 185, 92, 0.1); border-color: rgba(242, 185, 92, 0.26); }
+
+  .source-meta b { display: block; font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; }
+  .source-meta span { font-size: 12px; color: var(--dim); }
+
+  /* 功能卡片 */
+  .features {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 14px;
+  }
+
+  .feature {
+    grid-column: span 2;
+    position: relative;
+    padding: 26px 24px 28px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0.008));
+    overflow: hidden;
+  }
+
+  .feature.wide { grid-column: span 3; }
+
+  .feature::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(420px 180px at 12% 0%, rgba(69, 217, 196, 0.09), transparent 70%);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+
+  .feature:hover { border-color: rgba(69, 217, 196, 0.34); }
+  .feature:hover::after { opacity: 1; }
+
+  .feature-index {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+    letter-spacing: 0.14em;
+  }
+
+  .feature h3 {
+    font-size: 16.5px;
+    margin: 12px 0 9px;
+    font-weight: 640;
+    letter-spacing: -0.01em;
+  }
+
+  .feature p { margin: 0; font-size: 13.8px; color: var(--muted); line-height: 1.75; }
+
+  /* 权限矩阵 */
+  .matrix-wrap {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+  }
+
+  .matrix {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.6px;
+  }
+
+  .matrix th, .matrix td {
+    padding: 14px 18px;
+    text-align: left;
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: middle;
+  }
+
+  .matrix thead th {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--dim);
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .matrix tbody tr:last-child td { border-bottom: none; }
+  .matrix tbody tr:hover td { background: rgba(255, 255, 255, 0.02); }
+  .matrix td:first-child { color: var(--text); font-weight: 500; }
+
+  .state { display: inline-flex; align-items: center; gap: 7px; font-size: 12.8px; color: var(--muted); }
+  .state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: none; }
+  .state.ok { color: #a8e6c9; }
+  .state.ok::before { background: var(--accent); box-shadow: 0 0 0 3px rgba(69, 217, 196, 0.14); }
+  .state.warn { color: #f3d19a; }
+  .state.warn::before { background: var(--amber); }
+  .state.off { color: #7c8798; }
+  .state.off::before { background: #3c4655; }
+
+  .matrix-note {
+    padding: 14px 18px;
+    font-size: 12.5px;
+    color: var(--dim);
+    background: rgba(255, 255, 255, 0.014);
+    border-top: 1px solid var(--line-soft);
+  }
+
+  /* 安装 */
+  .install-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 18px;
+    align-items: start;
+  }
+
+  .code-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: #080b11;
+    overflow: hidden;
+  }
+
+  .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 15px;
+    border-bottom: 1px solid var(--line-soft);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--dim);
+    text-transform: uppercase;
+  }
+
+  .copy-btn {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease;
+  }
+
+  .copy-btn:hover { color: var(--accent); border-color: rgba(69, 217, 196, 0.4); }
+  .copy-btn.is-done { color: var(--accent); border-color: rgba(69, 217, 196, 0.4); }
+
+  .code-body {
+    margin: 0;
+    padding: 18px 18px 20px;
+    font-family: var(--mono);
+    font-size: 12.8px;
+    line-height: 1.85;
+    color: #c3d2e4;
+    overflow-x: auto;
+    white-space: pre;
+  }
+
+  .code-body .c { color: #5f6f84; }
+  .code-body .a { color: var(--accent); }
+
+  .steps { display: grid; gap: 12px; }
+
+  .step {
+    display: flex;
+    gap: 14px;
+    padding: 16px 18px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  .step-n {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    padding-top: 2px;
+    flex: none;
+  }
+
+  .step b { display: block; font-size: 13.8px; font-weight: 600; margin-bottom: 3px; }
+  .step span { font-size: 12.8px; color: var(--muted); }
+
+  /* CTA */
+  .cta {
+    margin-top: 20px;
+    padding: 58px 40px;
+    border-radius: 20px;
+    border: 1px solid rgba(69, 217, 196, 0.22);
+    background:
+      radial-gradient(600px 240px at 20% 0%, rgba(69, 217, 196, 0.13), transparent 70%),
+      radial-gradient(600px 260px at 85% 100%, rgba(139, 140, 247, 0.12), transparent 70%),
+      var(--bg-soft);
+    text-align: center;
+  }
+
+  .cta h2 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.025em; margin: 0 0 12px; }
+  .cta p { color: var(--muted); margin: 0 auto 26px; max-width: 560px; font-size: 15px; }
+  .cta .hero-actions { justify-content: center; margin-bottom: 0; }
+
+  /* 页脚 */
+  footer {
+    border-top: 1px solid var(--line-soft);
+    padding: 34px 0 46px;
+    margin-top: 16px;
+  }
+
+  .foot-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    font-size: 12.8px;
+    color: var(--dim);
+  }
+
+  .foot-links { display: flex; gap: 22px; flex-wrap: wrap; }
+  .foot-links a:hover { color: var(--text); }
+
+  /* 滚动出现 */
+  .reveal {
+    opacity: 0;
+    transform: translateY(18px);
+    transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .reveal.is-in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .reveal { opacity: 1; transform: none; transition: none; }
+    .console-sql .cursor { animation: none; }
+  }
+
+  /* 响应式 */
+  @media (max-width: 980px) {
+    .hero { grid-template-columns: 1fr; gap: 46px; padding-top: 64px; }
+    .features { grid-template-columns: repeat(2, 1fr); }
+    .feature, .feature.wide { grid-column: span 1; }
+    .install-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 760px) {
+    .nav-links {
+      position: absolute;
+      top: 68px;
+      left: 0;
+      right: 0;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      padding: 14px 24px 20px;
+      background: rgba(8, 10, 14, 0.97);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--line-soft);
+      display: none;
+    }
+    .nav-links.is-open { display: flex; }
+    .nav-links a { padding: 10px 0; }
+    .nav-toggle { display: inline-flex; }
+    .nav-cta { display: none; }
+    .hero { padding: 52px 0 60px; }
+    section { padding: 64px 0; }
+    .matrix th, .matrix td { padding: 12px 13px; font-size: 12.8px; }
+    .cta { padding: 44px 22px; }
+    .hero-stats { gap: 24px; }
+  }
+
+  @media (max-width: 520px) {
+    .features { grid-template-columns: 1fr; }
+    .wrap { padding: 0 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true"></span>
+      DSH Database <em>/ 工作台</em>
+    </a>
+    <nav class="nav-links" id="navLinks">
+      <a href="#sources">数据源</a>
+      <a href="#features">功能</a>
+      <a href="#permissions">权限</a>
+      <a href="#install">安装</a>
+    </nav>
+    <a class="nav-cta" href="#install">开始安装</a>
+    <button class="nav-toggle" id="navToggle" type="button" aria-label="展开导航" aria-expanded="false" aria-controls="navLinks">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path d="M2 5h14M2 9h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <!-- Hero -->
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <div class="pill-row">
+          <span class="pill is-live">MIT License</span>
+          <span class="pill">written entirely with AI</span>
+          <span class="pill">Node.js 24+</span>
+        </div>
+        <h1>把数据库<br><span class="grad">搬进对话侧边栏</span></h1>
+        <p class="lede">
+          在 DeepSeek Harness 对话右侧直接连接 <strong>MySQL、Oracle、Redis、Kafka 与 Nacos</strong>。
+          浏览对象、执行查询、维护 SQL 结果网格，并和 AI 共享同一个查询编辑器。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#install">
+            安装插件
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path d="M3 11L11 3M11 3H5M11 3v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+          <a class="btn btn-ghost" href="#features">查看功能</a>
+        </div>
+        <div class="hero-stats">
+          <div class="stat"><b>5</b><span>数据源</span></div>
+          <div class="stat"><b>20</b><span>并发逻辑连接</span></div>
+          <div class="stat"><b>5</b><span>SQL 物理会话</span></div>
+          <div class="stat"><b>SIT / UAT / PVT</b><span>分级权限</span></div>
+        </div>
+      </div>
+
+      <div class="console" aria-hidden="true">
+        <div class="console-bar">
+          <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+          <span class="console-title">dsh · database panel</span>
+        </div>
+        <div class="console-body">
+          <div class="tree-row active">
+            <span>▾ 我的连接</span>
+            <span class="tag sit">SIT</span>
+          </div>
+          <div class="tree-row tree-indent">◆ mysql-prod-copy <span class="tag">3306</span></div>
+          <div class="tree-row tree-indent-2">▾ app_db</div>
+          <div class="tree-row tree-indent-2" style="padding-left:70px">▸ orders</div>
+          <div class="tree-row tree-indent">◆ oracle-sit <span class="tag uat">UAT</span></div>
+          <div class="tree-row tree-indent">◆ redis-cache <span class="tag">DB0</span></div>
+          <div class="tree-row tree-indent">◆ kafka-cluster <span class="tag">3 brokers</span></div>
+          <div class="tree-row tree-indent">◆ nacos-2.4.3 <span class="tag">DEFAULT</span></div>
+
+          <div class="console-sql">
+            <div><span class="kw">SELECT</span> id, <span class="kw">COUNT</span>(*) <span class="kw">FROM</span> orders</div>
+            <div><span class="kw">WHERE</span> created_at &gt; <span class="num">'2026-11-01'</span></div>
+            <div><span class="kw">GROUP BY</span> id <span class="kw">LIMIT</span> <span class="num">100</span>;<span class="cursor"></span></div>
+          </div>
+          <div class="console-foot">
+            <span class="ok">✓ 200 rows</span>
+            <span>· 42 ms</span>
+            <span>· AI Query 已同步</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 数据源 -->
+  <section id="sources">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="mono-label">01 — Data Sources</div>
+        <h2>一个面板，五种基础设施</h2>
+        <p>共用连接外壳、页签、编辑器与操作记录；SQL、Redis、Kafka 共享查询、AI Query、历史与知识入口。</p>
+      </div>
+      <div class="sources reveal">
+        <div class="source-chip">
+          <span class="source-initial">My</span>
+          <div class="source-meta"><b>MySQL</b><span>库表浏览 · 分页 · 执行计划</span></div>
+        </div>
+        <div class="source-chip">
+          <span class="source-initial">Or</span>
+          <div class="source-meta"><b>Oracle</b><span>Schema · DUAL · 结构浏览</span></div>
+        </div>
+        <div class="source-chip">
+          <span class="source-initial violet">Re</span>
+          <div class="source-meta"><b>Redis</b><span>Key / TTL · 类型 · 单命令控制台</span></div>
+        </div>
+        <div class="source-chip">
+          <span class="source-initial amber">Ka</span>
+          <div class="source-meta"><b>Kafka</b><span>分区水位 · Lag · 有界检索</span></div>
+        </div>
+        <div class="source-chip">
+          <span class="source-initial">Na</span>
+          <div class="source-meta"><b>Nacos 2.4.3</b><span>配置 · 历史 Diff · 服务实例</span></div>
+        </div>
+        <div class="source-chip">
+          <span class="source-initial amber">OB</span>
+          <div class="source-meta"><b>OceanBase (候选)</b><span>JDBC 桥接 · 需本机 Java</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 功能 -->
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="mono-label">02 — Capabilities</div>
+        <h2>为真实排障场景设计</h2>
+        <p>不只是能连上。连接生命周期彼此隔离，写入有确认，失败有回执，历史有快照。</p>
+      </div>
+      <div class="features">
+        <article class="feature wide reveal">
+          <div class="feature-index">01 / QUERY</div>
+          <h3>SQL 工作台与结果网格</h3>
+          <p>对象页签、SQL 批量执行、执行计划与网格维护；格式化选中文本时可自动把 <code>A001 A002</code> 转成 IN 条件列表，且永远不执行 SQL。</p>
+        </article>
+        <article class="feature wide reveal">
+          <div class="feature-index">02 / AI</div>
+          <h3>与 AI 共享同一个编辑器</h3>
+          <p>点击「接管」即可阻止 AI 覆盖文本，编辑完「归还 AI」继续协作。AI 与人工是两个独立入口，目标与权限执行前可核查。</p>
+        </article>
+        <article class="feature reveal">
+          <div class="feature-index">03 / ISOLATION</div>
+          <h3>连接级隔离</h3>
+          <p>A 连接时 B 可查询或断开，后台完成不打断当前工作区。失败登录保留离线档案供修正。</p>
+        </article>
+        <article class="feature reveal">
+          <div class="feature-index">04 / RECOVERY</div>
+          <h3>退避式自动恢复</h3>
+          <p>0.5 / 1 / 2 / 5 / 15 / 30 / 60 秒退避加抖动；认证与证书错误立即停止重连。</p>
+        </article>
+        <article class="feature reveal">
+          <div class="feature-index">05 / KAFKA</div>
+          <h3>有界读取与 SIT 修复</h3>
+          <p>Topic / Group、分区水位、Lag 与消息预览；写操作需人工确认，SIT 之外默认关闭。</p>
+        </article>
+        <article class="feature reveal">
+          <div class="feature-index">06 / NACOS</div>
+          <h3>配置发布与历史 Diff</h3>
+          <p>命名空间、Data ID 检索、YAML/JSON/Properties/XML 校验，发布前必须预览确认。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 权限 -->
+  <section id="permissions">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="mono-label">03 — Permissions</div>
+        <h2>环境分级，写操作有闸门</h2>
+        <p>同一个插件，三种环境语义。AI 写入被限制在 SIT，网格编辑必须人工预览确认。</p>
+      </div>
+      <div class="matrix-wrap reveal">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th scope="col">操作</th>
+              <th scope="col">SIT</th>
+              <th scope="col">UAT / PVT</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>人工 SQL / 接管共同编辑</td>
+              <td><span class="state ok">数据库账号权限内</span></td>
+              <td><span class="state ok">数据库账号权限内</span></td>
+            </tr>
+            <tr>
+              <td>AI SQL</td>
+              <td><span class="state ok">读 + DML</span></td>
+              <td><span class="state warn">只读</span></td>
+            </tr>
+            <tr>
+              <td>网格编辑 / 结构化 DDL</td>
+              <td><span class="state warn">人工预览确认</span></td>
+              <td><span class="state off">禁用</span></td>
+            </tr>
+            <tr>
+              <td>人工 Redis 控制台</td>
+              <td><span class="state ok">受 ACL 与命令校验</span></td>
+              <td><span class="state ok">受 ACL 与命令校验</span></td>
+            </tr>
+            <tr>
+              <td>AI Redis <code>redis_execute</code></td>
+              <td><span class="state ok">结构化读 + 执行</span></td>
+              <td><span class="state warn">结构化读</span></td>
+            </tr>
+            <tr>
+              <td>Kafka 读取 / 写入</td>
+              <td><span class="state ok">读取 · 确认后写入</span></td>
+              <td><span class="state warn">读取 · 写入禁用</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="matrix-note">UAT / PVT 不阻止人工写入，请使用只读账号或 Redis ACL 兜底。中断的写入可能被标记为「未知」，永远不会自动重放。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 安装 -->
+  <section id="install">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div class="mono-label">04 — Install</div>
+        <h2>两条命令，重启即用</h2>
+        <p>仓库不附带 <code>lib/</code>，请从 Release 安装，不要用 <code>github:</code> 源。</p>
+      </div>
+      <div class="install-grid">
+        <div class="code-card reveal">
+          <div class="code-head">
+            <span>web profile</span>
+            <button class="copy-btn" id="copyBtn" type="button" data-copy="dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz">复制</button>
+          </div>
+          <pre class="code-body"><span class="c"># 安装插件</span>
+dsh plugin --profile web add <span class="a">https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz</span>
+
+<span class="c"># 重启 web 服务后生效</span>
+dsh web</pre>
+        </div>
+        <div class="steps reveal">
+          <div class="step">
+            <span class="step-n">01</span>
+            <div><b>安装并重启</b><span>安装后必须重启目标 profile。</span></div>
+          </div>
+          <div class="step">
+            <span class="step-n">02</span>
+            <div><b>打开 Database 页签</b><span>在对话右侧边栏，点「＋」新增连接。</span></div>
+          </div>
+          <div class="step">
+            <span class="step-n">03</span>
+            <div><b>选择环境</b><span>填写地址与凭据，选择 SIT / UAT / PVT。</span></div>
+          </div>
+          <div class="step">
+            <span class="step-n">04</span>
+            <div><b>测试并连接</b><span>测试只校验配置，不会保存连接。</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <div class="wrap">
+    <div class="cta reveal">
+      <div class="mono-label" style="margin-bottom:14px">Built entirely with AI</div>
+      <h2>把下一个查询，放进对话里</h2>
+      <p>MySQL、Oracle、Redis、Kafka 与 Nacos 共用一套连接外壳、编辑器与权限模型。</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/zhuoxiaoshuai/dsh-database" target="_blank" rel="noopener noreferrer">
+          查看 GitHub 仓库
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M3 11L11 3M11 3H5M11 3v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
+        <a class="btn btn-ghost" href="#install">回到安装</a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot-inner">
+    <span>DSH Database · MIT License · v0.1.0-alpha.12</span>
+    <div class="foot-links">
+      <a href="https://github.com/zhuoxiaoshuai/dsh-database" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/zhuoxiaoshuai/dsh-database/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      <a href="#permissions">权限说明</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    "use strict";
+
+    var nav = document.getElementById("nav");
+    var navLinks = document.getElementById("navLinks");
+    var navToggle = document.getElementById("navToggle");
+
+    // 滚动时给导航加背景
+    function onScroll() {
+      if (window.scrollY > 12) {
+        nav.classList.add("is-scrolled");
+      } else {
+        nav.classList.remove("is-scrolled");
+      }
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    // 移动端导航
+    if (navToggle && navLinks) {
+      navToggle.addEventListener("click", function () {
+        var open = navLinks.classList.toggle("is-open");
+        navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      navLinks.addEventListener("click", function (event) {
+        if (event.target.tagName === "A") {
+          navLinks.classList.remove("is-open");
+          navToggle.setAttribute("aria-expanded", "false");
+        }
+      });
+    }
+
+    // 复制安装命令
+    var copyBtn = document.getElementById("copyBtn");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", function () {
+        var text = copyBtn.getAttribute("data-copy") || "";
+        var done = function () {
+          copyBtn.textContent = "已复制";
+          copyBtn.classList.add("is-done");
+          window.setTimeout(function () {
+            copyBtn.textContent = "复制";
+            copyBtn.classList.remove("is-done");
+          }, 1600);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () { copyBtn.textContent = "复制失败"; });
+        } else {
+          copyBtn.textContent = "请手动复制";
+        }
+      });
+    }
+
+    // 滚动出现动画
+    var revealItems = document.querySelectorAll(".reveal");
+    var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion || !("IntersectionObserver" in window)) {
+      revealItems.forEach(function (el) { el.classList.add("is-in"); });
+      return;
+    }
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-in");
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: "0px 0px -8% 0px" });
+    revealItems.forEach(function (el) { observer.observe(el); });
+  })();
+</script>
+</body>
+</html>

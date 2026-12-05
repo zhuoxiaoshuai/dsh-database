@@ -149,7 +149,7 @@ node <repo>/../plugin-installer/scripts/pack-core.mjs database --no-exe --instal
 3. `install.cmd:422-425` 把 tgz 再复制进 `%USERPROFILE%\.dsh\plugin-inbox\dsh-database-<版本>-<tgz哈希前12位>\dsh-database-<版本>.tgz`，随后 `:271-282` 用宿主自带 pnpm 执行 `pnpm add <该 tgz>`；`:635-655` 读安装目录 `package.json` 校验版本。
 4. 因此安装结果只有两处落盘：`profiles\desktop\node_modules\dsh-database`（pnpm 解包，实际被加载的代码）和 `plugin-inbox` 里的 tgz 副本（供 pnpm 以内容唯一路径建链）。没有别的拷贝动作，也没有写注册表/系统目录。
 
-`--no-exe` 使流程跳过 EXE/ZIP 打包，所以一次 install 既不会生成安装器，也不会生成 `win-unpacked`。本机实测：`G:\ai\DSH\dist\win-unpacked`、`G:\ai\DSH\plugin-installer\dist\win-unpacked`、`G:\ai\DSH\dsh-database\dist\win-unpacked`、`D:\install\deepseek herness\win-unpacked` 四处均不存在；两个仓库的 `.ps1/.mjs/.json/.md` 里也没有 `win-unpacked` 字样。`G:\ai\DSH\dist` 现存的是 9 月的旧安装器产物（`DSH-Plugins-Setup*.exe`、`dsh-remote-exec`、`dsh-better-sidebar`），与本次数据库安装无关。
+`--no-exe` 使流程跳过 EXE/ZIP 打包，所以一次 install 既不会生成安装器，也不会生成 `win-unpacked`。本机实测：`G:\ai\DSH\dist\win-unpacked`、`G:\ai\DSH\plugin-installer\dist\win-unpacked`、`G:\ai\DSH\dsh-database\dist\win-unpacked`、`D:\install\deepseek herness\win-unpacked` 四处均不存在；两个仓库的 `.ps1/.mjs/.json/.md` 里也没有 `win-unpacked` 字样。`G:\ai\DSH\dist` 现存的是 9 月的旧安装器产物（`DSH-Plugins-Setup*.exe`、`dsh-remote-exec`），与本次数据库安装无关。
 
 本次 02:18 运行的实际片段（`.pack/logs/2cfcf37c-…/build.log`）：
 

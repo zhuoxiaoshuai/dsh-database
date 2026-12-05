@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>数据库工作台 · 主界面设计稿 v4（类型图标 + 保留上次结果）</title>
 <style>
-  /* ===== token：沿用 mist-green 语义色；刻度按参考图实测值 ===== */
+  /* ===== token：中性蓝灰语义色（与程序 theme-tokens.ts 同步）；刻度按参考图实测值 ===== */
   :root{
-    --db-bg:#F4F6F5; --db-panel:#FBFCFB; --db-surface:#FFFFFF; --db-nav:#EEF2F0;
-    --db-hover:#E8EEEB; --db-tree-sel:#DFEAE5; --db-row-sel:#CCDED4;
-    --db-text:#26352F; --db-muted:#596A61; --db-placeholder:#6E7F75;
+    --db-bg:#F6F8FA; --db-panel:#FFFFFF; --db-surface:#FFFFFF; --db-nav:#E8EEF4;
+    --db-hover:#EDF2F7; --db-tree-sel:#EAF1FD; --db-row-sel:#EAF1FD;
+    --db-text:#283546; --db-muted:#5F6B78; --db-placeholder:#7C8896;
     /* 网格线独立 token（F1）：比 --db-line 深一档、比 --db-line-strong 浅一档。
-       浅 #D2DCD6 vs 白 = 1.41:1（--db-line 1.30:1）；只给结果网格四向单元格线用，不用于面板分隔。 */
-    --db-line:#DCE4DF; --db-line-strong:#C3CFC8; --db-grid-line:#D2DCD6;
-    --db-accent:#496C5D; --db-accent-hover:#3F5F51; --db-on-accent:#FFFFFF; --db-tint:#E8EFEB;
-    --db-ok:#3E7056; --db-ok-tint:#E4EFE8;
-    --db-warn:#866329; --db-warn-tint:#F4EDDD;
-    --db-error:#A34F4F; --db-error-tint:#F3E4E4;
-    --db-info:#536E87; --db-info-tint:#E6EDF3;
-    --db-sql-keyword:#675882; --db-sql-string:#47705A; --db-sql-number:#89602E;
-    --db-shadow:0 10px 24px rgba(38,53,47,.16); --db-shadow-soft:0 1px 2px rgba(38,53,47,.06);
+       浅 #CFD8E3 vs 白 = 1.44:1（--db-line 1.36:1）；只给结果网格四向单元格线用，不用于面板分隔。 */
+    --db-line:#D7DEE7; --db-line-strong:#B9C4D2; --db-grid-line:#CFD8E3;
+    --db-accent:#2563EB; --db-accent-hover:#1D4ED8; --db-on-accent:#FFFFFF; --db-tint:#E6EEFC;
+    --db-ok:#1F7A45; --db-ok-tint:#E6F2EA;
+    --db-warn:#9A4A08; --db-warn-tint:#F7EDE1;
+    --db-error:#B42318; --db-error-tint:#FBE9E7;
+    --db-info:#1A5FA8; --db-info-tint:#E7F0FA;
+    --db-sql-keyword:#1D4ED8; --db-sql-string:#1F7A45; --db-sql-number:#B45309;
+    --db-shadow:0 6px 22px #10182814; --db-shadow-soft:0 1px 3px #1018280A;
     /* 刻度：与参考图实测对齐 */
     /* 页签条与页签本体统一 26 满高（Navicat 实测页签带本体 26，底 1px 线含在 26 内）。 */
     --h-app:36px; --h-strip:26px; --h-status:21px;
@@ -31,19 +31,19 @@
     --f-mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,"Liberation Mono",monospace;
   }
   html[data-theme="dark"]{
-    --db-bg:#181E1B; --db-panel:#202823; --db-surface:#27312B; --db-nav:#242E28;
-    --db-hover:#2E3A32; --db-tree-sel:#34483D; --db-row-sel:#405D4C;
-    --db-text:#E0E8E2; --db-muted:#A7B6AC; --db-placeholder:#92A399;
-    /* 深色配对值： #3E4C43 vs 面板 #27312B = 1.49:1（--db-line #354239 为 1.28:1），
+    --db-bg:#171C24; --db-panel:#22272F; --db-surface:#272D36; --db-nav:#2C323B;
+    --db-hover:#343B46; --db-tree-sel:#2F3E56; --db-row-sel:#2F3E56;
+    --db-text:#FFFFFF; --db-muted:#D7DEE8; --db-placeholder:#C4CEDB;
+    /* 深色配对值： #4B545F vs 面板 #22272F = 1.95:1（--db-line #414954 为 1.65:1），
        可辨识度高于现有深色档 --db-line，满足 F1「不低于 --db-line 深色档」要求。 */
-    --db-line:#354239; --db-line-strong:#47594D; --db-grid-line:#3E4C43;
-    --db-accent:#94B6A2; --db-accent-hover:#A3C2B0; --db-on-accent:#18251D; --db-tint:#2C3B31;
-    --db-ok:#9BBAA4; --db-ok-tint:#26382D;
-    --db-warn:#CDB687; --db-warn-tint:#3A3323;
-    --db-error:#D7A1A1; --db-error-tint:#3C2A2A;
-    --db-info:#A1B6CB; --db-info-tint:#26323C;
-    --db-sql-keyword:#B9ABCF; --db-sql-string:#A1C5AC; --db-sql-number:#D1B68F;
-    --db-shadow:0 12px 28px rgba(0,0,0,.36); --db-shadow-soft:0 1px 2px rgba(0,0,0,.24);
+    --db-line:#414954; --db-line-strong:#616B79; --db-grid-line:#4B545F;
+    --db-accent:#6BAAFF; --db-accent-hover:#8CBEFF; --db-on-accent:#131820; --db-tint:#2A3A50;
+    --db-ok:#7BDD8A; --db-ok-tint:#1F3A28;
+    --db-warn:#F0B75E; --db-warn-tint:#453821;
+    --db-error:#FFB4A9; --db-error-tint:#452828;
+    --db-info:#79BCF2; --db-info-tint:#20344A;
+    --db-sql-keyword:#8FC3FF; --db-sql-string:#8FE89C; --db-sql-number:#F7C56B;
+    --db-shadow:0 6px 24px #00000040; --db-shadow-soft:0 1px 3px #0000002E;
   }
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:#8C9A93;font-family:var(--f-ui);color:var(--db-text);-webkit-font-smoothing:antialiased}
@@ -1559,7 +1559,7 @@
             <p class="h-cap">navicat 默认档 #FFFFFF / 当前列 #AED4F2；本稿 --db-nav / --db-tree-sel。navicat 的「选中列」中间档随区域选中一起登记待办（S 卡），本轮不启用。</p>
           </div>
         </div>
-        <p class="state-note">分类：共同项（两方都有网格，只对齐边界与表头样式）。依据：navicat 截图（1661×574）逐像素扫描——表头竖线与表头下边线 #DCDCDC、数据区横竖线 #F0F0F0，即「表头线比数据线深一档，两者均 1px」。本稿新增独立 token <code>--db-grid-line</code>（浅 #D2DCD6 / 深 #3E4C43）承载数据区线，不再借用 <code>--db-line</code>：数据线比 --db-line 深一档、比 --db-line-strong 浅一档，正好落进「表头 &gt; 数据 &gt; 分隔」的三级关系。四向闭合靠「格画右+下 + table 外框 1px 强线」，最右列与末行不画外侧线，避免 2px 双线。navicat 表头默认是白底，浅蓝只出现在被选中列与当前列；本稿把默认档抬到 --db-nav 形成浅色表头带（本轮第 1 条要求表头底色可分辨），属「结构对齐、色相沿用 sage-green」的有意偏差。DESIGN-GAP（口径冲突）：D1 要求网格线对比 ≥3:1，但 navicat 实测 #F0F0F0 对白底仅约 1.1:1，3:1 需到 #949494 量级，会破坏 navicat 观感与本稿 sage 调性；故本轮判据改为「比 --db-line 深一档 + 四向闭合 + 与截图同构」，3:1 未采纳，需产品裁决。落地约束：th/td 为 table-layout:fixed + border-box，加 1px 边线不改变列宽。</p>
+        <p class="state-note">分类：共同项（两方都有网格，只对齐边界与表头样式）。依据：navicat 截图（1661×574）逐像素扫描——表头竖线与表头下边线 #DCDCDC、数据区横竖线 #F0F0F0，即「表头线比数据线深一档，两者均 1px」。本稿新增独立 token <code>--db-grid-line</code>（浅 #CFD8E3 / 深 #4B545F）承载数据区线，不再借用 <code>--db-line</code>：数据线比 --db-line 深一档、比 --db-line-strong 浅一档，正好落进「表头 &gt; 数据 &gt; 分隔」的三级关系。四向闭合靠「格画右+下 + table 外框 1px 强线」，最右列与末行不画外侧线，避免 2px 双线。navicat 表头默认是白底，浅蓝只出现在被选中列与当前列；本稿把默认档抬到 --db-nav 形成浅色表头带（本轮第 1 条要求表头底色可分辨），属「结构对齐、色相沿用中性蓝灰」的有意偏差。DESIGN-GAP（口径冲突）：D1 要求网格线对比 ≥3:1，但 navicat 实测 #F0F0F0 对白底仅约 1.1:1，3:1 需到 #949494 量级，会破坏 navicat 观感与本稿中性蓝灰调性；故本轮判据改为「比 --db-line 深一档 + 四向闭合 + 与截图同构」，3:1 未采纳，需产品裁决。落地约束：th/td 为 table-layout:fixed + border-box，加 1px 边线不改变列宽。</p>
       </div>
     </div>
 
@@ -1683,7 +1683,7 @@
       <div class="state-head"><b>S · 待办登记：navicat 有、我方未开发（本轮不做）</b><span class="ev-tag">仅登记 · 不展开</span><span>区域矩形选中 / 列级筛选行留在待办；结果页签关闭与查找条件已转做，见 U 卡</span></div>
       <div class="state-body">
         <div class="u-table">
-          <div class="u-row"><b>区域矩形选中</b><span class="gap">navicat 跨行跨列整块选中，取样 #4DA0E3 底 + 白字、块内保留 #F0F0F0 线；我方 data-grid 只有单格 selected，拖拽 / Shift+单击 / Ctrl 追加块均为新交互。<b>F2 色号口径</b>：落地时<b>不搬</b> navicat 蓝，直接用 <code>--db-accent</code>（#496C5D / 深 #94B6A2）+ <code>--db-on-accent</code>，与参数表 C-06 对齐，不新造「选中蓝」token</span></div>
+          <div class="u-row"><b>区域矩形选中</b><span class="gap">navicat 跨行跨列整块选中，取样 #4DA0E3 底 + 白字、块内保留 #F0F0F0 线；我方 data-grid 只有单格 selected，拖拽 / Shift+单击 / Ctrl 追加块均为新交互。<b>F2 色号口径</b>：落地时<b>不搬</b> navicat 蓝，直接用 <code>--db-accent</code>（#2563EB / 深 #6BAAFF）+ <code>--db-on-accent</code>，与参数表 C-06 对齐，不新造「选中蓝」token</span></div>
           <div class="u-row"><b>表头选中列</b><span class="gap">navicat 被选中列的表头中间档 #D9EBF9；随区域矩形选中一并待办，单格焦点列仍用 --db-tree-sel</span></div>
           <div class="u-row"><b>列级筛选行</b><span class="gap">navicat 结果网格底部逐列筛选 + ✓ / ✗ 应用取消；我方无筛选行</span></div>
         </div>
@@ -1780,13 +1780,32 @@
         <div class="u-table">
           <div class="u-row"><b>编辑器查找</b><span class="gap">作废：右上浮层 <code>.cm-find</code> / <code>.cmf-row</code> / <code>.cmf-field</code> / <code>.cmf-act</code> / <code>.cmf-key</code> / <code>.cmf-foot</code>（历史行号 L446–458）→ 替代：<code>.findbar.cm-findbar</code> 整行 26（定位见 final-lines.md，按类名 + 片段查，不按行号）</span></div>
           <div class="u-row"><b>单元格选中</b><span class="gap">作废：<code>td.is-cell</code> 2px 内描边、不填充（历史行号 L256）→ 替代：实心 <code>--db-accent</code> + 反白 + 1px 兜底（选择器 <code>.grid tbody tr td.is-cell</code>）</span></div>
-          <div class="u-row"><b>网格线与外框</b><span class="gap">新增 <code>--db-grid-line</code>（浅 <code>#D2DCD6</code> / 深 <code>#3E4C43</code>，比值写在 token 注释里）；<code>table.grid</code> 由 box-shadow 改真实 <code>border 1px --db-line-strong</code>；数据格线换 <code>--db-grid-line</code>；末行末列 <code>border</code> 归零让位外框</span></div>
+          <div class="u-row"><b>网格线与外框</b><span class="gap">新增 <code>--db-grid-line</code>（浅 <code>#CFD8E3</code> / 深 <code>#4B545F</code>，比值写在 token 注释里）；<code>table.grid</code> 由 box-shadow 改真实 <code>border 1px --db-line-strong</code>；数据格线换 <code>--db-grid-line</code>；末行末列 <code>border</code> 归零让位外框</span></div>
           <div class="u-row"><b>列宽</b><span class="gap">customer_name 108 → 136、remark 274 → 244，总宽 904 不变（<code>904 = 2 + 902</code>，容器 926，右留白 22）</span></div>
           <div class="u-row"><b>结果页签</b><span class="gap">新增 <code>.rtab-close</code> 16×16（激活常显 / 非激活 hover / <code>.tab-running</code> 常显三级）；与顶部任务页签 <code>.tab-close</code> 14×14 分属两套，不混用</span></div>
           <div class="u-row"><b>查找条件</b><span class="gap">新增 <code>.fb-scope</code>（19 高）+ <code>.fb-menu</code>（宽 186，<code>bottom:28</code> 向上展开），五项照 navicat</span></div>
           <div class="u-row"><b>编辑器高度</b><span class="gap">旧值 252 / 186 <b>不含</b>查找条。新等式：252（6 + 12×20 + 6）+ 26 = <b>278</b>；窄屏 186（172 正文 + 14 余量）+ 26 = <b>212</b>。结果区因此 −26，860 画板下仍 ≥ 14 行可见（见 spec 17.5）</span></div>
         </div>
         <p class="state-note">用途：模块文档回填按本表定位，不要按行号猜结构。规则：作废项在 spec-v2 / narrow-v2 内同步删除并就地留一行「已作废 → 见 X」，不保留可用样式；新结构一律以类名锚定，行号只作辅助。D8 覆盖原 S 表的「不做」登记，S 卡只剩三项待办，结果页签关闭与查找条件转 U 卡。E2 的三级显隐、Ctrl+W 不绑（title / aria-label 不写键位）、<code>.tab-close</code> 与 <code>.rtab-close</code> 不混，已写入 U 卡与 spec 16.1 / 28 节。</p>
+      </div>
+    </div>
+
+    <div class="state-card span2">
+      <div class="state-head"><b>W · 变更记录 v4.3（2026-12-01 色板同步）</b><span class="ev-tag">可追溯</span><span>只改设计稿，程序 / 断言 / 豁免均未动</span></div>
+      <div class="state-body">
+        <div class="u-table">
+          <div class="u-row"><b>日期</b><span class="gap">2026-12-01</span></div>
+          <div class="u-row"><b>依据</b><span class="gap">用户当天明确要求改配色。程序 <code>src/client/workspace/parts/theme/theme-tokens.ts</code> 已落地中性蓝灰并在 commit <code>93e5037</code> 固化；设计稿旧色板仍是 mist-green / sage-green，本次按「设计稿向程序对齐」反向同步，不反向改程序去迁就设计稿。</span></div>
+          <div class="u-row"><b>浅色·底与文字</b><span class="gap"><code>--db-bg</code> #F4F6F5 → #F6F8FA；<code>--db-panel</code> #FBFCFB → #FFFFFF；<code>--db-nav</code> #EEF2F0 → #E8EEF4；<code>--db-hover</code> #E8EEEB → #EDF2F7；<code>--db-tree-sel</code> #DFEAE5 → #EAF1FD；<code>--db-row-sel</code> #CCDED4 → #EAF1FD；<code>--db-text</code> #26352F → #283546；<code>--db-muted</code> #596A61 → #5F6B78；<code>--db-placeholder</code> #6E7F75 → #7C8896</span></div>
+          <div class="u-row"><b>浅色·线与强调</b><span class="gap"><code>--db-line</code> #DCE4DF → #D7DEE7；<code>--db-line-strong</code> #C3CFC8 → #B9C4D2；<code>--db-grid-line</code> #D2DCD6 → #CFD8E3；<code>--db-accent</code> #496C5D → #2563EB；<code>--db-accent-hover</code> #3F5F51 → #1D4ED8；<code>--db-tint</code> #E8EFEB → #E6EEFC</span></div>
+          <div class="u-row"><b>浅色·语义色</b><span class="gap"><code>--db-ok</code> #3E7056 → #1F7A45；<code>--db-ok-tint</code> #E4EFE8 → #E6F2EA；<code>--db-warn</code> #866329 → #9A4A08；<code>--db-warn-tint</code> #F4EDDD → #F7EDE1；<code>--db-error</code> #A34F4F → #B42318；<code>--db-error-tint</code> #F3E4E4 → #FBE9E7；<code>--db-info</code> #536E87 → #1A5FA8；<code>--db-info-tint</code> #E6EDF3 → #E7F0FA；<code>--db-sql-keyword</code> #675882 → #1D4ED8；<code>--db-sql-string</code> #47705A → #1F7A45；<code>--db-sql-number</code> #89602E → #B45309</span></div>
+          <div class="u-row"><b>深色·底与文字</b><span class="gap"><code>--db-bg</code> #181E1B → #171C24；<code>--db-panel</code> #202823 → #22272F；<code>--db-surface</code> #27312B → #272D36；<code>--db-nav</code> #242E28 → #2C323B；<code>--db-hover</code> #2E3A32 → #343B46；<code>--db-tree-sel</code> #34483D → #2F3E56；<code>--db-row-sel</code> #405D4C → #2F3E56；<code>--db-text</code> #E0E8E2 → #FFFFFF；<code>--db-muted</code> #A7B6AC → #D7DEE8；<code>--db-placeholder</code> #92A399 → #C4CEDB</span></div>
+          <div class="u-row"><b>深色·线与强调</b><span class="gap"><code>--db-line</code> #354239 → #414954；<code>--db-line-strong</code> #47594D → #616B79；<code>--db-grid-line</code> #3E4C43 → #4B545F；<code>--db-accent</code> #94B6A2 → #6BAAFF；<code>--db-accent-hover</code> #A3C2B0 → #8CBEFF；<code>--db-on-accent</code> #18251D → #131820；<code>--db-tint</code> #2C3B31 → #2A3A50</span></div>
+          <div class="u-row"><b>深色·语义色</b><span class="gap"><code>--db-ok</code> #9BBAA4 → #7BDD8A；<code>--db-ok-tint</code> #26382D → #1F3A28；<code>--db-warn</code> #CDB687 → #F0B75E；<code>--db-warn-tint</code> #3A3323 → #453821；<code>--db-error</code> #D7A1A1 → #FFB4A9；<code>--db-error-tint</code> #3C2A2A → #452828；<code>--db-info</code> #A1B6CB → #79BCF2；<code>--db-info-tint</code> #26323C → #20344A；<code>--db-sql-keyword</code> #B9ABCF → #8FC3FF；<code>--db-sql-string</code> #A1C5AC → #8FE89C；<code>--db-sql-number</code> #D1B68F → #F7C56B</span></div>
+          <div class="u-row"><b>阴影</b><span class="gap">浅 <code>--db-shadow</code> rgba(38,53,47,.16) → #10182814、<code>--db-shadow-soft</code> rgba(38,53,47,.06) → #1018280A；深 <code>--db-shadow</code> rgba(0,0,0,.36) → #00000040、<code>--db-shadow-soft</code> rgba(0,0,0,.24) → #0000002E</span></div>
+          <div class="u-row"><b>引用同步</b><span class="gap"><code>--db-grid-line</code> 对比度注释改为浅 1.44:1（--db-line 1.36:1）/ 深 1.95:1（--db-line 1.65:1）；F2 色号口径改引 #2563EB / 深 #6BAAFF；网格线说明改引 #CFD8E3 / #4B545F；「mist-green / sage-green」文案改为中性蓝灰。</span></div>
+        </div>
+        <p class="state-note">口径：本次仅同步设计稿 token 与直接引用旧色值的说明文字，未改 <code>theme-tokens.ts</code>、未改任何 verify 断言、未新增或修改豁免。旧值中的 <code>#866329</code> / <code>#F4EDDD</code> 即浅色 warn 对，现为 <code>#9A4A08</code> / <code>#F7EDE1</code>；深色 warn 对由 <code>#CDB687</code> / <code>#3A3323</code> 改为 <code>#F0B75E</code> / <code>#453821</code>。</p>
       </div>
     </div>
 

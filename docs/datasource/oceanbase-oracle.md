@@ -30,9 +30,10 @@ Java 查找顺序：Host 进程环境中的 `DSH_DATABASE_JAVA`（java.exe 绝�
 
 `npm run test:ob` 使用真实 Java 子进程和测试专用 JDBC 实现，覆盖桥接与实际 Host/Worker 链路，**不代表已连接 OceanBase**。`npm run check` 包含类型检查、受控测试和构建；`npm run test:package-closure` 核验包闭包。
 
-实连前先执行 `npm run build`，再提供本次进程环境：
+实连前先执行 `npm run build`，再提供本次进程环境（`DSH_OB_LIVE=1` 是显式开关，缺了不会尝试连接）：
 
 ```powershell
+$env:DSH_OB_LIVE = '1'
 $env:DSH_OB_HOST = 'test-observer'
 $env:DSH_OB_PORT = '2881'
 $env:DSH_OB_TENANT = 'testtenant'
@@ -42,7 +43,7 @@ $env:DSH_OB_USER = 'test_user'
 npm run test:ob-live
 ```
 
-无连接配置时脚本只写 NOT_RUN 报告。允许在明确的非生产测试 Schema 创建/清理本轮随机命名对象时，额外设置 `DSH_OB_TEST_WRITES=1`。脚本不修改其他对象；产品 DDL 入口仍关闭。
+没有 `DSH_OB_LIVE=1` 或连接配置不全时，脚本只写 NOT_RUN 报告并以非 0 退出——「未执行」不会被当成通过。允许在明确的非生产测试 Schema 创建/清理本轮随机命名对象时，额外设置 `DSH_OB_TEST_WRITES=1`。脚本不修改其他对象；产品 DDL 入口仍关闭。
 
 报告位于 `artifacts/oceanbase/live-acceptance.json`。脚本覆盖普通查询与可选网格写入；锁等待、真正断网、提交回执丢失和完整版本核验需要独立故障注入验收，未运行项不会变成 PASS。完成这些实连门槛前候选包不得标为已验证生产兼容。
 

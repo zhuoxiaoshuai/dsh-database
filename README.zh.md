@@ -32,7 +32,7 @@ Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询
 ## 安装
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
 ```
 
 装完后重启 `dsh web`。需要 Node.js 24 或以上。git 仓库里没有 `lib/`，不要用 `github:` 安装。
@@ -42,8 +42,10 @@ dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/relea
 ```sh
 npm ci
 npm pack
-dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.116.tgz
+dsh plugin --profile web add ./dsh-database-<版本>.tgz
 ```
+
+`<版本>` 替换成 `npm pack` 输出的文件名，与 `package.json` 一致。
 
 卸载：
 
@@ -56,12 +58,12 @@ dsh plugin --profile web remove dsh-database
 桌面版的 PATH 里没有 `dsh`。从托盘打开 **DSH 终端**，然后执行：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
 ```
 
 插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
 
-上述下载链接指向最近一次正式发布（`alpha.12.15`）。`package.json` 当前声明 `alpha.12.116`，`npm pack` 输出的文件名与之对应。发布包与本地源码的验收记录应分别核对。
+上述下载链接始终指向最近一次正式发布。本地打包的文件名以 `npm pack` 输出为准，与 `package.json` 一致。发布包与本地源码的验收记录应分别核对。
 
 ## 首次使用
 
@@ -83,7 +85,7 @@ SQL 查询和 AI Query 的「格式化全文」在有选区时变为「格式化
 
 最多 20 个活动或待连接的逻辑连接；建连及测试总并发 6，后台恢复最多占 4 个。查询每连接最多 3 个、AI 最多 2 个，全局最多 16 个、AI 最多 14 个。按需目录读取每连接最多 1 个，总数受 20 个连接上限约束；后台目录并发另限总计 4 个。前台优先并按连接轮转。空闲时不运行周期探活，实际请求和驱动断线事件才触发后台恢复。取消或超时先结束或隔离对应资源，最多等待 10 秒清理；无法隔离时才回收对应 Worker。清理完成前保留配额，健康通道仍可使用；旧连接代次的目录任务与结果会失效。恢复只修复资源，不重放失败的查询或写入。导入或复制的配置默认离线；旧文件缺少离线意图时按原有可复用登录规则兼容。
 
-不再扫描整个 Schema 预热字段。展开目录时读取表名，SQL 引用具体对象时合并读取字段；索引、约束、DDL、存储和类型上下文在对应界面按需加载。类型目录按会话/Schema 缓存。目录读取共享一个绝对期限：可选详情软预算 10 秒、Worker 硬期限 12 秒、Host 兜底 15 秒，分项不可用不会伪装为空数据。局部恢复保留连接代次、左侧目录和现有结果，页签、连接及对话切换不会重新执行已有 SQL。显示结果缓存上限 32 MiB，优先回收非当前完成结果；草稿和在途操作保留，回收的结果优先从执行记录读取，无法读取时需手动执行。旧代次结果只供历史查看。
+不再扫描整个 Schema 预热字段。展开目录时读取表名，SQL 引用具体对象时合并读取字段；索引、约束、DDL、存储和类型上下文在对应界面按需加载。类型目录按会话/Schema 缓存。目录读取共享一个绝对期限：可选详情软预算 10 秒、Worker 硬期限 20 秒、Host 兜底 25 秒，分项不可用不会伪装为空数据。局部恢复保留连接代次、左侧目录和现有结果，页签、连接及对话切换不会重新执行已有 SQL。显示结果缓存上限 32 MiB，优先回收非当前完成结果；草稿和在途操作保留，回收的结果优先从执行记录读取，无法读取时需手动执行。旧代次结果只供历史查看。
 
 SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 SELECT、DML、EXPLAIN、SHOW 和保留的大字段会话共同使用。Redis 保留主客户端 1 个、额外 DB 最多 2 个、独立命令客户端最多 3 个，只淘汰空闲客户端。业务回执与清理回执独立结算，关闭失败不会虚增空闲名额。删除创建连接的对话不会终止共享连接的后台恢复。实现与接入方式见 [连接运行架构](docs/connection-runtime.md)，本轮证据见 [整改验收记录](docs/plans/connection-complete-repair-2026-10-28.md)。
 
@@ -96,7 +98,7 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 | 操作 | SIT | UAT／PVT |
 | --- | --- | --- |
 | 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
-| AI SQL | 读取及 DML | 只读 |
+| AI SQL | 读取与写入直接执行，回执带结果与 verdict | 只读 |
 | 网格改数／结构化 DDL | 人工预览与确认后执行 | 禁用 |
 | 人工 Redis 命令台 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 |
 | AI Redis | 结构化读取及 `redis_execute` | 结构化读取；禁用 `redis_execute` |
@@ -121,13 +123,13 @@ SELECT 9007199254740993 AS id;
 
 账号有权限时，目录里能看到字段、索引、约束和 `SHOW CREATE`。没有权限时会写出原因，而不是空白失败。
 
-对象浏览的筛选、排序和分页在库端完成，默认返回 100 行，上限是 500 行或 1 MiB。人工 SQL 直接交给驱动执行，不注入只读事务、结果上限或插件执行超时，详见[人工 SQL 执行](docs/datasource/manual-sql.md)。取消查询不会断开这次登录。
+对象浏览的筛选、排序和分页在库端完成，默认返回 500 行，上限是 500 行或 1 MiB。人工 SQL 直接交给驱动执行，不注入只读事务、结果上限或插件执行超时，详见[人工 SQL 执行](docs/datasource/manual-sql.md)。取消查询不会断开这次登录。
 
 网格改数走参数化语句：先预览，确认一次，并按主键核对原记录。发生冲突会回滚，草稿还留着。
 
 DDL 最多 20 步，审批有效期 5 分钟。破坏性操作要在窗口里填写表名。某一步失败就停，不会把整段 DDL 当成一次事务回滚。
 
-`database_execute_sql` 最多执行 8 条语句，每条最多 100 行；UAT／PVT 只读，SIT 可执行 DML。整批先做静态校验，再顺序执行，第一条出错后停止。已提交语句不会因后续失败自动回滚。
+`database_execute_sql` 最多执行 8 条语句，每条最多 500 行；UAT／PVT 只读，SIT 可执行 DML。整批先做静态校验，再顺序执行，第一条出错后停止。已提交语句不会因后续失败自动回滚。
 
 BIGINT 在驱动里就会以字符串返回。二进制单元格显示可读 UTF-8 文本或十六进制字节（BIT 显示二进制位），二进制列在网格中保持只读。
 
@@ -248,6 +250,10 @@ npm run test:host
 ```
 
 POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测试结果写入 `artifacts/`；受控桥接、隔离实连和安装宿主验收分别记录。`test:host` 不代表真实 Desktop 界面或模型调用已验收。
+
+## 能力矩阵
+
+数据源能力、共享限额、环境权限和验收入口以[能力矩阵](docs/能力矩阵.md)为准。该文件由代码生成；本文件的叙述与它冲突时，以矩阵和代码为准。
 
 ## 兼容与验收记录
 

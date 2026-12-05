@@ -32,7 +32,7 @@ Nacos 2.4.3 supports configuration editing, history/Diff, listeners and service 
 ## Install
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
 ```
 
 Restart `dsh web` afterwards. Node.js 24 or newer is required. The git repository does not ship `lib/`, so do not install from `github:`.
@@ -42,8 +42,10 @@ From a clone you can also pack it locally:
 ```sh
 npm ci
 npm pack
-dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.116.tgz
+dsh plugin --profile web add ./dsh-database-<version>.tgz
 ```
+
+Replace `<version>` with the filename `npm pack` prints; it matches `package.json`.
 
 To uninstall:
 
@@ -56,12 +58,12 @@ Do not copy `cordis.patch.yml` into the profile by hand.
 On Desktop, `dsh` is not on PATH. Open **DSH Terminal** from the tray and run:
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
 ```
 
 It is the same plugin on a different profile. `--profile web` does not install into the desktop app.
 
-The download URL above targets the latest published release (`alpha.12.15`). `package.json` currently declares `alpha.12.116`; `npm pack` prints the matching filename. Check acceptance evidence separately for the release package and local source.
+The download URL above always resolves to the latest published release. The local pack filename is whatever `npm pack` prints and matches `package.json`. Verify the release package and the local source separately.
 
 ## First use
 
@@ -83,7 +85,7 @@ After a successful login, network recovery backs off at 0.5, 1, 2, 5, 15, 30 and
 
 Limits are 20 active or pending logical connections, six simultaneous setup/test tasks, and at most four background recovery tasks. Queries allow three per connection (two AI), and 16 globally (14 AI). On-demand catalog work allows one task per connection, up to the 20-connection ceiling; background catalog work is additionally capped at four tasks globally. Foreground demand is prioritized and connections rotate. Cancelled or timed-out native requests must finish or their Worker is recycled. Old generations invalidate queued catalog work and leave completed results as historical snapshots. Recovery never replays unknown writes. Imported/copied profiles default to offline; older files without desired state retain the existing reusable-login compatibility rules.
 
-Schema-wide field prewarming is disabled. Navigation loads names; completion coalesces field requests for referenced objects. Indexes, constraints, DDL, storage and type context load on demand. Catalog subcalls share one absolute deadline: a 10-second optional-detail budget, a 12-second Worker deadline and a 15-second Host fallback. Partial unavailable details are reported explicitly. Tab, connection and conversation switches retain editors and completed results without rerunning SQL. Completed display payloads use a 32 MiB LRU budget; drafts and in-flight work remain owned by their workspaces. Evicted results are restored through execution records where available; missing records require manual execution. Historical generations cannot authorize writes.
+Schema-wide field prewarming is disabled. Navigation loads names; completion coalesces field requests for referenced objects. Indexes, constraints, DDL, storage and type context load on demand. Catalog subcalls share one absolute deadline: a 10-second optional-detail budget, a 20-second Worker deadline and a 25-second Host fallback. Partial unavailable details are reported explicitly. Tab, connection and conversation switches retain editors and completed results without rerunning SQL. Completed display payloads use a 32 MiB LRU budget; drafts and in-flight work remain owned by their workspaces. Evicted results are restored through execution records where available; missing records require manual execution. Historical generations cannot authorize writes.
 
 SQL keeps at most five physical sessions: one catalog, three shared execution slots for SELECT/DML/EXPLAIN/SHOW and retained LOBs, and one maintenance session. Redis keeps one primary client, at most two additional DB clients and three isolated command clients, evicting only idle DB clients. Business and cleanup receipts settle separately; failed close operations keep their physical slots reserved. Shared recovery survives deletion of the conversation that initiated the login. See the [runtime architecture](docs/connection-runtime.md) and [repair acceptance record](docs/plans/connection-complete-repair-2026-10-28.md).
 
@@ -121,13 +123,13 @@ SELECT 9007199254740993 AS id;
 
 When the account can read them, the catalog shows columns, indexes, constraints, and `SHOW CREATE`. Otherwise it explains why, instead of failing silently.
 
-Object browsing filters, sorts and pages on the server, with 100 rows by default and a cap of 500 rows or 1 MiB. Human SQL goes directly to the driver without injected read-only transactions, result caps or plugin execution timeouts. See the [manual SQL guide](docs/datasource/manual-sql.md). Cancelling a query does not drop the login.
+Object browsing filters, sorts and pages on the server, with 500 rows by default and a cap of 500 rows or 1 MiB. Human SQL goes directly to the driver without injected read-only transactions, result caps or plugin execution timeouts. See the [manual SQL guide](docs/datasource/manual-sql.md). Cancelling a query does not drop the login.
 
 Grid edits use parameterized statements: preview, confirm once, and match the original primary-key row. A conflict rolls back and keeps the draft.
 
 DDL allows at most 20 steps. Approval lasts 5 minutes. Destructive steps ask you to type the table name. The run stops on the first error; there is no all-or-nothing DDL rollback.
 
-`database_execute_sql` runs up to 8 statements, 100 rows each. It is read-only on UAT/PVT and permits DML on SIT. The batch is checked before dispatch, runs in order, and stops at the first error. Earlier commits are not rolled back when a later statement fails.
+`database_execute_sql` runs up to 8 statements, 500 rows each. It is read-only on UAT/PVT and permits DML on SIT. The batch is checked before dispatch, runs in order, and stops at the first error. Earlier commits are not rolled back when a later statement fails.
 
 BIGINT is returned as a string. Binary cells show readable UTF-8 text or hexadecimal bytes (BIT uses binary digits); binary columns stay read-only in the grid.
 
@@ -250,6 +252,10 @@ npm run test:host
 ```
 
 In a POSIX shell, use `DSH_DESKTOP_APP="/path/to/install" npm run test:host`. Reports are written under `artifacts/`. Controlled bridges, isolated live sources and installed-host acceptance are recorded separately. `test:host` does not establish live Desktop UI or model-call acceptance.
+
+## Capability matrix
+
+Source capabilities, shared limits, environment permissions and acceptance entries live in the [capability matrix](docs/能力矩阵.md). That file is generated from code; if this README disagrees with it, the matrix and the code win.
 
 ## Compatibility and acceptance records
 
