@@ -162,9 +162,7 @@ test('explain policy accepts EXPLAIN prefix for both dialects and returns explai
   for (const dialect of ['mysql', 'oracle']) {
     const prefix = dialect === 'oracle' ? 'EXPLAIN PLAN FOR ' : 'EXPLAIN '
     for (const sql of ['INSERT INTO records (id) VALUES (1)', 'UPDATE records SET id = 2', 'DELETE FROM records']) {
-      const result = await authorizeStatement(dialect, prefix + sql, 'business')
-      assert.equal(result.kind, 'write')
-      assert.deepEqual(result.targets, [])
+      await assert.rejects(authorizeStatement(dialect, prefix + sql, 'business'), /EXPLAIN 仅支持查询语句/)
     }
   }
 })

@@ -1,6 +1,6 @@
 // @ts-check
 import { getSqlRules } from './data-sources/sql-rules.mjs'
-import { aliasesOf, guard, splitStatements as splitCommonStatements, unverifiedStatement } from './data-sources/sql-policy-common.mjs'
+import { aliasesOf, guard, splitStatements as splitCommonStatements } from './data-sources/sql-policy-common.mjs'
 
 /** @typedef {import('../shared/workbench.ts').Dialect} Dialect */
 
@@ -108,7 +108,7 @@ export async function authorizeStatement(dialect, sql, schema) {
     if (innerSql) {
       const inner = await authorizeStatement(dialect, innerSql, schema)
       if (inner.kind === 'select') return { kind: 'explain', tables: inner.tables, references, aliases, sql: sql.trim().replace(/;\s*$/, ''), targetSql: innerSql }
-      return /** @type {AuthorizedStatement} */ (unverifiedStatement(sql))
+      throw new Error('EXPLAIN 仅支持查询语句。')
     }
   }
   return /** @type {AuthorizedStatement} */ (await policy.authorize(sql, schema))
