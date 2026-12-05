@@ -277,6 +277,7 @@ function normalizeFailureRecord(tool: string, args: JsonRecord, record: JsonReco
   const attempt = record.attempt ?? attemptForFailure(args, record as FailureDetails, category)
   return {
     ...record,
+    ...(typeof args.taskId === 'string' && args.taskId ? { taskId: args.taskId } : {}),
     message: typeof record.message === 'string' && record.message ? record.message : message,
     category,
     code: typeof record.code === 'string' && record.code ? record.code : category,
@@ -308,6 +309,7 @@ export function aiToolFailure(tool: string, error: unknown, args: JsonRecord = {
     retryable: structured && category === structured.category ? structured.retryable : RETRYABLE.has(category),
     attempt: attemptForFailure(args, details, category),
     extra: {
+      ...(typeof args.taskId === 'string' && args.taskId ? { taskId: args.taskId } : {}),
       ...(typeof details.executionId === 'string' && details.executionId ? { executionId: details.executionId } : {}),
       ...(typeof details.effect === 'string' ? { effect: details.effect } : {}),
       ...(typeof details.phase === 'string' ? { phase: details.phase } : {}),

@@ -1,4 +1,4 @@
-import type { NacosTargetRequest } from './nacos-service.ts'
+import type { SourceNativeTargetRequest } from './data-sources/module-types.ts'
 import type { Connection, DatabaseWorkspaceSnapshot, SharedQuery } from '../shared/workbench.ts'
 import type { ExecutionDocument } from '../shared/execution-document.ts'
 import type { TextExecutionRequest } from './text-operation-runner.ts'
@@ -18,7 +18,7 @@ export interface RedisAiPort extends AiDocumentPort {
   executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>>
 }
 export interface NacosAiPort extends AiConnectionPort {
-  nacosRequest(request: NacosTargetRequest): Promise<unknown>
+  sourceNative(request: SourceNativeTargetRequest): Promise<unknown>
 }
 export interface SqlAiPort extends AiDocumentPort {
   readonly storageDegraded: boolean
@@ -26,7 +26,7 @@ export interface SqlAiPort extends AiDocumentPort {
   snapshot(): DatabaseWorkspaceSnapshot
   importConnections(items: unknown): { created: Connection[]; skipped: unknown[] }
   getSharedQuery(id: string): SharedQuery
-  runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string }, signal?: AbortSignal): Promise<Record<string, unknown>>
+  runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: { action: string; target: string; detail?: string }) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>>
   executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>>
 }
 /** Composition supplies the intersection; each module sees only its own capabilities. */

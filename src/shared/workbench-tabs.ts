@@ -13,6 +13,8 @@ export type PersistedWorkbenchTab = {
   name: string
   sql: string
   target: TabTarget
+  /** 创建序号：全局单调递增，关闭不回收，拖拽不改；缺失时由 sanitizeWorkbenchTabs 补号。 */
+  sequence: number
   binding?: KnowledgeTabBinding
   /** 绑定条目所属连接：条目按连接隔离，切目标后要能说清「条目属谁」。 */
   bindingConnectionId?: string
@@ -28,6 +30,37 @@ export const WORKBENCH_TAB_MAX = 24
 const TAB_ID_MAX = 160
 const TAB_NAME_MAX = 80
 const SCHEMA_MAX = 128
+/** 默认页签名里连接名缩写的最大字数（按 Unicode 码点计）。 */
+const TAB_NAME_PREFIX_MAX = 8
+
+/**
+ * 新建查询页签的默认名：取连接名首个有效片段作为缩写，再接空格与序号。
+ * 例：连接「订单库」→「订单库 1」；连接「MySQL · 10.0.0.1:3306」→「MySQL 1」。
+ * 空名回退「SQL」，避免页签头出现只有编号的裸名字。
+ */
+export function defaultQueryTabName(connectionName: string | undefined, sequence: number): string {
+  const index = Number.isInteger(sequence) && sequence > 0 ? sequence : 1
+  return `${tabNamePrefix(connectionName)} ${index}`
+}
+
+/**
+ * 新查询页签的可复用序号：从给定序号起顺延，跳过已存在的同名页签。
+ * 工作区重挂时序号会重置，只靠递增仍可能撞上已恢复的「连接名 N」。
+ */
+export function nextQueryTabName(connectionName: string | undefined, sequence: number, existingNames: Iterable<string>): { name: string; nextSequence: number } {
+  const names = new Set(existingNames)
+  let index = Number.isInteger(sequence) && sequence > 0 ? sequence : 1
+  let name = defaultQueryTabName(connectionName, index)
+  while (names.has(name)) name = defaultQueryTabName(connectionName, ++index)
+  return { name, nextSequence: index + 1 }
+}
+
+/** 连接名缩写：按空白与常见分隔符取首个非空片段，超长按码点截断。 */
+function tabNamePrefix(connectionName: string | undefined): string {
+  const normalized = String(connectionName ?? '').trim().replace(/\s+/g, ' ')
+  const head = normalized.split(/[\s·・|\/\\_:：-]+/u).find(Boolean) ?? ''
+  return Array.from(head).slice(0, TAB_NAME_PREFIX_MAX).join('') || 'SQL'
+}
 
 /**
  * 把页签目标解析成「用哪个连接、用哪个库」。
@@ -61,6 +94,7 @@ function sanitizeTab(value: unknown): PersistedWorkbenchTab | undefined {
   if (!connectionId) return undefined
   const binding = sanitizeTabBinding(tab.binding)
   const bindingConnectionId = typeof tab.bindingConnectionId === 'string' ? tab.bindingConnectionId.trim().slice(0, TAB_ID_MAX) : ''
+  const sequence = typeof tab.sequence === 'number' && Number.isInteger(tab.sequence) && tab.sequence > 0 ? tab.sequence : 0
   return {
     id,
     name: typeof tab.name === 'string' && tab.name.trim() ? tab.name.trim().slice(0, TAB_NAME_MAX) : '未命名查询',
@@ -69,12 +103,89 @@ function sanitizeTab(value: unknown): PersistedWorkbenchTab | undefined {
       connectionId,
       schema: typeof tab.target?.schema === 'string' ? tab.target.schema.trim().slice(0, SCHEMA_MAX) : '',
     },
+    sequence,
     ...(binding ? { binding } : {}),
     ...(binding && bindingConnectionId ? { bindingConnectionId } : {}),
   }
 }
 
-/** 工作区级页签的唯一裁剪入口：去重、限长、限制数量。 */
+/** 缺失序号按「已有最大值 + 1」补齐，重复序号视同缺失；返回同一数组。 */
+function assignTabSequences(rows: PersistedWorkbenchTab[]): PersistedWorkbenchTab[] {
+  const kept = new Set<number>()
+  let max = 0
+  // 先认领合法的已有序号（重复项只保留第一个），再统一补号，保证整表不重复。
+  for (const row of rows) {
+    if (row.sequence > 0 && !kept.has(row.sequence)) {
+      kept.add(row.sequence)
+      max = Math.max(max, row.sequence)
+    }
+  }
+  let next = max + 1
+  for (const row of rows) {
+    if (kept.delete(row.sequence)) continue
+    row.sequence = next++
+  }
+  return rows
+}
+
+/**
+ * 新建页签应得的序号：当前正整型序号最大值 + 1，无历史时为 1。
+ * 只读页签对象，不回收已关闭页签的序号。
+ */
+export function nextTabSequence(tabs: readonly { sequence?: unknown }[]): number {
+  let max = 0
+  for (const tab of tabs) {
+    const value = tab?.sequence
+    if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value > max) max = value
+  }
+  return max + 1
+}
+
+/**
+ * 按可见页签的新顺序回填：orderedIds 只含可见页签 id，它们在 tabs 中占用的槽位按新顺序重排，
+ * 其余（不可见/钉住）页签保持原槽位。长度不一致、未知 id、重复 id 时原样返回（引用不变）。
+ */
+export function applyVisibleOrder<T extends { id: string }>(tabs: readonly T[], orderedIds: readonly string[]): readonly T[] {
+  if (!orderedIds.length || orderedIds.length > tabs.length) return tabs
+  const wanted = new Set(orderedIds)
+  if (wanted.size !== orderedIds.length) return tabs
+  const slots: number[] = []
+  for (let index = 0; index < tabs.length; index += 1) {
+    if (wanted.has(tabs[index].id)) slots.push(index)
+  }
+  // 未知 id 会让命中槽位少于 orderedIds，按非法输入处理。
+  if (slots.length !== orderedIds.length) return tabs
+  const byId = new Map<string, T>()
+  for (const tab of tabs) byId.set(tab.id, tab)
+  const next = tabs.slice()
+  let changed = false
+  slots.forEach((slot, index) => {
+    const tab = byId.get(orderedIds[index])
+    if (!tab || next[slot] === tab) return
+    next[slot] = tab
+    changed = true
+  })
+  return changed ? next : tabs
+}
+
+/**
+ * 查询页签的显示名称：已保存取条目标题（回退内部名），未保存取「连接名 · 库名」。
+ * target 为 undefined 表示目标连接已删除，正文仍保留供复制或另存。
+ */
+export function queryTabDisplayName(
+  tab: { name?: string; binding?: { title?: string } },
+  target: { connectionName?: string; schema?: string } | undefined,
+): string {
+  if (!target) return '目标已删除'
+  const name = typeof tab.name === 'string' ? tab.name.trim() : ''
+  if (tab.binding) return (typeof tab.binding.title === 'string' ? tab.binding.title.trim() : '') || name || '未命名查询'
+  const connectionName = typeof target.connectionName === 'string' ? target.connectionName.trim() : ''
+  const schema = typeof target.schema === 'string' ? target.schema.trim() : ''
+  const located = connectionName ? (schema ? `${connectionName} · ${schema}` : connectionName) : schema
+  return located || name || '未命名查询'
+}
+
+/** 工作区级页签的唯一裁剪入口：去重、限长、限制数量、补序号。 */
 export function sanitizeWorkbenchTabs(value: unknown): PersistedWorkbenchTab[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
@@ -85,7 +196,7 @@ export function sanitizeWorkbenchTabs(value: unknown): PersistedWorkbenchTab[] {
     seen.add(tab.id)
     rows.push(tab)
   }
-  return rows
+  return assignTabSequences(rows)
 }
 
 /**
@@ -111,5 +222,5 @@ export function migrateLegacyWorkbenchTabs(
     if (connectionId === lastActiveId && activeTabId) preferred = activeTabId
   }
   const activeTabId = preferred && tabs.some(tab => tab.id === preferred) ? preferred : tabs[0]?.id
-  return { tabs, workbenches: next, ...(activeTabId ? { activeTabId } : {}) }
+  return { tabs: assignTabSequences(tabs), workbenches: next, ...(activeTabId ? { activeTabId } : {}) }
 }

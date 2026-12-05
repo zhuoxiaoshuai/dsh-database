@@ -34,13 +34,18 @@ export function createRedisClients({ provider, credentials, homeDatabase, maxExt
     }
   }
   const attach = state => {
-    state.client?.on?.('end', () => {
+    if (!state.client?.on) return
+    const lost = () => {
       if (closing || state.retired || state.failed || current.get(state.database) !== state) return
       state.ready = false; state.failed = true
       current.delete(state.database)
       report(resourceId(state.database), 'degraded', { category: 'network' }, state.epoch)
       if (!state.leases) void closeState(state)
-    })
+    }
+    state.client.on('end', lost)
+    // 哨兵没有 end/disconnect 事件；主节点客户端错误等价于连接级丢失
+    // （socketOptions 已关闭自动重连，哨兵不会自行重建主节点）。
+    if (state.client.redisMode === 'sentinel') state.client.on('client-error', event => { if (event?.type === 'MASTER') lost() })
   }
   // Waiters leave independently; only the last departure cancels shared work.
   const waitOpening = (record, signal) => new Promise((resolve, reject) => {

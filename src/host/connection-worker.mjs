@@ -1,4 +1,4 @@
-import { createSourceRuntime, sourceAdapter, bindSourceResource, markSourceUnsafe } from './source-runtime.mjs'
+import { createSourceRuntime, sourceAdapter, bindSourceResource, markSourceUnsafe, METADATA_BUDGET_MS } from './source-runtime.mjs'
 import { connectionFailure } from './connection-failure.mjs'
 // Profile worker: credentials stay here. SessionManager owns Catalog / Query / Maintenance sessions.
 import { parentPort } from './data-sources/oracle/runtime-port.mjs'
@@ -194,7 +194,7 @@ parentPort.once('message', async ({ input, testOnly }) => {
         return result
       }
       const readDeadline = () => ({
-        error: hostTimeoutMessage(message.action, message.action === 'catalog' ? 12_000 : undefined),
+        error: hostTimeoutMessage(message.action, message.action === 'catalog' ? METADATA_BUDGET_MS : undefined),
         code: 'connection_timeout', stage:'execution', effect:'none', phase:'check', retryable:false,
       })
       const readTimedOut = () => controller.signal.reason === 'deadline' && ['browse','catalog'].includes(message.action)

@@ -11,7 +11,7 @@ import { sanitizeExecutionDocument, type ExecutionDocument } from './execution-d
 import type { NavicatImportItem, NavicatQueryItem, NavicatScanResult } from './navicat.ts'
 import type { PersistedWorkbenchTab } from './workbench-tabs.ts'
 export type { Environment } from './connection-permission.ts'
-export { environmentLabel, isWritableEnvironment, normalizeEnvironment } from './connection-permission.ts'
+export { environmentLabel, canManualWrite, canAiWrite, normalizeEnvironment } from './connection-permission.ts'
 export type SqlDialect = import('./data-sources/types.ts').SqlDataSourceId
 export type Dialect = SqlDialect | 'redis' | 'kafka' | 'nacos'
 export type QueryController = 'ai' | 'user'
@@ -177,6 +177,8 @@ export interface Connection {
   lifecycle?: import('./connection-lifecycle.ts').ConnectionLifecycle
   health?: 'connecting' | 'ready' | 'degraded' | 'offline'
   databases?: string[]
+  /** Redis 各 DB 的 Key 数量（连接时由 INFO keyspace 统计，供目录树展示）。 */
+  databaseKeyCounts?: Record<string, number>
   settings?: SourceConnectionSettings
   hasPassword?: boolean
   hasCa?: boolean

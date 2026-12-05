@@ -2,7 +2,9 @@
 export const HOST_TIMEOUTS = Object.freeze({
   connect: 15_000,
   connectTest: 10_000,
-  catalog: 15_000,
+  // 远端/高延迟 Oracle 上字典查询（尤其 DDL、存储、类型上下文）10 秒级预算不够用；
+  // Host 兜底放宽到 25 秒，仍小于 query 的 32 秒。
+  catalog: 25_000,
   query: 32_000,
   maintenance: 45_000,
   queue: 30_000,
@@ -15,7 +17,8 @@ export const DRIVER_TIMEOUTS = Object.freeze({
   connect: 10_000,
   connectProbe: 5_000,
   connectTransportSec: 8,
-  metadata: 10_000,
+  // 单条字典 SQL 的驱动超时；高延迟链路上 10 秒会先于总预算触发 DPI-1067。
+  metadata: 15_000,
   // SHOW TABLE STATUS 是全库扫描，与「只查指定表」的字典回退分开计时，避免慢库吃掉整批预算。
   tableStatsShow: 3_500,
   // SHOW 能力探测失败后单项回退字典的预算：只补缺的字段，不允许把十几秒的慢路径搬回来。

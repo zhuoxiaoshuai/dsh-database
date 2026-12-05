@@ -11,6 +11,7 @@ import { ExecutionStore } from './execution-store.ts'
 import { sourceAiModules } from './data-sources/ai-modules.ts'
 import type { RedactionRule } from './ai-redaction.ts'
 import { aiToolRegistration } from './ai-tool-registration.ts'
+import { createWriteApprover } from './write-approval.ts'
 import { defaultAssetsDir } from './assets.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -98,16 +99,16 @@ export function launchSystemBrowser(url: string): void {
   child.unref()
 }
 
-export function tryRegisterDatabase(rawContext: Context, workerUrl: URL): DatabaseRegistration {
+export function tryRegisterDatabase(rawContext: Context, workerUrl: URL, options?: Parameters<typeof registerDatabase>[2]): DatabaseRegistration {
   try {
-    return registerDatabase(rawContext, workerUrl)
+    return registerDatabase(rawContext, workerUrl, options)
   } catch (error) {
     console.warn('[database] 数据库模块未能启动。', error)
     return { available: false, error: error instanceof Error ? error.message : '注册失败', storageDegraded: () => false, async dispose() {} }
   }
 }
 
-export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules?: RedactionRule[] }): DatabaseRegistration {
+export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules?: RedactionRule[]; confirmSitWrites?: boolean }): DatabaseRegistration {
   const liveOwner = (id: string) => {
     if (!conversationOwnerId(id)) return false
     try { return !!ctx.sessions.get(SessionId(id)) } catch { return false }
@@ -377,7 +378,13 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules
     }))
     stopRemoved = ctx.on('api-session/removed', (id: SessionId) => { void (async () => service.releaseOwner(id))().catch(error => { console.warn('[database] 释放会话执行记录失败。', error instanceof Error ? error.message : 'unknown') }) })
     const registered = new Map<string, unknown>()
-    const gatedContext={defineTool,tools:{register:aiToolRegistration(tool=>{const dispose=ctx.tools.register(tool as ToolDefinition);toolDisposers.push(dispose);return dispose},service,liveOwner)}}
+    const confirmSitWrites = options?.confirmSitWrites === true
+    const gatedContext={
+      defineTool,
+      tools:{register:aiToolRegistration(tool=>{const dispose=ctx.tools.register(tool as ToolDefinition);toolDisposers.push(dispose);return dispose},service,liveOwner)},
+      // 开关关闭时工厂返回 undefined：24 个工具的写入路径保持原样。
+      writeApproval: (execution: Parameters<typeof createWriteApprover>[1]) => createWriteApprover(ctx, execution, { enabled: confirmSitWrites, toolName: 'database_execute_sql' }),
+    }
     for (const id of sourceAiModules.ids()) {
       const ai = sourceAiModules.get(id)
       if (!ai) continue

@@ -1,4 +1,5 @@
 /** On-demand call guides. Keep these out of tool schemas so they are not resident each turn. */
+import { AI_EXECUTE_MAX_STATEMENTS, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
 
 export const DATABASE_GUIDE_TOPICS = [
   'workflow',
@@ -14,7 +15,7 @@ export type DatabaseGuideTopic = typeof DATABASE_GUIDE_TOPICS[number]
 const GUIDES: Record<DatabaseGuideTopic, { args: string; guide: string }> = {
   workflow: {
     args: 'topic=workflow',
-    guide: '用户说当前 SQL、这个 SQL、看一下数据库 SQL 时，调用 database_execute_sql 传 action=read。结构用 database_catalog。查数或改数同一工具传入 sql。经验库用 database_templates 查询（只读）。SIT 下 AI 也可执行 DDL。',
+    guide: '用户说当前 SQL、这个 SQL、看一下数据库 SQL 时，调用 database_execute_sql 传 action=read。结构用 database_catalog。查数或改数同一工具传入 sql。经验库用 database_templates 查询（只读）。SIT 的 DML/DDL 直接执行、不弹审批；UAT/PVT 对 AI 只读。',
   },
   database_status: {
     args: 'topic? 省略或工具名或 workflow',
@@ -29,8 +30,8 @@ const GUIDES: Record<DatabaseGuideTopic, { args: string; guide: string }> = {
     guide: '不要用 database_execute_sql 查 information_schema 或 SHOW TABLES。kind=schemas：库及表/视图数量，分页用 offset。kind=tables：MySQL 可省略 schema 用当前库；search 可空；行数是估算。kind=table：必须有 table。读不到的部分 status=unavailable，不要当成空。',
   },
   database_execute_sql: {
-    args: 'connectionId?, generation?, schema?, sql?, action=read?, scope=sql|tabs, publish?=workbench|model, limit?',
-    guide: '用户说当前 SQL、这个 SQL、看一下数据库 SQL 时只传 action=read；要看查询页各页签（activeQuery/aiQuery）用 action=read 且 scope=tabs。有 sql：执行，同时带 action=read 也执行，含 EXPLAIN。列库列表结构用 database_catalog，不要 SHOW TABLES。分号分隔最多 8 条，顺序执行，首错停止。SIT 回原值（每条最多 100 行），可直接 INSERT/UPDATE/DELETE，也可执行 DDL（CREATE/DROP/ALTER/TRUNCATE）。publish=model 只回给模型、不覆盖结果网格；publish=workbench 发布到工作台；语句总会真实执行，这不是预演。未传时仅单条 COUNT/EXISTS/SELECT 1 视为验证。禁止 FOR UPDATE。UAT/PVT 只读。',
+    args: 'connectionId?, generation?, schema?, sql?, action=read?, scope=sql|tabs, publish?=workbench|model, limit?, taskId?, expect?',
+    guide: `用户说当前 SQL、这个 SQL、看一下数据库 SQL 时只传 action=read；要看查询页各页签（activeQuery/aiQuery）用 action=read 且 scope=tabs。有 sql：执行，同时带 action=read 也执行，含 EXPLAIN。列库列表结构用 database_catalog，不要 SHOW TABLES。分号分隔最多 ${AI_EXECUTE_MAX_STATEMENTS} 条，顺序执行，首错停止。SIT 回原值（每条最多 ${DEFAULT_QUERY_ROW_LIMIT} 行）；写入直接执行、不审批；UAT/PVT 只读；不可逆危险操作硬拦。publish=model 只回给模型、不覆盖结果网格；publish=workbench 发布到工作台；语句总会真实执行，这不是预演。未传时仅单条 COUNT/EXISTS/SELECT 1 视为验证。禁止 FOR UPDATE。expect：{rowCount?, firstRow?:{列:值}}，回执 verdict=pass/fail/unknown；判不了为 unknown。`,
   },
   database_templates: {
     args: 'action=libraries|search|get|cluster；search 可选 query/dialect/connectionId；get 必填 id',

@@ -8,6 +8,10 @@ export const RESULT_PREVIEW_MAX_ROWS = DEFAULT_QUERY_ROW_LIMIT
 export const RESULT_PREVIEW_MAX_BYTES = 64 * 1024
 export const RESULT_PREVIEW_MAX_COLUMNS = 64
 export const SQL_FIELD_MAX_LENGTH = 32_768
+/** 单页结果的内存预算；超过即按行截断。文档中的「1 MiB」指这个常量。 */
+export const QUERY_RESULT_BUDGET_BYTES = 1024 * 1024
+/** AI 一次可提交的最大语句数；与 README、工具指南共用同一来源。 */
+export const AI_EXECUTE_MAX_STATEMENTS = 8
 
 /** 外层普通请求字节预算；人工 SQL 的豁免由入口策略决定。 */
 export const CONNECTION_REQUEST_MAX_BYTES = 512 * 1024

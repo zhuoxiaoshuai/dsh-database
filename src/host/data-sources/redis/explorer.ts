@@ -11,10 +11,12 @@ export const redisExplorer: ExplorerProvider = {
   id: 'redis',
   async list(transport, input, signal) {
     if (input.parent) throw new Error('Redis Key 列表不支持父节点。')
-    const page = await transport.request('redis-scan', { cursor: input.cursor || '0', match: input.search || '*', ...(input.database ? { database: input.database } : {}) }, signal)
+    const page = await transport.request('redis-scan', { cursor: input.cursor || '0', match: input.search || '*', ...(input.database ? { database: input.database } : {}), ...(input.withTypes ? { withTypes: true } : {}) }, signal)
     const keys = Array.isArray(page.keys) ? page.keys.filter((key): key is string => typeof key === 'string') : []
+    const types = page.types && typeof page.types === 'object' ? page.types as Record<string, unknown> : undefined
     const nextCursor = typeof page.cursor === 'string' ? page.cursor : '0'
-    return { sourceId: 'redis', nodes: [...new Set(keys)].map(name => ({ ref: keyRef(name), title: name, kind: 'key', hasChildren: false })),
+    return { sourceId: 'redis', nodes: [...new Set(keys)].map(name => ({ ref: keyRef(name), title: name, kind: 'key', hasChildren: false,
+      ...(typeof types?.[name] === 'string' ? { metadata: { type: types[name] } } : {}) })),
       ...(nextCursor !== '0' ? { nextCursor } : {}), complete: nextCursor === '0' }
   },
   read(transport, input, signal) {

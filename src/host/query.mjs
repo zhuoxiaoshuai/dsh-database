@@ -1,6 +1,7 @@
 import {trackSourceOperation} from './source-runtime.mjs'
 import { authorizeSelect, authorizeStatement, splitStatements } from './query-policy.mjs'
-import { isWritableEnvironment } from './shared/connection-permission.mjs'
+import { canAiWrite } from './shared/connection-permission.mjs'
+import { QUERY_RESULT_BUDGET_BYTES } from './shared/limits.mjs'
 import { cancelledError } from './query-pool.mjs'
 import { SESSION_QUOTA, createQueryPool } from './session-manager.mjs'
 import { DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from './shared/limits.mjs'
@@ -126,7 +127,7 @@ export async function assertWritableTargets(dialect, targets, queryRows) {
 
 function appendSelectRow(rows, bytes, limit, values) {
   const size = Buffer.byteLength(JSON.stringify(values))
-  if (rows.length === limit || bytes + size > 1024 * 1024 - 16384) return { rows, bytes, truncated: true }
+  if (rows.length === limit || bytes + size > QUERY_RESULT_BUDGET_BYTES - 16384) return { rows, bytes, truncated: true }
   rows.push(values)
   return { rows, bytes: bytes + size, truncated: false }
 }
@@ -203,7 +204,7 @@ export async function executeSelect(input, credentials, signal, extras = {}) {
 
 // Human SQL follows account permissions in all environments; AI writes remain SIT-only.
 export async function executeDml(input, credentials, signal, authorized, pool) {
-  if (!isWritableEnvironment(credentials.environment)) throw new Error('该连接为只读权限，SQL 页写入已禁用；请使用 SIT 可编辑连接。')
+  if (!canAiWrite(credentials.environment)) throw new Error('只读权限连接不能提交写入。')
   const dialect = getDialect(credentials.dialect)
   if (signal?.aborted) throw cancelledError('执行已取消。')
   const start = Date.now()

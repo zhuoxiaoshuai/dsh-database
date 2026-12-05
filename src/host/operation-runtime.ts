@@ -7,7 +7,7 @@ import type { ExecutionResultEnvelope } from '../shared/execution-result.ts'
 export type OperationStatus = 'succeeded' | 'failed' | 'cancelled' | 'unknown'
 export type OperationLifecycle = { aborted: boolean; dispatched: boolean }
 export type OperationMetadata = {
-  operation: string; title: string; initiator: 'user' | 'ai'; callId?: string; queryRevision?: number
+  operation: string; title: string; initiator: 'user' | 'ai'; taskId?: string; callId?: string; queryRevision?: number
   rootCallId?: string; type?: ExecutionType; historyVisible?: boolean
   schema?: string; tables?: string[]; sql?: string; executedSql?: string; draft?: Record<string, unknown>
   documentText?: string
@@ -125,7 +125,7 @@ async function runLifecycle<T extends object>(executions: ExecutionStore | undef
   try {
     record = executions?.create({ conversationId: binding.owner, connectionId: binding.connectionId, generation: binding.generation,
       connectionName: binding.connectionName, dialect: binding.sourceId, environment: binding.environment,
-      operation: metadata.operation, title: metadata.title, initiator: metadata.initiator, callId: metadata.callId, rootCallId: metadata.rootCallId,
+      operation: metadata.operation, title: metadata.title, initiator: metadata.initiator, taskId: metadata.taskId, callId: metadata.callId, rootCallId: metadata.rootCallId,
       queryRevision: metadata.queryRevision, historyVisible: metadata.historyVisible ?? true, type: metadata.type || 'query',
       documentText: metadata.documentText, context: metadata.context, identity: metadata.identity,
       schema: metadata.schema, tables: metadata.tables, sql: metadata.sql, executedSql: metadata.executedSql,

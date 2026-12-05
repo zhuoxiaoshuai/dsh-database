@@ -22,9 +22,22 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
     })
     if (!resolved.ok) return JSON.stringify(resolved)
     const connection = resolved.connection
-    return JSON.stringify(await service.nacosRequest({ owner, connectionId: connection.id, generation: connection.generation, action: operation, input, actor: 'ai', signal: execution.signal, callId: execution.callId, rootCallId: execution.rootCallId }))
+    // 开关关闭时工厂返回 undefined，行为与以前一致；只拦真正的写入，preview 不打扰。
+    if (operation === 'nacos-write') {
+      const confirmWrite = ctx.writeApproval?.(execution)
+      if (confirmWrite) {
+        const kind = typeof input.kind === 'string' ? input.kind : 'write'
+        await confirmWrite({
+          action: `写入 Nacos 配置（${kind}）`,
+          target: `SIT · ${String((connection as { name?: string }).name ?? connection.id)}`,
+          detail: [input.dataId, input.group, input.namespace].filter(value => typeof value === 'string' && value).join(' / '),
+        })
+      }
+    }
+    return JSON.stringify(await service.sourceNative({ owner, connectionId: connection.id, generation: connection.generation, action: operation, input, actor: 'ai', signal: execution.signal, callId: execution.callId, rootCallId: execution.rootCallId }))
   }
   ctx.tools.register(defineTool({name: 'nacos_status', description: '先调本工具取 connectionId。配置中心用 nacos_*。', parameters: {}, output,
+    isConcurrencySafe: () => true,
     async execute(_: unknown) {
       const connections = service.list().filter(c => c.dialect === 'nacos').map(c => ({connectionId:c.id,generation:c.generation,name:c.name,environment:c.environment,live:c.live,health:c.health}))
       return JSON.stringify({
@@ -37,6 +50,7 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
       })
     }}), {kind:'local'})
   ctx.tools.register(defineTool({name: 'nacos_namespaces', description: '查询连接的 Namespace 列表。', parameters: {...handle}, output,
+    isConcurrencySafe: () => true,
     execute: (args: Record<string, unknown>, execution: ToolExecution) => request(args, execution, 'nacos-namespaces', {})}), {kind:'connection',family:'nacos'})
   const page = {pageNo: {type:'integer' as const}, pageSize: {type:'integer' as const, description:'默认50，最大100。'}}
   const optionalTarget = {
@@ -52,6 +66,7 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
       historyId: {type:'string' as const, description:'history 指定时返回该条历史详情。'},
       ...page,
     }, output,
+    isConcurrencySafe: () => true,
     async execute(args: {connectionId?: string; generation?: string; action?: string; namespaceId?: string; group?: string; dataId?: string; historyId?: string; pageNo?: number; pageSize?: number}, execution: ToolExecution) {
       const target = {namespaceId: args.namespaceId, ...(args.group !== undefined ? {group: args.group} : {}), ...(args.dataId !== undefined ? {dataId: args.dataId} : {})}
       const requireConfig = () => {
@@ -112,6 +127,7 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
       clusterName: {type:'string' as const, description:'detail 可选，缺省用第一个集群，不扫描其他集群。'},
       ...page,
     }, output,
+    isConcurrencySafe: () => true,
     async execute(args: {connectionId?: string; generation?: string; action?: string; namespaceId?: string; group?: string; serviceName?: string; clusterName?: string; pageNo?: number; pageSize?: number}, execution: ToolExecution) {
       const target = {namespaceId: args.namespaceId, ...(args.group !== undefined ? {group: args.group} : {}), ...(args.serviceName !== undefined ? {serviceName: args.serviceName} : {}), ...(args.pageNo !== undefined ? {pageNo: args.pageNo} : {}), ...(args.pageSize !== undefined ? {pageSize: args.pageSize} : {})}
       if (args.action === 'search') return request(args, execution, 'nacos-services', target)

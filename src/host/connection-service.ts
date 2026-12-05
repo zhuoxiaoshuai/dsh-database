@@ -11,7 +11,6 @@ import { WarmWorkerPool } from './warm-worker-pool.ts'
 import { CatalogPersistStore, catalogPersistKey } from './catalog-persist.ts'
 import { connectionFailure, recoveryDelay } from './connection-failure.mjs'
 import type { ConnectionLifecycle, ConnectionStart, ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
-import { NacosService, type NacosTargetRequest } from './nacos-service.ts'
 import { Worker } from 'node:worker_threads'
 import { randomUUID, createHash } from 'node:crypto'
 import type { Connection, ConnectionFolder, ConnectionStateReceipt, ConnectionTest, CatalogRequest, CatalogResult, ConnectionWorkbench, DatabaseWorkspaceSnapshot, QueryEditSource, Result, SharedQuery, SharedQueryLastRun, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
@@ -38,7 +37,7 @@ import { nativeErrorText } from './connect-error.mjs'
 import { CONNECTION_ERROR_CODES, ServiceError, type ConnectionErrorCode } from '../shared/connection-errors.ts'
 import { abortable, anySignal } from '../shared/abort-signal.ts'
 import type { ServiceRequestAction } from '../shared/database-actions.ts'
-import { DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
+import { AI_EXECUTE_MAX_STATEMENTS, DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
 import { assertDocumentRevision, isDocumentRevision, sameStringMap, type ExecutionDocument } from '../shared/execution-document.ts'
 import { ExecutionDocumentService } from './execution-document-service.ts'
 import { runOperation } from './operation-runtime.ts'
@@ -52,12 +51,13 @@ import { prepareRedisReadOperation, type RedisReadTool } from './data-sources/re
 import { unwrapExplainSql } from '../shared/sql-text.ts'
 import { parseBrowserQueryUpdate, validateBrowserFormat } from './sql-browser-request.ts'
 import { hostModules, getSourceRuntime } from './data-sources/modules.ts'
+import type { SourceNativePort, SourceNativeTargetRequest } from './data-sources/module-types.ts'
 import { LaneMetrics, resultBytes, workerChannel, type LaneMetric } from './worker-lane.ts'
 export { connectionFingerprint, validateConnection } from '../shared/connection-input.ts'
 
 const MAX_LIVE = 20
 const STABLE_RECOVERY_MS = 60_000
-const MAX_AI_STATEMENTS = 8
+const MAX_AI_STATEMENTS = AI_EXECUTE_MAX_STATEMENTS
 const MAX_READONLY = 3
 const MAX_GLOBAL_READONLY = 16
 const MAX_AI_READONLY = MAX_READONLY - 1
@@ -501,7 +501,7 @@ export class ConnectionService {
       patch.schema === undefined ? undefined : { schema: patch.schema })
     return this.getSharedQuery(id)
   }
-  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: { action: string; target: string; detail?: string }) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const id = input.connectionId, document = this.getExecutionDocument(id, input.generation)
     const connection = this.#entry(id)?.connection
     if (!connection?.live || getSourceRuntime(document.sourceId).documentKind !== 'sql') throw new Error('请先连接数据库。')
@@ -514,8 +514,8 @@ export class ConnectionService {
     if (input.initiator === 'ai' && surface === 'result') this.updateExecutionDocument(id, sql, 'ai', document.revision, input.generation, { schema })
     else if (input.initiator === 'user' && schema !== document.context.schema) throw new Error('AI Query 执行目标已变化。')
     const published = this.getExecutionDocument(id)
-    return this.executeText({ owner: input.owner, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, context: { schema }, options: { type: inferExecutionType(input.initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query', surface),
-        sql: { sourceKind: 'sql', entry: 'shared-query', input: { sql, schema, limit: input.limit ?? DEFAULT_QUERY_ROW_LIMIT } } } })
+    return this.executeText({ owner: input.owner, taskId: input.taskId, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, context: { schema }, options: { type: inferExecutionType(input.initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query', surface),
+        sql: { sourceKind: 'sql', entry: 'shared-query', input: { sql, schema, limit: input.limit ?? DEFAULT_QUERY_ROW_LIMIT }, ...(input.confirmWrite ? { confirmWrite: input.confirmWrite } : {}) } } })
   }
   async explainPlan(id: string, generation: unknown, input: { schema: string; sql: string; revision?: number; initiator?: 'ai' | 'user'; callId?: string; rootCallId?: string; owner?: string }, signal?: AbortSignal): Promise<Result & { executionId?: string }> {
     const d = this.getExecutionDocument(id, generation)
@@ -554,17 +554,23 @@ export class ConnectionService {
     if (typeof body.generation !== 'string' || entry?.connection.generation !== body.generation) throw new Error('连接已变化，请刷新。')
     return this.knowledge.dispatch(saved.settings.dialect, connectionId, body)
   }
-  private nacosService?: NacosService
-  nacosRequest(request: NacosTargetRequest) {
+  private readonly nativePorts = new Map<string, SourceNativePort>()
+  /** 结构化专属请求的统一入口：按连接方言找到源端口，公共层只做准入与记录。 */
+  sourceNative(request: SourceNativeTargetRequest) {
     const { owner, connectionId: id, generation, action, input, actor, signal, callId, rootCallId } = request
-    const validate = () => {
-      if (this.explorerTarget(id, generation) !== 'nacos') throw new Error('此工具仅支持 Nacos。')
-    }
+    const validate = () => { this.explorerTarget(id, generation) }
     validate()
     const connection = this.#entry(id)!.connection
-    this.nacosService ??= new NacosService(this.#executions)
-    return this.nacosService.request({ owner, connection, action, input, actor, signal, callId, rootCallId }, (operation, request, workSignal, dispatched) => this.#withReadonly(id, () => this.#dispatch(owner, id, generation, operation, request,
-        workSignal, undefined, {beforeDispatch: validate, onDispatched: dispatched}), actor === 'ai' ? 'ai' : 'manual', workSignal) as Promise<Record<string, unknown>>, validate)
+    const module = hostModules.get(connection.dialect)
+    if (!module?.native) throw new Error('当前连接不支持该操作。')
+    let port = this.nativePorts.get(module.id)
+    if (!port) { port = module.native({ executions: this.#executions }); this.nativePorts.set(module.id, port) }
+    return port.request({
+      owner, connection, generation, action, input, actor, signal, callId, rootCallId, validate,
+      dispatch: (operation, body, workSignal, hooks) => this.#withReadonly(id,
+        () => this.#dispatch(owner, id, generation, operation, body as ServiceRequest, workSignal, undefined, { beforeDispatch: validate, onDispatched: hooks?.onDispatched }),
+        actor === 'ai' ? 'ai' : 'manual', workSignal) as Promise<Record<string, unknown>>,
+    })
   }
   private explorerTarget(id: string, generation: unknown) {
     if (this.#closed) throw new Error('插件已关闭。')
@@ -1034,7 +1040,7 @@ export class ConnectionService {
       worker.on('message',resourceListener)
       controller.signal.addEventListener('abort',()=>worker.off('message',resourceListener),{once:true})
       const payload = { ...input, password: secret, caPem }
-      const result = await this.#probe(worker, testOnly ? 'connectTest' : 'connect', replaceId, onSent => workerExchange<ConnectionTest & {databases:string[];resources?:import('../shared/worker-protocol.ts').ResourceState[];runtimeProtocol?:number}>(worker,undefined,testOnly?HOST_TIMEOUTS.connectTest:HOST_TIMEOUTS.connect,controller.signal,finish=>({
+      const result = await this.#probe(worker, testOnly ? 'connectTest' : 'connect', replaceId, onSent => workerExchange<ConnectionTest & {databases:string[];resources?:import('../shared/worker-protocol.ts').ResourceState[];runtimeProtocol?:number;databaseKeyCounts?:Record<string,number>}>(worker,undefined,testOnly?HOST_TIMEOUTS.connectTest:HOST_TIMEOUTS.connect,controller.signal,finish=>({
         message:message=>{if(joinShared&&message.connectionId!==connectionToken)return;if(message.resource){return};if(message.ready||message.ok)finish(undefined,message.result);else if(message.error || message.ready===false || message.ok===false)finish(Object.assign(new Error(message.error || '连接已中断。'),{category:message.category || connectionFailure(message.error),databaseCode:message.databaseCode,stage:message.stage,operation:message.operation,vendorCode:message.vendorCode,sqlState:message.sqlState}))},
         error:err=>{console.warn('[database] connection worker failed during init',err);finish(new Error(workerInitFailureMessage(err)))},
         exit:()=>finish(fail('连接已关闭。',CONNECTION_ERROR_CODES.closed)),
@@ -1076,7 +1082,7 @@ export class ConnectionService {
       // 恢复同一条已保存连接时沿用原配置版本号：客户端手里的绑定/请求不应因为一次重连被判成“配置已变化”。
       const recovered = attempt?.projection.kind === 'recover'
       const previousConnection = original?.connection ?? this.#record(id).lastConnection
-      const connection: Connection = { id, configRevision: recovered ? (previousConnection?.configRevision ?? 1) : (original?.connection.configRevision || 0)+1, generation: randomUUID(), name: input.name, dialect: input.dialect, environment: input.environment, database: result.database, version: result.version, live: true, health: 'ready', databases: result.databases?.length ? result.databases : [], settings }
+      const connection: Connection = { id, configRevision: recovered ? (previousConnection?.configRevision ?? 1) : (original?.connection.configRevision || 0)+1, generation: randomUUID(), name: input.name, dialect: input.dialect, environment: input.environment, database: result.database, version: result.version, live: true, health: 'ready', databases: result.databases?.length ? result.databases : [], ...(result.databaseKeyCounts && typeof result.databaseKeyCounts === 'object' ? { databaseKeyCounts: result.databaseKeyCounts as Record<string, number> } : {}), settings }
       const stored = keepVisibleSchemas(latestSaved ?? originalSaved, { ...(latestSaved ?? originalSaved), id, settings, protectedPassword:undefined, protectedCa:undefined, ...(protectedPassword ? { protectedPassword } : {}), ...(protectedCa ? { protectedCa } : {}) })
       if(result.resources && !(runtime.requiredResources || []).every(id=>initialResources.some(resource=>resource.id===id&&resource.state==='ready')))throw new Error('连接尚未完成必要资源初始化。')
       if(dead) throw fail('连接在保存期间已关闭。',CONNECTION_ERROR_CODES.closed)
@@ -1569,7 +1575,7 @@ export class ConnectionService {
     try { this.#beginConnection({ ...row.settings, password: '', useSavedPassword: true, rememberPassword: true }, randomUUID(), id, 'recover') }
     catch (error) { runtime.recoveryBlocked = ['authentication','configuration'].includes(connectionFailure(error)); this.#scheduleRevive(id) }
   }
-  async #rpc(entry: Entry, action: string, input: Record<string, unknown>, timeout: number, signal?: AbortSignal): Promise<CatalogResult & ConnectionTest & { health?: string }> {
+  async #rpc(entry: Entry, action: string, input: Record<string, unknown>, timeout: number, signal?: AbortSignal): Promise<CatalogResult & ConnectionTest & { health?: string; databaseKeyCounts?: Record<string, number> }> {
     const requestId = randomUUID()
     const channel = workerChannel(action, input)
     const startedAt = performance.now()
@@ -1587,7 +1593,7 @@ export class ConnectionService {
     }
     this.#busyAdd(entry)
     try {
-      const result = await workerExchange<CatalogResult & ConnectionTest & {health?:string}>(entry.worker,requestId,timeout,signal,finish=>({
+      const result = await workerExchange<CatalogResult & ConnectionTest & {health?:string;databaseKeyCounts?:Record<string,number>}>(entry.worker,requestId,timeout,signal,finish=>({
         exit:()=>finish(fail('连接已关闭。',CONNECTION_ERROR_CODES.closed)),
         message:reply=>{
           if(reply.cleanup)return
@@ -1631,6 +1637,7 @@ export class ConnectionService {
         health: entry.connection.resources?.some(item => item.state !== 'ready') ? 'degraded' : 'ready',
         version: result.version || entry.connection.version,
         database: result.database || entry.connection.database,
+        ...(result.databaseKeyCounts ? { databaseKeyCounts: result.databaseKeyCounts } : {}),
       }
       this.#markStable(id)
       this.#clearRevive(id)

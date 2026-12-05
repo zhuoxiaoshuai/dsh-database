@@ -20,8 +20,27 @@ export function redisDatabaseLabel(id: string): string {
   return `db${id}`
 }
 
+/**
+ * 树里的「查询」节点复用 catalogRoot 通道：根值仍是所属库，另加后缀区分对象/查询。
+ * 这样左树高亮、工作区分类、页签恢复都只认一个稳定 id，不需要额外的全局状态。
+ */
+const REDIS_QUERY_ROOT_SUFFIX = '#queries'
+
+export function redisQueryRoot(database: string): string {
+  return `${database}${REDIS_QUERY_ROOT_SUFFIX}`
+}
+
+export function redisRootDatabase(root: string): string {
+  return root.endsWith(REDIS_QUERY_ROOT_SUFFIX) ? root.slice(0, -REDIS_QUERY_ROOT_SUFFIX.length) : root
+}
+
+export function redisRootIsQueries(root: string): boolean {
+  return root.endsWith(REDIS_QUERY_ROOT_SUFFIX)
+}
+
 export function redisSelectedDatabase(connection: { database?: string; databases?: readonly (string | number)[]; settings?: unknown }, catalogRoot: string): string {
-  return redisDatabaseIds(connection).includes(catalogRoot) ? catalogRoot : ''
+  const database = redisRootDatabase(catalogRoot)
+  return redisDatabaseIds(connection).includes(database) ? database : ''
 }
 
 /** 命令台和补全用的库。树没选中时回到建连主库。 */

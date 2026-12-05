@@ -3,6 +3,7 @@ import type { ExecutionResultEnvelope } from './execution-result.ts'
 import type { DatabaseOperation } from './database-actions.ts'
 import type { ExecutionDocument } from './execution-document.ts'
 import type { DataSourceId } from './data-sources/types.ts'
+import type { ExpectCheck, ExpectVerdict } from './expect.ts'
 import { RESULT_PREVIEW_MAX_BYTES, RESULT_PREVIEW_MAX_COLUMNS, RESULT_PREVIEW_MAX_ROWS } from './limits.ts'
 import { CONNECTION_ERROR_CODES, errorCodeOf, inferConnectionErrorCode } from './connection-errors.ts'
 
@@ -145,6 +146,8 @@ export interface ExecutionRecord {
   executionId: string
   /** 只有 AI 执行记录保留会话归属；工作台人工执行不绑定会话。 */
   conversationId?: string
+  /** 同一次业务任务下的执行共用；旧记录没有这一项。 */
+  taskId?: string
   callId: string
   rootCallId: string
   connectionId?: string
@@ -177,6 +180,10 @@ export interface ExecutionRecord {
   queryRevision?: number
   executedSql?: string
   documentText?: string
+  /** 最小判据结论；没有判据为 unknown。旧记录没有这一项。 */
+  verdict?: ExpectVerdict
+  /** 每条判据的期望与实际；详细内容随执行记录落盘。 */
+  checks?: ExpectCheck[]
 }
 
 export const WORKBENCH_EVENT_TYPES = ['QUERY_CHANGED', 'CONTROL_CHANGED', 'EXECUTION_DOCUMENT_CHANGED', 'EXECUTION_STARTED', 'EXECUTION_FINISHED', 'EXECUTION_FAILED'] as const
@@ -274,8 +281,8 @@ function clipOneResultPreview(result: Result): Result {
     columns: (result.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
     ...(result.sqlSource ? { sqlSource: {
       ...result.sqlSource,
-      columns: result.sqlSource.columns.slice(0, RESULT_PREVIEW_MAX_COLUMNS),
-      singleTable: result.columns.length <= RESULT_PREVIEW_MAX_COLUMNS ? result.sqlSource.singleTable : undefined,
+      columns: (result.sqlSource.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+      singleTable: (result.columns || []).length <= RESULT_PREVIEW_MAX_COLUMNS ? result.sqlSource.singleTable : undefined,
     } } : {}),
     ...(Array.isArray(result.binaryColumns) ? { binaryColumns: result.binaryColumns.filter(index => Number.isInteger(index) && index >= 0 && index < Math.min((result.columns || []).length, RESULT_PREVIEW_MAX_COLUMNS)) } : {}),
     ...(result.valueProtocol ? {valueProtocol:result.valueProtocol,columnMeta:result.columnMeta?.slice(0,RESULT_PREVIEW_MAX_COLUMNS),cellStates:result.cellStates?.filter(state=>state.row<kept.length&&state.column<RESULT_PREVIEW_MAX_COLUMNS).map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>({...nested,...(ref?{status:'unavailable',reason:'历史仅保留预览。'}:{})})),...(ref?{status:'unavailable' as const,reason:'历史仅保留预览，请重新查询以读取完整值。'}:{})}))} : {}),

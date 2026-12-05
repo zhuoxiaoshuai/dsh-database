@@ -1,5 +1,5 @@
 import { authorizeStatement } from '../query-policy.mjs'
-import { isWritableEnvironment } from '../../shared/connection-permission.ts'
+import { canAiWrite } from '../../shared/connection-permission.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../../shared/limits.ts'
 import { sqlCompletion, classifySqlInterruption } from '../sql-operation.ts'
 import type { Result } from '../../shared/workbench.ts'
@@ -7,7 +7,7 @@ import { defaultExecutionSchema, executionTargetSchema } from '../../shared/work
 import type { StandardTextExecution } from './module-types.ts'
 
 /** SQL-only entry adaptation and Worker proof; other source operations cannot carry them. */
-export type SqlTextEntryOptions = { sourceKind: 'sql'; entry?: 'default' | 'query' | 'manual-query' | 'shared-query' | 'explain' | 'knowledge'; input?: Record<string, unknown> }
+export type SqlTextEntryOptions = { sourceKind: 'sql'; entry?: 'default' | 'query' | 'manual-query' | 'shared-query' | 'explain' | 'knowledge'; input?: Record<string, unknown>; confirmWrite?: (intent: { action: string; target: string; detail?: string }) => Promise<void> }
 export type SqlWorkerAuthorization = { kind: string; sql: string; tables: string[]; targets?: { schema: string; name: string }[] }
 
 const READ_ONLY_HEAD = /^\s*(?:\(\s*)?(select|show|describe|desc|explain|help|values|table)\b/i
@@ -86,9 +86,18 @@ export function createSqlTextExecution(dialect: 'mysql' | 'oracle' | 'oceanbase-
           input:{...prepared.input, ...(schema ? { schema } : {}), sql:prepared.text, lane:'manual'},
           classifyInterruption:(error,lifecycle)=>classifySqlInterruption(error,{...lifecycle,write:manualSqlWrites(prepared.text)}) }
       }
-      const statement = await authorizeStatement(dialect, prepared.text, prepared.input.schema)
+      const statement = await authorizeStatement(dialect, prepared.text, typeof prepared.input.schema === 'string' ? prepared.input.schema : '')
       if (statement.kind === 'show' && entry === 'shared-query') throw new Error('AI Query 暂不执行 SHOW，请使用对象详情或 SQL 查询页。')
-      if (statement.kind === 'write' && actor === 'ai' && !isWritableEnvironment(binding.environment)) throw new Error('只读权限连接不能提交写入。')
+      if (statement.kind === 'write' && actor === 'ai' && !canAiWrite(binding.environment)) throw new Error('只读权限连接不能提交写入。')
+      // 开关开启时才有人工闸门：在「确定是写 + 环境可写」之后、下发之前问一次。
+      if (statement.kind === 'write' && actor === 'ai' && options?.confirmWrite) {
+        const schema = typeof prepared.input.schema === 'string' && prepared.input.schema ? prepared.input.schema : ''
+        await options.confirmWrite({
+          action: `执行写语句${statement.tables.length > 0 ? `（涉及 ${statement.tables.join('、')}）` : ''}`,
+          target: [String(binding.environment ?? 'sit').toUpperCase(), schema ? `schema ${schema}` : ''].filter(Boolean).join(' · '),
+          detail: statement.sql.replace(/\s+/g, ' ').slice(0, 160),
+        })
+      }
       return {...prepared,stage:'authorized',queue:'ai',text:statement.sql,input:{...prepared.input,sql:statement.sql,lane:'query'},
         authorized:{kind:statement.kind,sql:statement.sql,tables:[...statement.tables],...(statement.targets?{targets:statement.targets.map((target: {schema:string;name:string})=>({...target}))}:{})},
         authorization:{kind:statement.kind,tables:[...statement.tables]},

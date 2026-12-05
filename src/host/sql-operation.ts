@@ -12,10 +12,10 @@ export function sqlOperationBinding(owner: string | undefined, connection: Conne
 
 export function sqlOperationMetadata(input: {
   schema: string; sql: string; revision: number; initiator: 'ai' | 'user'; type: ExecutionType
-  callId?: string; rootCallId?: string; explain?: boolean; documentText?: string
+  taskId?: string; callId?: string; rootCallId?: string; explain?: boolean; documentText?: string
 }): OperationMetadata {
-  const { schema, sql, revision, initiator, type, callId, rootCallId, explain } = input
-  return { schema, sql, executedSql: sql, documentText: input.documentText ?? sql, queryRevision: revision, initiator, type, callId, rootCallId, historyVisible: false,
+  const { schema, sql, revision, initiator, type, taskId, callId, rootCallId, explain } = input
+  return { schema, sql, executedSql: sql, documentText: input.documentText ?? sql, queryRevision: revision, initiator, type, taskId, callId, rootCallId, historyVisible: false,
     operation: explain ? 'database_explain_plan' : initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query',
     ...(!explain ? { draft: { kind: 'query', sql, schema } } : {}),
     title: explain ? '查看执行计划，诊断索引与扫描' : initiator === 'ai'

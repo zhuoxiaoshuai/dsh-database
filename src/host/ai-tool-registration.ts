@@ -2,18 +2,37 @@ import type { ConnectionService } from './connection-service.ts'
 import { toolOwner, type ToolExecution } from './ai-tool-context.ts'
 import { resolveAiConnection, type AiConnectionFamily } from './ai-connection-resolve.ts'
 import { aiToolFailure, aiToolResult } from './ai-tool-contract.ts'
+import { aiResultMeta, aiResultView } from './ai-presentation.ts'
 
-type Tool = {name:string;execute(args:Record<string,unknown>,execution:ToolExecution):Promise<unknown>}
+type Tool = {name:string;output?:unknown;execute(args:Record<string,unknown>,execution:ToolExecution):Promise<unknown>}
 export type AiToolRoute = {kind:'local'} | {kind:'connection';family:AiConnectionFamily;requiresConnection?(args:Record<string,unknown>):boolean}
-export type AiToolContext = { defineTool: typeof import('@deepseek-ai/dsh-tools').defineTool; tools: { register(tool: unknown, access: AiToolRoute): void } }
+export type AiToolContext = {
+  defineTool: typeof import('@deepseek-ai/dsh-tools').defineTool
+  tools: { register(tool: unknown, access: AiToolRoute): void }
+  /** 写操作审批工厂：开关关闭时返回 undefined，调用方据此跳过一次审批。 */
+  writeApproval?: (execution: ToolExecution) => import('./write-approval.ts').WriteApprover | undefined
+}
+
+/** 保留各工具原有的 schema/render，只加呈现投影。 */
+function withPresentation(output: unknown): Record<string, unknown> {
+  const base = output !== null && typeof output === 'object' ? output as Record<string, unknown> : {}
+  return { ...base, presentationMeta: aiResultMeta }
+}
+
 /** All source adapters pass through one Host-owned routing layer. It resolves the connection target and ensures login; AI calls are allowed by default. */
 export function aiToolRegistration(register:(tool:unknown)=>void,service:ConnectionService,validOwner:(owner:string)=>boolean) {
   // 成功统一补截断信号，失败统一转信封；各家族原有字段保持不动。
-  const settle=(tool:Tool,run:(args:Record<string,unknown>,execution:ToolExecution)=>Promise<unknown>)=>({...tool,execute:async(args:Record<string,unknown>,execution:ToolExecution)=>{
-    try{return aiToolResult(tool.name,args,await run(args,execution))}
-    // 透传 args：next 建议要能用上 schema / sql，才能指向「去读这张表的结构」。
-    catch(error){return aiToolFailure(tool.name,error,args)}
-  }})
+  const settle=(tool:Tool,run:(args:Record<string,unknown>,execution:ToolExecution)=>Promise<unknown>)=>({
+    ...tool,
+    // 24 个工具都在这一层收口：投影只加在最外侧，工具体不用逐个改。
+    output: withPresentation(tool.output),
+    presentResult: aiResultView,
+    execute:async(args:Record<string,unknown>,execution:ToolExecution)=>{
+      try{return aiToolResult(tool.name,args,await run(args,execution))}
+      // 透传 args：next 建议要能用上 schema / sql，才能指向「去读这张表的结构」。
+      catch(error){return aiToolFailure(tool.name,error,args)}
+    },
+  })
   return (raw:unknown, route:AiToolRoute)=>{
     if(!route || !['local','connection'].includes(route.kind) || route.kind==='connection' && !['sql','redis','kafka','nacos'].includes(route.family))throw new Error('AI工具缺少可信访问元数据。')
     const tool=raw as Tool

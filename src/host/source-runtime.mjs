@@ -5,7 +5,7 @@ import { connectionFailure } from './connection-failure.mjs'
 import { hostDeadlineFor } from './request-timeouts.mjs'
 
 export const RESOURCE_CLEANUP_GRACE_MS = 10_000
-export const METADATA_BUDGET_MS = 12_000
+export const METADATA_BUDGET_MS = 20_000
 export const OPTIONAL_METADATA_BUDGET_MS = 10_000
 const owners = new WeakMap()
 

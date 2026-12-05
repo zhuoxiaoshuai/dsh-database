@@ -83,6 +83,17 @@ function adapt(source, sendCommand, extra = {}) {
   return client
 }
 
+/**
+ * 取消作用域兼容层：redis 6 只有单机客户端实现 withAbortSignal；
+ * 集群/哨兵（以及未来可能变化的客户端）没有该方法时退化为命令级 abortSignal 选项。
+ * 两者都不可用时仍返回原客户端，只失去取消能力，不影响读写。
+ */
+function abortScoped(source, signal) {
+  return typeof source.withAbortSignal === 'function'
+    ? { client: source.withAbortSignal(signal), options: undefined }
+    : { client: source, options: { abortSignal: signal } }
+}
+
 function commandCredentials(credentials, requested) {
   const database = requested === undefined || requested === null || requested === '' ? credentials.database : requested
   assertRedisTarget(database, credentials)
@@ -131,13 +142,13 @@ async function open(input) {
         return { sendCommand: args => child.sendCommand(args, { typeMapping: blobMapping }) }
       },
       withAbortSignal(signal) {
-        const scoped = source.withAbortSignal(signal)
-        return adapt(scoped, args => scoped.sendCommand(routingKey(args), undefined, args), {
+        const { client: scoped, options } = abortScoped(source, signal)
+        return adapt(scoped, args => scoped.sendCommand(routingKey(args), undefined, args, options), {
           redisMode: 'cluster',
           get masters() { return scoped.masters },
           async nodeClient(node) {
             const child = await scoped.nodeClient(node)
-            return { sendCommand: args => child.sendCommand(args, { typeMapping: blobMapping }) }
+            return { sendCommand: args => child.sendCommand(args, { typeMapping: blobMapping, ...options }) }
           },
         })
       },
@@ -145,8 +156,8 @@ async function open(input) {
     : adapt(source, args => source.sendCommand(undefined, args), {
       redisMode: 'sentinel',
       withAbortSignal(signal) {
-        const scoped = source.withAbortSignal(signal)
-        return adapt(scoped, args => scoped.sendCommand(undefined, args), { redisMode: 'sentinel' })
+        const { client: scoped, options } = abortScoped(source, signal)
+        return adapt(scoped, args => scoped.sendCommand(undefined, args, options), { redisMode: 'sentinel' })
       },
     })
   const serverError = rememberServerError(source)
@@ -212,6 +223,17 @@ function clusterCursor(value, count) {
   if (!match || index >= count) throw new Error('SCAN 游标无效。')
   return { index, cursor: match[2] }
 }
+// 当前页最多补多少条 TYPE：SCAN 的 COUNT 只是提示，避免单页过大时命令数失控。
+const TYPE_HYDRATE_LIMIT = 256
+async function pageTypes(node, values, enabled) {
+  if (enabled !== true || !values.length) return undefined
+  const entries = await Promise.all(values.slice(0, TYPE_HYDRATE_LIMIT).map(async raw => {
+    try { return [keyText(raw), text(await send(node, ['TYPE', raw]))] } catch { return [keyText(raw), ''] }
+  }))
+  const types = {}
+  for (const [name, type] of entries) if (name && type) types[name] = type
+  return Object.keys(types).length ? types : undefined
+}
 async function scan(client, input) {
   const match = scanMatch(input)
   if (isClusterClient(client)) {
@@ -221,13 +243,15 @@ async function scan(client, input) {
     const node = await client.nodeClient(masters[position.index])
     const page = cursorReply(await send(node, ['SCAN', position.cursor, 'MATCH', match, 'COUNT', String(PAGE)]))
     const names = page.values.map(keyText)
+    const types = await pageTypes(node, page.values, input.withTypes)
     const cursor = page.cursor !== '0' ? `${position.index}:${page.cursor}` : position.index + 1 < masters.length ? `${position.index + 1}:0` : '0'
-    return { cursor, keys: [...new Set(names)], scanned: names.length, complete: cursor === '0' }
+    return { cursor, keys: [...new Set(names)], scanned: names.length, complete: cursor === '0', ...(types ? { types } : {}) }
   }
   const cursor = numericCursor(input)
   const page = cursorReply(await send(client, ['SCAN', cursor, 'MATCH', match, 'COUNT', String(PAGE)]))
   const names = page.values.map(keyText)
-  return { cursor: page.cursor, keys: [...new Set(names)], scanned: names.length, complete: page.cursor === '0' }
+  const types = await pageTypes(client, page.values, input.withTypes)
+  return { cursor: page.cursor, keys: [...new Set(names)], scanned: names.length, complete: page.cursor === '0', ...(types ? { types } : {}) }
 }
 
 export function redisLiteralScanPattern(prefix) {
@@ -688,7 +712,14 @@ async function probe(client, input) {
   let version = 'Redis'
   try { version = `Redis ${text(await send(client, ['INFO', 'server'])).match(/^redis_version:(.+)$/m)?.[1]?.trim() || ''}`.trim() }
   catch { /* INFO may be denied by ACL */ }
-  return { version, database: String(input.database), databases: [] }
+  // INFO keyspace 一次给出所有 DB 的 Key 数量，目录树无需逐库执行 DBSIZE。
+  let databaseKeyCounts
+  try {
+    const counts = {}
+    for (const match of text(await send(client, ['INFO', 'keyspace'])).matchAll(/^db(\d+):keys=(\d+)/gm)) counts[match[1]] = Number(match[2])
+    if (Object.keys(counts).length) databaseKeyCounts = counts
+  } catch { /* ACL may deny INFO */ }
+  return { version, database: String(input.database), databases: [], ...(databaseKeyCounts ? { databaseKeyCounts } : {}) }
 }
 
 function commandEntries(value) {

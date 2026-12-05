@@ -39,8 +39,10 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
     try {
       send(200, { ...service.snapshot(), storage: storage() })
     } catch (error) {
-      const message = error instanceof Error ? error.message : '当前对话已失效。'
-      send(message.includes('已失效') ? 404 : 400, { error: message })
+      const message = error instanceof Error ? error.message : '工作区数据暂时不可用，请稍后重试。'
+      // GET 只读取快照：能走到这里说明存储读失败或插件正在关闭，不是请求格式错误。
+      // 404 只保留“会话失效”语义，其余统一 503，避免内部错误被浏览器显示成 400。
+      send(message.includes('已失效') ? 404 : 503, { error: message })
     }
     return
   }
@@ -125,7 +127,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         if (id === undefined) return
         const request = input.input as Record<string, unknown>
         if (!request || typeof request.operation !== 'string' || request.actor !== undefined || request.initiator !== undefined) throw new Error('Nacos 请求无效。')
-        send(200, await withResponseAbort(res, signal => service.nacosRequest({ connectionId: id, generation: input.generation, action: request.operation as string, input: request, actor: 'user', signal })))
+        send(200, await withResponseAbort(res, signal => service.sourceNative({ connectionId: id, generation: input.generation, action: request.operation as string, input: request, actor: 'user', signal })))
       },
       catalog: serviceRequest('catalog'),
       'table-stats': serviceRequest('table-stats'),

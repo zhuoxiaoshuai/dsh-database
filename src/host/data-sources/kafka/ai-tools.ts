@@ -57,6 +57,17 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
     const connection = resolved.connection
     if (isKafkaWrite(String(operation.kind)) && connection.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
     const command = formatKafkaCommand(operation)
+    // 开关关闭时工厂返回 undefined，行为与以前一致。
+    if (isKafkaWrite(String(operation.kind))) {
+      const confirmWrite = ctx.writeApproval?.(execution)
+      if (confirmWrite) {
+        await confirmWrite({
+          action: `执行 Kafka 写操作（${String(operation.kind)}）`,
+          target: `SIT · ${String((connection as { name?: string }).name ?? connection.id)}`,
+          detail: command.slice(0, 160),
+        })
+      }
+    }
     parseKafkaCommand(command)
     const before = service.getExecutionDocument(connection.id, connection.generation)
     if (before.controller !== 'ai') throw new Error('用户已接管 AI Query，无法继续操作 Kafka。')
@@ -74,6 +85,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
   }
   ctx.tools.register(defineTool({
     name: 'kafka_status', description: '先调本工具取 connectionId。消息、队列、Topic 用 kafka_*。', parameters: {}, output,
+    isConcurrencySafe: () => true,
     async execute(_args: unknown, execution: ToolExecution) {
       const session = owner(execution)
       if (execution.signal?.aborted) throw new Error('请求已取消。')
@@ -116,6 +128,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
       ...paging,
       timestamp: { type: 'integer', description: 'time_offsets 必填，毫秒时间戳。' },
     }, output,
+    isConcurrencySafe: () => true,
     execute: (args: Selection & { action?: string; topic?: string; search?: string; cursor?: string; timestamp?: number }, execution: ToolExecution) => {
       switch (args.action) {
         case 'list': return run(args, { kind: 'topics', search: args.search, cursor: args.cursor }, execution)
@@ -135,6 +148,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
       from: { type: 'string', enum: ['BEGINNING', 'LATEST', 'OFFSET'], required: true, description: 'OFFSET 时必须传 offset。' },
       offset: { type: 'string', description: 'from=OFFSET 时必填。' }, limit: { type: 'integer' },
     }, output,
+    isConcurrencySafe: () => true,
     execute: (args: Selection & { topic?: string; partition?: number; from?: string; offset?: string; limit?: number }, execution: ToolExecution) =>
       run(args, { kind: 'peek', topic: args.topic, partition: args.partition, from: peekFrom(args.from), offset: args.offset, limit: args.limit }, execution),
   }), {kind:'connection',family:'kafka'})
@@ -147,6 +161,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
       topic: { type: 'string', description: 'lag 必填。' },
       ...paging,
     }, output,
+    isConcurrencySafe: () => true,
     execute: (args: Selection & { action?: string; groupId?: string; topic?: string; search?: string; cursor?: string }, execution: ToolExecution) => {
       switch (args.action) {
         case 'list': return run(args, { kind: 'groups', search: args.search, cursor: args.cursor }, execution)
@@ -166,6 +181,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
       header: { type: 'object', additionalProperties: false, description: '按 Header 名和值精确匹配。',
         properties: { name: { type: 'string', required: true }, value: bytes('Header 值') } },
     }, output,
+    isConcurrencySafe: () => true,
     execute: (args: Selection & { topic?: string; partitions?: number[]; offsets?: unknown; timestamp?: number; key?: string | { base64: string }; header?: unknown }, execution: ToolExecution) => {
       const hasOffsets = args.offsets !== undefined
       const hasTimestamp = args.timestamp !== undefined

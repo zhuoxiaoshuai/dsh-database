@@ -372,6 +372,7 @@ export function publicConnection(row: StoredDatabaseConnection, live?: Connectio
     configRevision: live?.configRevision,
     ...(live?.resources ? {resources:structuredClone(live.resources)} : {}),
     databases: live?.databases,
+    ...(live?.databaseKeyCounts ? { databaseKeyCounts: structuredClone(live.databaseKeyCounts) } : {}),
     settings: { ...row.settings, caPem: undefined },
     hasPassword: !!row.protectedPassword,
     hasCa: !!row.protectedCa,

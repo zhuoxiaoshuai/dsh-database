@@ -13,6 +13,7 @@ const fail = (message: string, code: typeof CONNECTION_ERROR_CODES[keyof typeof 
 /** Host 内部请求；策略选项由可信调用入口构造，不接受 HTTP 原样透传。owner 仅 AI 执行携带。 */
 export type TextExecutionRequest = {
   owner?: string
+  taskId?: string
   connectionId: string
   generation: unknown
   text: unknown

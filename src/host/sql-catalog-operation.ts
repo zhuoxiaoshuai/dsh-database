@@ -56,9 +56,11 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
   const scoped = typeof args.detailScope === 'string' && args.detailScope && args.detailScope !== 'full'
     ? args.detailScope as CatalogRequest['detailScope']
     : undefined
+  // detailScope:'full' 与 brief:false 都表示要完整结构；旧实现把前者排除后落到 brief 默认值，静默返回精简列。
+  const wantsFull = args.detailScope === 'full' || args.brief === false
   const input: CatalogRequest = kind === 'schemas' ? { kind, offset: args.offset || 0 }
     : kind === 'tables' ? { kind, schema: args.schema || '', search: args.search, offset: args.offset || 0 }
-    : { kind, schema: args.schema || '', table: args.table || '', ...(scoped ? { detailScope: scoped } : {}) }
+    : { kind, schema: args.schema || '', table: args.table || '', ...(scoped ? { detailScope: scoped } : wantsFull ? { detailScope: 'full' } : {}) }
   const title = kind === 'schemas' ? `列出 ${clipName(connection.name)} 的数据库，确认可见库和表数量`
     : kind === 'tables' ? (args.search ? `查找 ${clipName(args.schema)} 中匹配“${clipName(args.search, 24)}”的表，定位业务表` : `查找 ${clipName(args.schema)} 中的表，确认有哪些业务表`)
     : `查看 ${clipName(args.schema)}.${clipName(args.table)} 的结构，确认字段后再写查询`
@@ -81,7 +83,9 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     if (!rows.length) return undefined
     const q = (name: string) => quoteIdentifier(dialect, name)
     const limit = dialectCapabilities(dialect).pageClause(DEFAULT_QUERY_PAGE_SIZE, 0).replace(/^OFFSET 0 ROWS /, '')
-    const notes = rows.slice(0, 20).map(item => `-- ${item.name} · 基表 ${item.tables ?? '?'} · 视图 ${item.views ?? '?'}`).join('\n')
+    // 列表阶段不再做全库计数（Oracle 等方言可能不返回 tables/views），缺失时只列名称，不显示 `?`。
+    const notes = rows.slice(0, 20).map(item => item.tables === undefined && item.views === undefined
+      ? `-- ${item.name}` : `-- ${item.name} · 基表 ${item.tables ?? '?'} · 视图 ${item.views ?? '?'}`).join('\n')
     return queryDraft(`${notes}\n\n-- 把「请填写表名」改成真实表名后，选中下面语句运行\nSELECT * FROM ${q(String(rows[0].name))}.${q('请填写表名')}\n${limit};`)
   }
   return { metadata, input, async read(catalog: (input: CatalogRequest) => Promise<CatalogResult>, annotate: (patch: { sql: string; params: unknown; draft?: Record<string, unknown>; tables?: string[] }) => void): Promise<CatalogToolOutcome> {
@@ -95,7 +99,7 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
       const warning = partial ? '索引或约束结果达到探测上限，结构信息不完整。' : ''
       const conclusion = `${Array.isArray(columns) ? `读取到 ${columns.length} 个字段。` : '已读取表结构。'}${warning}`
       // 默认精简：写 SQL 只需要列名/类型/可空/键/注释，精度与 DDL 按需再取。
-      const brief = args.brief !== false && !scoped
+      const brief = !wantsFull && !scoped
       if (!brief) {
         return { status: 'succeeded', conclusion, value: {
           columns, indexes, constraints: result.constraints, storage: result.storage, definition: result.definition,

@@ -71,6 +71,7 @@ export class ExecutionStore {
 
   create(input: {
     conversationId?: string
+    taskId?: string
     callId?: string
     rootCallId?: string
     connectionId?: string
@@ -108,6 +109,7 @@ export class ExecutionStore {
       executionId: randomUUID(),
       // 只有 AI 执行携带会话归属；人工执行不写这个键，落盘与回读同形。
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+      ...(input.taskId ? { taskId: input.taskId } : {}),
       callId: typeof input.callId === 'string' ? input.callId : '',
       rootCallId: typeof input.rootCallId === 'string' ? input.rootCallId : (typeof input.callId === 'string' ? input.callId : ''),
       connectionId: input.connectionId,
@@ -167,9 +169,9 @@ export class ExecutionStore {
   all(): ExecutionRecord[] {
     return [...this.#records.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(row => publicExecution(row))
   }
-  list(conversationId: string): ExecutionRecord[] {
+  list(conversationId: string, taskId?: string): ExecutionRecord[] {
     return [...this.#records.values()]
-      .filter(row => row.conversationId === conversationId || row.conversationId === undefined)
+      .filter(row => (row.conversationId === conversationId || row.conversationId === undefined) && (!taskId || row.taskId === taskId))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(row => publicExecution(row))
   }
@@ -256,7 +258,7 @@ export class ExecutionStore {
     return record
   }
 
-  annotate(executionId: string, patch: { identity?: DocumentExecutionIdentity; sql?: string; params?: unknown; draft?: Record<string, unknown>; tables?: string[]; title?: string; reason?: string; conclusion?: string; type?: ExecutionType; executedSql?: string }): void {
+  annotate(executionId: string, patch: { identity?: DocumentExecutionIdentity; sql?: string; params?: unknown; draft?: Record<string, unknown>; tables?: string[]; title?: string; reason?: string; conclusion?: string; type?: ExecutionType; executedSql?: string; verdict?: ExecutionRecord['verdict']; checks?: ExecutionRecord['checks'] }): void {
     const record = this.#records.get(executionId)
     if (!record || this.#releasedExecutions.has(executionId)) return
     if (patch.sql !== undefined) record.sql = clipSql(patch.sql)
@@ -269,6 +271,8 @@ export class ExecutionStore {
     if (patch.reason !== undefined) record.reason = clipNarrative(patch.reason, EXECUTION_REASON_MAX)
     if (patch.conclusion !== undefined) record.conclusion = clipNarrative(patch.conclusion, 200)
     if (patch.type !== undefined) record.type = patch.type
+    if (patch.verdict !== undefined) record.verdict = patch.verdict
+    if (patch.checks !== undefined) record.checks = patch.checks
     record.updatedAt = new Date().toISOString()
     record.revision += 1
     this.#persist()
@@ -561,76 +565,101 @@ export class ExecutionStore {
     this.#flushChain = this.#flushChain.then(() => this.#flushAsync())
   }
 
-  #serialize(): string {
-    const ordered = [...this.#records.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-    const dropPreview = new Set<string>()
-    const minimal = new Set<string>()
-    const serialize = () => JSON.stringify({
-      version: 2,
-      records: ordered.map(row => ({
-        executionId: row.executionId,
-        conversationId: row.conversationId,
-        callId: row.callId,
-        rootCallId: row.rootCallId,
-        connectionId: row.connectionId,
-        generation: row.generation,
-        connectionName: row.connectionName,
-        dialect: row.dialect,
-        environment: row.environment,
-        schema: row.schema,
-        operation: row.operation,
-        tables: row.tables,
-        columns: row.columns,
-        status: row.status,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-        sql: minimal.has(row.executionId) ? undefined : row.sql,
-        paramSummary: row.paramSummary,
-        message: row.message,
-        resultMeta: row.resultMeta,
-        resultPersisted: !dropPreview.has(row.executionId) && !!row.resultPreview,
-        events: minimal.has(row.executionId) ? row.events.filter(event => event.kind === 'dispatched').concat(row.events.slice(-1)) : row.events,
-        draft: !minimal.has(row.executionId) && row.draft ? { kind: row.draft.kind, schema: row.draft.schema, table: row.draft.table, sql: clipSql(row.draft.sql) } : undefined,
-        revision: row.revision,
-        initiator: row.initiator,
-        type: row.type,
-        historyVisible: row.historyVisible === true,
-        queryRevision: row.queryRevision,
-        executedSql: minimal.has(row.executionId) || row.dialect === 'redis' || row.dialect === 'kafka' ? undefined : row.executedSql,
-        documentText: minimal.has(row.executionId) || row.dialect === 'redis' || row.dialect === 'kafka' ? undefined : row.documentText,
-        context: row.context,
-        // Never retain Redis/Kafka command bodies through the identity envelope.
-        identity: minimal.has(row.executionId) || (!isSqlDataSourceId(row.dialect)) ? undefined : row.identity,
-        title: row.title,
-        reason: row.reason,
-        conclusion: row.conclusion,
-        resultPreview: dropPreview.has(row.executionId) ? undefined : row.resultPreview,
-      })),
+  /** 单条记录的可落盘形态；undefined 字段由 JSON.stringify 自动省略，与原整表序列化同形。 */
+  #recordText(row: ExecutionRecord, mode: 'full' | 'noPreview' | 'minimal'): string {
+    const minimal = mode === 'minimal'
+    const dropPreview = mode !== 'full'
+    return JSON.stringify({
+      executionId: row.executionId,
+      conversationId: row.conversationId,
+      taskId: row.taskId,
+      callId: row.callId,
+      rootCallId: row.rootCallId,
+      connectionId: row.connectionId,
+      generation: row.generation,
+      connectionName: row.connectionName,
+      dialect: row.dialect,
+      environment: row.environment,
+      schema: row.schema,
+      operation: row.operation,
+      tables: row.tables,
+      columns: row.columns,
+      status: row.status,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      sql: minimal ? undefined : row.sql,
+      paramSummary: row.paramSummary,
+      message: row.message,
+      resultMeta: row.resultMeta,
+      resultPersisted: !dropPreview && !!row.resultPreview,
+      events: minimal ? row.events.filter(event => event.kind === 'dispatched').concat(row.events.slice(-1)) : row.events,
+      draft: !minimal && row.draft ? { kind: row.draft.kind, schema: row.draft.schema, table: row.draft.table, sql: clipSql(row.draft.sql) } : undefined,
+      revision: row.revision,
+      initiator: row.initiator,
+      type: row.type,
+      historyVisible: row.historyVisible === true,
+      queryRevision: row.queryRevision,
+      executedSql: minimal || row.dialect === 'redis' || row.dialect === 'kafka' ? undefined : row.executedSql,
+      documentText: minimal || row.dialect === 'redis' || row.dialect === 'kafka' ? undefined : row.documentText,
+      context: row.context,
+      // Never retain Redis/Kafka command bodies through the identity envelope.
+      identity: minimal || (!isSqlDataSourceId(row.dialect)) ? undefined : row.identity,
+      title: row.title,
+      reason: row.reason,
+      conclusion: row.conclusion,
+      verdict: row.verdict,
+      checks: row.checks,
+      resultPreview: dropPreview ? undefined : row.resultPreview,
     })
-    let text = serialize()
-    if (Buffer.byteLength(text) > FILE_BUDGET) {
-      for (const row of ordered) {
-        if (!row.resultPreview) continue
-        dropPreview.add(row.executionId)
-        text = serialize()
-        if (Buffer.byteLength(text) <= FILE_BUDGET) break
+  }
+
+  /**
+   * 预算裁剪：每条记录只序列化一次，按字节数决定丢哪些预览 / 整条 / 最小字段。
+   * 旧实现每丢一条就重跑整表 JSON.stringify，2000 条 2.4MB 时会退化成 O(n²) 的秒级阻塞。
+   */
+  #serialize(): string {
+    const HEAD = '{"version":2,"records":['
+    const TAIL = ']}'
+    const ordered = [...this.#records.values()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+    const pieces: (string | undefined)[] = ordered.map(row => this.#recordText(row, 'full'))
+    const sizes = pieces.map(text => Buffer.byteLength(text!))
+    let count = ordered.length
+    let total = Buffer.byteLength(HEAD) + Buffer.byteLength(TAIL)
+      + sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, count - 1)
+    if (total > FILE_BUDGET) {
+      // 1) 从最旧开始丢结果预览，直到落回预算。
+      for (let index = 0; index < ordered.length && total > FILE_BUDGET; index++) {
+        if (!ordered[index].resultPreview) continue
+        const text = this.#recordText(ordered[index], 'noPreview')
+        const size = Buffer.byteLength(text)
+        total -= sizes[index] - size
+        pieces[index] = text
+        sizes[index] = size
       }
     }
-    while (Buffer.byteLength(text) > FILE_BUDGET && ordered.length) {
-      const index = ordered.findIndex(row => isTerminalStatus(row.status) && !this.#controllers.has(row.executionId))
-      if (index < 0) break
-      ordered.splice(index, 1)
-      text = serialize()
-    }
-    if (Buffer.byteLength(text) > FILE_BUDGET) {
-      for (const row of ordered) {
-        if (isTerminalStatus(row.status) && !this.#controllers.has(row.executionId)) continue
-        minimal.add(row.executionId)
-        text = serialize()
-        if (Buffer.byteLength(text) <= FILE_BUDGET) break
+    if (total > FILE_BUDGET) {
+      // 2) 仍超预算：整条移除最旧的终态记录（只影响落盘，不驱逐内存事实）。
+      for (let index = 0; index < ordered.length && total > FILE_BUDGET; index++) {
+        const row = ordered[index]
+        if (!pieces[index] || !isTerminalStatus(row.status) || this.#controllers.has(row.executionId)) continue
+        total -= sizes[index] + (count > 1 ? 1 : 0)
+        pieces[index] = undefined
+        count -= 1
       }
     }
-    return text
+    if (total > FILE_BUDGET) {
+      // 3) 仍超预算：活跃记录只保留判定与身份所需的最小字段。
+      for (let index = 0; index < ordered.length && total > FILE_BUDGET; index++) {
+        const row = ordered[index]
+        if (!pieces[index] || (isTerminalStatus(row.status) && !this.#controllers.has(row.executionId))) continue
+        const text = this.#recordText(row, 'minimal')
+        const size = Buffer.byteLength(text)
+        total -= sizes[index] - size
+        pieces[index] = text
+        sizes[index] = size
+      }
+    }
+    return HEAD + pieces.filter((text): text is string => text !== undefined).join(',') + TAIL
   }
 
   #writeTempSync(text: string): void {

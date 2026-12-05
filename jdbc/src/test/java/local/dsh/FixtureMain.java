@@ -77,6 +77,7 @@ public final class FixtureMain implements Driver {
       else if(sql.contains("ALL_TAB_COLUMNS")){names=new String[]{"NAME","TYPE","NULLABLE","DEFAULTVALUE","COMMENT","EXTRA","PRECISION","SCALE","LENGTH"};types=chars(9);rows.add(new Object[]{"ID","NUMBER","N",null,"","unverified","38","0",null});rows.add(new Object[]{"NAME","VARCHAR2","Y",null,"","unverified",null,null,"200"});}
       else if(sql.contains("ALL_INDEXES")){names=new String[]{"INDEX_NAME","UNIQUENESS","INDEX_TYPE","COLUMN_NAME","COLUMN_POSITION"};types=chars(5);rows.add(new Object[]{"PK_OB_FIXTURE","UNIQUE","NORMAL","ID","1"});}
       else if(sql.contains("ALL_CONSTRAINTS")){names=new String[]{"CONSTRAINT_NAME","CONSTRAINT_TYPE","STATUS","COLUMN_NAME","POSITION"};types=chars(5);rows.add(new Object[]{"PK_OB_FIXTURE","P","ENABLED","ID","1"});}
+      else if(sql.contains("FROM ALL_USERS")&&sql.contains("EXISTS")){names=new String[]{"NAME"};types=chars(1);rows.add(new Object[]{"APP"});}
       else if(sql.contains("ALL_OBJECTS")){
         if(sql.contains("OBJECT_TYPE FROM")){names=new String[]{"OBJECT_TYPE"};rows.add(new Object[]{"TABLE"});}
         else if(sql.contains("GROUP BY OWNER")){names=new String[]{"NAME","TABLES","VIEWS"};types=chars(3);rows.add(new Object[]{"APP","1","0"});}

@@ -1,6 +1,7 @@
 import type { DataSourceId } from '../../shared/data-sources/types.ts'
 import type { Connection, SourceConnectionInput, SourceConnectionSettings } from '../../shared/workbench.ts'
 import type { ExplorerProvider } from '../explorer-provider.ts'
+import type { ExecutionStore } from '../execution-store.ts'
 import type { KnowledgeProvider } from '../knowledge-provider.ts'
 import type { OperationLifecycle, OperationStatus } from '../operation-runtime.ts'
 
@@ -29,6 +30,52 @@ export interface HostSourceModule {
   explorer?: ExplorerProvider<DataSourceId>
   knowledge?: KnowledgeProvider<DataSourceId>
   execution?: StandardTextExecution
+  /** 结构化专属入口：源自己的 action 语义留在这里，公共类只做准入与记录。 */
+  native?: (deps: SourceNativeDeps) => SourceNativePort
+}
+
+export interface SourceNativeDeps {
+  executions?: ExecutionStore
+}
+
+export type SourceNativeDispatch = (
+  operation: string,
+  input: Record<string, unknown>,
+  signal?: AbortSignal,
+  hooks?: { onDispatched?(): void },
+) => Promise<Record<string, unknown>>
+
+export interface SourceNativeRequest {
+  owner?: string
+  connection: Connection
+  generation: unknown
+  action: string
+  input: Record<string, unknown>
+  actor: 'user' | 'ai'
+  signal?: AbortSignal
+  callId?: string
+  rootCallId?: string
+  /** 每次取用前后都要复核连接仍在同一 generation。 */
+  validate(): void
+  dispatch: SourceNativeDispatch
+}
+
+export interface SourceNativePort {
+  request(input: SourceNativeRequest): Promise<Record<string, unknown>>
+}
+
+/** 调用方给公共层的请求形状：只带目标句柄，不带任何源的业务字段。 */
+export interface SourceNativeTargetRequest {
+  /** 只有 AI 执行携带会话归属。 */
+  owner?: string
+  connectionId: string
+  generation: unknown
+  action: string
+  input: Record<string, unknown>
+  actor: 'user' | 'ai'
+  signal?: AbortSignal
+  callId?: string
+  rootCallId?: string
 }
 
 export interface StandardTextExecution {

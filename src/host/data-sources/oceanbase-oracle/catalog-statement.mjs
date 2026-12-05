@@ -1,8 +1,11 @@
 import {boundedName,catalogOptions} from '../catalog-common.mjs'
 export function statement(input, { tableComments = true } = {}) {
   const {offset,search}=catalogOptions(input)
-  // 与 Oracle 一致：PUBLIC 之类非用户 owner 不可切换，只保留 all_users 里的真实用户 Schema。
-  if(input.kind==='schemas')return {sql:`SELECT owner AS name FROM all_objects WHERE COALESCE(INSTR(owner,:1),1)>0 AND EXISTS (SELECT 1 FROM all_users u WHERE u.username = owner) GROUP BY owner ORDER BY owner OFFSET ${offset} ROWS FETCH NEXT 101 ROWS ONLY`,params:[search]}
+  // 与 Oracle 一致：PUBLIC 之类非用户 owner 不可切换，只保留 all_users 里的真实用户 Schema
+  // （PUBLIC 是角色不是用户，ALTER SESSION 一定会 ORA-01435）。
+  // all_objects 只做“当前账号有可见对象”的存在性探测，不对全库对象做 GROUP BY 全量聚合，
+  // 避免大实例或高延迟链路被元数据预算判超时。
+  if(input.kind==='schemas')return {sql:`SELECT u.username AS name FROM all_users u WHERE COALESCE(INSTR(UPPER(u.username), UPPER(:1)),1)>0 AND EXISTS (SELECT 1 FROM all_objects o WHERE o.owner = u.username) ORDER BY u.username OFFSET ${offset} ROWS FETCH NEXT 101 ROWS ONLY`,params:[search]}
   const schema=boundedName(input.schema)
   if(input.kind==='schema')return {sql:"SELECT COUNT(*) AS objects FROM all_objects WHERE owner=:1 AND object_type IN ('TABLE','VIEW')",params:[schema]}
   if(input.kind==='tables'){

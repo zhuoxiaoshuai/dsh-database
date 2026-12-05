@@ -6,16 +6,18 @@ import {toolOwner, type ToolExecution} from './ai-tool-context.ts'
 import { redactQueryResult, type RedactionRule } from './ai-redaction.ts'
 import type { SqlAiPort } from './ai-service-ports.ts'
 import type { ExecutionStore } from './execution-store.ts'
-import { isWritableEnvironment } from '../shared/connection-permission.ts'
+import { canAiWrite } from '../shared/connection-permission.ts'
 import { runLocalAiOperation } from './local-ai-operation.ts'
 import { defaultExecutionSchema, type Connection, type Result, sharedQuerySurface } from '../shared/workbench.ts'
 import { databaseGuideTopics, lookupDatabaseGuide } from './ai-tool-guides.ts'
 import { workbenchEditorViews } from './workbench-editors.ts'
 import { resolveAiConnection } from './ai-connection-resolve.ts'
-import { DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
+import { AI_EXECUTE_MAX_STATEMENTS, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
 import { isIP } from 'node:net'
 import { hostModules } from './data-sources/modules.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
+import { optionalTaskId, resolveTaskId } from './task-id.ts'
+import { assertDataExpectShape, evaluateExecutionExpect } from '../shared/expect.ts'
 
 // 构建时由 build.mjs 从 package.json 注入；源码直跑（测试）时回落 'dev'
 declare const __PLUGIN_VERSION__: string
@@ -227,6 +229,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       topic: { type: 'string', description: '工具名或 workflow。省略则只返回状态。' },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
+    isConcurrencySafe: () => true,
     async execute(args: { topic?: string }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
       const loaded = lookupDatabaseGuide(args?.topic)
@@ -250,10 +253,10 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       return json({
         stage: 'ready',
         storageDegraded: service.storageDegraded || executions.storageDegraded,
-        capabilities: { sql: true, manualSqlDml: 'account privileges in all environments', aiSqlDml: 'SIT: INSERT/UPDATE/DELETE and DDL all allowed; UAT/PVT readonly' },
+        capabilities: { sql: true, manualSqlDml: 'SQL editor follows account privileges in all environments; grid and structure maintenance only on SIT/UAT', aiSqlDml: 'SIT: DML/DDL execute directly without approval; UAT/PVT readonly' },
         pluginVersion: PLUGIN_VERSION,
         conversationId: session,
-        defaultAccess: 'SIT writable (DML+DDL); UAT/PVT readonly',
+        defaultAccess: 'SIT: AI and manual read/write; UAT: AI readonly, manual read/write; PVT: AI readonly, manual grid/structure readonly',
         help: '当前 SQL、这个 SQL、看数据库里的 SQL 时，调用 database_execute_sql action=read。传工具名或 workflow 可加载用法。',
         templates: {
           published: service.templates.list().filter(item => !item.unpublished && !item.archived).length,
@@ -365,6 +368,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
+    isConcurrencySafe: () => true,
     async execute(args: { connectionId?: string; generation?: string; kind?: string; schema?: string; table?: string; search?: string; offset?: number; detailScope?: string; brief?: boolean }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
       const resolved = resolveSql(service, args.connectionId, args.generation)
@@ -390,10 +394,13 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       scope: { type: 'string', enum: ['sql', 'tabs'], description: 'action=read 时读什么：sql 工作台当前语句（默认），tabs 查询页页签。' },
       publish: { type: 'string', enum: ['workbench', 'model'], description: 'workbench 把结果发布到工作台；model 只回给模型。只影响发布，不影响执行。' },
       limit: { type: 'integer' },
+      taskId: { type: 'string', description: '同一任务延续时原样带回；省略则自动生成。' },
+      expect: { type: 'json', description: '最小判据：{rowCount?, firstRow?:{列:期望值}}；不传或判不了为 unknown。' },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(args: { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; scope?: string; publish?: string; limit?: number }, execution: ToolExecution) {
+    async execute(args: { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; scope?: string; publish?: string; limit?: number; taskId?: string; expect?: unknown }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
+      const taskId = resolveTaskId(args.taskId)
       const sql = typeof args.sql === 'string' ? args.sql.trim() : ''
       if (args.action === 'read' && args.scope === 'tabs') {
         return await runLocalAiOperation(executions, execution, session, undefined, 'database_read_collab', {
@@ -416,13 +423,14 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       if (args.action === 'read' && !sql) {
         const snap = service.snapshot()
         const resolved = resolveSql(service, args.connectionId, args.generation, true, snap.lastActiveId)
-        if (!resolved.ok) return json(resolved)
+        if (!resolved.ok) return json({ ...resolved, taskId })
         const item = resolved.connection
         const current = service.getSharedQuery(item.id)
         const text = typeof current.sql === 'string' ? current.sql.trim() : ''
         if (!text) {
           return json({
             action: 'read',
+            taskId,
             empty: true,
             connectionId: item.id,
             generation: item.generation,
@@ -432,6 +440,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         }
         return json({
           action: 'read',
+          taskId,
           connectionId: item.id,
           generation: item.generation,
           name: item.name,
@@ -444,16 +453,18 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         })
       }
       if (!sql) throw new Error('看当前 SQL 请传 action=read；执行请提供 sql。')
+      assertDataExpectShape(args.expect)
       const listed = catalogInsteadOfSql(sql)
-      if (listed) return json(listed)
+      if (listed) return json({ ...listed, taskId })
       const resolved = resolveSql(service, args.connectionId, args.generation)
-      if (!resolved.ok) return json(resolved)
+      if (!resolved.ok) return json({ ...resolved, taskId })
       const connection = resolved.connection
       if (typeof args.schema !== 'string' || args.schema === '') {
         // 以前这里复用 aiConnectionHeal，category 是 connection-missing —— 语义错了，
         // 让人以为连接有问题。缺 schema 是参数问题，与连接无关。
         return json({
           ok: false,
+          taskId,
           category: 'validation',
           code: 'SCHEMA_REQUIRED',
           retryable: false,
@@ -478,6 +489,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       const publish = args.publish === 'workbench' || args.publish === 'model' ? args.publish : undefined
       const published = publish ? publish === 'workbench' : sharedQuerySurface(sql) === 'result'
       let outcome: Record<string, unknown>
+      // 开关关闭时工厂返回 undefined，写入路径与以前完全一致。
+      const confirmWrite = ctx.writeApproval?.(execution)
       try { outcome = await service.runSharedQuery({
         owner: session,
         connectionId: connection.id,
@@ -485,23 +498,30 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         schema: args.schema,
         sql,
         revision: current.revision,
+        ...(confirmWrite ? { confirmWrite } : {}),
         purpose: publish === 'workbench' ? 'result' : publish === 'model' ? 'verify' : undefined,
         initiator: 'ai',
+        taskId,
         callId: execution.callId,
         rootCallId: execution.rootCallId,
         limit: args.limit,
       }, execution.signal) } catch (caught) {
         const receipt = caught as { steps?: Result['steps']; batch?: Result[]; effect?: string; phase?: string; executionId?: string; executionStatus?: string; message?: string }
+        // 失败的执行同样要留下“说不清”；放在分支之前，单语句与部分成功两条路都覆盖。
+        if (typeof receipt.executionId === 'string' && receipt.executionId && executions.get(receipt.executionId)?.status !== 'succeeded') {
+          executions.annotate(receipt.executionId, { verdict: 'unknown', checks: [] })
+        }
         if (!receipt.steps) throw caught
-        const statements = (receipt.batch || []).slice(0, 8).map(result => {
+        const statements = (receipt.batch || []).slice(0, AI_EXECUTE_MAX_STATEMENTS).map(result => {
           const data = { ...result, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(result.cellStates?{cellStates:result.cellStates.map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>nested)}))}:{}) }
-          if (isWritableEnvironment(connection.environment)) return data
+          if (canAiWrite(connection.environment)) return data
           const { rows: _rows, ...rest } = data
           return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: args.schema, connectionId: connection.id,
             columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules }) }
         })
         return json({
           ok: false,
+          taskId,
           category: 'execution-failed',
           code: 'PARTIAL_EXECUTION',
           retryable: false,
@@ -518,7 +538,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       }
       const model = outcome.model && typeof outcome.model === 'object' ? { ...outcome.model as Record<string, unknown> } : {}
       const tables = Array.isArray(outcome.tables) ? outcome.tables : []
-      const sit = isWritableEnvironment(connection.environment)
+      const sit = canAiWrite(connection.environment)
       const redactRows = (sql: string, columns: string[], rows: (string | null)[][], truncated: boolean, elapsedMs: number) => redactQueryResult({
         sql, tables, schema: args.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules,
       })
@@ -550,9 +570,28 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           return { ...row, message: aiText(row.message) }
         })
       }
+      const executionStatus = typeof (outcome as { status?: unknown }).status === 'string'
+        ? (outcome as { status: string }).status
+        : 'succeeded'
+      const succeeded = executionStatus === 'succeeded'
+      // 取消/失败的结果不能拿来做判据，否则空结果可能被判成 pass。
+      const evaluation = evaluateExecutionExpect(executionStatus, args.expect, {
+        columns: model.columns,
+        rows: model.rows,
+        rowCount: model.rowCount,
+      })
+      if (succeeded && typeof outcome.executionId === 'string' && outcome.executionId) {
+        const record = executions.get(outcome.executionId)
+        // 只给真正成功的执行写判定：终态已被取消/失败改写时，不能补一个 pass 上去。
+        // 没有判据时 verdict 恒为 unknown 且 checks 为空，与记录缺省同义——不再为此多触发一次全量落盘。
+        if (record?.status === 'succeeded' && (evaluation.verdict !== 'unknown' || evaluation.checks.length > 0)) {
+          executions.annotate(outcome.executionId, { verdict: evaluation.verdict, checks: evaluation.checks })
+        }
+      }
       return json({
-        ok: true,
-        status: 'succeeded',
+        ok: succeeded,
+        taskId,
+        status: executionStatus,
         executed: true,
         published,
         publish: publish || 'auto',
@@ -564,10 +603,68 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         controlLost: !!outcome.controlLost,
         initiator: 'ai',
         ...model,
+        verdict: evaluation.verdict,
+        checks: evaluation.checks,
       })
     },
   })
-  ctx.tools.register(executeSqlTool('database_execute_sql', '传入 sql 则执行，不要带 action。用户说当前 SQL 时用 action=read；scope=tabs 读查询页页签。SIT 可写，DML 与 DDL 都可执行。'), {kind:'connection',family:'sql',requiresConnection:(args:Record<string,unknown>)=>typeof args.sql==='string'&&!!args.sql.trim()})
+  ctx.tools.register(executeSqlTool('database_execute_sql', '传入 sql 则执行，不要带 action。当前 SQL 用 action=read；scope=tabs 读页签。SIT 直接写不审批；UAT/PVT 只读。'), {kind:'connection',family:'sql',requiresConnection:(args:Record<string,unknown>)=>typeof args.sql==='string'&&!!args.sql.trim()})
+
+  ctx.tools.register(defineTool({
+    name: 'database_history',
+    description: '按 taskId 或 executionId 回看执行记录（含 verdict），不重跑。',
+    parameters: {
+      taskId: { type: 'string', description: '同一任务延续时原样带回。' },
+      executionId: { type: 'string', description: 'database_execute_sql 返回的执行编号。' },
+      limit: { type: 'integer', description: '按 taskId 列历史时的条数，默认 20，最多 50。' },
+      includeResult: { type: 'boolean', description: '按 executionId 取单条时是否带结果预览。' },
+    },
+    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
+    isConcurrencySafe: () => true,
+    async execute(args: { taskId?: string; executionId?: string; limit?: number; includeResult?: boolean }, execution: ToolExecution) {
+      const session = sessionId(execution, validOwner)
+      const taskId = optionalTaskId(args.taskId)
+      const executionId = typeof args.executionId === 'string' ? args.executionId.trim() : ''
+      if (!taskId && !executionId) return json({ ok: false, code: 'TASK_OR_EXECUTION_REQUIRED', error: 'taskId 或 executionId 至少给一个。' })
+      if (executionId) {
+        const entry = executions.get(executionId, args.includeResult === true)
+        if (!entry) return json({ ok: false, code: 'NOT_FOUND', executionId, error: '没有这条执行记录。' })
+        if (entry.conversationId && entry.conversationId !== session) return json({ ok: false, code: 'NOT_FOUND', executionId, error: '没有这条执行记录。' })
+        // 历史按存档原样返回：不再二次脱敏、不再封顶行数。
+        // 单条只保留一份负载：resultEnvelope 与 result 内容重复，去掉前者避免接近 128KB 的冗余。
+        const entryFields = { ...entry }
+        delete entryFields.resultEnvelope
+        return json({ ok: true, taskId: entry.taskId ?? taskId ?? null, entry: entryFields })
+      }
+      const limit = Math.max(1, Math.min(50, Number.isInteger(args.limit) ? args.limit! : 20))
+      const all = executions.list(session, taskId)
+      return json({
+        ok: true,
+        taskId,
+        total: all.length,
+        ...(all.length > limit ? { omitted: all.length - limit } : {}),
+        entries: all.slice(0, limit).map(entry => ({
+          executionId: entry.executionId,
+          taskId: entry.taskId ?? null,
+          callId: entry.callId,
+          connectionId: entry.connectionId,
+          schema: entry.schema,
+          operation: entry.operation,
+          type: entry.type,
+          status: entry.status,
+          createdAt: entry.createdAt,
+          updatedAt: entry.updatedAt,
+          sql: entry.sql ? entry.sql.slice(0, 2000) : undefined,
+          title: entry.title,
+          reason: entry.reason,
+          message: entry.message,
+          resultMeta: entry.resultMeta,
+          initiator: entry.initiator,
+          verdict: entry.verdict ?? null,
+        })),
+      })
+    },
+  }), { kind: 'local' })
 
   ctx.tools.register(defineTool({
     name: 'database_templates',
@@ -581,6 +678,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       id: { type: 'string' },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
+    isConcurrencySafe: () => true,
     async execute(args: {
       action?: string; query?: string; connectionId?: string; dialect?: string; id?: string
     }, execution: ToolExecution) {

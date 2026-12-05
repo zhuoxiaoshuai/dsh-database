@@ -16,6 +16,8 @@ const VIRTUAL_COLUMNS_SQL = 'SELECT column_name,virtual_column FROM all_tab_cols
 import {statement, INDEXES_SQL} from './catalog-statement.mjs'
 export {statement}
 
+// 字典探测上限 501 行：一次取满，避免高延迟链路上按驱动默认 100 行分多次往返。
+const METADATA_FETCH_ROWS = 501
 const keySection = (section, normalize) => {
   if (section.status !== 'actual') return section
   const truncated = section.values.length >= 501
@@ -51,7 +53,7 @@ export async function read(connection, input, signal) {
       remaining()
       const oracle = (await import('oracledb')).default
       let result
-      try {result = await connection.execute(text, params, { outFormat: oracle.OUT_FORMAT_OBJECT, maxRows: 501, fetchTypeHandler: meta => [oracle.DB_TYPE_NUMBER, oracle.DB_TYPE_DATE, oracle.DB_TYPE_TIMESTAMP, oracle.DB_TYPE_TIMESTAMP_TZ, oracle.DB_TYPE_TIMESTAMP_LTZ].includes(meta.dbType) ? { type: oracle.STRING } : undefined })}catch(error){if(optionalMode && Date.now()>=softExpires && /DPI-1067|ORA-01013|call timeout/i.test(String(error?.code || error?.message)))throw Object.assign(new Error('可选详情读取预算已用完。'),{code:'METADATA_BUDGET'});throw error}
+      try {result = await connection.execute(text, params, { outFormat: oracle.OUT_FORMAT_OBJECT, maxRows: METADATA_FETCH_ROWS, fetchArraySize: METADATA_FETCH_ROWS, prefetchRows: METADATA_FETCH_ROWS, fetchTypeHandler: meta => [oracle.DB_TYPE_NUMBER, oracle.DB_TYPE_DATE, oracle.DB_TYPE_TIMESTAMP, oracle.DB_TYPE_TIMESTAMP_TZ, oracle.DB_TYPE_TIMESTAMP_LTZ].includes(meta.dbType) ? { type: oracle.STRING } : undefined })}catch(error){if(optionalMode && Date.now()>=softExpires && /DPI-1067|ORA-01013|call timeout/i.test(String(error?.code || error?.message)))throw Object.assign(new Error('可选详情读取预算已用完。'),{code:'METADATA_BUDGET'});throw error}
       checkCatalogAbort(signal)
       return result.rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key.toLowerCase(), value])))
     }
@@ -106,11 +108,11 @@ export async function read(connection, input, signal) {
       }
     }
     if (input.kind === 'columns' || input.detailScope === 'columns') return {columns,collectedAt,source:'ALL_TAB_COLUMNS',sql:request.sql,params:request.params,truncated:columns.length>500}
-    const scope=input.kind==='browse'?'keys':input.detailScope || 'full'
+    const scope=input.kind==='browse'?'keys':input.detailScope || 'keys'
     const needsKeys=['full','keys','indexes'].includes(scope)
     const indexes = needsKeys?keySection(await optional(INDEXES_SQL, [schema, table]), normalizeIndexes):{status:'omitted',values:[]}
     const constraints = needsKeys?keySection(await optional('SELECT /*+ NO_PARALLEL */ c.constraint_name,c.constraint_type,c.status,c.r_owner,c.r_constraint_name,c.delete_rule,c.search_condition_vc,k.column_name,k.position FROM all_constraints c LEFT JOIN all_cons_columns k ON k.owner=c.owner AND k.constraint_name=c.constraint_name WHERE c.owner=:1 AND c.table_name=:2 ORDER BY c.constraint_name,k.position FETCH FIRST 501 ROWS ONLY', [schema, table]), normalizeConstraints):{status:'omitted',values:[]}
-    if(input.kind==='browse' || ['keys','indexes'].includes(input.detailScope))return {columns,indexes,constraints,primaryKeys:resolvePrimaryKeys('oracle',{columns,indexes,constraints}),collectedAt,source:'Oracle fields and keys',detailScope:input.detailScope || 'keys'}
+    if(input.kind==='browse' || ['keys','indexes'].includes(scope))return {columns,indexes,constraints,primaryKeys:resolvePrimaryKeys('oracle',{columns,indexes,constraints}),collectedAt,source:'Oracle fields and keys',detailScope:input.detailScope || scope}
     const storage = ['full','storage'].includes(scope)?await optional("SELECT segment_type,tablespace_name,SUM(bytes) AS bytes FROM dba_segments WHERE owner=:1 AND (segment_name=:2 OR segment_name IN (SELECT index_name FROM all_indexes WHERE table_owner=:3 AND table_name=:4)) GROUP BY segment_type,tablespace_name", [schema, table, schema, table]):{status:'omitted',values:[]}
     if(scope==='storage')return {columns,storage,collectedAt,source:'DBA_SEGMENTS',detailScope:scope}
     let definition = { status: 'unavailable', reason: '当前账号无权读取原始定义，或定义超过 200,000 字符显示上限。' }

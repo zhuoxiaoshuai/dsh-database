@@ -20,7 +20,7 @@ function adoptStoredMessage(port:TextOperationPort,error:unknown):void {
 /** SQL owns its metadata, lease, workbench projection and knowledge receipt. */
 export async function runSqlTextOperation(c:Context,prepared:SqlPrepared):Promise<Record<string,unknown>> {
   const {port,request:r,connection,execution,normalized,document,identity,validate}=c
-  const {owner,connectionId:id,generation,signal,options,callId,rootCallId,queryRevision,initiator='user'}=r
+  const {owner,taskId,connectionId:id,generation,signal,options,callId,rootCallId,queryRevision,initiator='user'}=r
   const knowledge=options?.sql?.entry==='knowledge'
   if(knowledge&&!port.executions)throw new Error('执行回执服务不可用，未派发。')
   let authorized:AuthorizedTextOperation|undefined
@@ -29,7 +29,7 @@ export async function runSqlTextOperation(c:Context,prepared:SqlPrepared):Promis
   if(prepared.record==='none')return send(await authorize(signal),signal)
   let tables:string[]=[],kind:'query'|'write'|'explain'=options?.type==='explain'?'explain':'query'
   const show=options?.type!=='verify',lease=show?port.acquireRun(id):undefined
-  const metadata=sqlOperationMetadata({schema:normalized.schema,sql:prepared.text,revision:queryRevision!,initiator,type:options?.type||'query',callId,rootCallId,documentText:document?.text,explain:options?.type==='explain'})
+  const metadata=sqlOperationMetadata({schema:normalized.schema,sql:prepared.text,revision:queryRevision!,initiator,type:options?.type||'query',taskId,callId,rootCallId,documentText:document?.text,explain:options?.type==='explain'})
   try {
     const response=await runOperation(port.executions,sqlOperationBinding(owner,connection),{...metadata,...(knowledge?{operation:'knowledge_sql_execute',historyVisible:false,reason:'用户在经验库执行当前 SQL。'}:{}),identity,context:normalized},async(workSignal,onDispatched,operation)=>{
       const plan=await authorize(workSignal)
@@ -70,10 +70,10 @@ export async function runSqlTextOperation(c:Context,prepared:SqlPrepared):Promis
 /** Command adapters own their bounded live projection and partial receipts. */
 export async function runCommandTextOperation(c:Context,prepared:CommandPrepared):Promise<Record<string,unknown>> {
   const {port,request:r,connection,execution,normalized,identity,validate}=c
-  const {owner,connectionId:id,generation,signal,options,callId,rootCallId,queryRevision,initiator='user'}=r
+  const {owner,taskId,connectionId:id,generation,signal,options,callId,rootCallId,queryRevision,initiator='user'}=r
   const project=(result:Record<string,unknown>)=>prepared.projectLiveResult?prepared.projectLiveResult(result):result
   try{
-    const response=await runOperation(port.executions,sqlOperationBinding(owner,connection),{operation:prepared.operation,title:prepared.title,initiator,callId,queryRevision,rootCallId,type:options?.type,identity,context:normalized},async(workSignal,onDispatched,operation)=>{
+    const response=await runOperation(port.executions,sqlOperationBinding(owner,connection),{operation:prepared.operation,title:prepared.title,initiator,taskId,callId,queryRevision,rootCallId,type:options?.type,identity,context:normalized},async(workSignal,onDispatched,operation)=>{
       const plan=await authorizeTextOperation(execution,prepared,initiator,connection,options?.sql,workSignal)
       operation.markChecked();validate()
       if(identity)port.executions?.emitWorkbench(owner,{type:'EXECUTION_STARTED',...identity,identity,executionId:operation.executionId})

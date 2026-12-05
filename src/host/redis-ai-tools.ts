@@ -45,6 +45,15 @@ export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _
     if (document.controller !== 'ai') throw new Error('用户已接管 AI Query，无法继续操作 Redis。')
     if (operation === 'redis_execute' && connection.environment !== 'sit') throw new Error('UAT／PVT 的 AI 不开放任意 Redis 命令。')
     if (operation === 'redis_execute') {
+      // 开关关闭时工厂返回 undefined，行为与以前一致。
+      const confirmWrite = ctx.writeApproval?.(execution)
+      if (confirmWrite) {
+        await confirmWrite({
+          action: '执行 Redis 命令',
+          target: `SIT · ${String((connection as { name?: string }).name ?? connection.id)}`,
+          detail: String(input.command || '').replace(/\s+/g, ' ').slice(0, 160),
+        })
+      }
       authorizeRedisCommand(String(input.command || ''))
       const published = service.updateExecutionDocument(connection.id, String(input.command || ''), 'ai', document.revision, connection.generation)
       try {
@@ -66,6 +75,7 @@ export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _
 
   ctx.tools.register(defineTool({
     name: 'redis_status', description: '先调本工具取 connectionId。缓存、键用 redis_*。', parameters: {}, output,
+    isConcurrencySafe: () => true,
     async execute(_args: unknown) {
       const connections = service.list().filter(item => item.dialect === 'redis').map(item => ({
         connectionId: item.id, generation: item.generation, name: item.name, environment: item.environment,
@@ -89,6 +99,7 @@ export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _
       match: { type: 'string' as const, description: 'action=scan 的名称模式，默认 *。' },
       offset: { type: 'integer' as const, description: 'action=read 的分页偏移。' },
     }, output,
+    isConcurrencySafe: () => true,
     async execute(args: { connectionId?: string; generation?: string; action?: string; key?: string; cursor?: string; match?: string; offset?: number }, execution: ToolExecution) {
       if (args.action === 'scan') return run('redis_keys', args, execution, { cursor: args.cursor || '0', match: args.match || '*' })
       if (args.action === 'read') {
