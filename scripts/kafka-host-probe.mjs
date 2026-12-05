@@ -13,7 +13,7 @@ export async function cleanupKafkaHostProbe({ service, consumer, producer, admin
   }
   await cleanup(() => service?.dispose(), 'ConnectionService')
   await cleanup(() => consumer?.disconnect(), 'Consumer')
-  if (groupId) await cleanup(() => admin.deleteGroups({ groupIds: [groupId] }), '临时消费组')
+  if (groupId) await cleanup(() => admin.deleteGroups([groupId]), '临时消费组')
   await cleanup(() => admin.deleteTopics({ topics: [topic, testTopic] }), 'Topic')
   await cleanup(() => producer?.disconnect(), 'Producer')
   await cleanup(() => admin?.disconnect(), 'Admin')
@@ -74,16 +74,16 @@ try {
   await consumer.disconnect()
   const shifted = await service.executeText({ owner: 'probe-owner', connectionId: connection.id, generation: connection.generation, text: `SET_GROUP_OFFSETS ${JSON.stringify({ groupId, topic: testTopic, expected: { 0: null }, offsets: { 0: '0' } })}` })
   if (shifted.after?.['0'] !== '0') throw new Error('Kafka 位点调整回读异常。')
-  const page = await service.explorerList('probe-owner', connection.id, connection.generation, { search: topic })
+  const page = await service.explorerList(connection.id, connection.generation, { search: topic })
   if (!page.nodes.some(node => node.title === topic)) throw new Error('Kafka Topic 总览异常。')
   const ref = page.nodes.find(node => node.title === topic).ref
-  const details = await service.explorerRead('probe-owner', connection.id, connection.generation, { ref })
+  const details = await service.explorerRead(connection.id, connection.generation, { ref })
   if (details.partitions?.[0]?.partition !== 0) throw new Error('Kafka 分区总览异常。')
-  const old = service.getExecutionDocument('probe-owner', connection.id, connection.generation)
-  const draft = service.updateExecutionDocument('probe-owner', connection.id, `DESCRIBE ${JSON.stringify(topic)}`, 'user', old.revision, connection.generation)
-  const aiResult = await service.runExecutionDocument('probe-owner', connection.id, connection.generation, draft.revision)
+  const old = service.getExecutionDocument(connection.id, connection.generation)
+  const draft = service.updateExecutionDocument(connection.id, `DESCRIBE ${JSON.stringify(topic)}`, 'user', old.revision, connection.generation)
+  const aiResult = await service.runExecutionDocument(connection.id, connection.generation, draft.revision)
   if (aiResult.kind !== 'describe') throw new Error('Kafka 共编执行异常。')
-  const knowledge = service.handleKnowledge('probe-owner', { action: 'knowledge-publish', connectionId: connection.id, generation: connection.generation,
+  const knowledge = service.handleKnowledge({ owner: 'probe-owner', action: 'knowledge-publish', connectionId: connection.id, generation: connection.generation,
     text: `DESCRIBE ${JSON.stringify(topic)}`, title: 'Describe probe' })
   if (knowledge.sourceId !== 'kafka') throw new Error('Kafka 经验保存异常。')
   let rejected = false

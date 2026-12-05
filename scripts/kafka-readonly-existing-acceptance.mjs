@@ -75,7 +75,7 @@ try {
   }
   const history = readFileSync(join(directory, 'ai-executions.json'), 'utf8')
   for (const secret of ['"case":"readonly"', 'zzzzzzzzzzzzzzzz', 'PRIVATE_TRANSACTION_ABORTED']) assert.ok(!history.includes(secret))
-  const item = service.handleKnowledge('owner', { action: 'knowledge-publish', connectionId: connection.id,
+  const item = service.handleKnowledge({ owner: 'owner', { action: 'knowledge-publish', connectionId: connection.id,
     generation: connection.generation, text: `GROUP ${JSON.stringify(businessGroup)} TOPICS CURSOR 0`, title: 'Group topics' })
   assert.equal(item.sourceId, 'kafka')
   service.controlExecutionDocument('owner', connection.id, 'user', undefined, connection.generation, service.getExecutionDocument('owner', connection.id).revision)

@@ -1,16 +1,16 @@
 # 真实环境验证矩阵
 
 > 规则：每格写「最近验证日期 + 结论 + 证据」。没跑就是 `NOT_RUN`，不留空，也不拿受控测试冒充真实环境。
-> 本轮（2026-12-05）只完成了单元测试与架构门禁的子集，真实库与桌面端一律 `NOT_RUN`。
+> 本轮（2026-12-06）在 Docker 可用、无外网（Docker Hub 不可达）的本机上跑真实容器：MySQL/Redis/Kafka 三项受控验收均为 FAIL，已按真实失败记录，不改断言；Oracle 因镜像缺失无法启动，记 NOT_RUN。
 
 | 数据源 | 单元/契约测试 | 受控集成（fixture/模拟器） | 真实库 | 发布包（npm pack） | 安装版 Desktop | AI 链路 |
 | --- | --- | --- | --- | --- | --- | --- |
-| MySQL | 子集通过（2026-12-05，`test/sql-execution`、`query-policy`） | NOT_RUN（本轮未跑 `test:mysql`） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
-| Oracle | 子集通过（2026-12-05，策略/执行相关） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
-| OceanBase Oracle | 未纳入本轮子集 | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
-| Redis | 未纳入本轮子集 | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
-| Kafka | 未纳入本轮子集 | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
-| Nacos | 未纳入本轮子集 | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
+| MySQL | 子集通过（2026-12-05，`test/sql-execution`、`query-policy`） | **FAIL（2026-12-06）** 12/14 项通过，`checkConnectionFlow` 报 `sit: open: 目录请求无效。`，证据 `artifacts/p2-mysql.log` | 同上（容器 `mysql:8`，实为 8.4.11） | NOT_RUN | NOT_RUN | NOT_RUN |
+| Oracle | 子集通过（2026-12-05，策略/执行相关） | NOT_RUN（`gvenzl/oracle-free:23.26.2-slim` 本机无镜像且 Docker Hub 不可达） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
+| OceanBase Oracle | 未纳入本轮子集 | NOT_RUN（本机无 OB 实例） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
+| Redis | 未纳入本轮子集 | **FAIL（2026-12-06）** 脚本已对齐当前 `ConnectionService` 接口，命令/键/扫描/路由阶段通过，最后卡在“连接尚未完成必要资源初始化”断言，证据 `artifacts/p2-redis.log` | 同上（容器 `redis:7.4-alpine`，摘要 `sha256:7f7d30b7…`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| Kafka | 未纳入本轮子集 | **FAIL（2026-12-06）** 主体探针与 inspection/readonly 探针通过；TLS 负向用例在 `kafka-tls-probe.mjs:142` 断言“Group ACL negative requires an explicit group authorization error”未满足，证据 `artifacts/p2-kafka.log` | 同上（容器 `apache/kafka:latest`，摘要与脚本 pin 一致） | NOT_RUN | NOT_RUN | NOT_RUN |
+| Nacos | 未纳入本轮子集 | NOT_RUN（本地有 `nacos/nacos-server:v2.5.1` 镜像，但 `test:nacos-live` 需要外部实例与凭据） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
 
 ## 发布前门槛（建议写进 README 开发段）
 

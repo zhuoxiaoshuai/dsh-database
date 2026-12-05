@@ -21,7 +21,7 @@ try {
   await consumer.connect(); await consumer.subscribe({ topic, fromBeginning: true })
   await consumer.run({ autoCommit: false, eachMessage: async () => {} })
   const connection = await service.open({ dialect: 'kafka', name: 'Isolated Kafka inspection', brokers, tls: false, saslMechanism: 'none', environment: 'sit' }, false)
-  const read = input => service.explorerRead('inspection', connection.id, connection.generation, input)
+  const read = input => service.explorerRead(connection.id, connection.generation, input)
   const fresh = await read({ ref: `topic-groups:${encodeURIComponent(topic)}`, refresh: true })
   assert.equal(fresh.complete, true)
   assert.equal(fresh.associations.find(item => item.groupId === active)?.assigned, true)

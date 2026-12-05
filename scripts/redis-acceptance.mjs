@@ -20,8 +20,8 @@ const input = {
   database: '2', oracleMode: 'service', username: '', password: '', environment: 'sit', tls: false,
 }
 const owner = 'redis-accept'
-const command = (connection, text) => service.redisRequest(owner, connection.id, connection.generation, 'redis-command', { command: text })
-const key = (connection, keyName, operation = 'read', more = {}) => service.redisRequest(owner, connection.id, connection.generation, 'redis-key', { key: keyName, operation, ...more })
+const command = (connection, text) => service.redisRequest(connection.id, connection.generation, 'redis-command', { command: text }, undefined, 'user', { owner })
+const key = (connection, keyName, operation = 'read', more = {}) => service.redisRequest(connection.id, connection.generation, 'redis-key', { key: keyName, operation, ...more }, undefined, 'user', { owner })
 try {
   const tested = await service.open(input, true)
   assert.equal(tested.database, '2')
@@ -46,18 +46,18 @@ try {
   } finally { raw.destroy() }
   assert.equal((await key(connected, 'dsh:test:binary')).value.result.type, 'binary')
   assert.equal((await key(connected, 'dsh:test:large')).value.truncated, true)
-  const scan = await service.redisRequest(owner, connected.id, connected.generation, 'redis-scan', { cursor: '0', match: 'dsh:test:*' })
+  const scan = await service.redisRequest(connected.id, connected.generation, 'redis-scan', { cursor: '0', match: 'dsh:test:*' }, undefined, 'user', { owner })
   assert.ok(Array.isArray(scan.keys))
   assert.equal(service.list()[0]?.generation, connected.generation)
-  const explorerPage = await service.explorerList(owner, connected.id, connected.generation, { search: 'dsh:test:*' })
+  const explorerPage = await service.explorerList(connected.id, connected.generation, { search: 'dsh:test:*' })
   assert.equal(explorerPage.sourceId, 'redis')
   const explorerKey = explorerPage.nodes.find(item => item.title === 'dsh:test:string')
   assert.ok(explorerKey)
-  assert.equal((await service.explorerRead(owner, connected.id, connected.generation, { ref: explorerKey.ref })).keyType, 'string')
-  await assert.rejects(async () => service.explorerList(owner, connected.id, 'old-generation', {}), /变化/)
+  assert.equal((await service.explorerRead(connected.id, connected.generation, { ref: explorerKey.ref })).keyType, 'string')
+  await assert.rejects(async () => service.explorerList(connected.id, 'old-generation', {}), /变化/)
   await command(connected, 'SET "dsh:test:literal*?[" special')
   const beforeSuggestions = executions.list(owner).map(item => item.executionId).sort()
-  const suggest = (prefix, signal, generation = connected.generation) => service.redisRequest(owner, connected.id, generation, 'redis-key-suggest', { prefix }, signal)
+  const suggest = (prefix, signal, generation = connected.generation) => service.redisRequest(connected.id, generation, 'redis-key-suggest', { prefix }, signal, 'user', { owner })
   const found = await suggest('dsh:test:literal*?[')
   assert.deepEqual(found.keys, ['dsh:test:literal*?['])
   assert.ok(found.scannedPages >= 1 && found.scannedPages <= 5)
@@ -83,7 +83,7 @@ try {
   await command(connected, 'SELECT 3')
   assert.equal((await key(connected, 'dsh:test:string')).keyType, 'string')
   const aborted = new AbortController()
-  const blocked = service.redisRequest(owner, connected.id, connected.generation, 'redis-command', { command: 'BLPOP dsh:test:never 0' }, aborted.signal)
+  const blocked = service.redisRequest(connected.id, connected.generation, 'redis-command', { command: 'BLPOP dsh:test:never 0' }, aborted.signal, 'user', { owner })
   setTimeout(() => aborted.abort(), 100)
   await assert.rejects(blocked, /未知/)
   assert.equal(executions.list(owner).find(item => item.title === 'Redis BLPOP')?.status, 'unknown')
@@ -120,7 +120,7 @@ try {
   registerRedisAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, id => id === owner)
   const ai = (name, args, signal = new AbortController().signal) => tools.get(name).execute(args, { callId: randomUUID(), rootCallId: 'redis-accept', agent: { session: { id: owner } }, signal })
   const verifyReadTools = async (connection, config) => {
-    const document = service.getExecutionDocument(owner, connection.id)
+    const document = service.getExecutionDocument(connection.id)
     const before = new Set(executions.list(owner).map(item => item.executionId))
     const scan = JSON.parse(await ai('redis_key', { action: 'scan', connectionId: connection.id, generation: connection.generation, match: 'dsh:test:*' }))
     const read = JSON.parse(await ai('redis_key', { action: 'read', connectionId: connection.id, generation: connection.generation, key: config.tls ? 'dsh:tls:test' : 'dsh:test:string' }))
@@ -129,7 +129,7 @@ try {
     const records = executions.list(owner).filter(item => !before.has(item.executionId))
     assert.equal(records.length, 2)
     assert.ok(records.every(item => item.type === 'tool' && item.status === 'succeeded' && item.events.filter(event => event.kind === 'dispatched').length === 1))
-    assert.deepEqual(service.getExecutionDocument(owner, connection.id), document)
+    assert.deepEqual(service.getExecutionDocument(connection.id), document)
     // A transparent TCP relay delays real Redis replies, allowing deterministic network cancellation and failure.
     let hold = false
     const pairs = new Set(), buffered = []
@@ -158,7 +158,7 @@ try {
       hold = false
       for (const reply of buffered.splice(0)) if (!reply.front.destroyed) reply.front.write(reply.data)
       assert.equal(JSON.parse(await pendingValue).keyType, 'string', 'cancelling one read does not close shared browsing')
-      assert.ok(Array.isArray((await service.redisRequest(owner, proxy.id, proxy.generation, 'redis-scan', { cursor: '0' })).keys))
+      assert.ok(Array.isArray((await service.redisRequest(proxy.id, proxy.generation, 'redis-scan', { cursor: '0' }, undefined, 'user', { owner })).keys))
       const beforeQueue = new Set(executions.list(owner).map(item => item.executionId))
       hold = true
       const blockers = Array.from({ length: 3 }, () => ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation }))
@@ -185,7 +185,7 @@ try {
       assert.equal(latest.status, 'failed')
       assert.equal(latest.events.filter(event => event.kind === 'dispatched').length, 1)
     } finally {
-      if (proxy) await service.disconnect(owner, proxy.id)
+      if (proxy) await service.disconnect(proxy.id)
       for (const pair of pairs) { pair.front.destroy(); pair.back.destroy() }
       await new Promise(done => relay.close(done))
     }
@@ -194,12 +194,12 @@ try {
   assert.ok(JSON.parse(await ai('redis_status', {})).connections.some(item => item.connectionId === connected.id))
   assert.ok(Array.isArray(JSON.parse(await ai('redis_key', { action: 'scan', connectionId: connected.id, generation: connected.generation, cursor: '0', match: 'dsh:test:*' })).keys))
   assert.equal(JSON.parse(await ai('redis_key', { action: 'read', connectionId: connected.id, generation: connected.generation, key: 'dsh:test:string' })).keyType, 'string')
-  service.controlExecutionDocument(owner, connected.id, 'user', 'user-takeover', connected.generation, service.getExecutionDocument(owner, connected.id).revision)
+  service.controlExecutionDocument(connected.id, 'user', 'user-takeover', connected.generation, service.getExecutionDocument(connected.id).revision)
   await assert.rejects(ai('redis_key', { action: 'scan', connectionId: connected.id, generation: connected.generation, cursor: '0' }), /接管/)
-  service.controlExecutionDocument(owner, connected.id, 'ai', undefined, connected.generation, service.getExecutionDocument(owner, connected.id).revision)
-  const documentBefore = service.getExecutionDocument(owner, connected.id)
+  service.controlExecutionDocument(connected.id, 'ai', undefined, connected.generation, service.getExecutionDocument(connected.id).revision)
+  const documentBefore = service.getExecutionDocument(connected.id)
   await ai('redis_execute', { connectionId: connected.id, generation: connected.generation, command: 'PING' })
-  const documentAfter = service.getExecutionDocument(owner, connected.id)
+  const documentAfter = service.getExecutionDocument(connected.id)
   assert.equal(documentAfter.text, 'PING')
   assert.ok(documentAfter.revision > documentBefore.revision)
   const uat = await service.open({ ...input, name: 'Redis UAT', environment: 'uat' }, false)
@@ -223,7 +223,7 @@ try {
   await command(connected, 'ACL SETUSER dsh_scan_denied on >scan-denied +ping +info +select ~*')
   try {
     const restricted = await service.open({ ...input, name: 'Restricted Redis', username: 'dsh_scan_denied', password: 'scan-denied' }, false)
-    await assert.rejects(service.redisRequest(owner, restricted.id, restricted.generation, 'redis-key-suggest', { prefix: 'dsh:test:' }), /NOPERM|permission|允许|权限/i)
+    await assert.rejects(service.redisRequest(restricted.id, restricted.generation, 'redis-key-suggest', { prefix: 'dsh:test:' }, undefined, 'user', { owner }), /NOPERM|permission|允许|权限/i)
     for (const [action, extra] of [['scan', {}], ['read', { key: 'dsh:test:string' }]]) {
       const before = new Set(executions.list(owner).map(item => item.executionId))
       await assert.rejects(ai('redis_key', { action, connectionId: restricted.id, generation: restricted.generation, ...extra }), /NOPERM|permission|允许|权限/i)
@@ -250,7 +250,7 @@ try {
     assert.equal(tls.hasCa, true)
     assert.ok(!JSON.stringify(service.list()).includes('BEGIN CERTIFICATE'))
     assert.ok(!readFileSync(join(directory, 'database-workspace.json'), 'utf8').includes('BEGIN CERTIFICATE'))
-    await service.disconnect(owner, tls.id)
+    await service.disconnect(tls.id)
     const revived = await service.open({ ...tlsInput, caPem: '', useSavedPassword: true }, false, tls.id)
     assert.equal((await command(revived, 'PING')).result.value, 'PONG')
     await verifyReadTools(revived, tlsInput)
