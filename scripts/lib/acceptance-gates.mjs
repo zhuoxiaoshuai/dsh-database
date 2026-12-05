@@ -50,7 +50,7 @@ export async function kafkaAuthorizationDenial(outcome, expected) {
   const candidates = []
   const collect = (item, depth = 0) => {
     if (!item || typeof item !== 'object' || depth > 3) return
-    for (const key of ['code', 'name', 'type', 'category', 'errorCode']) {
+    for (const key of ['code', 'name', 'type', 'category', 'errorCode', 'databaseCode']) {
       if (item[key] != null) candidates.push(authorizationCategory(item[key]))
     }
     if (item.error) collect(item.error, depth + 1)

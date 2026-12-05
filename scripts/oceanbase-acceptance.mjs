@@ -31,13 +31,13 @@ try {
   report.serverVersion=connection.version
   credentials.database=connection.database
   target=driver.sql.quote(connection.database)+'.'+driver.sql.quote(table)
-  const query=(sql,signal)=>service.request('acceptance',connection.id,connection.generation,'manual-query',{schema:credentials.database,sql},signal)
+  const query=(sql,signal)=>service.request(connection.id,connection.generation,'manual-query',{schema:credentials.database,sql},signal)
   const result=await query("SELECT CAST(90071992547409931234567890123456789012 AS NUMBER(38,0)),TO_TIMESTAMP('2026-10-26 12:34:56.123456789','YYYY-MM-DD HH24:MI:SS.FF9'),HEXTORAW('0001FF'),CAST(NULL AS VARCHAR2(1)) FROM DUAL")
   assert.equal(result.rows[0][0],'90071992547409931234567890123456789012')
   assert.match(result.rows[0][1],/123456789/);assert.equal(result.rows[0][3],null)
   report.checks.push({name:'precision/time/raw/null query',status:'PASS'})
   await query('EXPLAIN SELECT 1 FROM DUAL');report.checks.push({name:'explain',status:'PASS'})
-  await service.catalog('acceptance',connection.id,connection.generation,{kind:'schemas'})
+  await service.catalog(connection.id,connection.generation,{kind:'schemas'})
   report.checks.push({name:'visible schemas',status:'PASS'})
   if(process.env.DSH_OB_TEST_WRITES!=='1') {
     report.checks.push({name:'writes/rollback/grid/locking',status:'NOT_RUN',reason:'Set DSH_OB_TEST_WRITES=1 only for a non-production test schema.'})
@@ -46,9 +46,9 @@ try {
     admin=await driver.openCatalog(credentials)
     await admin.execute(`CREATE TABLE ${target} (ID NUMBER(38) PRIMARY KEY, NAME VARCHAR2(200))`);created=true
     await query(`INSERT INTO ${target} (ID,NAME) VALUES (1,'初始值')`)
-    const metadata=await service.catalog('acceptance',connection.id,connection.generation,{kind:'table',schema:credentials.database,table})
+    const metadata=await service.catalog(connection.id,connection.generation,{kind:'table',schema:credentials.database,table})
     assert.deepEqual(metadata.primaryKeys,['ID'])
-    const request=body=>service.request('acceptance',connection.id,connection.generation,'maintenance',body)
+    const request=body=>service.request(connection.id,connection.generation,'maintenance',body)
     const cap=await request({kind:'capability',schema:credentials.database,table,source:'table'})
     assert.equal(cap.canEnable,true)
     await request({kind:'enable',enabled:true,capabilityId:cap.id})

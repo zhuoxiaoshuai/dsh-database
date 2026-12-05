@@ -78,7 +78,7 @@ try {
   const item = service.handleKnowledge({ owner: 'owner', { action: 'knowledge-publish', connectionId: connection.id,
     generation: connection.generation, text: `GROUP ${JSON.stringify(businessGroup)} TOPICS CURSOR 0`, title: 'Group topics' })
   assert.equal(item.sourceId, 'kafka')
-  service.controlExecutionDocument('owner', connection.id, 'user', undefined, connection.generation, service.getExecutionDocument('owner', connection.id).revision)
+  service.controlExecutionDocument(connection.id, 'user', undefined, connection.generation, service.getExecutionDocument(connection.id).revision)
   await assert.rejects(invoke('kafka_groups', { action: 'list' }), /接管/)
   checks.push('Single lifecycle/event, safe persisted history, knowledge and takeover')
   runtime = await openKafka(input)

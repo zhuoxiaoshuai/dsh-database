@@ -45,19 +45,19 @@ export async function checkCommittedReceiptFaults(input, schema, readValue) {
     await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
     try {
       const connection = await service.open({ ...input, port: proxy.address().port, environment: 'sit' }, false)
-      await service.catalog('fault', connection.id, connection.generation, { kind: 'schemas', search: schema })
+      await service.catalog(connection.id, connection.generation, { kind: 'schemas', search: schema })
       const before = Number(await readValue(2))
       const sql = `UPDATE row_limit SET value=value+1 WHERE id=2; UPDATE row_limit SET value=${marker} WHERE id=1; UPDATE row_limit SET value=999 WHERE id=1`
-      let document = service.getExecutionDocument('fault', connection.id)
-      document = service.updateExecutionDocument('fault', connection.id, sql, 'user', document.revision, connection.generation, { schema })
+      let document = service.getExecutionDocument(connection.id)
+      document = service.updateExecutionDocument(connection.id, sql, 'user', document.revision, connection.generation, { schema })
       // Pre-dispatch cancellation must not reach the proxy or mutate either row.
       const previousIds = new Set(executions.list('fault').map(row => row.executionId))
       const cancelled = new AbortController(); cancelled.abort()
-      await assert.rejects(service.runExecutionDocument('fault', connection.id, connection.generation, document.revision, cancelled.signal))
+      await assert.rejects(service.runExecutionDocument(connection.id, connection.generation, document.revision, cancelled.signal))
       assert.ok(executions.list('fault').filter(row => !previousIds.has(row.executionId)).every(row => !row.events.some(event => event.kind === 'dispatched')), 'pre-dispatch abort must not send a Worker request')
       assert.equal(Number(await readValue(2)), before)
       armed = true
-      const outcome = service.runExecutionDocument('fault', connection.id, connection.generation, document.revision).then(value => ({ value }), error => ({ error }))
+      const outcome = service.runExecutionDocument(connection.id, connection.generation, document.revision).then(value => ({ value }), error => ({ error }))
       await within(committed, 15000, 'independent commit observation timed out')
       assert.equal(Number(await readValue()), marker)
       if (mode === 'cut') for (const socket of sockets) socket.destroy()

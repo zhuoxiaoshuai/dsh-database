@@ -18,7 +18,7 @@ export async function checkBrowserReceiptFaults(input, schema, readValue) {
   let browser, server, hostServer, requests = 0, committed = 0, mode = 'drop'
   try {
     const connection = await service.open({ ...input, environment: 'sit' }, false)
-    await service.catalog('http-probe', connection.id, connection.generation, { kind: 'schemas', search: schema })
+    await service.catalog(connection.id, connection.generation, { kind: 'schemas', search: schema })
     await build({ stdin: { resolveDir: resolve('.'), loader: 'ts', contents: `
       import { connectionBridge } from './src/client/connection-bridge.ts'
       import { createSqlBatch, runSqlBatch } from './src/shared/sql-batch.ts'
