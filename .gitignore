@@ -11,3 +11,22 @@ artifacts/
 .trae/
 .workbuddy/
 .tmp/
+
+# 本地材料与生成型产物：不进仓库（文件保留在工作区）
+.codebuddy/
+.superdesign/
+.screenshots/
+design/
+2026-11-*/
+site/shots/
+.probe-obj.json
+tsconfig.tsbuildinfo
+scripts/.probe-*
+
+# verify-report：验收输出不入库，只保留门禁输入与处置依据
+verify-report/*
+!verify-report/anchors-baseline.json
+!verify-report/anchors-archive.json
+!verify-report/anchors-remediation-lists.md
+!verify-report/anchors-expired-classification.md
+!verify-report/mutation-attempts-schema.md
