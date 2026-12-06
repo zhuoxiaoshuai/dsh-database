@@ -9,7 +9,7 @@ import type { ConnectionRef } from './connection-view.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { canAiWrite } from '../shared/connection-permission.ts'
 import { runLocalAiOperation } from './local-ai-operation.ts'
-import { defaultExecutionSchema, type Connection, type Result, sharedQuerySurface } from '../shared/workbench.ts'
+import { defaultExecutionSchema, executionTargetSchema, type Connection, type Result, sharedQuerySurface } from '../shared/workbench.ts'
 import { databaseGuideTopics, lookupDatabaseGuide } from './ai-tool-guides.ts'
 import { workbenchEditorViews } from './workbench-editors.ts'
 import { resolveAiConnection } from './ai-connection-resolve.ts'
@@ -68,12 +68,26 @@ function isCommandKnowledge(dialect: Connection['dialect']): dialect is 'redis' 
   return dialect === 'redis' || dialect === 'kafka'
 }
 
-function defaultMysqlSchema(connection: Connection): string | undefined {
-  if (connection.dialect !== 'mysql') return
-  const schema = connection.workbench?.schema || connection.database
-  if (typeof schema !== 'string' || schema === '') return
-  if (['mysql', 'information_schema', 'performance_schema', 'sys'].includes(schema.toLowerCase())) return
-  return schema
+export type AiSchemaSource = 'explicit' | 'connection-default' | 'legacy-required'
+export type AiExecutionTarget = { schema: string; schemaSource: AiSchemaSource }
+
+/**
+ * AI 入口与人工页共用同一目标解析：显式 schema 优先，否则按方言默认值推导。
+ * 回滚开关关闭时退回旧契约（只认显式 schema），用于线上快速降级。
+ */
+export const AI_RESOLVE_DEFAULT_SCHEMA = true
+
+export function resolveAiExecutionTarget(
+  connection: Connection,
+  explicit: unknown,
+  resolveDefault = AI_RESOLVE_DEFAULT_SCHEMA,
+): AiExecutionTarget {
+  const declared = typeof explicit === 'string' ? explicit.trim() : ''
+  if (!resolveDefault) return { schema: declared, schemaSource: declared ? 'explicit' : 'legacy-required' }
+  return {
+    schema: executionTargetSchema(connection, declared),
+    schemaSource: declared ? 'explicit' : 'connection-default',
+  }
 }
 
 /**
@@ -237,7 +251,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
   const editorViews = () => workbenchEditorViews({ connections: service.list(), lastActiveId: lastActiveIdOf(service) })
   ctx.tools.register(defineTool({
     name: 'database_status',
-    description: '先调本工具取 connectionId。查库用 database_*。当前 SQL 用 database_execute_sql action=read。',
+    description: '可选：查看已登录连接与实时状态；查库用 database_*。执行、目录、经验库工具会按当前会话自动解析连接，只有需要连接清单、多连接选择或排障时再调。',
     parameters: {
       topic: { type: 'string', description: '工具名或 workflow。省略则只返回状态。' },
     },
@@ -363,9 +377,9 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
     name: 'database_catalog',
     description: '表/列/库结构，MySQL Oracle。勿用 SHOW TABLES 或 information_schema。',
     parameters: {
-      connectionId: { type: 'string', description: '来自 database_status.connections。唯一已登录 SQL 连接可省略。' },
-      generation: { type: 'string', description: '来自 database_status.connections。省略则用当前 generation。' },
-      kind: { type: 'string', enum: ['schemas', 'tables', 'table'], required: true, description: 'schemas 可分页；tables 省略 schema 则用当前库；table 必须 table。' },
+      connectionId: { type: 'string', description: '可省略；唯一已登录 SQL 连接会自动使用。多连接时可用 database_status 查看。' },
+      generation: { type: 'string', description: '可省略；默认使用当前连接的 generation。' },
+      kind: { type: 'string', enum: ['schemas', 'tables', 'table'], required: true, description: 'schemas 可分页；tables 省略 schema 则用当前库/登录用户；table 必须 table。' },
       schema: { type: 'string' },
       table: { type: 'string' },
       search: { type: 'string' },
@@ -387,10 +401,10 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       const resolved = resolveSql(service, args.connectionId, args.generation)
       if (!resolved.ok) return json(resolved)
       const connection = resolved.connection
-      const schema = args.schema || defaultMysqlSchema(connection)
+      const schema = resolveAiExecutionTarget(connection, args.schema).schema
       return json(await service.executeCatalogTool(session, connection.id, connection.generation, {
         ...args,
-        ...(schema === undefined ? {} : { schema }),
+        ...(schema === '' ? {} : { schema }),
       }, execution.signal, execution.callId, execution.rootCallId))
     },
   }), {kind:'connection',family:'sql'})
@@ -399,9 +413,9 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
     name,
     description,
     parameters: {
-      connectionId: { type: 'string', description: '来自 database_status.connections。action=read 省略则读最近活动的 SQL 连接；执行时唯一已登录 SQL 可省略。' },
-      generation: { type: 'string', description: '来自 database_status.connections。省略则用当前 generation。' },
-      schema: { type: 'string', description: '执行必填。action=read 可不传。' },
+      connectionId: { type: 'string', description: '可省略；唯一已登录 SQL 连接会自动使用。action=read 省略时读最近活动的 SQL 连接。多连接时可用 database_status 查看。' },
+      generation: { type: 'string', description: '可省略；默认使用当前连接的 generation。' },
+      schema: { type: 'string', description: '可省略。执行时按连接默认目标推导（MySQL 用当前库、Oracle 用登录用户）；显式传入优先。action=read 不需要。' },
       sql: { type: 'string', description: '要执行的语句。与 action=read 同时传入时执行本语句。' },
       action: { type: 'string', enum: ['read'], description: '只看工作台当前语句。有 sql 时仍执行。' },
       scope: { type: 'string', enum: ['sql', 'tabs'], description: 'action=read 时读什么：sql 工作台当前语句（默认），tabs 查询页页签。' },
@@ -448,7 +462,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
             connectionId: item.id,
             generation: item.generation,
             name: item.name,
-            help: '工作台没有当前语句。查库请省略 action，传 sql 和 schema。',
+            help: '工作台没有当前语句。查库请省略 action，直接传 sql；schema 可省略。',
           })
         }
         return json({
@@ -462,7 +476,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           controller: current.controller || 'ai',
           revision: current.revision || 1,
           lastRun: current.lastRun,
-          help: '这是工作台当前语句。要执行请省略 action，传 sql、schema、connectionId 和 generation。',
+          help: '这是工作台当前语句。要执行请省略 action，传 sql；connectionId/generation/schema 均可省略。',
         })
       }
       if (!sql) throw new Error('看当前 SQL 请传 action=read；执行请提供 sql。')
@@ -472,17 +486,17 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       const resolved = resolveSql(service, args.connectionId, args.generation)
       if (!resolved.ok) return json({ ...resolved, taskId })
       const connection = resolved.connection
-      if (typeof args.schema !== 'string' || args.schema === '') {
-        // 以前这里复用 aiConnectionHeal，category 是 connection-missing —— 语义错了，
-        // 让人以为连接有问题。缺 schema 是参数问题，与连接无关。
+      const target = resolveAiExecutionTarget(connection, args.schema)
+      if (target.schema === '') {
+        // 连接没有可推导的默认目标（MySQL 空库 / Oracle 无登录用户）时才要求显式 schema。
         return json({
           ok: false,
           taskId,
           category: 'validation',
           code: 'SCHEMA_REQUIRED',
           retryable: false,
-          error: '执行 SQL 需要 schema（库名）。',
-          message: '执行 SQL 需要 schema（库名）。',
+          error: '连接未声明默认库，执行 SQL 需要显式 schema。',
+          message: '连接未声明默认库，执行 SQL 需要显式 schema。',
           missing: 'schema',
           connections: [{
             connectionId: connection.id,
@@ -508,7 +522,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         owner: session,
         connectionId: connection.id,
         generation: connection.generation,
-        schema: args.schema,
+        schema: target.schema,
         sql,
         revision: current.revision,
         ...(confirmWrite ? { confirmWrite } : {}),
@@ -529,7 +543,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           const data = { ...result, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(result.cellStates?{cellStates:result.cellStates.map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>nested)}))}:{}) }
           if (canAiWrite(connection.environment)) return data
           const { rows: _rows, ...rest } = data
-          return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: args.schema, connectionId: connection.id,
+          return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: target.schema, connectionId: connection.id,
             columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules }) }
         })
         return json({
@@ -540,6 +554,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           retryable: false,
           status: receipt.executionStatus || (receipt.effect === 'unknown' ? 'unknown' : 'failed'),
           executionId: receipt.executionId,
+          resolvedSchema: target.schema,
+          schemaSource: target.schemaSource,
           error: receipt.message || '多语句执行中断。',
           message: receipt.message || '多语句执行中断。',
           phase: receipt.phase,
@@ -553,7 +569,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       const tables = Array.isArray(outcome.tables) ? outcome.tables : []
       const sit = canAiWrite(connection.environment)
       const redactRows = (sql: string, columns: string[], rows: (string | null)[][], truncated: boolean, elapsedMs: number) => redactQueryResult({
-        sql, tables, schema: args.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules,
+        sql, tables, schema: target.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules,
       })
       if (!sit && Array.isArray(model.rows) && outcome.result && typeof outcome.result === 'object') {
         const result = outcome.result as { columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
@@ -610,12 +626,14 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         publish: publish || 'auto',
         sql: outcome.sql,
         tables,
-        schema: args.schema,
+        ...model,
+        schema: target.schema,
+        resolvedSchema: target.schema,
+        schemaSource: target.schemaSource,
         connectionId: connection.id,
         executionId: outcome.executionId,
         controlLost: !!outcome.controlLost,
         initiator: 'ai',
-        ...model,
         verdict: evaluation.verdict,
         checks: evaluation.checks,
       })

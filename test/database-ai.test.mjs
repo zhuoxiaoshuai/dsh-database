@@ -95,6 +95,38 @@ test('AI DML executes directly in SIT without an approval step', async t => {
   }
 })
 
+test('database_execute_sql derives the default schema without a prior status call', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, sql: 'SELECT id FROM records' }))
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.schema, 'app')
+  assert.equal(run.resolvedSchema, 'app')
+  assert.equal(run.schemaSource, 'connection-default')
+})
+
+test('database_execute_sql keeps explicit schema and explains its source', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, schema: 'other', sql: 'SELECT id FROM records' }))
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.resolvedSchema, 'other')
+  assert.equal(run.schemaSource, 'explicit')
+})
+
+test('Oracle execute derives the login user, never the Service Name', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: connectionInput({ dialect: 'oracle', database: 'ORCLPDB1' }) } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, sql: 'SELECT id FROM records' }))
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.resolvedSchema, 'reader')
+  assert.notEqual(run.resolvedSchema, 'ORCLPDB1')
+})
+
+
 test('AI writes remain read-only outside SIT', async t => {
   const { routes, tools } = fixture(t)
   const route = routes.get('/plugins/database/connections')
@@ -731,9 +763,9 @@ test('database_status caps connections and next suggestions', async t => {
   assert.equal(status.next.every(item => typeof item === 'object' && typeof item.tool === 'string'), true)
 })
 
-test('execute_sql without schema returns a copyable example instead of only prose', async t => {
+test('execute_sql without a derivable schema returns a copyable example instead of only prose', async t => {
   const { routes, tools } = fixture(t)
-  const connected = JSON.parse((await invoke(routes.get('/plugins/database/connections'), { method: 'POST', body: { action: 'connect', input } })).body)
+  const connected = JSON.parse((await invoke(routes.get('/plugins/database/connections'), { method: 'POST', body: { action: 'connect', input: connectionInput({ database: '' }) } })).body)
   const missing = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, generation: connected.generation, sql: 'SELECT 1' }))
   assert.equal(missing.ok, false)
   assert.equal(missing.missing, 'schema')
