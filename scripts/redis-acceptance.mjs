@@ -22,9 +22,11 @@ const input = {
 const owner = 'redis-accept'
 const command = (connection, text) => service.redisRequest(connection.id, connection.generation, 'redis-command', { command: text }, undefined, 'user', { owner })
 const key = (connection, keyName, operation = 'read', more = {}) => service.redisRequest(connection.id, connection.generation, 'redis-key', { key: keyName, operation, ...more }, undefined, 'user', { owner })
+let stage = 'plain test open'
 try {
   const tested = await service.open(input, true)
   assert.equal(tested.database, '2')
+  stage = 'plain open'
   const connected = await service.open(input, false)
   assert.equal(connected.live, true)
   assert.equal(connected.settings?.password, undefined)
@@ -146,6 +148,7 @@ try {
     let proxy
     const until = check => waitForCondition(check, { timeoutMs: 5000, message: 'read relay wait timed out' })
     try {
+      stage = 'relay open'
       proxy = await service.open({ ...config, name: 'Redis owned read relay', port: relay.address().port }, false)
       hold = true
       const abort = new AbortController()
@@ -214,6 +217,7 @@ try {
   await command(connected, `ACL SETUSER dsh_accept on >${aclPassword} +@all ~*`)
   try {
     const aclInput = { ...input, username: 'dsh_accept', password: aclPassword, rememberPassword: true }
+    stage = 'acl open'
     const acl = await service.open(aclInput, false)
     assert.equal((await command(acl, 'PING')).result.value, 'PONG')
     await assert.rejects(service.open({ ...aclInput, password: 'wrong-password' }, true))
@@ -222,6 +226,7 @@ try {
   } finally { await command(connected, 'ACL DELUSER dsh_accept') }
   await command(connected, 'ACL SETUSER dsh_scan_denied on >scan-denied +ping +info +select ~*')
   try {
+    stage = 'restricted open'
     const restricted = await service.open({ ...input, name: 'Restricted Redis', username: 'dsh_scan_denied', password: 'scan-denied' }, false)
     await assert.rejects(service.redisRequest(restricted.id, restricted.generation, 'redis-key-suggest', { prefix: 'dsh:test:' }, undefined, 'user', { owner }), /NOPERM|permission|允许|权限/i)
     for (const [action, extra] of [['scan', {}], ['read', { key: 'dsh:test:string' }]]) {
@@ -263,6 +268,9 @@ try {
   assert.ok(!persistedExecutions.includes(aclPassword))
   assert.ok(!persistedExecutions.includes('BEGIN CERTIFICATE'))
   console.log('Redis disposable acceptance passed: connection, ACL, TLS when enabled, command isolation, SCAN, bounded Key suggestion, five types, TTL, delete, failed edit retention, manual SIT/UAT/PVT, AI SIT/UAT/PVT, FLUSHDB.')
+} catch (error) {
+  console.error('REDIS_STAGE', stage, error?.message)
+  throw error
 } finally {
   await service.dispose()
   await executions.dispose()

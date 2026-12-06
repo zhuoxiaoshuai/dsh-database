@@ -33,7 +33,7 @@
 连接尚未完成必要资源初始化。
 ```
 
-即 `requiredResources` 未全部 ready。发生在 `redis-acceptance.mjs` 的后续 `open`（TLS/代理连接）阶段，尚未定位是 TLS 证书资源准备时序问题（C）还是资源就绪判定过严（B）。下一步：在 `scripts/redis-acceptance.mjs` 每次 `open` 前打印 stage，并 dump `result.resources`。
+即 `requiredResources` 未全部 ready。阶段已定位：`REDIS_STAGE relay open`（TCP 中继连接，`runtime.requiredResources=["transport"]`）。中继本身透明转发，但打开阶段仍判定 `transport` 未 ready，疑为资源上报与打开完成之间的时序竞争是 TLS 证书资源准备时序问题（C）还是资源就绪判定过严（B）。下一步：在 `scripts/redis-acceptance.mjs` 每次 `open` 前打印 stage，并 dump `result.resources`。
 
 ## Kafka
 
