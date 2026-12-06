@@ -59,15 +59,16 @@ export async function checkRootRepairSql(input, schema, readValue) {
       const previousIds = new Set(executions.list('probe').map(row => row.executionId))
       stage = `${environment}: batch receipts`
       await assert.rejects(service.runExecutionDocument(connection.id, connection.generation, document.revision), error => {
-        assert.equal(error.effect, 'none'); assert.equal(error.category, 'database-rejection')
-        assert.deepEqual(error.steps.map(step => step.status), ['succeeded', 'failed', 'not-run'])
+        assert.equal(error.effect, 'unknown', '部分批次已提交时不得声称零副作用'); assert.equal(error.category, 'database-rejection')
+        assert.deepEqual(error.steps.map(step => step.status), ['unknown'], '回执状态未知时不得编造逐条 succeeded/failed')
         assert.ok(error.databaseCode); return true
       })
       assert.equal(Number(await readValue()), 30 + index)
       const records = executions.list('probe').filter(row => !previousIds.has(row.executionId))
-      assert.equal(records.length, 1); assert.equal(records[0].status, 'failed')
+      assert.equal(records.length, 1); assert.equal(records[0].status, 'unknown', '部分批次无法判定整体状态，按 unknown 记账')
       assert.equal(records[0].events.filter(event => event.kind === 'dispatched').length, 1)
-      assert.deepEqual(executions.get('probe', records[0].executionId, true).result.steps.map(step => step.status), ['succeeded', 'failed', 'not-run'])
+      const detail = executions.get(records[0].executionId, true)
+      assert.ok(detail, '执行记录应可按 id 取回'); assert.deepEqual(detail.result.steps.map(step => step.status), ['unknown'], '记录侧同样不得推断逐条结果')
       checks.push(`${environment}: manual/document DML, AI boundary, fail-closed preflight, committed partial batch and single lifecycle`)
       await service.remove(connection.id)
     }
