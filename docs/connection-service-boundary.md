@@ -93,3 +93,16 @@ export interface HostSourceModule {
 - 验收：`npm run check` 全绿；`nacos*.test.mjs` + `ai-*.test.mjs` 共 122 个用例通过。
 - 剩余：`redisRequest` / `executeRedisReadTool` 仍在公共类；SQL 的 `explainPlan` / `executeCatalogTool` 属另一形态，按第 4 节第 3–4 步另案处理。门禁只按方法名前缀拦「新增」，拦不住 SQL 语义型入口。
 - **第二处残留（未迁，已登记）**：`#readOnlyAction`（`:1335-1342`）硬编码了 `redis-key` / `nacos-*` / `kafka-*` 与 `catalog/browse/table-stats` 的只读名单，属于「公共层理解源语义」的同类问题。迁法应是把只读判定下沉到模块元数据（如 `runtime.readOnly(action, input)`），而不是继续在这张表里追加；本轮不做，避免半迁移。
+
+## 7. 只读判定下沉（2026-12-06，已完成）
+
+- `HostSourceModule.runtime` 新增可选 `readOnly(action, input)`；`runtime-contract.mjs` 校验其为函数（缺省合法）。
+- Redis / Kafka / Nacos 各自在 `runtime.mjs` 声明只读集合：
+  - Redis：`redis-scan`、`redis-key-suggest`、`redis-metadata` 只读；`redis-key` 在 `operation` 缺省或 `read` 时只读。
+  - Kafka：`kafka-topics/describe/peek/groups/group/topic-groups/topic-owners/topic-config/time-offsets/scan` 只读，生产、建删主题、ACL、位点提交均非只读。
+  - Nacos：`nacos-*` 中除 `nacos-write`、`nacos-instance-write` 外只读。
+- `ConnectionService#readOnlyAction` 改为先取连接方言的 `runtime.readOnly`，未声明时才回落公共兜底（`authorized select`、`maintenance`、`catalog/table-stats/browse`）。公共层不再硬编码 Redis/Kafka/Nacos 动作名。
+- 验证：`npm run typecheck` PASS；`redis-*`/`queue*` 119 项、`kafka-*`/`nacos-*`/`connection-permission`/`structure-gates` 210 项全绿。提交 `6ce57d9`。
+- 附带修正：`test/kafka-host-probe.test.mjs` 的假 admin 仍按对象解构 `deleteGroups`，与已提交的数组实参不符，按 KafkaJS 真实签名修正（`ddacf3b`）。
+
+**剩余边界债务**：`redisRequest` / `executeRedisReadTool` 仍未迁入 `data-sources/redis` 的 `native` 端口（结构门禁白名单仍只剩 `redisRequest`）；SQL 语义型入口（`explainPlan`、`executeCatalogTool`、`runSharedQuery`）按原计划另案。
