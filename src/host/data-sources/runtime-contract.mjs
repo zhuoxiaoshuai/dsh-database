@@ -9,6 +9,7 @@ export function isValidSourceRuntime(runtime, { requireDocumentKind = false } = 
   if (typeof runtime.workerEntry !== 'string' || !/^[a-z][a-z0-9-]*-worker\.mjs$/.test(runtime.workerEntry)) return false
   if (runtime.transport !== undefined && typeof runtime.transport !== 'function') return false
   if(runtime.requiredResources!==undefined && (!Array.isArray(runtime.requiredResources)||!runtime.requiredResources.length||runtime.requiredResources.some(id=>typeof id!=='string'||!id)))return false
+  if (runtime.readOnly !== undefined && typeof runtime.readOnly !== 'function') return false
   if (typeof runtime.requiresPassword !== 'boolean' || typeof runtime.usesCustomCa !== 'function') return false
   if (!Array.isArray(runtime.actions) || !runtime.actions.length
     || runtime.actions.some(action => typeof action !== 'string' || !action)

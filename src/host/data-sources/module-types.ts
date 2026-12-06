@@ -17,6 +17,8 @@ export interface HostSourceModule {
     requiresPassword: boolean
     usesCustomCa(input: unknown): boolean
     actions: readonly string[]
+    /** 可选：声明动作是否只读；未声明时由公共层按遗留名单兜底。 */
+    readOnly?(action: string, input: unknown): boolean
     documentKind?: 'sql' | 'command'
   }
   connection: {

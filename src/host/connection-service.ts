@@ -1338,20 +1338,24 @@ export class ConnectionService {
   }
   /** P0 埋点快照：按 action + 通道聚合请求数与耗时；只读诊断，不参与调度。 */
   laneMetrics(): LaneMetric[] { return this.#laneMetrics.snapshot() }
-  #readOnlyAction(action:string,input:ServiceRequest,authorized?:TrustedAuthorization):boolean {
-    const operation:unknown=input.operation
+  #readOnlyAction(id:string,action:string,input:ServiceRequest,authorized?:TrustedAuthorization):boolean {
+    const entry = this.#entry(id)
+    if (entry) {
+      const declared = getSourceRuntime(entry.connection.dialect).readOnly
+      if (declared) {
+        const verdict = declared(action, input)
+        if (verdict !== undefined) return !!verdict
+      }
+    }
     return authorized?.kind==='select' || action==='maintenance' && input.kind!=='execute'
-      || action==='redis-key' && (operation===undefined || operation==='read')
-      || action.startsWith('nacos-') && action!=='nacos-write' && action!=='nacos-instance-write'
-      || ['catalog','table-stats','browse','redis-scan','redis-key-suggest','redis-metadata','kafka-topics','kafka-describe','kafka-peek',
-        'kafka-groups','kafka-group','kafka-topic-groups','kafka-topic-owners','kafka-topic-config','kafka-time-offsets','kafka-scan'].includes(action)
+      || ['catalog','table-stats','browse'].includes(action)
   }
   #requests = new Map<string,Map<AbortController,{owner?:string;readOnly:boolean}>>()
   async #dispatch(session:string|undefined,id:string,generation:unknown,action:string,input:ServiceRequest,signal?:AbortSignal,authorized?:TrustedAuthorization,hooks?:{beforeDispatch?():void;onDispatched?():void}):Promise<CatalogResult> {
     const controller=new AbortController()
     let tasks=this.#requests.get(id)
     if(!tasks){tasks=new Map();this.#requests.set(id,tasks)}
-    tasks.set(controller,{owner:session,readOnly:this.#readOnlyAction(action,input,authorized)})
+    tasks.set(controller,{owner:session,readOnly:this.#readOnlyAction(id,action,input,authorized)})
     try {
       return await this.#dispatchRequest(session,id,generation,action,input,anySignal([signal,controller.signal]),authorized,hooks)
     } finally {
@@ -1403,7 +1407,7 @@ export class ConnectionService {
     depth = this.#requests.get(id)?.size ?? 0
     try {
       const result = await workerExchange<CatalogResult>(entry.worker,requestId,hostDeadlineFor(action),signal, settle => {
-        const readOnly = this.#readOnlyAction(action, input, authorized)
+        const readOnly = this.#readOnlyAction(id, action, input, authorized)
         const finish = (error?: Error, value?: CatalogResult) => {
           recordLane(!!error, value, error)
           if(cleanup) {if(error)Object.assign(error,{cleanup});else if(value)Object.defineProperty(value,'cleanup',{value:cleanup})}

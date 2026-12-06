@@ -52,4 +52,6 @@ export const kafkaRuntime = Object.freeze({
   actions: Object.freeze(['kafka-topics', 'kafka-describe', 'kafka-peek', 'kafka-groups', 'kafka-group', 'kafka-topic-groups', 'kafka-topic-owners', 'kafka-produce',
     'kafka-topic-config', 'kafka-time-offsets', 'kafka-scan', 'kafka-produce-batch', 'kafka-tombstone', 'kafka-create-topic',
     'kafka-create-partitions', 'kafka-delete-topic', 'kafka-create-acls', 'kafka-set-group-offsets']), documentKind: 'command',
+  readOnly: action => ['kafka-topics', 'kafka-describe', 'kafka-peek', 'kafka-groups', 'kafka-group',
+    'kafka-topic-groups', 'kafka-topic-owners', 'kafka-topic-config', 'kafka-time-offsets', 'kafka-scan'].includes(action),
 })
