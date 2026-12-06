@@ -5,7 +5,7 @@ import {createOracleProcess} from './oracle-process.ts'
 import { RESOURCE_CLEANUP_GRACE_MS } from './source-runtime.mjs'
 import {workerExchange} from './worker-exchange.ts'
 import { workerReplyHeaderValid } from '../shared/worker-protocol.ts'
-import { ConnectionRuntime, type ConnectionEntry as Entry, type ConnectionAttempt, type ConnectionRuntimeState, type WorkerEventListener } from './connection-runtime.ts'
+import { ConnectionRuntime, type ConnectionEntry as Entry, type ConnectionAttempt, type WorkerEventListener } from './connection-runtime.ts'
 import { ConnectionScheduler } from './connection-scheduler.ts'
 import { WarmWorkerPool } from './warm-worker-pool.ts'
 import { CatalogPersistStore, catalogPersistKey } from './catalog-persist.ts'
@@ -13,16 +13,17 @@ import { connectionFailure, recoveryDelay } from './connection-failure.mjs'
 import type { ConnectionLifecycle, ConnectionStart, ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
 import { Worker } from 'node:worker_threads'
 import { randomUUID, createHash } from 'node:crypto'
-import type { Connection, ConnectionFolder, ConnectionTest, CatalogRequest, CatalogResult, ConnectionWorkbench, QueryEditSource, Result, SharedQuery, SharedQueryLastRun, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
+import type { Connection, ConnectionFolder, ConnectionTest, CatalogRequest, CatalogResult, QueryEditSource, Result, SharedQuery, SharedQueryLastRun, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
 import { defaultExecutionSchema } from '../shared/workbench.ts'
 import { canReuseSavedLogin } from '../shared/connection-input.ts'
 import { publicConnection, SavedDatabaseConnections, type StoredDatabaseConnection } from './saved-connections.ts'
-import { toConnectionView, type ConnectionRef } from './connection-view.ts'
-import { ConversationWorkbenchStore, sanitizeConversationWorkbench, type ConversationLayout } from './conversation-workbench-store.ts'
+import { type ConnectionRef } from './connection-view.ts'
+import { ConversationWorkbenchStore, type ConversationLayout } from './conversation-workbench-store.ts'
 import { SqlTemplateStore } from './sql-template-store.ts'
 import { sourceFingerprint, normalizeSourceConnection } from './connection-import.ts'
 import { ConnectionImport } from './connection-import-service.ts'
 import { ConnectionWorkspaceProjection } from './connection-workspace-projection.ts'
+import { ConnectionStateStore } from './connection-state-store.ts'
 import { NavicatSourceStore } from './navicat-sources.ts'
 import { KnowledgeService } from './knowledge-service.ts'
 import { knowledgeAdmission, legacyTemplateUsage } from './knowledge-admission.ts'
@@ -31,7 +32,7 @@ import type { ExplorerListInput, ExplorerReadInput } from '../shared/explorer.ts
 import type { PasswordProtector } from '../password-protector.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { authorizeStatement, splitStatements } from './query-policy.mjs'
-import { catalogSchemaName, connectionOwnsSchema, legacySharedQueryDocument, sharedQuerySurface } from '../shared/workbench.ts'
+import { catalogSchemaName, connectionOwnsSchema, sharedQuerySurface } from '../shared/workbench.ts'
 import { inferExecutionType, isUserVisibleQueryType } from '../shared/execution.ts'
 import { HOST_TIMEOUTS, connectTimeoutMessage, hostDeadlineFor, hostTimeoutMessage } from './request-timeouts.mjs'
 import { nativeErrorText } from './connect-error.mjs'
@@ -187,15 +188,9 @@ export class ConnectionService {
   /** P0 埋点：宿主在飞请求数（含连接探测），只用于观测并发度。 */
   #inflight = 0
   #catalogPersist: CatalogPersistStore
-  #revision = 0
-  #structureRevision = 0
   #connectionRunning = new Map<string, string>()
   #executions?: ExecutionStore
-  #rows?: Map<string, StoredDatabaseConnection>
-  #folders: ConnectionFolder[] = []
-  #lastActiveId?: string
-  #legacyDrafts = new Map<string, ConnectionWorkbench>()
-  #legacyTemplates = new Map<string, string[]>()
+  private readonly stateStore: ConnectionStateStore
   #maintaining = new Set<string>()
   #maintenanceReads = new Set<string>()
   readonly templates: SqlTemplateStore
@@ -235,6 +230,18 @@ export class ConnectionService {
     this.conversations = new ConversationWorkbenchStore(this.store.root)
     this.templates = options.templates || new SqlTemplateStore(this.store.root)
     this.knowledge = new KnowledgeService(this.templates)
+    this.stateStore = new ConnectionStateStore({
+      store: this.store,
+      conversations: this.conversations,
+      templates: this.templates,
+      records: this.#runtime,
+      record: id => this.connectionRuntime.record(id),
+      document: id => this.getExecutionDocument(id),
+      lastRun: (id, document, records) => lastRunFromExecutions(records, {
+        connectionId: id, generation: this.#entry(id)?.connection.generation,
+        revision: document.revision, text: document.text, schema: document.context.schema || '', controller: document.controller,
+      }, executionId => this.#executions?.get(executionId, true)?.result),
+    })
     this.navicatSources = new NavicatSourceStore(this.store.root)
     this.imports = new ConnectionImport({
       closed: () => this.#closed,
@@ -310,12 +317,6 @@ export class ConnectionService {
     await this.#beginConnection({...settings,password:'',useSavedPassword:true,rememberPassword:true},randomUUID(),id,'recover',reconnectOffline,signal).promise
     signal?.throwIfAborted()
   }
-  #projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql = true): Connection {
-    const runtime = this.#runtime.get(row.id)
-    const projection = runtime?.attempt?.projection
-    const live = this.#entry(row.id)?.connection ?? runtime?.lastConnection
-    return { ...toConnectionView(row, live, layout.workbenches[row.id], this.#lastRunForView(row.id, records), { includeSharedQuerySql }), lifecycle: projection ? { ...projection } : undefined, recoveryPaused: runtime?.recoveryPaused, closing: runtime?.closing, recentFault: runtime?.recentFault ? {...runtime.recentFault} : undefined }
-  }
   importConnections(items: unknown) { return this.imports.importConnections(items) }
   navicatScan() { return this.imports.navicatScan() }
   syncNavicat(items: unknown) { return this.imports.syncNavicat(items) }
@@ -333,16 +334,13 @@ export class ConnectionService {
     return { sql: d.text, schema: d.context.schema || '', revision: d.revision, controller: d.controller, controllerReason: d.controllerReason,
       ...(run ? { lastExecutionId: run.lastExecutionId, lastRun: run.lastRun } : {}) }
   }
-  /** 与 getSharedQuery 同源的 lastRun 现算：同一套执行记录匹配规则，快照投影用它补数据。 */
-  #lastRun(id: string, document: ExecutionDocument, records: readonly ExecutionRecord[]): { lastExecutionId: string; lastRun: SharedQueryLastRun } | undefined {
-    return lastRunFromExecutions(records, { connectionId: id, generation: this.#entry(id)?.connection.generation,
-      revision: document.revision, text: document.text, schema: document.context.schema || '', controller: document.controller },
-      executionId => this.#executions?.get(executionId, true)?.result)
-  }
-  /** 编辑器视图的 lastRun 数据源：没有文档能力的连接读不到文档，也就没有 lastRun。 */
-  #lastRunForView(id: string, records: readonly ExecutionRecord[]): SharedQueryLastRun | undefined {
-    try { return this.#lastRun(id, this.getExecutionDocument(id), records)?.lastRun } catch { return undefined }
-  }
+  get #rows() { return this.stateStore.rows }
+  get #folders() { return this.stateStore.folders }
+  get #revision() { return this.stateStore.revision }
+  get #structureRevision() { return this.stateStore.structureRevision }
+  get #lastActiveId() { return this.stateStore.lastActiveId }
+  #projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql = true) { return this.stateStore.projectConnection(row, layout, records, includeSharedQuerySql) }
+  #lastRun(id: string, document: ExecutionDocument, records: readonly ExecutionRecord[]) { return this.stateStore.lastRun(id, document, records) }
   getExecutionDocument(id: string, generation?: unknown): ExecutionDocument {
     return this.documents.read(id, generation)
   }
@@ -501,86 +499,15 @@ export class ConnectionService {
       || !getSourceRuntime(entry.connection.dialect).actions.includes(action)) throw new Error('对象请求与数据源不匹配。')
     return this.#withReadonly(id, () => this.#dispatch(undefined, id, generation, action, input, signal), 'manual', signal) as Promise<Record<string, unknown>>
   }
-  private ensure(): Map<string, StoredDatabaseConnection> {
-    if (!this.#rows) {
-      const loaded = this.store.load()
-      this.#lastActiveId = loaded.lastActiveId
-      this.#folders = loaded.folders || []
-      this.#rows = new Map()
-      for (const row of loaded.connections) {
-        if (row.workbench?.queryTabs?.length || row.workbench?.history?.length) this.#legacyDrafts.set(row.id, sanitizeConversationWorkbench(row.workbench))
-        if (row.workbench?.templates?.length) this.#legacyTemplates.set(row.id, row.workbench.templates)
-        this.#rows.set(row.id, {
-          id: row.id,
-          settings: row.settings,
-          ...(row.folderId ? { folderId: row.folderId } : {}),
-          desiredState: row.desiredState ?? (canReuseSavedLogin({ dialect: row.settings.dialect, hasPassword: !!row.protectedPassword }) ? 'online' : 'offline'),
-          ...(row.protectedPassword ? { protectedPassword: row.protectedPassword } : {}),
-          ...(row.protectedCa ? { protectedCa: row.protectedCa } : {}),
-          ...(row.visibleSchemas?.length ? { visibleSchemas: row.visibleSchemas } : {}),
-        })
-      }
-      if (this.#legacyDrafts.size || this.#legacyTemplates.size) this.persist()
-      for (const [id, sqls] of this.#legacyTemplates) {
-        const dialect = this.#rows.get(id)?.settings.dialect
-        if (isSqlDataSourceId(dialect)) void this.templates.ingestUnpublished(sqls, dialect).catch(error => { console.warn('[database] 迁移未发布的 SQL 模板失败。', error instanceof Error ? error.message : 'unknown') })
-      }
-      this.#legacyTemplates.clear()
-      // 启动后在后台一次性解开全部已保存凭据：首次双击不必再等外部进程冷启动。
-      // primeSecrets 自带在途去重，与用户发起的连接并发时也只会有一个解密批次。
-      void this.store.primeSecrets(this.#rows.values()).catch(() => {})
-    }
-    return this.#rows
-  }
-  private persist(): void {
-    const lastActiveId = this.#lastActiveId && this.#rows!.has(this.#lastActiveId) ? this.#lastActiveId : undefined
-    this.#lastActiveId = lastActiveId
-    this.store.save({ connections: [...this.#rows!.values()], folders: this.#folders, lastActiveId })
-  }
-  private commitConnections(rows: Map<string, StoredDatabaseConnection>, folders: ConnectionFolder[] = this.#folders, structural = false): void {
-    const lastActiveId = this.#lastActiveId && rows.has(this.#lastActiveId) ? this.#lastActiveId : undefined
-    this.store.save({ connections: [...rows.values()], folders, lastActiveId })
-    this.#rows = rows
-    this.#folders = folders
-    this.#lastActiveId = lastActiveId
-    if (structural) this.#structureRevision += 1
-    this.#bump()
-  }
-  private setDesiredState(id: string, desiredState: 'online' | 'offline'): void {
-    const candidate = new Map(this.ensure())
-    const row = candidate.get(id)
-    if (!row) return
-    candidate.set(id, { ...row, desiredState })
-    this.commitConnections(candidate)
-  }
-  #layout(rows: Map<string, StoredDatabaseConnection>): ConversationLayout {
-    const layout = this.conversations.load()
-    let changed = false
-    if (layout.lastActiveId === undefined) {
-      layout.lastActiveId = this.#lastActiveId && rows.has(this.#lastActiveId) ? this.#lastActiveId : null
-      changed = true
-    }
-    for (const [id, draft] of this.#legacyDrafts) {
-      if (!layout.workbenches[id]) { layout.workbenches[id] = draft; changed = true }
-    }
-    for (const [id, workbench] of Object.entries(layout.workbenches)) {
-      const saved = rows.get(id)
-      if (!saved || workbench.aiDocument) continue
-      // 旧持久化 SharedQuery 只是迁移输入：没有权威文档时才推导，lastRun 等旧字段随迁移丢弃。
-      const settings = saved.settings
-      const legacy = legacySharedQueryDocument(workbench, settings.dialect, defaultExecutionSchema({ dialect: settings.dialect, database: 'database' in settings ? settings.database : '', settings }))
-      if (!legacy) continue
-      layout.workbenches[id] = sanitizeConversationWorkbench({ ...workbench, aiDocument: { ...legacy, revision: Math.max(1, legacy.revision) } })
-      changed = true
-    }
-    if (changed) this.conversations.save(layout, new Set(rows.keys()))
-    return layout
-  }
-  #bump(): void { this.#revision += 1 }
-  #record(id: string): ConnectionRuntimeState { return this.connectionRuntime.record(id) }
-  #entry(id: string): Entry | undefined { return this.#runtime.get(id)?.entry }
-  #hasEntry(id: string): boolean { return !!this.#entry(id) }
-  #isChanging(id: string): boolean { const state = this.#runtime.get(id)?.attempt?.projection.status; return state === 'queued' || state === 'running' }
+  private ensure() { return this.stateStore.ensure() }
+  private commitConnections(rows: Map<string, StoredDatabaseConnection>, folders: ConnectionFolder[] = this.#folders, structural = false): void { this.stateStore.commit(rows, folders, structural) }
+  private setDesiredState(id: string, desiredState: 'online' | 'offline'): void { this.stateStore.setDesiredState(id, desiredState) }
+  #layout(rows: Map<string, StoredDatabaseConnection>) { return this.stateStore.layout(rows) }
+  #bump(): void { this.stateStore.bump() }
+  #record(id: string) { return this.connectionRuntime.record(id) }
+  #entry(id: string) { return this.stateStore.entry(id) }
+  #hasEntry(id: string): boolean { return this.stateStore.hasEntry(id) }
+  #isChanging(id: string): boolean { return this.stateStore.isChanging(id) }
   // 轻源共享 worker 后，busy 必须按连接自身的 entry 记账：按 worker 反查会错记到共享链上的第一个连接。
   #busyAdd(entry: Entry): void { entry.busy++ }
   #busyDone(entry: Entry): void { entry.busy = Math.max(0, entry.busy - 1) }
@@ -1644,7 +1571,11 @@ export class ConnectionService {
     }))
     await Promise.allSettled([...this.#runtime.values()].flatMap(runtime => runtime.attempt ? [runtime.attempt.promise] : []))
     await this.#warmWorkers.dispose()
-    this.connectionRuntime.clear(); this.#tests.clear(); this.#cache.clear(); this.#rows = undefined
+    this.connectionRuntime.clear(); this.#tests.clear(); this.#cache.clear(); this.stateStore.rows = undefined
     await this.#executions?.dispose()
   }
 }
+
+
+
+
