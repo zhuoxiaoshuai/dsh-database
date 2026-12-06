@@ -143,7 +143,7 @@ function SqlWorkspaceTabContents({
     setSaveNameHint('')
     setSaveParseHint('')
     setSaveSimilar([])
-    void bridge.templates?.('template-preview', { sql, dialect: connection.dialect, connectionId: connection.id }, controller.signal).then(raw => {
+    void bridge.templates?.('knowledge-template-preview', { sql, dialect: connection.dialect, connectionId: connection.id }, controller.signal).then(raw => {
       if (!alive) return
       const result = raw as { generatedTitle?: string; generatedBase?: string; similar?: { id: string; title: string; exact?: boolean }[]; draft?: { parseIssue?: SqlParseIssue } }
       const generated = result.generatedTitle || ''
@@ -203,7 +203,7 @@ function SqlWorkspaceTabContents({
     if (!binding || !bridge.templates) return
     const seq = ++remoteSeq.current
     try {
-      const raw = await bridge.templates('template-get', { id: binding.entryId, connectionId: connection.id })
+      const raw = await bridge.templates('knowledge-template-get', { id: binding.entryId, connectionId: connection.id })
       if (seq !== remoteSeq.current) return
       const item = raw as { id: string; title: string; version: number; originalSql?: string; summary?: string; tags?: string[] }
       if (!item || !item.id) throw new Error('条目不存在')
@@ -248,7 +248,7 @@ function SqlWorkspaceTabContents({
     const controller = new AbortController()
     let alive = true
     const timer = window.setTimeout(() => {
-      void bridge.templates!('template-preview', { sql: lastSavedSql.current, dialect: connection.dialect, connectionId: connection.id }, controller.signal)
+      void bridge.templates!('knowledge-template-preview', { sql: lastSavedSql.current, dialect: connection.dialect, connectionId: connection.id }, controller.signal)
         .then(raw => {
           if (!alive) return
           const hits = ((raw as { similar?: SimilarHit[] }).similar || []).filter(hit => hit.id !== binding.entryId)
@@ -285,7 +285,7 @@ function SqlWorkspaceTabContents({
     setSaveBusy(true)
     setSaveError('')
     try {
-      const raw = await bridge.templates!('template-publish', {
+      const raw = await bridge.templates!('knowledge-template-publish', {
         sql: requested.sql,
         dialect: connection.dialect,
         connectionId: connection.id,
@@ -958,7 +958,7 @@ function SqlWorkspaceTabContents({
         setSaveError('')
         setSaveSuccess('')
         // 先另存为新条目，再带着它和相似条目打开对比页；不能走自动合并，否则没有对比对象。
-        void bridge.templates!('template-publish', {
+        void bridge.templates!('knowledge-template-publish', {
           sql,
           dialect: connection.dialect,
           connectionId: connection.id,

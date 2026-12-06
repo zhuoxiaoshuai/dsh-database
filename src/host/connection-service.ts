@@ -26,6 +26,7 @@ import { scanNavicatConnections } from './navicat-scan.ts'
 import { sourceFingerprint, normalizeSourceConnection, reconcileImportConnections, reconcileNavicatScan, reconcileSyncNavicat, reconcileImportQueries, applyOrganize, applyMove, type ImportLookup } from './connection-import.ts'
 import type { NavicatScanResult } from '../shared/navicat.ts'
 import { KnowledgeService } from './knowledge-service.ts'
+import { knowledgeAdmission, legacyTemplateUsage } from './knowledge-admission.ts'
 import { ExplorerService } from './explorer-service.ts'
 import type { ExplorerListInput, ExplorerReadInput } from '../shared/explorer.ts'
 import type { PasswordProtector } from '../password-protector.ts'
@@ -548,24 +549,25 @@ export class ConnectionService {
     if (current === lease) this.#connectionRunning.delete(connectionId)
   }
   async handleTemplate(body: Record<string, unknown>): Promise<unknown> {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const connectionId = typeof body.connectionId === 'string' ? body.connectionId : ''
-    const saved = connectionId ? this.ensure().get(connectionId) : undefined
-    if (connectionId && !saved) throw new Error('请提供当前数据源连接。')
-    if (saved) return this.knowledge.dispatch(saved.settings.dialect, connectionId, body)
-    if (body.action === 'template-search') return { items: [] }
-    if (body.action === 'template-cluster') return { groups: [] }
-    throw new Error('请提供当前数据源连接。')
+    return this.handleKnowledge(body)
   }
 
   handleKnowledge(body: Record<string, unknown>): unknown {
     if (this.#closed) throw new Error('插件已关闭。')
+    if (typeof body.action === 'string' && body.action.startsWith('template-')) legacyTemplateUsage.calls++
+    const admission = knowledgeAdmission(body.action)
     const connectionId = typeof body.connectionId === 'string' ? body.connectionId : ''
-    const saved = this.ensure().get(connectionId)
-    if (!saved) throw new Error('请提供当前数据源连接。')
-    const entry = this.#entry(connectionId)
-    if (typeof body.generation !== 'string' || entry?.connection.generation !== body.generation) throw new Error('连接已变化，请刷新。')
-    return this.knowledge.dispatch(saved.settings.dialect, connectionId, body)
+    const saved = connectionId ? this.ensure().get(connectionId) : undefined
+    if (!saved) {
+      if (connectionId) throw new Error('请提供当前数据源连接。')
+      if (admission.allowWithoutConnection) return admission.canonical.endsWith('-search') ? { items: [] } : { groups: [] }
+      throw new Error('请提供当前数据源连接。')
+    }
+    if (admission.requireGeneration) {
+      const entry = this.#entry(connectionId)
+      if (typeof body.generation !== 'string' || entry?.connection.generation !== body.generation) throw new Error('连接已变化，请刷新。')
+    }
+    return this.knowledge.dispatch(saved.settings.dialect, connectionId, { ...body, action: admission.canonical })
   }
   private readonly nativePorts = new Map<string, SourceNativePort>()
   /** 结构化专属请求的统一入口：按连接方言找到源端口，公共层只做准入与记录。 */

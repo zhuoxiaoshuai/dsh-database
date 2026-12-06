@@ -176,7 +176,7 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
    const id = ++querySeq.current
    setQueryStatus('loading')
    setQueryError('')
-   void bridge.templates('template-search',{query:'',dialect:item.dialect,connectionId:item.id}).then(raw => {
+   void bridge.templates('knowledge-template-search',{query:'',dialect:item.dialect,connectionId:item.id}).then(raw => {
      if (id !== querySeq.current) return
      setQueryRows(((raw as {items?:QueryRow[]}).items || []).slice().sort((left,right) => (right.updatedAt || '').localeCompare(left.updatedAt || '')))
      setQueryStatus('ready')

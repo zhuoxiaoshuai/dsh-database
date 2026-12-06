@@ -20,7 +20,7 @@ export type SimilarHit = {
   expectedSnapshot?: { text: string; title: string; summary: string; tags: string[] }
 }
 
-/** templates('template-get') 返回类型，各调用方按需取字段。 */
+/** templates('knowledge-template-get') 返回类型，各调用方按需取字段。 */
 export type TemplateEntry = {
   id: string
   title: string
@@ -100,7 +100,7 @@ export function KnowledgeMergeDialog({ bridge, connectionId, dialect, schema, ta
     setError('')
     const load = async () => {
       if (!bridge.templates) throw new Error('当前工作台不支持查询操作。')
-      const raw = await bridge.templates('template-get', { id: targetId, connectionId })
+      const raw = await bridge.templates('knowledge-template-get', { id: targetId, connectionId })
       const item = raw as TemplateEntry | undefined
       if (!item || !item.id) throw new Error('条目不存在')
       if (alive) setTarget(item)

@@ -35,7 +35,7 @@ export function useKnowledgeTidy(bridge: WorkspaceBridge, connection: Pick<Conne
   if (identityRef.current !== identity) { scope.current.invalidate(identity); identityRef.current = identity }
   const changed = useRef(onChanged)
   changed.current = onChanged
-  const prefix = mode === 'template' ? 'template-tidy' : 'knowledge-tidy'
+  const prefix = mode === 'template' ? 'knowledge-template-tidy' : 'knowledge-tidy'
   useEffect(() => {
     scope.current = createRequestScope(identity)
     decision.current = undefined; ++readSequence.current

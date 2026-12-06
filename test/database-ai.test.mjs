@@ -276,6 +276,31 @@ test('AI cannot publish or tidy experiences; the library stays human-owned', asy
   assert.deepEqual(listed.items, [])
 })
 
+test('knowledge-template canonical action and template facade share one response', async t => {
+  const { routes } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const legacy = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'template-search', connectionId: connected.id, dialect: 'mysql' } })).body)
+  const canonical = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'knowledge-template-search', connectionId: connected.id, dialect: 'mysql' } })).body)
+  assert.deepEqual(canonical, legacy)
+})
+
+test('knowledge-template search without a connection returns the same empty list', async t => {
+  const { routes } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const body = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'knowledge-template-search' } })).body)
+  assert.deepEqual(body, { items: [] })
+})
+
+test('unregistered knowledge actions fail at admission instead of reaching a provider', async t => {
+  const { routes } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const response = await invoke(route, { method: 'POST', body: { action: 'knowledge-unknown' } })
+  assert.equal(response.status, 400)
+  assert.match(response.body, /知识动作未登记/)
+})
+
+
 test('database tool schemas stay short and route once from status', t => {
   const { tools } = fixture(t)
   const databaseTools = [...tools.values()].filter(tool => tool.name.startsWith('database_'))

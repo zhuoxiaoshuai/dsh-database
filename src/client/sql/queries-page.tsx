@@ -6,7 +6,8 @@ import { ResourceActions, type ResourceAction } from '../workspace/parts/control
 import { SearchField } from '../workspace/parts/controls/search-field.tsx'
 import { ResourceError } from '../workspace/parts/feedback/resource-error.tsx'
 import { copyText } from '../workspace/parts/feedback/clipboard.ts'
-import { KnowledgeTidyBanner, KnowledgeTidyReview } from '../workspace/knowledge/knowledge-tidy.tsx'
+import { KnowledgeTidyReview } from '../workspace/knowledge/knowledge-tidy.tsx'
+import { KnowledgeListShell } from '../workspace/knowledge/knowledge-list-shell.tsx'
 import { useKnowledgeTidy } from '../workspace/knowledge/use-knowledge-tidy.ts'
 import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
 import { ObjectListShell, type ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
@@ -110,7 +111,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
     const timer = window.setTimeout(() => {
       setStatus('loading')
       setError('')
-      void bridge.templates!('template-search', { query, dialect: connection.dialect, connectionId: connection.id }).then(raw => {
+      void bridge.templates!('knowledge-template-search', { query, dialect: connection.dialect, connectionId: connection.id }).then(raw => {
         if (id !== seq.current) return
         setRows((raw as { items?: QuerySummary[] }).items || [])
         setStatus('ready')
@@ -134,7 +135,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   const copySql = async (row: QuerySummary) => {
     if (!bridge.templates) return
     try {
-      const raw = await bridge.templates('template-get', { id: row.id, connectionId: connection.id }) as TemplateEntry
+      const raw = await bridge.templates('knowledge-template-get', { id: row.id, connectionId: connection.id }) as TemplateEntry
       setNotice(await copyText(raw.originalSql || '') ? '已复制 SQL' : '复制失败，请选中文字复制')
     } catch (caught) {
       setNotice(errText(caught))
@@ -210,13 +211,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
         <button type="button" className="db-sql-toolbar-btn db-primary" onClick={onNew}><Plus size={14} />新建查询</button>
         <button type="button" className="db-sql-toolbar-btn" onClick={reload}><RefreshCw size={14} />刷新</button>
       </div>}>
-    <KnowledgeTidyBanner tidy={tidy} />
-    {!!tidy.changes.length && <div className="db-catalog-tools db-queries-tidy-picks" aria-label="待审批变更">
-      {tidy.changes.slice(0, 3).map(change => <button key={change.id} type="button" className="db-text-button" onClick={() => tidy.select(change.id)}>
-        {change.kind === 'archive' ? '归档' : '更新'}「{change.before.title || '未命名查询'}」
-      </button>)}
-      {tidy.changes.length > 3 && <span className="db-muted">还有 {tidy.changes.length - 3} 条…</span>}
-    </div>}
+    <KnowledgeListShell tidy={tidy} showTidyPicks>
     {notice && <p className="db-info-note" role="status">{notice}</p>}
     {status === 'error' && <ResourceError message={error} actions={<button type="button" className="db-text-button" onClick={reload}>重试</button>} />}
     <DbTable
@@ -233,6 +228,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
     {status === 'ready' && !shown.length && query && <div className="db-catalog-tools">
       <button type="button" className="db-text-button" onClick={() => setQuery('')}>清除搜索</button>
     </div>}
+    </KnowledgeListShell>
     {menu && <TreeMenu anchor={menu} label={`${menu.row.title || '未命名查询'} 操作`} close={() => setMenu(undefined)}>
       <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onOpen(menu.row.id) }}><PenLine size={14} />打开查询</button>
       <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onInsert(menu.row) }}><Terminal size={14} />插入到当前 SQL 页签</button>

@@ -1,6 +1,7 @@
 import type {Connection, WorkspaceBridge} from '../../shared/workbench.ts'
 import type {ExecutionApiAction} from '../../shared/database-actions.ts'
 import { assertConnectionAction, type ConnectionActionFamily } from '../../shared/connection-action-scope.ts'
+import { canonicalKnowledgeAction } from '../../shared/knowledge-actions.ts'
 import { isSqlDataSourceId } from '../../shared/data-sources/registry.ts'
 
 type ConnectionExecutionAction = Extract<ExecutionApiAction,
@@ -41,8 +42,8 @@ export function createConnectionWorkspaceBridge(bridge: WorkspaceBridge, owner: 
     return await bridge.redis!(owner as Connection, action as Parameters<NonNullable<WorkspaceBridge['redis']>>[1], input, signal)
   }
   if (bridge.templates) scoped.templates = async (action: string, body?: Record<string, unknown>, signal?: AbortSignal) => {
-    if (!action.startsWith('template-') && !action.startsWith('knowledge-')) throw new Error('当前连接工作区不支持此模板操作。')
-    return await bridge.templates!(action, {...body, connectionId:owner.id, generation:owner.generation}, signal)
+    const canonical = canonicalKnowledgeAction(action)
+    return await bridge.templates!(canonical, {...body, connectionId:owner.id, generation:owner.generation}, signal)
   }
   if (bridge.executions) scoped.executions = async (action: ConnectionExecutionAction, body?: Record<string, unknown>, signal?: AbortSignal) => {
     assertConnectionAction(family, 'execution', action)

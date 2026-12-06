@@ -41,7 +41,7 @@ export function SqlToolbarTemplatePicker({
     setLoading(true)
     setError('')
     try {
-      const result = await bridge.templates('template-search', { query: text, dialect, connectionId }) as { items?: TemplateItem[] }
+      const result = await bridge.templates('knowledge-template-search', { query: text, dialect, connectionId }) as { items?: TemplateItem[] }
       if (n !== seq.current) return
       setItems(result.items || [])
     } catch (err) {
@@ -70,7 +70,7 @@ export function SqlToolbarTemplatePicker({
     setQuery('')
     const ticket = ++detail.current, requestedOwner = ownerRef.current
     try {
-      const full = await bridge.templates!('template-get', { id: item.id, connectionId }) as TemplateItem
+      const full = await bridge.templates!('knowledge-template-get', { id: item.id, connectionId }) as TemplateItem
       if (ticket !== detail.current || requestedOwner !== ownerRef.current) return
       const text = full.originalSql || item.originalSql || ''
       if (text) onInsert(text)

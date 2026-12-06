@@ -60,7 +60,7 @@ export async function previewTemplateMerge(bridge: WorkspaceBridge, input: {
   connectionId: string
   dialect: string
 }, signal?: AbortSignal): Promise<TemplateMergePreview> {
-  return await templateRequest(bridge)('template-merge-preview', input, signal) as unknown as TemplateMergePreview
+  return await templateRequest(bridge)('knowledge-template-merge-preview', input, signal) as unknown as TemplateMergePreview
 }
 
 /** 原子保存人工合并后的最终正文；来源条目由 Host 归档。 */
@@ -78,7 +78,7 @@ export async function mergeTemplates(bridge: WorkspaceBridge, input: {
   /** 只保留目标条目：归档来源但不新增版本。 */
   keepTarget?: boolean
 }, signal?: AbortSignal): Promise<TemplateMergeResult> {
-  return await templateRequest(bridge)('template-merge', input, signal) as unknown as TemplateMergeResult
+  return await templateRequest(bridge)('knowledge-template-merge', input, signal) as unknown as TemplateMergeResult
 }
 
 /** 撤销合并：归档结果并恢复来源版本链，正文不改。 */
@@ -87,5 +87,5 @@ export async function unmergeTemplates(bridge: WorkspaceBridge, input: {
   connectionId: string
   archiveGuard?: KnowledgeArchiveGuard
 }, signal?: AbortSignal): Promise<{ ok: true; archived: string; restored: string[] }> {
-  return await templateRequest(bridge)('template-unmerge', input, signal) as unknown as { ok: true; archived: string; restored: string[] }
+  return await templateRequest(bridge)('knowledge-template-unmerge', input, signal) as unknown as { ok: true; archived: string; restored: string[] }
 }

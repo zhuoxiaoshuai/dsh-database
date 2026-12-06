@@ -318,12 +318,8 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       connect: openConnection(false),
     } satisfies Record<ConnectionApiAction, ActionHandler>
 
-    if (typeof requestBody.action === 'string' && requestBody.action.startsWith('knowledge-')) {
+    if (typeof requestBody.action === 'string' && (requestBody.action.startsWith('knowledge-') || requestBody.action.startsWith('template-'))) {
       send(200, await service.handleKnowledge(requestBody))
-      return
-    }
-    if (typeof requestBody.action === 'string' && requestBody.action.startsWith('template-')) {
-      send(200, await service.handleTemplate(requestBody))
       return
     }
     if (!isConnectionApiAction(requestBody.action)) { unsupported(); return }

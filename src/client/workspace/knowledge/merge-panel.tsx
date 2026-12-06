@@ -301,7 +301,7 @@ export function TemplateMergePanel({ bridge, connectionId, dialect, schema, targ
     setSaving(true)
     setSaveError('')
     try {
-      const saved = await bridge.templates!('template-publish', {
+      const saved = await bridge.templates!('knowledge-template-publish', {
         sql: resultSql,
         dialect,
         connectionId,
@@ -324,7 +324,7 @@ export function TemplateMergePanel({ bridge, connectionId, dialect, schema, targ
     setNoopArchiving(true)
     setSaveError('')
     try {
-      await bridge.templates!('template-archive', { id: side.id, dialect, connectionId, archiveGuard: side.archiveGuard })
+      await bridge.templates!('knowledge-template-archive', { id: side.id, dialect, connectionId, archiveGuard: side.archiveGuard })
       onUnmerged([leftSide?.id || ''])
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : '归档失败')

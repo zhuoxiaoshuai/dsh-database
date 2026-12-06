@@ -267,7 +267,7 @@ export function useSqlWorkspaceBindings({
     const id = `sql:${crypto.randomUUID()}`
     openingEntries.current.add(entryId)
     try {
-      const raw = await host.templates('template-get', { id: entryId, connectionId: connection.id })
+      const raw = await host.templates('knowledge-template-get', { id: entryId, connectionId: connection.id })
       const item = raw as TemplateEntry
       if (!item || !item.id) throw new Error('条目不存在')
       // id 由本次占位确定且唯一，open 不会再把它挡在列外；入列与激活在同一个动作里完成。
@@ -292,7 +292,7 @@ export function useSqlWorkspaceBindings({
     mergeInitiator.current = undefined
     if (!initiator || !host.templates) return
     try {
-      const raw = await host.templates('template-get', { id: resultId, connectionId: connection.id })
+      const raw = await host.templates('knowledge-template-get', { id: resultId, connectionId: connection.id })
       const item = raw as TemplateEntry
       if (!item || !item.id) throw new Error('合并结果不存在')
       setTabs(old => old.filter(tab => tab.id === initiator || !(tab.kind === 'sql' && tab.binding?.entryId === item.id)).map(tab => tab.id === initiator && tab.kind === 'sql'
@@ -320,9 +320,9 @@ export function useSqlWorkspaceBindings({
   const openSimilarForEntry = async (entryId: string) => {
     if (!host.templates) { showHint('当前工作台不支持查询操作。'); return }
     try {
-      const raw = await host.templates('template-get', { id: entryId, connectionId: connection.id }) as TemplateEntry
+      const raw = await host.templates('knowledge-template-get', { id: entryId, connectionId: connection.id }) as TemplateEntry
       if (!raw) throw new Error('条目不存在')
-      const preview = await host.templates('template-preview', { sql: raw.originalSql || '', dialect: connection.dialect, connectionId: connection.id }) as { similar?: SimilarHit[] }
+      const preview = await host.templates('knowledge-template-preview', { sql: raw.originalSql || '', dialect: connection.dialect, connectionId: connection.id }) as { similar?: SimilarHit[] }
       const hits = (preview.similar || []).filter(hit => hit.id !== entryId)
       if (!hits.length) { showHint('没有相似条目。', 'info'); return }
       openSimilarHits(entryId, hits)
@@ -332,7 +332,7 @@ export function useSqlWorkspaceBindings({
   }
   const archiveRequest = async (id: string) => {
     if (!host.templates) throw new Error('当前工作台不支持查询操作。')
-    const raw = await host.templates('template-get', { id, connectionId: connection.id }) as TemplateEntry
+    const raw = await host.templates('knowledge-template-get', { id, connectionId: connection.id }) as TemplateEntry
     if (!raw) throw new Error('条目不存在')
     return raw.archiveGuard
   }
@@ -341,7 +341,7 @@ export function useSqlWorkspaceBindings({
     setArchiveBusy(true)
     try {
       const guard = await archiveRequest(row.id)
-      await host.templates('template-archive', { id: row.id, connectionId: connection.id, archiveGuard: guard, ...(orphan ? { orphan: true } : {}) })
+      await host.templates('knowledge-template-archive', { id: row.id, connectionId: connection.id, archiveGuard: guard, ...(orphan ? { orphan: true } : {}) })
       setKbDialog(undefined)
       refreshAfterWrite()
     } catch (error) {
@@ -357,7 +357,7 @@ export function useSqlWorkspaceBindings({
   const insertKnowledge = async (entryId: string) => {
     if (!host.templates) return
     try {
-      const raw = await host.templates('template-get', { id: entryId, connectionId: connection.id }) as TemplateEntry
+      const raw = await host.templates('knowledge-template-get', { id: entryId, connectionId: connection.id }) as TemplateEntry
       insertIntoSql(raw.originalSql || '')
     } catch (error) {
       showHint(error instanceof Error ? error.message : '无法读取条目')
@@ -393,7 +393,7 @@ export function useSqlWorkspaceBindings({
       if (action === 'similar') { void openSimilarForEntry(id); return }
       if (action === 'insert') { void insertKnowledge(id); return }
       if (!host.templates) return
-      void host.templates('template-search', { query: '', dialect: connection.dialect, connectionId: connection.id }).then(raw => {
+      void host.templates('knowledge-template-search', { query: '', dialect: connection.dialect, connectionId: connection.id }).then(raw => {
         const row = ((raw as { items?: QuerySummary[] }).items || []).find(item => item.id === id)
         if (!row) { showHint('条目不存在或已归档。'); return }
         requestArchive(row)

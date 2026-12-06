@@ -3,8 +3,9 @@ import React, { useEffect, useState } from 'react'
 import { ExecutionWorkbench } from '../source/execution-workbench.tsx'
 import { QueryResultFrame } from '../parts/layout/query-result-frame.tsx'
 import { KnowledgeLayout } from './knowledge-layout.tsx'
-import { KnowledgeItemList, KnowledgeMetadataFields, type KnowledgeListRow } from './knowledge-parts.tsx'
-import { KnowledgeTidyBanner, KnowledgeTidyReview, tidyRiskLabel } from './knowledge-tidy.tsx'
+import { KnowledgeListShell } from './knowledge-list-shell.tsx'
+import { KnowledgeMetadataFields, type KnowledgeListRow } from './knowledge-parts.tsx'
+import { KnowledgeTidyReview } from './knowledge-tidy.tsx'
 import type { KnowledgeTidyController } from './use-knowledge-tidy.ts'
 
 /** Source modules supply the editor and result; list, draft metadata and actions stay the same. */
@@ -19,18 +20,10 @@ export function KnowledgeLibrary({ sourceName, sectionTitle = '经验库', items
   return <KnowledgeLayout label={`${sourceName} ${sectionTitle}`} className="db-knowledge-library" error={error} embedded={embedded} onClose={onClose} onRefresh={onRefresh}
     listHeader={<><strong>{sectionTitle}</strong><span className="db-template-list-count">{items.length}</span><form className="db-template-list-search" onSubmit={event => { event.preventDefault(); onSearchSubmit?.() }}><input aria-label={searchLabel} value={search} onChange={event => onSearch(event.target.value)} placeholder="搜索标题或命令" /></form></>}
     listBody={<>
-          {tidy && <KnowledgeTidyBanner tidy={tidy} hideError={!!error} />}
-          {tidy?.changes.map(change => {
-            const changeTitle = change.after?.title || change.before.title
-            const changeRisk = tidyRiskLabel(change)
-            return <button type="button" key={change.id} className={`db-template-list-main${tidy.selectedId === change.id ? ' is-active' : ''}`} onClick={() => tidy.select(change.id)}>
-              <strong title={changeTitle}>{changeTitle}</strong>
-              <small title={changeRisk}>{changeRisk}</small>
-            </button>
-          })}
-          <button type="button" className={`db-template-list-main${!selectedId && !review ? ' is-active' : ''}`} onClick={() => { tidy?.select(''); onSelect('') }}>{draftLabel}</button>
-          <KnowledgeItemList items={items}
-            selectedId={review ? '' : selectedId} busy={busy || tidy?.busy} empty={empty} archiveLabel={archiveLabel} onSelect={id => { tidy?.select(''); onSelect(id) }} onArchive={onArchive} />
+          <KnowledgeListShell tidy={tidy} selectedId={review ? '' : selectedId} draftLabel={draftLabel}
+            onDraft={() => { tidy?.select(''); onSelect('') }} items={items} busy={busy || tidy?.busy}
+            empty={empty} archiveLabel={archiveLabel} hideTidyError={!!error}
+            onSelect={id => { tidy?.select(''); onSelect(id) }} onArchive={onArchive} />
     </>}
   >
         {review && tidy ? <KnowledgeTidyReview change={review} busy={tidy.busy} onApprove={() => tidy.approve(review.id)} onReject={() => tidy.reject(review.id)} /> : <ExecutionWorkbench
