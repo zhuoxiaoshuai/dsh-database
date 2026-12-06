@@ -65,6 +65,14 @@ async function loadModule(path, runtime, overrides = {}) {
     if (id.startsWith('.')) {
       if (id.endsWith('retained-workspace.tsx')) return { useWorkspaceVisible: () => true, useWorkspaceUsage: () => {}, useWorkspaceMemory: () => ({ value: undefined, save: () => {} }) }
       if (id.endsWith('use-tab-execution.ts')) return overrides.execution
+      if (id.endsWith('use-sql-tab-knowledge.ts')) return { useSqlTabKnowledge: () => ({
+        title: '', setTitle() {}, meta: { summary: '', tags: '' }, setMeta() {}, remote: undefined, unavailable: false, similarHits: [], dirty: false,
+        saveOpen: false, setSaveOpen() {}, saveError: '', setSaveError() {}, applyRemote() {}, saveBound: async () => true, saveAsNew: async () => true,
+      }) }
+      if (id.endsWith('sql-tab-result-actions.tsx')) return {
+        SqlTabToolbarExtras: props => ({ type: 'button', props: { className: 'db-sql-keep-result', onClick: () => props.setKeepResults(true) } }),
+        SqlTabResultActions: () => null,
+      }
       return stub
     }
     return stub
@@ -147,7 +155,9 @@ for (const action of ['close', 'clear']) test(`B-56 ${action} during a multi-res
   if (action === 'close') assert.equal(find(tree, node => node.props?.onResultTabClose).props.canCloseResultTab, true, 'normal completion re-enables result closing')
   if (action === 'clear') {
     const keep = find(tree, node => node.props?.className === 'db-sql-keep-result')
-    keep.props.onClick()
+    // 工具栏已拆成独立组件（浅渲染不执行子组件）；直接调用它的保留结果开关。
+    if (keep) keep.props.onClick()
+    else workspace().props.toolbarExtra.props.setKeepResults(true)
     tree = runtime.render(contents, props)
     workspace().props.onRun('select 4; select 5', 'all')
     await tick()

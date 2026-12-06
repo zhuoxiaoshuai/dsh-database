@@ -126,7 +126,7 @@ test('right workspace bridge omits management and forces the owning connection',
   await assert.rejects(scoped.templates('remove', {connectionId:'b'}), /不支持/)
   await assert.rejects(scoped.executions('execution-persistence-retry', {}), /不支持/)
   assert.deepEqual(calls, [
-    ['execute','a','SELECT 1'],['catalog','a','schemas'],['templates','template-get','a','ga'],
+    ['execute','a','SELECT 1'],['catalog','a','schemas'],['templates','knowledge-template-get','a','ga'],
     ['executions','execution-document-run','a','a'],['executions','execution-latest','a','a'],
     ['executions','execution-get','a','a'],['executions','execution-cancel','a','a'],
     ['executions','execution-cancel','a','a'],['executions','execution-wait',undefined,'a'],

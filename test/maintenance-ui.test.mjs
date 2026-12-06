@@ -2,10 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
+/** 查询页已按职责拆成容器 + 知识头部 + 结果动作；结构断言读合并后的源码。 */
+function querySource() {
+  return ['src/client/sql-workspace-tab.tsx', 'src/client/sql/sql-tab-knowledge-header.tsx', 'src/client/sql/sql-tab-result-actions.tsx']
+    .map(path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')).join('\n')
+}
+
 test('maintenance reason hides as a whole segment at narrow widths and keeps the full title', () => {
   const css = readFileSync(new URL('../src/client/style.css', import.meta.url), 'utf8')
   const objectPage = readFileSync(new URL('../src/client/object-workspace.tsx', import.meta.url), 'utf8')
-  const queryPage = readFileSync(new URL('../src/client/sql-workspace-tab.tsx', import.meta.url), 'utf8')
+  const queryPage = querySource()
   // 常驻「开启维护」开关已删除（功能已移除，原 aria-pressed 翻转断言废止）。
   // 只保留两态：检查中「正在检查维护能力…」、开不了「不可维护：<原因>」；成功态不渲染任何文字。
   for (const page of [objectPage, queryPage]) {
@@ -40,7 +46,7 @@ test('result footer drops whole low-priority items before clipping', () => {
 test('maintenance action buttons share the compact button class', () => {
   const css = readFileSync(new URL('../src/client/style.css', import.meta.url), 'utf8')
   const objectPage = readFileSync(new URL('../src/client/object-workspace.tsx', import.meta.url), 'utf8')
-  const queryPage = readFileSync(new URL('../src/client/sql-workspace-tab.tsx', import.meta.url), 'utf8')
+  const queryPage = querySource()
   assert.match(css, /\.db-workbench \.db-maintenance-small\{height:var\(--db-inline-height\)/)
   // 对象页维护动作必须平铺可见：页脚容器是收缩宽度，放进 ResourceActions 会被整体折叠进「…」
   assert.doesNotMatch(objectPage, /ResourceActions label="更多维护操作"/)
@@ -88,7 +94,7 @@ test('object page reuses host column judgement and gives every blocked edit a re
 })
 
 test('query result and object page rebind maintenance lazily before writing', () => {
-  const queryPage = readFileSync(new URL('../src/client/sql-workspace-tab.tsx', import.meta.url), 'utf8')
+  const queryPage = querySource()
   const objectPage = readFileSync(new URL('../src/client/object-workspace.tsx', import.meta.url), 'utf8')
   const hook = readFileSync(new URL('../src/client/sql/use-query-maintenance.ts', import.meta.url), 'utf8')
   assert.match(queryPage, /const targetSchema = capability\.schema \|\| snapshot\.schema/)

@@ -76,6 +76,22 @@ async function loadModule(path, runtime, overrides = {}) {
     if (id === 'react') return runtime.react
     if (id === 'react/jsx-runtime') return jsxRuntime
     if (id in overrides) return overrides[id]
+    if (id.endsWith('use-persisted-tab-restore.ts')) return { usePersistedTabRestore: (persistedTabs, persistedActiveTabId, setTabs, setActive) => {
+      const tabSeeded = runtime.react.useRef(false)
+      runtime.react.useEffect(() => {
+        if (tabSeeded.current || persistedTabs === undefined) return
+        tabSeeded.current = true
+        const restored = persistedTabs.map(tab => ({ id: tab.id, kind: 'sql', name: tab.name, sql: tab.sql, target: tab.target, sequence: tab.sequence, binding: tab.binding, bindingConnectionId: tab.bindingConnectionId, ownerConnectionId: tab.target.connectionId }))
+        setTabs(previous => { const kept = previous.filter(tab => !restored.some(item => item.id === tab.id)); return kept.length ? [...kept, ...restored] : restored })
+        setActive(current => (persistedActiveTabId && restored.some(tab => tab.id === persistedActiveTabId)) ? persistedActiveTabId : (current || restored[0]?.id || ''))
+      }, [persistedTabs, persistedActiveTabId, setTabs, setActive])
+      return { tabSeeded }
+    } }
+    if (id.endsWith('use-persisted-tabs-writer.ts')) return { usePersistedTabsWriter: () => {} }
+    if (id.endsWith('workspace-host.ts')) return { createWorkspaceHost: bridge => bridge }
+    if (id.endsWith('workspace-tree.ts')) return { catalogChildren: item => (item.catalog?.children || item.workbench?.catalog?.children || []), noArrange: () => undefined }
+    if (id.endsWith('connection-schema.ts')) return { resolveConnectionSchema: target => target.workbench?.schema || target.database || '' }
+    if (id.endsWith('workbench-tab-description.tsx')) return { describeOwnedWorkspaceTab: item => ({ id: item.id, dirty: !!item.dirty, kind: item.kind, closable: true, label: item.label || item.name || item.id, title: item.label || item.name }) }
     if (id.startsWith('.')) return stub
     return stub
   }
@@ -305,7 +321,9 @@ function WorkspaceTabsProbe() {}
 
 async function loadWorkbenchShell(runtime, retained, descriptor = { showsSchemaTree: false }, extra = {}) {
   const policy = await import('../src/client/workspace/source/navigation-policy.ts')
+  const catalogOverrides = { '../../sql/catalog-controller.ts': extra.catalogController || { useSqlCatalogController: () => undefined }, '../../../shared/data-sources/registry.ts': { clientWorkspaceDescriptor: dialect => typeof descriptor === 'function' ? descriptor(dialect) : descriptor }, '../../workspace-sources.tsx': { workspaceSources: { get: () => ({ render: () => null }) } } }
   return loadModule('../src/client/workspace/shell/workbench-shell.tsx', runtime, {
+    './workbench-source-content.tsx': await loadModule('../src/client/workspace/shell/workbench-source-content.tsx', runtime, catalogOverrides),
     '../source/workspace-navigation.ts': extra.navigation || (await loadModule('../src/client/workspace/source/workspace-navigation.ts', runtime, { './navigation-policy.ts': policy })),
     '../source/object-list.ts': await import('../src/client/workspace/source/object-list.ts'),
     '../../../shared/workbench-tabs.ts': await import('../src/shared/workbench-tabs.ts'),
@@ -775,7 +793,8 @@ function fakeSqlController(navigation) {
   return {
     schema: 'app', treeBusy: false, treeFocus: undefined, cache: {},
     actionsRef: { current: {
-      activateSchema() {}, focusTree() {},
+      activateSchema() {},
+      focusTree(focus) { navigation.setTabs(previous => patchHomeList(previous, 'B', { category: 'tables', schema: focus.schema })) },
       openObject(schema, name, kind) {
         navigation.open({ id: `object:B:${schema}:${kind}:${name}`, kind: 'object', ownerConnectionId: 'B', schema, name, objectKind: kind })
       },
