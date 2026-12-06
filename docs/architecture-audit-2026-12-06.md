@@ -281,3 +281,41 @@ SQL 的“查询”对象页签用 `QueriesPage`，命令源用 `KnowledgeLibrar
 6. **独立任务（D）**：D-01 文档分层与索引修正，不进入代码批次。
 
 暂缓理由：R-03/R-05/R-06 会改变模型可见契约或用户可见入口，按章程第 13 条不能和清理混批；A-01/A-02 触及公共执行链与持久化，必须先有行为测试与独立方案。
+
+## 最终处置（2026-12-06）
+
+本轮结构治理到此冻结，不再为行数继续拆高风险耦合段。
+
+### 已消除的根因
+
+- **状态多写入点**：`ConnectionStateStore` 接管 `rows/folders/revision/structureRevision/lastActiveId` 与 layout、lastRun、entry 判定，`ConnectionService` 不再直接写这些字段。
+- **恢复调度分散**：`ConnectionRecovery` 接管 `applyResource/applyHealth/clearRevive/markStable/scheduleRevive/runRevive/rpc/recover/releaseWorker/shutdown`，恢复定时器、退避与载体释放只有一条路径。
+- **目录缓存与派发分散**：`ConnectionCatalogGateway` 接管 `catalog/redisRequest/executeCatalogTool/executeRedisReadTool/executeText/request`、只读判定、目录缓存、落盘快照与 `dispatchRequest`。
+- **模块级符号隐式依赖**：`connection-service-support.ts` 导出常量、`fail`、`workerError`、`sameLogin`、`lastRunFromExecutions` 等，后续协作类可直接引用，不再复制或依赖同一文件作用域。
+
+### 提交与行数
+
+| 提交 | 内容 | `connection-service.ts` |
+| --- | --- | --- |
+| `f2732a9` | 抽公共支撑模块 | 1581 → 1479 |
+| `59e067b` | 拆恢复调度与载体释放 | 1479 → 1308 |
+| `83a5e91` | 收敛目录与请求派发 | 1308 → 1041 |
+| `b1063ad` | 适配目录拆分后的结构断言 | 1041 |
+
+当前基线：`connection-service.ts` 1041 行；`connection-catalog-gateway.ts` 384 行；`connection-recovery.ts` 247 行；`connection-state-store.ts` 137 行；`connection-service-support.ts` 128 行。
+
+### 冻结的债务
+
+1. `ConnectionService` 生命周期段（`startConnection`/`openCandidate`/`closeConnection`）仍与 worker 载体、调度器、运行时表强耦合。迁出需要 25 个以上 host 端口，且即使迁出整段，文件仍在约 690 行，达不到 600；判定为**低收益高风险**，冻结。
+2. `SqlTemplateStore` 1569 行，文件存储与知识/模板仓库、格式规范化函数互引。先抽格式支撑就是 400 行级搬迁，风险落在知识库落盘与迁移路径；判定为**可读性债务**，冻结。
+3. 客户端 `sql-workspace-tab.tsx` 598、`workbench-shell.tsx` 584、`schema-cache.ts` 550，已达到 600 线，不再继续拆。
+
+### 再评估触发条件
+
+出现以下任一情况才重新拆，不以行数为由启动：
+
+1. 生命周期段再次出现第二个入口复制同一判断；
+2. 新增数据源需要改 `openCandidate` 握手分支超过两处；
+3. 知识库落盘出现第二条独立写入路径；
+4. 单文件修改连续两次引发跨域回归。
+
