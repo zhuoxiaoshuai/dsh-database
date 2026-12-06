@@ -13,14 +13,14 @@ import { connectionFailure, recoveryDelay } from './connection-failure.mjs'
 import type { ConnectionLifecycle, ConnectionStart, ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
 import { Worker } from 'node:worker_threads'
 import { randomUUID, createHash } from 'node:crypto'
-import type { Connection, ConnectionFolder, ConnectionTest, CatalogRequest, CatalogResult, QueryEditSource, Result, SharedQuery, SharedQueryLastRun, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
+import type { Connection, ConnectionFolder, ConnectionTest, CatalogRequest, CatalogResult, QueryEditSource, Result, SharedQuery, SourceConnectionSettings } from '../shared/workbench.ts'
 import { defaultExecutionSchema } from '../shared/workbench.ts'
 import { canReuseSavedLogin } from '../shared/connection-input.ts'
 import { publicConnection, SavedDatabaseConnections, type StoredDatabaseConnection } from './saved-connections.ts'
 import { type ConnectionRef } from './connection-view.ts'
 import { ConversationWorkbenchStore, type ConversationLayout } from './conversation-workbench-store.ts'
 import { SqlTemplateStore } from './sql-template-store.ts'
-import { sourceFingerprint, normalizeSourceConnection } from './connection-import.ts'
+import { normalizeSourceConnection } from './connection-import.ts'
 import { ConnectionImport } from './connection-import-service.ts'
 import { ConnectionWorkspaceProjection } from './connection-workspace-projection.ts'
 import { ConnectionStateStore } from './connection-state-store.ts'
@@ -33,13 +33,12 @@ import type { PasswordProtector } from '../password-protector.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { authorizeStatement, splitStatements } from './query-policy.mjs'
 import { catalogSchemaName, connectionOwnsSchema, sharedQuerySurface } from '../shared/workbench.ts'
-import { inferExecutionType, isUserVisibleQueryType } from '../shared/execution.ts'
+import { inferExecutionType } from '../shared/execution.ts'
 import { HOST_TIMEOUTS, connectTimeoutMessage, hostDeadlineFor, hostTimeoutMessage } from './request-timeouts.mjs'
-import { nativeErrorText } from './connect-error.mjs'
-import { CONNECTION_ERROR_CODES, ServiceError, type ConnectionErrorCode } from '../shared/connection-errors.ts'
+import { CONNECTION_ERROR_CODES } from '../shared/connection-errors.ts'
 import { abortable, anySignal } from '../shared/abort-signal.ts'
 import type { ServiceRequestAction } from '../shared/database-actions.ts'
-import { AI_EXECUTE_MAX_STATEMENTS, DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
+import { DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
 import { assertDocumentRevision, isDocumentRevision, sameStringMap, type ExecutionDocument } from '../shared/execution-document.ts'
 import { ExecutionDocumentService } from './execution-document-service.ts'
 import { runOperation } from './operation-runtime.ts'
@@ -57,119 +56,18 @@ import type { SourceNativePort, SourceNativeTargetRequest } from './data-sources
 import { LaneMetrics, resultBytes, workerChannel, type LaneMetric } from './worker-lane.ts'
 export { connectionFingerprint, validateConnection } from '../shared/connection-input.ts'
 
-const MAX_LIVE = 20
-const STABLE_RECOVERY_MS = 60_000
-const MAX_AI_STATEMENTS = AI_EXECUTE_MAX_STATEMENTS
-const MAX_READONLY = 3
-const MAX_GLOBAL_READONLY = 16
-const MAX_AI_READONLY = MAX_READONLY - 1
-const MAX_GLOBAL_AI_READONLY = MAX_GLOBAL_READONLY - 2
-/**
- * 轻源共享 worker 白名单：纯 JS 驱动、无 native 段错误与句柄泄漏风险的方言，
- * 同方言多连接复用一个 worker 线程（按 connectionId 分桶）。kafka/nacos 待同构改造后加入。
- */
-const LIGHTWEIGHT_WORKER_ENTRIES = new Set(['redis-worker.mjs'])
-const fail = (message: string, code: typeof CONNECTION_ERROR_CODES[keyof typeof CONNECTION_ERROR_CODES]) => new ServiceError(message, code)
-/** 失败域分级（host 侧单一事实源）：query:* 前缀为请求级资源，抖动可由下次请求自然重建，不触发全局 revive。 */
-const isRequestScopedResource = (resourceId: unknown): boolean => typeof resourceId === 'string' && resourceId.startsWith('query:')
-/**
- * 与 worker 侧 resourceFor 对齐的连接级动作：这些请求即使只读，清理是否成功也会影响后续请求，
- * 必须保留隔离与关载体守卫。browse 仅当带 filterSql 时降级为请求级。
- */
-const CONNECTION_SCOPED_ACTIONS = new Set(['catalog', 'revive', 'reconnect', 'maintenance'])
-const isRequestScopedReadOnly = (action: string, input: ServiceRequest, readOnly: boolean): boolean =>
-  readOnly && !CONNECTION_SCOPED_ACTIONS.has(action) && !(action === 'browse' && !Object.hasOwn(input, 'filterSql'))
-const publicErrorCodes = new Set<string>(Object.values(CONNECTION_ERROR_CODES))
-const workerError = (message: string, code?: string): Error =>
-  code && publicErrorCodes.has(code) ? new ServiceError(message, code as ConnectionErrorCode) : new Error(message)
+import {
+  MAX_LIVE, STABLE_RECOVERY_MS, MAX_AI_STATEMENTS, MAX_READONLY, MAX_GLOBAL_READONLY, MAX_AI_READONLY, MAX_GLOBAL_AI_READONLY,
+  LIGHTWEIGHT_WORKER_ENTRIES, fail, isRequestScopedResource, isRequestScopedReadOnly,
+  workerError, sameLogin, keepVisibleSchemas, sameSavedConnection, waitWhile, workerInitFailureMessage,
+  defaultWorkerFactory, lastRunFromExecutions,
+} from './connection-service-support.ts'
+import type {
+  TrustedAuthorization, ConnectionServiceOptions, ServiceRequest,
+} from './connection-service-support.ts'
+export type { ConnectionServiceOptions } from './connection-service-support.ts'
+export { lastRunFromExecutions } from './connection-service-support.ts'
 
-type AuthorizedStatement = Awaited<ReturnType<typeof authorizeStatement>>
-type TrustedAuthorization = Pick<AuthorizedStatement, 'kind' | 'sql' | 'tables'> & {
-  targets?: { schema: string; name: string }[]
-}
-function sameLogin(a: StoredDatabaseConnection['settings'], b: SourceConnectionInput): boolean {
-  if (a.dialect !== b.dialect) return false
-  const connection = hostModules.get(a.dialect).connection
-  return connection.sameLogin ? connection.sameLogin(a, b) : sourceFingerprint(a) === sourceFingerprint(b)
-}
-function keepVisibleSchemas(previous: StoredDatabaseConnection | undefined, next: StoredDatabaseConnection): StoredDatabaseConnection {
-  return previous?.visibleSchemas?.length ? { ...next, visibleSchemas: [...previous.visibleSchemas] } : next
-}
-function sameSavedConnection(current: StoredDatabaseConnection | undefined, original: StoredDatabaseConnection | undefined): boolean {
-  return !!current && !!original && current.settings === original.settings && current.desiredState === original.desiredState
-    && current.protectedPassword === original.protectedPassword && current.protectedCa === original.protectedCa
-}
-export type LastRunMatch = { connectionId: string; generation?: string; revision: number; text: string; schema: string; controller: 'ai' | 'user' }
-/**
- * lastRun 的唯一算法：按当前执行文档（revision/text/schema/controller）在执行记录里找最近一次用户可见执行，再取结果摘要。
- * getSharedQuery 与快照公共投影都走这里，两处 lastRun 完全同源；只现算，不落盘、不新造来源。
- */
-export function lastRunFromExecutions(records: readonly ExecutionRecord[], match: LastRunMatch, readResult: (executionId: string) => Result | undefined): { lastExecutionId: string; lastRun: SharedQueryLastRun } | undefined {
-  const record = records.find(r => r.connectionId === match.connectionId && r.generation === match.generation
-    && r.queryRevision === match.revision && (r.identity?.documentText ?? r.documentText) === match.text && r.schema === match.schema
-    && isUserVisibleQueryType(r.type || '') && !(r.initiator === 'ai' && match.controller === 'user'))
-  if (!record) return
-  const result = readResult(record.executionId)
-  return { lastExecutionId: record.executionId, lastRun: { executionId: record.executionId, columns: result?.columns || [], rowCount: result?.rows.length || 0,
-    truncated: result?.truncated || false, elapsedMs: result?.elapsedMs || 0, message: record.message || result?.message, at: record.updatedAt } }
-}
-type ServiceRequest = {
-  background?: boolean
-  kind?: string
-  schema?: string
-  table?: string
-  search?: string
-  schemas?: string[]
-  offset?: number
-  page?: number
-  refresh?: boolean
-  sql?: string
-  limit?: number
-  executionId?: string
-  operation?: Record<string, unknown>
-  operations?: unknown[]
-  confirmed?: boolean
-  enabled?: boolean
-  id?: string
-  targetName?: string
-  command?: string
-  text?: string
-  args?: string[]
-  cursor?: string
-  match?: string
-  prefix?: string
-  key?: string
-  value?: string
-  seconds?: number
-  database?: string
-  lane?: 'manual' | 'query'
-}
-
-async function waitWhile(blocked: () => boolean, timeoutMs: number, timeoutError: () => Error, started = Date.now()): Promise<number> {
-  while (blocked()) {
-    if (Date.now() - started > timeoutMs) throw timeoutError()
-    await new Promise(resolve => setTimeout(resolve, 20))
-  }
-  return Date.now() - started
-}
-
-function workerInitFailureMessage(error: unknown): string {
-  const detail = nativeErrorText(error)
-  const base = '数据库驱动初始化失败，请检查插件依赖。'
-  return detail && !detail.includes('数据库驱动初始化失败') ? `${base}（${detail}）` : base
-}
-
-export interface ConnectionServiceOptions {
-  sessionValid?: (session: string) => boolean
-  storageDirectory?: string
-  workerUrl?: URL
-  protector?: PasswordProtector
-  executions?: ExecutionStore
-  templates?: SqlTemplateStore
-  workerFactory?: (url: URL) => Worker
-  warmOptions?: { enabled?: boolean; maxIdle?: number; idleMs?: number }
-}
-const defaultWorkerFactory = (url: URL): Worker => new Worker(url, { resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 } })
 
 export class ConnectionService {
   private readonly connectionRuntime = new ConnectionRuntime()
