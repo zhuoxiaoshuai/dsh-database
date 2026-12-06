@@ -1031,14 +1031,15 @@ export class ConnectionService {
     testSignal?.addEventListener('abort', abortTest, { once: true })
     if (testSignal?.aborted) controller.abort()
     let retained = false
-    let collectResource: ((message: unknown) => void) | undefined
+    let resourceListener: ((message: unknown) => void) | undefined
     try {
       const initialResources: import('../shared/worker-protocol.ts').ResourceState[] = []
+      const collect = (resource: import('../shared/worker-protocol.ts').ResourceState) => { const old = initialResources.findIndex(row => row.id === resource.id); if (old < 0) initialResources.push(resource); else if (initialResources[old].epoch <= resource.epoch) initialResources[old] = resource }
       // 共享 worker 上其他连接的回程一律按 connectionToken 过滤，只收集本连接握手期的资源消息。
-      const resourceListener=(message:unknown)=>{if(workerReplyHeaderValid(message)&&joinShared&&message.connectionId!==connectionToken)return;if(workerReplyHeaderValid(message)&&(message.closed||message.health==='closed'))dead=true;if(workerReplyHeaderValid(message)&&message.resource){const old=initialResources.findIndex(row=>row.id===message.resource!.id);if(old<0)initialResources.push(message.resource);else if(initialResources[old].epoch<=message.resource.epoch)initialResources[old]=message.resource}}
-      collectResource = resourceListener
-      worker.on('message',resourceListener)
-      controller.signal.addEventListener('abort',()=>worker.off('message',resourceListener),{once:true})
+      const listener=(message:unknown)=>{if(workerReplyHeaderValid(message)&&joinShared&&message.connectionId!==connectionToken)return;if(workerReplyHeaderValid(message)&&(message.closed||message.health==='closed'))dead=true;if(workerReplyHeaderValid(message)&&message.resource)collect(message.resource)}
+      resourceListener = listener
+      worker.on('message',listener)
+      controller.signal.addEventListener('abort',()=>worker.off('message',listener),{once:true})
       const payload = { ...input, password: secret, caPem }
       const result = await this.#probe(worker, testOnly ? 'connectTest' : 'connect', replaceId, onSent => workerExchange<ConnectionTest & {databases:string[];resources?:import('../shared/worker-protocol.ts').ResourceState[];runtimeProtocol?:number;databaseKeyCounts?:Record<string,number>}>(worker,undefined,testOnly?HOST_TIMEOUTS.connectTest:HOST_TIMEOUTS.connect,controller.signal,finish=>({
         message:message=>{if(joinShared&&message.connectionId!==connectionToken)return;if(message.resource){return};if(message.ready||message.ok)finish(undefined,message.result);else if(message.error || message.ready===false || message.ok===false)finish(Object.assign(new Error(message.error || '连接已中断。'),{category:message.category || connectionFailure(message.error),databaseCode:message.databaseCode,stage:message.stage,operation:message.operation,vendorCode:message.vendorCode,sqlState:message.sqlState}))},
@@ -1048,7 +1049,7 @@ export class ConnectionService {
         abort:()=>{finish(fail('连接操作已取消。',CONNECTION_ERROR_CODES.cancelled));void this.#releaseWorker(worker,connectionToken).catch(()=>{})},
         send:()=>{onSent();worker.postMessage({input:payload,testOnly,connectionId:connectionToken});payload.password='';payload.caPem='';input.password=''},
       })))
-      if (result.resources) {if (!Array.isArray(result.resources) || result.resources.length > 32 || result.resources.some(resource => !workerReplyHeaderValid({resource}))) throw new Error('连接资源回执无效。');for(const resource of result.resources)collectResource({resource})}
+      if (result.resources) {if (!Array.isArray(result.resources) || result.resources.length > 32 || result.resources.some(resource => !workerReplyHeaderValid({resource}))) throw new Error('连接资源回执无效。');for(const resource of result.resources)collect(resource)}
       if (this.#closed || dead) throw fail('连接已关闭。', CONNECTION_ERROR_CODES.session)
       if (attempt) this.#assertAttempt(replaceId!, attempt, epoch!)
       if (testOnly) { secret = ''; return { version: result.version, database: result.database, elapsedMs: result.elapsedMs } }
@@ -1107,7 +1108,7 @@ export class ConnectionService {
       this.#record(id).entry = { worker, connection, touched: Date.now(), busy: 0, cooperative:result.runtimeProtocol===2 }; retained = true
       // 连接已稳定建立：后台补一个干净 worker，让下一次连接省掉启动与驱动加载成本；共享载体常驻，无需预热。
       if (!processTransport && !joinShared && !shareable) this.#warmWorkers.warm(workerUrl)
-      worker.off('message',collectResource)
+      if(resourceListener)worker.off('message',resourceListener)
       this.#bump()
       const lifecycle = (message: unknown) => {
         try {
@@ -1143,10 +1144,11 @@ export class ConnectionService {
         if (previous) this.#executions?.invalidateGeneration(id, previous, 'reconnect')
       }
       return structuredClone({ ...publicConnection(stored, connection, this.#layout(this.#rows!).workbenches[id]), passwordWarning })
-    } finally { input.password = ''; input.caPem = ''; secret = ''; caPem = ''; testSignal?.removeEventListener('abort', abortTest); if (collectResource) worker.off('message', collectResource); this.#tests.delete(worker); if (!retained) { worker.off('error', dropped); worker.off('exit', dropped); worker.off('exit', retire); await this.#releaseWorker(worker, connectionToken) } }
+    } finally { input.password = ''; input.caPem = ''; secret = ''; caPem = ''; testSignal?.removeEventListener('abort', abortTest); if (resourceListener) worker.off('message', resourceListener); this.#tests.delete(worker); if (!retained) { worker.off('error', dropped); worker.off('exit', dropped); worker.off('exit', retire); await this.#releaseWorker(worker, connectionToken) } }
   }
   async remove(id:string):Promise<void> { await this.#closeConnection(id,true) }
   async disconnect(id:string):Promise<void> { await this.#closeConnection(id,false) }
+
   async #closeConnection(id:string,remove:boolean):Promise<void> {
     const row=this.ensure().get(id)
     if(this.#closed || !row) throw fail('连接不存在。',CONNECTION_ERROR_CODES.session)

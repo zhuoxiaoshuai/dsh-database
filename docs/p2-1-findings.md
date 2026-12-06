@@ -77,3 +77,12 @@ Kafka 对 group READ 拒绝的标准表现就是 coordinator 查找失败，而�
 - 验收改为同一契约：`scripts/root-repair-sql-probe.mjs` 的 effect/status/steps 断言同步；`executions.get` 恢复为 `(executionId, includeResult)` 真实签名（旧写法把 owner 当 id，恒 undefined）。
 - `sit: batch receipts` 段已通过（提交值、单条生命周期、未知回执）。
 - 下一段 `committed receipt faults` 失败：`independent commit observation timed out`。实测记录已 `succeeded` 且 `dispatched`，但探针在 `upstream.data` 里异步查库再决定是否阻断，三条语句在阻断生效前已被服务器全部执行（最终值为 999，观察不到 marker 201+index）。属**探针设计**与当前整批派发不匹配，不是产品回执缺陷；未改断言，登记待重做（需逐条派发或在语句间插入可观测断点）。
+
+## 2026-12-06 追加：Redis 握手资源被共享 worker 过滤器吞掉（已修）
+
+- 复现：`node --experimental-strip-types scripts/redis-acceptance.mjs`（临时 `redis:7.4-alpine` 容器，端口 16379）。
+- 现象：`relay open` 报“连接尚未完成必要资源初始化”，诊断显示 `initialResources=[]`，而 worker 回执里明确带 `{"id":"transport","state":"ready"}`。
+- 根因：握手期把 `result.resources` 交给 `resourceListener` 收集，而该监听器在 `joinShared` 时按 `connectionId` 过滤；`{resource}` 包装没有 header，被当成其他连接的回程丢弃。直连首连 `joinShared=false` 所以不暴露，共享 worker/第二个连接必现。
+- 修复：资源收集改为独立 `collect(resource)`，监听器只做“本连接过滤 + 转发”，回执里的资源直接进 `collect`。`src/host/connection-service.ts`。
+- 效果：验收的 `plain open`、`relay open` 等前序阶段全部通过；失败点后移到 relay 取消/断开段（`排队请求已中断`，由关闭时清空排队请求触发），与本次资源收集无关，单独跟进。
+- 验证：`typecheck` PASS；`connection-*`、`redis-*`、`worker*` 单测 0 失败。
