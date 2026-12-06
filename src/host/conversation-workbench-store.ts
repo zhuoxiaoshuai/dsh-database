@@ -157,6 +157,12 @@ export class ConversationWorkbenchStore {
     }
   }
 
+  /** 只读最近激活连接，不克隆整份 workbench；没有缓存时先加载一次。 */
+  peekLastActiveId(): string | undefined {
+    if (!this.#cached) this.load()
+    return this.#cached?.lastActiveId ?? undefined
+  }
+
   save(layout: ConversationLayout, knownIds: Set<string>): void {
     const path = this.workspacePath
     const workbenches: Record<string, ConnectionWorkbench> = {}

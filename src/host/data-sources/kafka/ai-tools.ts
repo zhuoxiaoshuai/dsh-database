@@ -45,7 +45,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
   executions: ExecutionStore, validOwner: (id: string) => boolean): void {
   const owner = (execution:ToolExecution) => toolOwner(execution,validOwner)
   const selected = (args: Selection) => resolveAiConnection({
-    connections: service.list(),
+    connections: service.refs ? service.refs() : service.list(),
     family: 'kafka',
     connectionId: args.connectionId,
     generation: args.generation,
@@ -92,7 +92,7 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
       const record = executions.create({ conversationId: session, operation: 'kafka_status', initiator: 'ai', type: 'tool',
         callId: execution.callId, rootCallId: execution.rootCallId, title: '查看 Kafka 连接', historyVisible: true })
       try {
-      const connections = service.list().filter(item => item.dialect === 'kafka').map(item => ({
+      const connections = (service.refs ? service.refs() : service.list()).filter(item => item.dialect === 'kafka').map(item => ({
         connectionId: item.id, generation: item.generation, name: item.name, environment: item.environment,
         live: item.live, health: item.health, version: item.version,
       }))

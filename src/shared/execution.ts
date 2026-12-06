@@ -4,8 +4,9 @@ import type { DatabaseOperation } from './database-actions.ts'
 import type { ExecutionDocument } from './execution-document.ts'
 import type { DataSourceId } from './data-sources/types.ts'
 import type { ExpectCheck, ExpectVerdict } from './expect.ts'
-import { RESULT_PREVIEW_MAX_BYTES, RESULT_PREVIEW_MAX_COLUMNS, RESULT_PREVIEW_MAX_ROWS } from './limits.ts'
+import { AI_RESULT_MAX_BYTES, RESULT_PREVIEW_MAX_BYTES, RESULT_PREVIEW_MAX_COLUMNS, RESULT_PREVIEW_MAX_ROWS } from './limits.ts'
 import { CONNECTION_ERROR_CODES, errorCodeOf, inferConnectionErrorCode } from './connection-errors.ts'
+import { sqlReceiptSteps } from './sql-receipts.ts'
 
 /** Captured once before dispatch. Live replies must never reconstruct this from current state. */
 export interface DocumentExecutionIdentity {
@@ -295,6 +296,73 @@ function clipOneResultPreview(result: Result): Result {
     ...(result.message ? { message: result.message.slice(0, 500) } : {}),
     ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
   }
+}
+
+const textEncoder = new TextEncoder()
+const byteLength = (text: string) => textEncoder.encode(text).length
+
+/**
+ * AI 回执的唯一输出投影：结果只保留一份行数组，语句只保留元数据，并受总字节预算约束。
+ * UI/历史仍用完整 Result；模型只看这个投影。
+ */
+export function projectResultForAi(result: Result, executionId: string, controlLost: boolean, maxBytes = AI_RESULT_MAX_BYTES): Record<string, unknown> {
+  const sets = Array.isArray(result.batch) && result.batch.length > 1 ? result.batch : [result]
+  const receipts = result.steps?.length ? sqlReceiptSteps(result) : undefined
+  const columns = (result.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS)
+  const maxRows = Math.min((result.rows || []).length, RESULT_PREVIEW_MAX_ROWS)
+  const statements = receipts
+    ? receipts.map(step => ({
+      index: step.index,
+      sql: step.sql,
+      status: result.steps!.find(item => item.index === step.index)!.status,
+      truncated: step.result?.truncated ?? false,
+      elapsedMs: step.result?.elapsedMs ?? 0,
+      columns: (step.result?.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+      ...(step.result?.binaryColumns ? { binaryColumns: step.result.binaryColumns } : {}),
+      rowCount: step.result?.rows.length || 0,
+      ...(step.result?.affectedRows !== undefined ? { affectedRows: step.result.affectedRows } : {}),
+      ...(step.error ? { error: step.error } : {}),
+    }))
+    : sets.map(item => ({
+      ...(item.sql ? { sql: item.sql } : {}),
+      columns: (item.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+      ...(item.binaryColumns ? { binaryColumns: item.binaryColumns } : {}),
+      rowCount: item.rows.length,
+      truncated: item.truncated,
+      elapsedMs: item.elapsedMs,
+      ...(item.affectedRows !== undefined ? { affectedRows: item.affectedRows } : {}),
+    }))
+  const steps = result.steps?.slice(0, 16).map(step => ({ index: step.index, sql: step.sql.slice(0, 2048), status: step.status,
+    ...(step.affectedRows !== undefined ? { affectedRows: step.affectedRows } : {}), ...(step.message ? { message: step.message.slice(0, 300) } : {}) }))
+  const message = sets.length > 1 ? `已执行 ${sets.length} 条` : result.message
+  const envelope: Record<string, unknown> = {
+    columns: columns.slice(),
+    ...(result.binaryColumns ? { binaryColumns: result.binaryColumns.filter(index => index < columns.length) } : {}),
+    rowCount: (result.rows || []).length,
+    elapsedMs: result.elapsedMs,
+    executionId,
+    ...(statements.length > 1 ? { statements } : {}),
+    ...(steps?.length ? { steps } : {}),
+    ...(message ? { message } : {}),
+    ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
+    ...(controlLost ? { controlLost: true } : {}),
+  }
+  // 先算不含行数组的信封大小，再决定能放多少行；保证最终 JSON 不超过总预算。
+  const rowBudget = Math.max(0, maxBytes - byteLength(JSON.stringify(envelope)) - 128)
+  const rows: NonNullable<Result['rows']> = []
+  let rowBytes = 2
+  let truncated = result.truncated === true
+  for (let index = 0; index < maxRows; index += 1) {
+    const row = result.rows[index]
+    const size = byteLength(JSON.stringify(row)) + (rows.length ? 1 : 0)
+    if (rowBytes + size > rowBudget) { truncated = true; break }
+    rows.push(row)
+    rowBytes += size
+  }
+  if (rows.length < (result.rows || []).length) truncated = true
+  const model: Record<string, unknown> = { ...envelope, truncated, rows }
+  model.resultBudget = { bytes: byteLength(JSON.stringify(model)), truncated }
+  return model
 }
 
 export function clipResultPreview(result?: Result): Result | undefined {

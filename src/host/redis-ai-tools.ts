@@ -26,7 +26,7 @@ function readableKeys(value: unknown): unknown {
 export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _executions: ExecutionStore, validOwner: (id: string) => boolean): void {
   const owner = (execution:ToolExecution) => toolOwner(execution,validOwner)
   const selected = (connectionId: unknown, generation: unknown) => resolveAiConnection({
-    connections: service.list(),
+    connections: service.refs ? service.refs() : service.list(),
     family: 'redis',
     connectionId,
     generation,
@@ -77,7 +77,7 @@ export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _
     name: 'redis_status', description: '先调本工具取 connectionId。缓存、键用 redis_*。', parameters: {}, output,
     isConcurrencySafe: () => true,
     async execute(_args: unknown) {
-      const connections = service.list().filter(item => item.dialect === 'redis').map(item => ({
+      const connections = (service.refs ? service.refs() : service.list()).filter(item => item.dialect === 'redis').map(item => ({
         connectionId: item.id, generation: item.generation, name: item.name, environment: item.environment,
         database: item.database, live: item.live, health: item.health, version: item.version,
       }))

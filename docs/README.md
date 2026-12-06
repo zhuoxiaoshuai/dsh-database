@@ -2,7 +2,20 @@
 
 本目录保存 DSH 数据源平台的长期架构约束、开发准则、AI 上下文规则、数据源特殊说明以及阶段性实施计划。
 
-文档分为三类。
+## 0. 文档生命周期（三层）
+
+| 层 | 位置 | 用途 | 是否必读 |
+| --- | --- | --- | --- |
+| active | 本文件第 1、2 节列出的长期文档 + `datasource/` | 当前仍生效的架构边界、开发准则、数据源差异 | 按任务查，新增源只读两份（见下） |
+| plans | `plans/` | 某一次重构/验收的施工记录与证据 | 只在对应施工或追溯时读 |
+| archive | 见 [archive.md](archive.md) 登记；文件保留原位避免断链 | 已被后续实现取代的历史评审、页签模型、旧计划 | 不作为当前事实，仅取证 |
+
+**新增数据源当前必读（正文合计约 33KB，≤35KB 预算）**：
+
+1. [data-source-onboarding.md](data-source-onboarding.md)（24.3KB）：可执行接入步骤；
+2. [development-guidelines.md](development-guidelines.md)（9.0KB）：§2 真实重复才抽象、§5 单一事实来源、§8/§9 拆分、§14 sourceType 分支、§26 AI 阅读成本。
+
+[data-source-architecture.md](data-source-architecture.md)（31.8KB）改为**按需参考**：只有在改公共底座、执行主流程、Workspace 或判断能力归属时才读，不再与 onboarding 同时强制加载。`tab-*` 系列（12 篇、约 514KB）已被 [unified-tab-model-design-2026-12-03.md](unified-tab-model-design-2026-12-03.md) 取代，列入 archive，禁止再作为实现依据。
 
 使用插件先读[中文首页](../README.zh.md)或[English README](../README.md)。Kafka 的完整命令、认证、结果上限和写入约束见[中文使用指南](datasource/kafka.md)／[English guide](datasource/kafka.en.md)。
 

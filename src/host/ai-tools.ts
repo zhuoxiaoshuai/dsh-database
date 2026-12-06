@@ -5,6 +5,7 @@ import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
 import {toolOwner, type ToolExecution} from './ai-tool-context.ts'
 import { redactQueryResult, type RedactionRule } from './ai-redaction.ts'
 import type { SqlAiPort } from './ai-service-ports.ts'
+import type { ConnectionRef } from './connection-view.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { canAiWrite } from '../shared/connection-permission.ts'
 import { runLocalAiOperation } from './local-ai-operation.ts'
@@ -24,6 +25,18 @@ declare const __PLUGIN_VERSION__: string
 const PLUGIN_VERSION = typeof __PLUGIN_VERSION__ === 'string' ? __PLUGIN_VERSION__ : 'dev'
 
 const sessionId = toolOwner
+
+/** 测试替身可能只实现 snapshot()；真实宿主走 refs()，不读执行记录。 */
+function lastActiveIdOf(service: SqlAiPort): string | undefined {
+  if (service.refs) return service.refs().find(item => item.lastActive)?.id
+  return service.snapshot?.().lastActiveId
+}
+
+/** 测试替身可能只实现 list()；真实宿主始终有 refs()。 */
+function connectionRefs(service: SqlAiPort): ConnectionRef[] {
+  if (service.refs) return service.refs()
+  return service.list().map(item => ({ ...item, family: isSqlDataSourceId(item.dialect) ? 'sql' as const : item.dialect as ConnectionRef['family'], live: !!item.live, database: item.database || '', version: item.version || '', health: item.health || (item.live ? 'ready' : 'offline'), lastActive: false, hasPassword: false }))
+}
 
 function resolveSql<Live extends boolean = true>(service: SqlAiPort, connectionId: unknown, generation: unknown, requireLive: Live = true as Live, lastActiveId?: unknown) {
   return resolveAiConnection({
@@ -221,7 +234,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       sharedQueryRevision: document?.revision || 1,
     }
   })
-  const editorViews = () => workbenchEditorViews(service.snapshot())
+  const editorViews = () => workbenchEditorViews({ connections: service.list(), lastActiveId: lastActiveIdOf(service) })
   ctx.tools.register(defineTool({
     name: 'database_status',
     description: '先调本工具取 connectionId。查库用 database_*。当前 SQL 用 database_execute_sql action=read。',
@@ -421,8 +434,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         })
       }
       if (args.action === 'read' && !sql) {
-        const snap = service.snapshot()
-        const resolved = resolveSql(service, args.connectionId, args.generation, true, snap.lastActiveId)
+        const lastActiveId = lastActiveIdOf(service)
+        const resolved = resolveSql(service, args.connectionId, args.generation, true, lastActiveId)
         if (!resolved.ok) return json({ ...resolved, taskId })
         const item = resolved.connection
         const current = service.getSharedQuery(item.id)
@@ -729,8 +742,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           const id = context.executionId
           context.markChecked()
           context.markRunning()
-          const libraries = service.list().flatMap(item => {
-            if (!isSqlDataSourceId(item.dialect) && item.dialect !== 'redis' && item.dialect !== 'kafka') return []
+          const libraries = connectionRefs(service).flatMap(item => {
+            if (item.family !== 'sql' && item.dialect !== 'redis' && item.dialect !== 'kafka') return []
             return [{ connectionId: item.id, name: item.name, dialect: item.dialect, count: service.templates.libraryCount(item.id, item.dialect), pending: !!service.templates.getTidy(item.id) }]
           })
           const message = libraries.length ? `共 ${libraries.length} 个经验库。` : '没有可整理的经验库。'

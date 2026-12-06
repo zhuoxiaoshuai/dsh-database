@@ -333,3 +333,38 @@ test('Nacos structured entry lives on its module port', () => {
   assert.match(read('src/host/data-sources/nacos/module.ts'), /native: deps =>/)
   assert.doesNotMatch(read('src/host/connection-service.ts'), /nacosRequest\(/)
 })
+
+// ---------------------------------------------------------------------------
+// 读模型 / 能力登记 / 兼容层准入（2026-12-06 审计后的长期门禁）
+// ---------------------------------------------------------------------------
+
+test('AI tool path never calls the full workspace snapshot', () => {
+  // 读模型准入：snapshot 只给 HTTP/UI，AI 路由与工具体只能 refs()/list()。
+  for (const path of ['src/host/ai-tools.ts', 'src/host/ai-tool-registration.ts']) {
+    assert.equal(/service\.snapshot\s*\(/.test(read(path)), false, `${path} 仍调用 service.snapshot()`)
+  }
+})
+
+test('workspace action scopes are derived, not hand-maintained sets', () => {
+  // 能力登记准入：允许项从 CONNECTION_API_ACTIONS 派生；客户端不再手写三份 Set。
+  const text = read('src/client/workspace/connection-workspace-bridge.ts')
+  assert.equal(/new Set\(/.test(text), false, 'connection-workspace-bridge.ts 仍在手写 action 集合')
+  assert.match(text, /assertConnectionAction|connectionActionScope/)
+})
+
+test('snapshot compact switch is wired through the bridge', () => {
+  // 兼容层准入：workspace 请求必须能声明 compact；旧请求不带时仍拿全量。
+  assert.match(read('src/host/connection-api.ts'), /compact/, 'connection-api.ts 未读取 compact 参数')
+  assert.match(read('src/client/connection-bridge.ts'), /compact=1/, 'connection-bridge.ts 未携带 compact=1')
+})
+
+test('every connection API action is registered in a scope', async () => {
+  const { unregisteredConnectionActions } = await import('../src/shared/connection-action-scope.ts')
+  assert.deepEqual(unregisteredConnectionActions(), [], '新增动作未登记作用域，客户端会静默拒绝')
+})
+
+test('manual SQL preflight lives in one place', () => {
+  const text = read('src/host/connection-service.ts')
+  assert.match(text, /#preflightManualDispatch/)
+  assert.match(text, /action !== 'manual-query'/)
+})

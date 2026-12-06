@@ -15,7 +15,7 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
   const request = async (args: Record<string, unknown>, execution: ToolExecution, operation: string, input: Record<string, unknown>) => {
     const owner = toolOwner(execution, validOwner)
     const resolved = resolveAiConnection({
-      connections: service.list(),
+      connections: service.refs ? service.refs() : service.list(),
       family: 'nacos',
       connectionId: args.connectionId,
       generation: args.generation,
@@ -39,7 +39,7 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
   ctx.tools.register(defineTool({name: 'nacos_status', description: '先调本工具取 connectionId。配置中心用 nacos_*。', parameters: {}, output,
     isConcurrencySafe: () => true,
     async execute(_: unknown) {
-      const connections = service.list().filter(c => c.dialect === 'nacos').map(c => ({connectionId:c.id,generation:c.generation,name:c.name,environment:c.environment,live:c.live,health:c.health}))
+      const connections = (service.refs ? service.refs() : service.list()).filter(c => c.dialect === 'nacos').map(c => ({connectionId:c.id,generation:c.generation,name:c.name,environment:c.environment,live:c.live,health:c.health}))
       return JSON.stringify({
         connections,
         help: '先用返回的 connectionId 和 generation 调 nacos_namespaces。唯一已登录连接可省略这两个参数。',

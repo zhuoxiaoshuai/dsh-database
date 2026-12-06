@@ -1,5 +1,6 @@
 import type { SourceNativeTargetRequest } from './data-sources/module-types.ts'
 import type { Connection, DatabaseWorkspaceSnapshot, SharedQuery } from '../shared/workbench.ts'
+import type { ConnectionRef } from './connection-view.ts'
 import type { ExecutionDocument } from '../shared/execution-document.ts'
 import type { TextExecutionRequest } from './text-operation-runner.ts'
 import type { SqlTemplateStore } from './sql-template-store.ts'
@@ -7,6 +8,9 @@ import type { CatalogToolInput } from './sql-catalog-operation.ts'
 import type { RedisReadTool } from './data-sources/redis/read-operation.ts'
 
 export interface AiConnectionPort {
+  /** 身份读模型：AI 路由/状态工具用它，不读 workbench、不读执行记录。 */
+  refs(): ConnectionRef[]
+  /** 连接视图：带 lastRun，但不带 sharedQuery.sql；工具体需要连接字段时用它。 */
   list(): Connection[]
 }
 export interface AiDocumentPort extends AiConnectionPort {

@@ -1,5 +1,7 @@
 import type {Connection, WorkspaceBridge} from '../../shared/workbench.ts'
 import type {ExecutionApiAction} from '../../shared/database-actions.ts'
+import { assertConnectionAction, type ConnectionActionFamily } from '../../shared/connection-action-scope.ts'
+import { isSqlDataSourceId } from '../../shared/data-sources/registry.ts'
 
 type ConnectionExecutionAction = Extract<ExecutionApiAction,
   'execution-list' | 'execution-get' | 'execution-cancel' | 'execution-wait' |
@@ -13,17 +15,7 @@ export type ConnectionWorkspaceBridge = Pick<WorkspaceBridge,
 }
 
 const CONNECTION_METHODS = ['execute','executeManual','executeKnowledge','catalog','tableStats','browse','maintenance','executeText','explorer'] as const
-const CONNECTION_SOURCE_ACTIONS = new Set([
-  'catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance', 'oracle-value',
-  'nacos-request', 'source-execute', 'explorer-list', 'explorer-read',
-])
-const CONNECTION_REDIS_ACTIONS = new Set(['redis-command', 'redis-scan', 'redis-key-suggest', 'redis-key', 'redis-metadata'])
-const CONNECTION_EXECUTION_ACTIONS = new Set<ConnectionExecutionAction>([
-  'execution-list', 'execution-get', 'execution-cancel', 'execution-wait', 'execution-latest',
-  'shared-query-get', 'shared-query-update', 'shared-query-control', 'shared-query-run', 'shared-query-explain',
-  'execution-document-get', 'execution-document-update', 'execution-document-context',
-  'execution-document-control', 'execution-document-run',
-])
+const familyOf = (dialect: Connection['dialect'] | undefined): ConnectionActionFamily => dialect && isSqlDataSourceId(dialect) ? 'sql' : dialect || 'sql'
 
 function scopedExecutionPage(result: Record<string, unknown>, owner: string): Record<string, unknown> {
   const items = Array.isArray(result.items) ? result.items.filter(item => item && typeof item === 'object' && (item as {connectionId?:unknown}).connectionId === owner) : []
@@ -32,7 +24,8 @@ function scopedExecutionPage(result: Record<string, unknown>, owner: string): Re
 }
 
 /** Right-hand sources receive no tree/global management surface and cannot substitute another connection. */
-export function createConnectionWorkspaceBridge(bridge: WorkspaceBridge, owner: Pick<Connection,'id'|'generation'>): ConnectionWorkspaceBridge {
+export function createConnectionWorkspaceBridge(bridge: WorkspaceBridge, owner: Pick<Connection,'id'|'generation'|'dialect'>): ConnectionWorkspaceBridge {
+  const family = familyOf(owner.dialect)
   const scoped: Record<string, unknown> = {mode: bridge.mode, tables: () => bridge.tables(owner as Connection)}
   for (const method of CONNECTION_METHODS) {
     const run = bridge[method]
@@ -40,11 +33,11 @@ export function createConnectionWorkspaceBridge(bridge: WorkspaceBridge, owner: 
     scoped[method] = (_item: unknown, ...args: unknown[]) => (run as (...values: unknown[]) => unknown)(owner, ...args)
   }
   if (bridge.sourceRequest) scoped.sourceRequest = async (_item: unknown, action: string, input: object, signal?: AbortSignal) => {
-    if (!CONNECTION_SOURCE_ACTIONS.has(action)) throw new Error('当前连接工作区不支持此数据源操作。')
+    assertConnectionAction(family, 'source', action)
     return await bridge.sourceRequest!(owner as Connection, action, input, signal)
   }
   if (bridge.redis) scoped.redis = async (_item: unknown, action: string, input: Record<string, unknown>, signal?: AbortSignal) => {
-    if (!CONNECTION_REDIS_ACTIONS.has(action)) throw new Error('当前连接工作区不支持此 Redis 操作。')
+    assertConnectionAction(family, 'redis', action)
     return await bridge.redis!(owner as Connection, action as Parameters<NonNullable<WorkspaceBridge['redis']>>[1], input, signal)
   }
   if (bridge.templates) scoped.templates = async (action: string, body?: Record<string, unknown>, signal?: AbortSignal) => {
@@ -52,7 +45,7 @@ export function createConnectionWorkspaceBridge(bridge: WorkspaceBridge, owner: 
     return await bridge.templates!(action, {...body, connectionId:owner.id, generation:owner.generation}, signal)
   }
   if (bridge.executions) scoped.executions = async (action: ConnectionExecutionAction, body?: Record<string, unknown>, signal?: AbortSignal) => {
-    if (!CONNECTION_EXECUTION_ACTIONS.has(action)) throw new Error('当前连接工作区不支持此执行操作。')
+    assertConnectionAction(family, 'execution', action)
     const scopedBody: Record<string, unknown> = {...body, connectionId:owner.id}
     if (action === 'execution-latest' || action === 'execution-get' || action === 'execution-cancel' || action.startsWith('shared-query') || action.startsWith('execution-document')) {
       scopedBody.id = owner.id

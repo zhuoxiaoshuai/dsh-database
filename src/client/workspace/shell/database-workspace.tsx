@@ -10,8 +10,9 @@ import { NavicatImportDialog } from '../connection/navicat-import.tsx'
 import { connectionBridge } from '../../connection-bridge.ts'
 import { mergeSnapshotConnections, blendLiveConnection } from '../../schema/refresh.ts'
 import { coerceVisibleSchemas, unavailableBridge, type Connection, type ConnectionFolder, type ConnectionStateReceipt, type ConnectionWorkbench, type WorkspaceBridge } from '../../../shared/workbench.ts'
-import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
 import { canReuseSavedLogin } from '../../../shared/connection-input.ts'
+import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
+import { createWorkspaceSync, type WorkspaceSync } from './workspace-sync.ts'
 import { ensureDatabaseStyle } from '../../style-runtime.ts'
 import { copyText } from '../parts/feedback/clipboard.ts'
 import { useWorkbenchTheme } from '../parts/theme/use-workbench-theme.ts'
@@ -134,19 +135,20 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   const endBusy = (id: string) => { busyRef.current.delete(id); if (alive.current) setBusy(new Set(busyRef.current)) }
   const activeRef = useRef(activeId); activeRef.current = activeId
   // 用户刚点了连接/断开时本地还没有 running 快照，靠 busy 也要提速轮询，否则首次连接只能等 4 秒那一拍。
-  const hasOperations = busy.size > 0 || connections.some(row => row.lifecycle?.status === 'queued' || row.lifecycle?.status === 'running')
-  const pollInflight = useRef(false)
+  const hasOperationsRef = useRef(false)
+  hasOperationsRef.current = busy.size > 0 || connections.some(row => row.lifecycle?.status === 'queued' || row.lifecycle?.status === 'running')
+  const toastRef = useRef<(text: string, kind: ToastKind) => void>(() => {})
   const [toast, setToast] = useState<WorkspaceToast>()
   const theme = useWorkbenchTheme()
   const dark = theme.dark
   const [passwordStorage, setPasswordStorage] = useState(() => typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent))
   const alive = useRef(true)
-  const seeded = useRef(false)
   const bridge = useMemo(() => bridgeOverride ?? connectionBridge(conversationId, unavailableBridge, preview, windowMode), [bridgeOverride, conversationId, preview, windowMode])
   const showToast = useCallback((text: string, kind: ToastKind) => {
     if (!text.trim()) { setToast(undefined); return }
     setToast({ text, kind })
   }, [])
+  toastRef.current = showToast
   /** 工作台级页签保存：整份替换，页签与连接无关。 */
   const saveWorkbenchTabs = useCallback((input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }) => {
     lastTabSaveAt.current = Date.now()
@@ -194,7 +196,6 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       if (snapshot.lastActiveId && listed.some(row => row.id === snapshot.lastActiveId)) return snapshot.lastActiveId
       return aliveId ? previous : listed[0]?.id
     })
-    seeded.current = true
     // 工作台级查询页签：与连接无关，来自布局快照。
     // 合并快照可能比本地 500ms 待存内容更旧：只有本地刚存过（静默期已过）且服务端确实不同时才接受，
     // 这样既不闪回，也能跟上一个窗口的改动。
@@ -249,84 +250,38 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       if (alive.current && requestMutation === mutationRef.current && receipt) applyReceipt(id, receipt, true)
     } catch { /* the next scoped poll retries without resetting the tree */ }
   }, [applyReceipt, bridge])
-  /**
-   * 连接操作落地很快（Redis 常在 300ms 内），但连接列表只靠轮询刷新。
-   * 用户自己发起后在此快速跟几次，避免「宿主已经连上、界面还在转圈」的体感延迟。
-   */
-  const followConnection = useCallback(async (id: string): Promise<void> => {
-    if (!bridge.listWorkspace) return
-    const deadline = Date.now() + 8000
-    while (alive.current && Date.now() < deadline) {
-      const requestMutation = mutationRef.current
-      let receipt: ConnectionStateReceipt
-      try {
-        receipt = bridge.connectionState
-          ? await bridge.connectionState(id)
-          : await (async () => {
-            const snapshot = await bridge.listWorkspace!()
-            return { connection:snapshot.connections.find(item => item.id === id), revision:snapshot.revision }
-          })()
-      } catch { return }
-      if (!alive.current) return
-      const row = receipt.connection
-      if (requestMutation === mutationRef.current) applyReceipt(id, receipt)
-      const status = row?.lifecycle?.status
-      if (row?.live || status === 'succeeded' || status === 'failed' || status === 'cancelled') return
-      await new Promise(resolve => setTimeout(resolve, 250))
-    }
-  }, [applyReceipt, bridge])
+  const applySnapshotRef = useRef(applySnapshot)
+  applySnapshotRef.current = applySnapshot
+  const applyReceiptRef = useRef(applyReceipt)
+  applyReceiptRef.current = applyReceipt
+  const syncRef = useRef<WorkspaceSync | null>(null)
   useEffect(() => {
-    if (!visible || seeded.current) return
-    let current = true
-    const load = async () => {
-      if (!bridge.listWorkspace) return
-      let last: unknown
-      const requestMutation = mutationRef.current
-      for (let attempt = 0; attempt < 8 && current; attempt++) {
-        try {
-          const snapshot = await bridge.listWorkspace()
-          if (!current) return
-          applySnapshot(snapshot, 'full', requestMutation)
-          return
-        } catch (error) {
-          last = error
-          await new Promise(resolve => setTimeout(resolve, 250))
-        }
-      }
-      if (current) showToast(last instanceof Error ? last.message : '无法读取保存的数据库连接。', 'error')
-    }
-    void load()
-    return () => { current = false }
-  }, [applySnapshot, bridge, showToast, visible])
+    const sync = createWorkspaceSync({
+      bridge,
+      alive: () => alive.current,
+      mutation: () => mutationRef.current,
+      applySnapshot: (snapshot, mode, mutation) => applySnapshotRef.current(snapshot, mode, mutation),
+      applyReceipt: (id, receipt) => applyReceiptRef.current(id, receipt),
+      hasOperations: () => hasOperationsRef.current,
+      onError: error => toastRef.current(error instanceof Error ? error.message : '无法读取保存的数据库连接。', 'error'),
+    })
+    syncRef.current = sync
+    return () => { sync.stop(); syncRef.current = null }
+  }, [bridge])
   useEffect(() => {
-    if (!visible || !bridge.listWorkspace) return
-    let current = true
-    const poll = async () => {
-      if (document.hidden || pollInflight.current) return
-      pollInflight.current = true
-      const requestMutation = mutationRef.current
-      try {
-        const snapshot = await bridge.listWorkspace!()
-        if (!current) return
-        if (typeof snapshot.revision === 'number' && snapshot.revision === revisionRef.current) return
-        applySnapshot(snapshot, 'merge', requestMutation)
-      } catch { /* keep current UI; next poll retries */ }
-      finally { pollInflight.current = false }
-    }
-    const timer = window.setInterval(() => { void poll() }, hasOperations ? 400 : 4000)
-    const onVisible = () => { if (!document.hidden) void poll() }
+    const sync = syncRef.current
+    if (!visible) { sync?.stop(); return }
+    sync?.start()
+    const onVisible = () => { if (!document.hidden) sync?.pollNow() }
     document.addEventListener('visibilitychange', onVisible)
-    return () => { current = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
-  }, [applySnapshot, bridge, visible, hasOperations])
+    return () => { document.removeEventListener('visibilitychange', onVisible); sync?.stop() }
+  }, [visible])
   useEffect(() => { onDialogChange?.(!!form || !!deleteTargets || !!disconnectTarget || importOpen) }, [form, deleteTargets, disconnectTarget, importOpen, onDialogChange])
   useEffect(() => { onActive?.(visible ? activeId : undefined) }, [activeId, visible, onActive])
 
   const active = connections.find(row => row.id === activeId)
-  const reload = async () => {
-    const requestMutation = mutationRef.current
-    const snapshot = await bridge.listWorkspace?.()
-    if (alive.current && snapshot) applySnapshot(snapshot, 'merge', requestMutation)
-  }
+  /** 动作完成后只标脏，由唯一调度器决定下一次拉取；不再直接发 workspace 请求。 */
+  const reload = () => { syncRef.current?.markDirty() }
   const open = async (connection: Connection) => {
     if (connection.lifecycle?.status === 'queued' || connection.lifecycle?.status === 'running' || busyRef.current.has(connection.id)) return
     if (!connection.live || connection.health === 'degraded') {
@@ -336,7 +291,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
           const started = await bridge.startConnection({ ...connection.settings, password: '', useSavedPassword: true, rememberPassword: true }, crypto.randomUUID(), connection.id)
           if (started.failure) showToast(started.failure, 'error')
           else applyStarted(started)
-          await followConnection(started.connectionId)
+          syncRef.current?.follow(started.connectionId)
         } catch (error) { if (alive.current) showToast(error instanceof Error ? error.message : '无法连接。', 'error') }
         finally { endBusy(connection.id) }
         return
@@ -603,11 +558,12 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       const folderId = form.folderId
       applyStarted(started)
       if (folderId && started.connection) updateConnection({ ...started.connection, folderId })
-      void (started.connection ? Promise.resolve() : followConnection(started.connectionId))
-        .then(() => folderId ? placeInFolder(started.connectionId, folderId) : undefined)
-        .catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
+      if (!started.connection) syncRef.current?.follow(started.connectionId, () => {
+        if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
+      })
+      else if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
     }} />}
-    {importOpen && <NavicatImportDialog bridge={bridge} onClose={() => setImportOpen(false)} onImported={() => { void reload().catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error')) }} />}
+    {importOpen && <NavicatImportDialog bridge={bridge} onClose={() => setImportOpen(false)} onImported={() => { reload() }} />}
     {disconnectTarget && <ConfirmDialog
       label="断开共享连接"
       title={`断开“${disconnectTarget.name}”的共享登录？`}

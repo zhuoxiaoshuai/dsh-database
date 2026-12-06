@@ -27,6 +27,18 @@ export const EXECUTION_API_ACTIONS = [
 ] as const
 export type ExecutionApiAction = typeof EXECUTION_API_ACTIONS[number]
 
+/** 连接工作区右侧面板可转发的执行动作：持久化重试由宿主全局处理，不归属单个连接。 */
+export const CONNECTION_EXECUTION_API_ACTIONS = EXECUTION_API_ACTIONS.filter(action => action !== 'execution-persistence-retry')
+
+/** `sourceRequest` 允许的动作；与 CONNECTION_API_ACTIONS 同源，客户端不再手抄。 */
+export const CONNECTION_SOURCE_API_ACTIONS = [
+  'catalog', 'table-stats', 'query', 'manual-query', 'sql-knowledge-run', 'browse', 'maintenance', 'oracle-value',
+  'nacos-request', 'source-execute', 'explorer-list', 'explorer-read',
+] as const
+
+/** `bridge.redis` 允许的动作；仅 Redis 家族可达。 */
+export const CONNECTION_REDIS_API_ACTIONS = ['redis-command', 'redis-scan', 'redis-key-suggest', 'redis-key', 'redis-metadata'] as const
+
 /** Fixed actions accepted by the host connection API. Template actions remain prefix-dispatched. */
 export const CONNECTION_API_ACTIONS = [
   ...EXECUTION_API_ACTIONS,

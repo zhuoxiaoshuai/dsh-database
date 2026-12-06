@@ -15,7 +15,7 @@ export type WorkbenchEditorView = {
   lastRun?: unknown
 }
 
-export function workbenchEditorViews(snap: DatabaseWorkspaceSnapshot): WorkbenchEditorView[] {
+export function workbenchEditorViews(snap: Pick<DatabaseWorkspaceSnapshot, 'connections' | 'lastActiveId'>): WorkbenchEditorView[] {
   return snap.connections.map(item => {
     const tabs = item.workbench?.queryTabs || []
     const activeId = item.workbench?.activeTabId

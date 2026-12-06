@@ -346,12 +346,13 @@ export class SavedDatabaseConnections {
  */
 export { projectedLastRun } from './workbench-projection.ts'
 
-export function publicConnection(row: StoredDatabaseConnection, live?: Connection, workbench?: ConnectionWorkbench, lastRun?: SharedQueryLastRun): Connection {
+export function publicConnection(row: StoredDatabaseConnection, live?: Connection, workbench?: ConnectionWorkbench, lastRun?: SharedQueryLastRun, options?: { includeSharedQuerySql?: boolean }): Connection {
   const merged: ConnectionWorkbench = { ...workbench }
+  const includeSharedQuerySql = options?.includeSharedQuerySql !== false
   if (merged.aiDocument && (isSqlDataSourceId(merged.aiDocument.sourceId))) {
     const document = merged.aiDocument
     // lastRun 与 getSharedQuery 同源，由调用方按执行记录现算传入；不传时字段不存在，也不落盘。
-    merged.sharedQuery = { sql: document.text, schema: document.context.schema || '', revision: document.revision, controller: document.controller, controllerReason: document.controllerReason,
+    merged.sharedQuery = { sql: includeSharedQuerySql ? document.text : '', schema: document.context.schema || '', revision: document.revision, controller: document.controller, controllerReason: document.controllerReason,
       ...(lastRun ? { lastRun } : {}) }
   }
   if (row.visibleSchemas?.length) merged.visibleSchemas = row.visibleSchemas

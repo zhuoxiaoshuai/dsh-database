@@ -17,6 +17,7 @@ import type { Connection, ConnectionFolder, ConnectionStateReceipt, ConnectionTe
 import { defaultExecutionSchema } from '../shared/workbench.ts'
 import { canReuseSavedLogin } from '../shared/connection-input.ts'
 import { publicConnection, SavedDatabaseConnections, type StoredDatabaseConnection } from './saved-connections.ts'
+import { toConnectionRef, toConnectionView, type ConnectionRef } from './connection-view.ts'
 import { ConversationWorkbenchStore, sanitizeConversationWorkbench, type ConversationLayout } from './conversation-workbench-store.ts'
 import { sanitizeWorkbenchTabs, type PersistedWorkbenchTab } from '../shared/workbench-tabs.ts'
 import { SqlTemplateStore } from './sql-template-store.ts'
@@ -250,7 +251,19 @@ export class ConnectionService {
     this.workerUrl = resolvedWorkerUrl
   }
   list(): Connection[] {
-    return this.snapshot().connections
+    if (this.#closed) throw new Error('插件已关闭。')
+    const rows = this.ensure()
+    const layout = this.#layout(rows)
+    // 二层读模型：一次建索引，逐连接只看自己的记录；不带 sharedQuery.sql，供 AI 状态/编辑器视图使用。
+    const byConnection = this.#executions?.recordsByConnection() || new Map()
+    return [...rows.values()].map(row => this.#projectConnection(row, layout, byConnection.get(row.id) || [], false))
+  }
+  /** 一层读模型：身份与运行态，不碰 layout、不碰执行记录。AI 路由只需要这些字段。 */
+  refs(): ConnectionRef[] {
+    if (this.#closed) throw new Error('插件已关闭。')
+    const rows = this.ensure()
+    const lastActiveId = this.conversations.peekLastActiveId() ?? this.#lastActiveId
+    return [...rows.values()].map(row => toConnectionRef(row, this.#entry(row.id)?.connection ?? this.#runtime.get(row.id)?.lastConnection, row.id === lastActiveId))
   }
   connectionSettings(id:string) {
     if(this.#closed)throw new Error('插件已关闭。')
@@ -275,20 +288,20 @@ export class ConnectionService {
     await this.#beginConnection({...settings,password:'',useSavedPassword:true,rememberPassword:true},randomUUID(),id,'recover',reconnectOffline,signal).promise
     signal?.throwIfAborted()
   }
-  #projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[]): Connection {
+  #projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql = true): Connection {
     const runtime = this.#runtime.get(row.id)
     const projection = runtime?.attempt?.projection
     const live = this.#entry(row.id)?.connection ?? runtime?.lastConnection
-    return { ...publicConnection(row, live, layout.workbenches[row.id], this.#lastRunForView(row.id, records)), lifecycle: projection ? { ...projection } : undefined, recoveryPaused: runtime?.recoveryPaused, closing: runtime?.closing, recentFault: runtime?.recentFault ? {...runtime.recentFault} : undefined }
+    return { ...toConnectionView(row, live, layout.workbenches[row.id], this.#lastRunForView(row.id, records), { includeSharedQuerySql }), lifecycle: projection ? { ...projection } : undefined, recoveryPaused: runtime?.recoveryPaused, closing: runtime?.closing, recentFault: runtime?.recentFault ? {...runtime.recentFault} : undefined }
   }
-  snapshot(): DatabaseWorkspaceSnapshot {
+  snapshot(includeSharedQuery = true): DatabaseWorkspaceSnapshot {
     if (this.#closed) throw new Error('插件已关闭。')
     const rows = this.ensure()
     const layout = this.#layout(rows)
-    // lastRun 由执行记录现算后补进公共投影：与 getSharedQuery 同源，一次快照只列一次执行记录。
-    const records = this.#executions?.all() || []
+    // lastRun 由执行记录现算后补进公共投影：与 getSharedQuery 同源，一次快照只建一次按连接索引。
+    const byConnection = this.#executions?.recordsByConnection() || new Map()
     return {
-      connections: [...rows.values()].map(row => this.#projectConnection(row, layout, records)),
+      connections: [...rows.values()].map(row => this.#projectConnection(row, layout, byConnection.get(row.id) || [], includeSharedQuery)),
       ...(this.#folders.length ? { folders: this.#folders.map(folder => ({ ...folder })) } : {}),
       lastActiveId: layout.lastActiveId && rows.has(layout.lastActiveId) ? layout.lastActiveId : undefined,
       ...(layout.tabs?.length ? { tabs: layout.tabs } : {}),
@@ -302,7 +315,7 @@ export class ConnectionService {
     if (this.#closed) throw new Error('插件已关闭。')
     const rows = this.ensure()
     const row = rows.get(id)
-    const connection = row ? this.#projectConnection(row, this.#layout(rows), this.#executions?.all() || []) : undefined
+    const connection = row ? this.#projectConnection(row, this.#layout(rows), this.#executions?.recordsFor(id) || []) : undefined
     return { ...(connection ? { connection } : {}), revision:this.#revision, structureRevision:this.#structureRevision }
   }
   importConnections(items: unknown): {
@@ -428,7 +441,7 @@ export class ConnectionService {
   get storageDegraded(): boolean { return this.conversations.storageDegraded }
   getSharedQuery(id: string): SharedQuery {
     const d = this.getExecutionDocument(id)
-    const run = this.#lastRun(id, d, this.#executions?.all() || [])
+    const run = this.#lastRun(id, d, this.#executions?.recordsFor(id) || [])
     return { sql: d.text, schema: d.context.schema || '', revision: d.revision, controller: d.controller, controllerReason: d.controllerReason,
       ...(run ? { lastExecutionId: run.lastExecutionId, lastRun: run.lastRun } : {}) }
   }
@@ -1245,14 +1258,7 @@ export class ConnectionService {
     if ((action === 'query' || action === 'manual-query') && !authorized && !hooks) {
       const entry = this.#entry(id)
       // 手工 SQL 与 AI 共用同一套预检：整批先授权，任一句不合法就整批不派发，避免前半截写入后才发现错误。
-      if (entry && typeof input.sql === 'string' && input.sql.trim()) {
-        await authorizeStatement(entry.connection.dialect, input.sql, typeof input.schema === 'string' && input.schema.trim() ? input.schema : defaultExecutionSchema(entry.connection))
-        // 手工 SQL 的行锁会把连接和事务长时间占住；策略层保持“交给数据库”，这里在派发前拦下。
-        if (/\bFOR\s+(?:UPDATE|SHARE)\b/i.test(input.sql)) throw new Error('不支持 FOR UPDATE / FOR SHARE 行锁语句。')
-      }
-      // executeText 不解析语句、也不校验库归属，这里必须补上和 #dispatch 同一条检查，
-      // 否则人工 SQL 能访问连接不拥有的 schema。
-      if (entry && typeof input.schema === 'string' && input.schema.trim() && !connectionOwnsSchema(entry.connection, input.schema)) throw new Error('当前连接无权访问此数据库。')
+      if (entry) await this.#preflightManualDispatch(entry, input)
       return await this.executeText({ owner: undefined, connectionId: id, generation, text: input.sql, signal, initiator: 'user', context: { schema: input.schema ?? (entry ? defaultExecutionSchema(entry.connection) : '') }, options: { sql: { sourceKind: 'sql', entry: action, input: input as Record<string, unknown> } } }) as CatalogResult
     }
     const identifyQueueTimeout = (error: unknown): never => {
@@ -1269,6 +1275,17 @@ export class ConnectionService {
     if (action === 'maintenance') return input.kind==='execute' ? this.#withMaintenance(id, run, signal) : this.#withCatalog(id,async()=>{this.#maintenanceReads.add(id);try{return await run()}finally{this.#maintenanceReads.delete(id)}},signal)
     return this.#withReadonly(id, run, action === 'query' || action === 'table-stats' ? 'ai' : 'manual', signal).catch(identifyQueueTimeout)
   }
+  /** 手工 SQL 的唯一业务预检：整批授权、行锁拦截、库归属；#dispatch 只保留代次/能力检查。 */
+  async #preflightManualDispatch(entry: Entry, input: ServiceRequest): Promise<void> {
+    if (typeof input.sql !== 'string' || !input.sql.trim()) { this.#assertSchemaOwned(entry, input); return }
+    await authorizeStatement(entry.connection.dialect, input.sql, typeof input.schema === 'string' && input.schema.trim() ? input.schema : defaultExecutionSchema(entry.connection))
+    // 手工 SQL 的行锁会把连接和事务长时间占住；策略层保持“交给数据库”，这里在派发前拦下。
+    if (/\bFOR\s+(?:UPDATE|SHARE)\b/i.test(input.sql)) throw new Error('不支持 FOR UPDATE / FOR SHARE 行锁语句。')
+    this.#assertSchemaOwned(entry, input)
+  }
+  #assertSchemaOwned(entry: Entry, input: ServiceRequest): void {
+    if (typeof input.schema === 'string' && input.schema.trim() && !connectionOwnsSchema(entry.connection, input.schema)) throw new Error('当前连接无权访问此数据库。')
+  }
   #validateDispatch(id: string, generation: unknown, action: string, input: ServiceRequest, signal?: AbortSignal) {
     if (signal?.aborted) throw fail('请求已取消。', CONNECTION_ERROR_CODES.cancelled)
     const entry = this.#entry(id)
@@ -1279,9 +1296,8 @@ export class ConnectionService {
     if (entry.connection.generation !== generation) throw fail('连接已变化，请刷新。', CONNECTION_ERROR_CODES.stale)
     if (!getSourceRuntime(entry.connection.dialect).actions.includes(action)) throw new Error('请求与数据源类型不匹配。')
     if (this.#isChanging(id) && this.#record(id).attempt?.projection.kind !== 'recover') throw fail('连接正在更新，请等待连接保存完成。', CONNECTION_ERROR_CODES.busy)
-    if (typeof input.schema === 'string' && input.schema.trim() && !connectionOwnsSchema(entry.connection, input.schema)) {
-      throw new Error('当前连接无权访问此数据库。')
-    }
+    // manual-query 已在 request() 的 preflightManualDispatch 做过同一检查；其余入口仍需在这里校验。
+    if (action !== 'manual-query') this.#assertSchemaOwned(entry, input)
     return entry
   }
   #rememberSchemas(entry: Entry, input: ServiceRequest, result: CatalogResult): void {

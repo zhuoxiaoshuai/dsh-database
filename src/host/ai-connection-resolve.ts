@@ -1,5 +1,5 @@
 import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
-import type { Connection, Dialect, SqlDialect } from '../shared/workbench.ts'
+import type { Connection, Dialect } from '../shared/workbench.ts'
 
 /** Which tool family a call may bind to. SQL covers MySQL and Oracle. */
 export type AiConnectionFamily = 'sql' | 'redis' | 'kafka' | 'nacos'
@@ -23,13 +23,22 @@ export interface AiConnectionHeal {
   help: string
 }
 
-type ResolvedConnection<F extends AiConnectionFamily, Live extends boolean = true> = Connection & {
-  generation: Live extends true ? string : Connection['generation']
-  dialect: F extends 'sql' ? SqlDialect : F
+/** 路由层只依赖身份与运行态；工具体传完整 Connection，路由层可传 ConnectionRef。 */
+export interface AiConnectionCandidate {
+  id: string
+  name: string
+  dialect: Dialect
+  generation?: string
+  live?: boolean
+  environment?: Connection['environment']
 }
 
-export type AiConnectionResolved<F extends AiConnectionFamily, Live extends boolean = true> =
-  | { ok: true; connection: ResolvedConnection<F, Live> }
+type ResolvedConnection<Live extends boolean, C extends AiConnectionCandidate> = C & {
+  generation: Live extends true ? string : string | undefined
+}
+
+export type AiConnectionResolved<Live extends boolean = true, C extends AiConnectionCandidate = Connection> =
+  | { ok: true; connection: ResolvedConnection<Live, C> }
   | AiConnectionHeal
 
 const STATUS_TOOL: Record<AiConnectionFamily, string> = {
@@ -39,7 +48,7 @@ const STATUS_TOOL: Record<AiConnectionFamily, string> = {
   nacos: 'nacos_status',
 }
 
-function inFamily(connection: Connection, family: AiConnectionFamily): boolean {
+function inFamily(connection: AiConnectionCandidate, family: AiConnectionFamily): boolean {
   if (family === 'sql') return isSqlDataSourceId(connection.dialect)
   return connection.dialect === family
 }
@@ -71,7 +80,7 @@ export function aiConnectionHeal(family: AiConnectionFamily, error: string, conn
   }
 }
 
-function summaries(connections: readonly Connection[]): AiConnectionSummary[] {
+function summaries(connections: readonly AiConnectionCandidate[]): AiConnectionSummary[] {
   return connections.flatMap(item => {
     if (typeof item.generation !== 'string' || item.generation === '') return []
     return [{ connectionId: item.id, generation: item.generation, name: item.name, dialect: item.dialect }]
@@ -85,8 +94,8 @@ function summaries(connections: readonly Connection[]): AiConnectionSummary[] {
  * A missing generation uses the connection's current one. A stale generation is
  * never replaced; the caller gets the live list instead.
  */
-export function resolveAiConnection<F extends AiConnectionFamily, Live extends boolean = true>(input: {
-  connections: readonly Connection[]
+export function resolveAiConnection<F extends AiConnectionFamily, Live extends boolean = true, C extends AiConnectionCandidate = Connection>(input: {
+  connections: readonly C[]
   family: F
   connectionId: unknown
   generation: unknown
@@ -96,7 +105,7 @@ export function resolveAiConnection<F extends AiConnectionFamily, Live extends b
   allowOffline?: boolean
   /** Used only when connectionId is omitted. Ignored when it is not a live connection in this family. */
   lastActiveId?: unknown
-}): AiConnectionResolved<F, Live> {
+}): AiConnectionResolved<Live, C> {
   const requireLive = input.requireLive !== false
   const allowOffline = input.allowOffline === true
   const familyAll = input.connections.filter(item => inFamily(item, input.family))
@@ -106,11 +115,11 @@ export function resolveAiConnection<F extends AiConnectionFamily, Live extends b
   const generation = typeof input.generation === 'string' && input.generation !== '' ? input.generation : undefined
   const reject = (error: string) => aiConnectionHeal(input.family, error, listed)
 
-  const accept = (connection: Connection): AiConnectionResolved<F, Live> => {
+  const accept = (connection: C): AiConnectionResolved<Live, C> => {
     if (requireLive && (typeof connection.generation !== 'string' || connection.generation === '')) {
       return reject('连接缺少 generation。')
     }
-    return { ok: true, connection: connection as ResolvedConnection<F, Live> }
+    return { ok: true, connection: connection as ResolvedConnection<Live, C> }
   }
 
   if (id === undefined) {

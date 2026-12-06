@@ -12,9 +12,9 @@ test('connection bridge separates required host, delegated window, and standalon
     await connectionBridge('conversation 1', base, false, true).listWorkspace()
     await connectionBridge('local-preview', base, true).listWorkspace()
     assert.deepEqual(urls, [
-      '/plugins/database/connections?conversationId=conversation%201',
-      '/plugins/database/window/connections?conversationId=conversation%201',
-      '/api/database/connections?conversationId=local-preview',
+      '/plugins/database/connections?conversationId=conversation%201&compact=1',
+      '/plugins/database/window/connections?conversationId=conversation%201&compact=1',
+      '/api/database/connections?conversationId=local-preview&compact=1',
     ])
   } finally { globalThis.fetch = previousFetch }
 })

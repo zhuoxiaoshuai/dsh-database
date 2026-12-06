@@ -12,6 +12,8 @@ export const SQL_FIELD_MAX_LENGTH = 32_768
 export const QUERY_RESULT_BUDGET_BYTES = 1024 * 1024
 /** AI 一次可提交的最大语句数；与 README、工具指南共用同一来源。 */
 export const AI_EXECUTE_MAX_STATEMENTS = 8
+/** AI 单次执行回执的总字节预算；语句、行、列共享这一份，不再每条语句各 500 行。 */
+export const AI_RESULT_MAX_BYTES = 64 * 1024
 
 /** 外层普通请求字节预算；人工 SQL 的豁免由入口策略决定。 */
 export const CONNECTION_REQUEST_MAX_BYTES = 512 * 1024

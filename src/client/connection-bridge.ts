@@ -11,7 +11,8 @@ import type { RedisResponse } from '../shared/redis-result.ts'
 export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false): WorkspaceBridge {
   const path = preview ? '/api/database/connections' : windowMode ? '/plugins/database/window/connections' : '/plugins/database/connections'
   const endpoint = `${path}?conversationId=${encodeURIComponent(conversationId)}`
-  const request = async (body?: unknown, signal?: AbortSignal) => {
+  const request = async (body?: unknown, signal?: AbortSignal, compact = false) => {
+    const url = compact ? `${endpoint}&compact=1` : endpoint
     const input = body && typeof body === 'object' ? body as { id?: string; action?: string; input?: { kind?: string; operation?:string } } : undefined
     const connectionId = typeof input?.id === 'string' ? input.id : undefined
     const nacosOperation = input?.action === 'nacos-request' ? String(input.input?.operation || '') : ''
@@ -25,7 +26,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     if (json && new TextEncoder().encode(json).byteLength > (sqlPayload ? SQL_PAYLOAD_MAX_BYTES : CONNECTION_REQUEST_MAX_BYTES)) throw new Error(sqlPayload ? '请求超过 16 MiB，不能提交。' : '请求超过 512 KiB，不能提交。')
     if (signal?.aborted) throw transportRequestError('未派发，请求已取消。', connectionId, 'before-fetch')
     let response: Response
-    try { response = await fetch(endpoint, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
+    try { response = await fetch(url, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
     catch { throw transportRequestError('未收到可信回执，请求结果未知；写入须先核验，不能重试原写入。', connectionId, 'fetch') }
     let parsed: unknown
     try { parsed = await response.json() } catch { throw transportRequestError('响应体不完整或不是有效 JSON，请求结果未知。', connectionId, 'response') }
@@ -102,7 +103,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     cancelConnection: async (id, operationId) => await request({ action: 'connection-cancel', id, operationId }) as ConnectionStateReceipt,
     connect: input => request({ action: 'connect', input }) as Promise<Connection>,
     updateConnection: (id, input) => request({ action: 'update', id, input }) as Promise<Connection>,
-    listWorkspace: async () => await request() as DatabaseWorkspaceSnapshot,
+    listWorkspace: async () => await request(undefined, undefined, true) as DatabaseWorkspaceSnapshot,
     connectionState: async id => await request({action:'connection-state',id}) as ConnectionStateReceipt,
     organizeWorkspace: async input => await request({ action: 'organize', input }) as DatabaseWorkspaceSnapshot,
     moveConnection: async input => await request({ action: 'connection-move', input }) as ConnectionStateReceipt,

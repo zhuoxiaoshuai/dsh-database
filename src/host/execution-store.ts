@@ -169,6 +169,23 @@ export class ExecutionStore {
   all(): ExecutionRecord[] {
     return [...this.#records.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(row => publicExecution(row))
   }
+  /** Snapshot 热路径：一次遍历建索引，之后逐连接只看自己的记录，不再排序/克隆全表。 */
+  recordsByConnection(): Map<string, ExecutionRecord[]> {
+    const grouped = new Map<string, ExecutionRecord[]>()
+    for (const row of this.#records.values()) {
+      const connectionId = row.connectionId
+      if (!connectionId) continue
+      const list = grouped.get(connectionId)
+      if (list) list.push(row)
+      else grouped.set(connectionId, [row])
+    }
+    return grouped
+  }
+  recordsFor(connectionId: string): ExecutionRecord[] {
+    const rows: ExecutionRecord[] = []
+    for (const row of this.#records.values()) if (row.connectionId === connectionId) rows.push(row)
+    return rows
+  }
   list(conversationId: string, taskId?: string): ExecutionRecord[] {
     return [...this.#records.values()]
       .filter(row => (row.conversationId === conversationId || row.conversationId === undefined) && (!taskId || row.taskId === taskId))

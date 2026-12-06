@@ -1,8 +1,6 @@
 import type { Connection, Result } from '../shared/workbench.ts'
 import type { ExecutionType } from '../shared/execution.ts'
-import { executionStop } from '../shared/execution.ts'
-import { DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
-import { sqlReceiptSteps } from '../shared/sql-receipts.ts'
+import { executionStop, projectResultForAi } from '../shared/execution.ts'
 import type { OperationBinding, OperationLifecycle, OperationMetadata, OperationStatus } from './operation-runtime.ts'
 
 export function sqlOperationBinding(owner: string | undefined, connection: Connection): OperationBinding {
@@ -57,19 +55,6 @@ export function sqlFailureMessage(error: unknown, lifecycle: OperationLifecycle,
 }
 
 export function sqlModel(result: Result, executionId: string, controlLost: boolean) {
-  const sets = batchSets(result)
-  const receipts = result.steps?.length ? sqlReceiptSteps(result) : undefined
-  const statements = receipts ? receipts.map(step => ({ index: step.index, sql: step.sql, status: result.steps!.find(item => item.index === step.index)!.status,
-    truncated: step.result?.truncated ?? false, elapsedMs: step.result?.elapsedMs ?? 0,
-    columns: step.result?.columns || [], binaryColumns: step.result?.binaryColumns, rowCount: step.result?.rows.length || 0, rows: step.result?.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT) || [],
-    ...(step.result?.affectedRows !== undefined ? { affectedRows: step.result.affectedRows } : {}), ...(step.error ? { error: step.error } : {}) }))
-    : sets.map(item => ({ ...(item.sql ? { sql: item.sql } : {}), columns: item.columns, binaryColumns: item.binaryColumns, rowCount: item.rows.length,
-      truncated: item.truncated, elapsedMs: item.elapsedMs, ...(item.affectedRows !== undefined ? { affectedRows: item.affectedRows } : {}),
-      rows: item.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT) }))
-  const message = batchMessage(result, sets)
-  return { columns: result.columns, binaryColumns: result.binaryColumns, rowCount: result.rows.length, truncated: result.truncated, elapsedMs: result.elapsedMs,
-    executionId, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(statements.length > 1 ? { statements } : {}),
-    ...(result.steps ? { steps: result.steps } : {}),
-    ...(message ? { message } : {}), ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
-    ...(controlLost ? { controlLost: true } : {}) }
+  // AI 唯一输出投影：去掉 statements[].rows 与 steps[].result，并执行总字节预算。
+  return projectResultForAi(result, executionId, controlLost)
 }

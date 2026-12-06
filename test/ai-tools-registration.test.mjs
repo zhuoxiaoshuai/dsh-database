@@ -13,7 +13,7 @@ function fixture(family, overrides = {}) {
   const tools = new Map()
   let logins = 0
   const connection = { id: 'c', generation: 'g', dialect: family === 'sql' ? 'mysql' : family, live: true, desiredState: 'online', ...overrides }
-  const service = { snapshot: () => ({ connections: [connection] }), list: () => [connection], ensureAiConnection: async () => { logins++ } }
+  const service = { refs: () => [connection], snapshot: () => ({ connections: [connection] }), list: () => [connection], ensureAiConnection: async () => { logins++ } }
   return {
     connection, tools, logins: () => logins,
     register: aiToolRegistration(tool => tools.set(tool.name, tool), service, () => true),

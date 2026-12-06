@@ -41,14 +41,15 @@ export function aiToolRegistration(register:(tool:unknown)=>void,service:Connect
       if(route.requiresConnection && !route.requiresConnection(args))return tool.execute(args,execution)
       toolOwner(execution,validOwner)
       const family=route.family
-      const snapshot=service.snapshot()
+      // 路由只需要身份与运行态：refs() 不读 layout、不读执行记录。
+      const refs=service.refs ? service.refs() : service.list()
       // 选择策略单源：宽松模式（允许离线 lastActive/唯一候选）选中后由 ensureAiConnection 登录，
       // 与工具体内严格 resolveAiConnection 共用同一函数，避免两套规则漂移。
-      const resolved=resolveAiConnection({connections:snapshot.connections,family:family as AiConnectionFamily,connectionId:args.connectionId,generation:args.generation,lastActiveId:snapshot.lastActiveId,requireLive:false,allowOffline:true})
+      const resolved=resolveAiConnection({connections:refs,family:family as AiConnectionFamily,connectionId:args.connectionId,generation:args.generation,lastActiveId:refs.find(item=>(item as {lastActive?: boolean}).lastActive)?.id,requireLive:false,allowOffline:true})
       if(!resolved.ok)return JSON.stringify(resolved)
       const connection=resolved.connection
       await service.ensureAiConnection(connection.id,execution.signal)
-      const current=service.list().find(c=>c.id===connection.id)
+      const current=(service.refs ? service.refs() : service.list()).find(c=>c.id===connection.id)
       // 只有一开始就在线的连接才要求 generation 不变；离线重连本来就会换 generation。
       if(!current||(connection.live&&connection.generation!==current.generation))throw Object.assign(new Error('连接已变化，操作未派发。'),{effect:'none',phase:'check'})
       return tool.execute({...args,connectionId:current.id,generation:current.generation},execution)
