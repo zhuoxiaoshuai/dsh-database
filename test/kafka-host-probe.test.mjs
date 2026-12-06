@@ -16,7 +16,7 @@ test('Host probe cleans consumer, group, topics and producers even after earlier
     service: { dispose: async () => { calls.push('service'); throw new Error('dispose failed') } },
     consumer: resource('consumer'), producer: resource('producer'), admin: {
       ...resource('admin'),
-      async deleteGroups({ groupIds }) { calls.push(['groups', groupIds]); throw new Error('group ACL denied') },
+      async deleteGroups(groupIds) { calls.push(['groups', groupIds]); throw new Error('group ACL denied') },
       async deleteTopics({ topics }) { calls.push(['topics', topics]) },
     },
     folder: '/not-visited-by-this-pure-cleanup-test', topic: 'probe-topic', testTopic: 'test-topic', groupId: 'probe-group',
