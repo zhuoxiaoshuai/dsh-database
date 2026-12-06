@@ -13,18 +13,17 @@ import { connectionFailure, recoveryDelay } from './connection-failure.mjs'
 import type { ConnectionLifecycle, ConnectionStart, ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
 import { Worker } from 'node:worker_threads'
 import { randomUUID, createHash } from 'node:crypto'
-import type { Connection, ConnectionFolder, ConnectionStateReceipt, ConnectionTest, CatalogRequest, CatalogResult, ConnectionWorkbench, DatabaseWorkspaceSnapshot, QueryEditSource, Result, SharedQuery, SharedQueryLastRun, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
+import type { Connection, ConnectionFolder, ConnectionTest, CatalogRequest, CatalogResult, ConnectionWorkbench, QueryEditSource, Result, SharedQuery, SharedQueryLastRun, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
 import { defaultExecutionSchema } from '../shared/workbench.ts'
 import { canReuseSavedLogin } from '../shared/connection-input.ts'
 import { publicConnection, SavedDatabaseConnections, type StoredDatabaseConnection } from './saved-connections.ts'
-import { toConnectionRef, toConnectionView, type ConnectionRef } from './connection-view.ts'
+import { toConnectionView, type ConnectionRef } from './connection-view.ts'
 import { ConversationWorkbenchStore, sanitizeConversationWorkbench, type ConversationLayout } from './conversation-workbench-store.ts'
-import { sanitizeWorkbenchTabs, type PersistedWorkbenchTab } from '../shared/workbench-tabs.ts'
 import { SqlTemplateStore } from './sql-template-store.ts'
+import { sourceFingerprint, normalizeSourceConnection } from './connection-import.ts'
+import { ConnectionImport } from './connection-import-service.ts'
+import { ConnectionWorkspaceProjection } from './connection-workspace-projection.ts'
 import { NavicatSourceStore } from './navicat-sources.ts'
-import { scanNavicatConnections } from './navicat-scan.ts'
-import { sourceFingerprint, normalizeSourceConnection, reconcileImportConnections, reconcileNavicatScan, reconcileSyncNavicat, reconcileImportQueries, applyOrganize, applyMove, type ImportLookup } from './connection-import.ts'
-import type { NavicatScanResult } from '../shared/navicat.ts'
 import { KnowledgeService } from './knowledge-service.ts'
 import { knowledgeAdmission, legacyTemplateUsage } from './knowledge-admission.ts'
 import { ExplorerService } from './explorer-service.ts'
@@ -32,7 +31,7 @@ import type { ExplorerListInput, ExplorerReadInput } from '../shared/explorer.ts
 import type { PasswordProtector } from '../password-protector.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { authorizeStatement, splitStatements } from './query-policy.mjs'
-import { catalogSchemaName, coerceVisibleSchemas, connectionOwnsSchema, legacySharedQueryDocument, sharedQuerySurface } from '../shared/workbench.ts'
+import { catalogSchemaName, connectionOwnsSchema, legacySharedQueryDocument, sharedQuerySurface } from '../shared/workbench.ts'
 import { inferExecutionType, isUserVisibleQueryType } from '../shared/execution.ts'
 import { HOST_TIMEOUTS, connectTimeoutMessage, hostDeadlineFor, hostTimeoutMessage } from './request-timeouts.mjs'
 import { nativeErrorText } from './connect-error.mjs'
@@ -202,6 +201,8 @@ export class ConnectionService {
   readonly templates: SqlTemplateStore
   private readonly knowledge: KnowledgeService
   private readonly navicatSources: NavicatSourceStore
+  private readonly imports: ConnectionImport
+  private readonly workspace: ConnectionWorkspaceProjection
   private readonly explorer = new ExplorerService()
   private sessionValid: (session: string) => boolean
   private readonly store: SavedDatabaseConnections
@@ -216,6 +217,7 @@ export class ConnectionService {
   constructor(options?: ConnectionServiceOptions)
   constructor(sessionValid?: (session: string) => boolean, storageDirectory?: string, workerUrl?: URL, protector?: PasswordProtector, executions?: ExecutionStore, templates?: SqlTemplateStore, workerFactory?: (url: URL) => Worker, warmOptions?: { enabled?: boolean; maxIdle?: number; idleMs?: number })
   constructor(first?: ConnectionServiceOptions | ((session: string) => boolean), storageDirectory?: string, workerUrl?: URL, protector?: PasswordProtector, executions?: ExecutionStore, templates?: SqlTemplateStore, workerFactory?: (url: URL) => Worker, warmOptions?: { enabled?: boolean; maxIdle?: number; idleMs?: number }) {
+    const facade = this
     // 首参为对象时走具名 options（生产入口）；为函数/缺省时兼容既有位置参数（测试与旧调用）。
     const options: ConnectionServiceOptions = first !== null && typeof first === 'object'
       ? first
@@ -234,6 +236,36 @@ export class ConnectionService {
     this.templates = options.templates || new SqlTemplateStore(this.store.root)
     this.knowledge = new KnowledgeService(this.templates)
     this.navicatSources = new NavicatSourceStore(this.store.root)
+    this.imports = new ConnectionImport({
+      closed: () => this.#closed,
+      ensure: () => this.ensure(),
+      folders: () => this.#folders,
+      structureRevision: () => this.#structureRevision,
+      commit: (rows, folders, structural) => this.commitConnections(rows, folders, structural),
+      snapshot: () => this.snapshot(),
+      state: id => this.state(id),
+      disconnect: id => this.disconnect(id),
+      navicatSources: this.navicatSources,
+      templates: this.templates,
+      dispatchKnowledge: async (dialect, connectionId, body) => this.knowledge.dispatch(dialect, connectionId, body),
+    })
+    this.workspace = new ConnectionWorkspaceProjection({
+      closed: () => this.#closed,
+      ensure: () => this.ensure(),
+      layout: rows => this.#layout(rows),
+      bump: () => this.#bump(),
+      entry: id => this.#entry(id),
+      liveConnection: id => this.#entry(id)?.connection ?? this.#runtime.get(id)?.lastConnection,
+      project: (row, layout, records, include) => this.#projectConnection(row, layout, records, include),
+      executions: this.#executions,
+      conversations: this.conversations,
+      get folders() { return facade.#folders },
+      passwordStorage: this.store.passwordStorage,
+      get revision() { return facade.#revision },
+      get structureRevision() { return facade.#structureRevision },
+      getLastActiveId: () => this.#lastActiveId,
+      commit: (rows, folders, structural) => this.commitConnections(rows, folders, structural),
+    })
     this.documents = new ExecutionDocumentService({
       binding: (id, generation) => {
         if (this.#closed) throw new Error('插件已关闭。')
@@ -251,21 +283,10 @@ export class ConnectionService {
     })
     this.workerUrl = resolvedWorkerUrl
   }
-  list(): Connection[] {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = this.ensure()
-    const layout = this.#layout(rows)
-    // 二层读模型：一次建索引，逐连接只看自己的记录；不带 sharedQuery.sql，供 AI 状态/编辑器视图使用。
-    const byConnection = this.#executions?.recordsByConnection() || new Map()
-    return [...rows.values()].map(row => this.#projectConnection(row, layout, byConnection.get(row.id) || [], false))
-  }
-  /** 一层读模型：身份与运行态，不碰 layout、不碰执行记录。AI 路由只需要这些字段。 */
-  refs(): ConnectionRef[] {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = this.ensure()
-    const lastActiveId = this.conversations.peekLastActiveId() ?? this.#lastActiveId
-    return [...rows.values()].map(row => toConnectionRef(row, this.#entry(row.id)?.connection ?? this.#runtime.get(row.id)?.lastConnection, row.id === lastActiveId))
-  }
+  list(): Connection[] { return this.workspace.list() }
+  refs(): ConnectionRef[] { return this.workspace.refs() }
+  snapshot(includeSharedQuery = true) { return this.workspace.snapshot(includeSharedQuery) }
+  state(id: string) { return this.workspace.state(id) }
   connectionSettings(id:string) {
     if(this.#closed)throw new Error('插件已关闭。')
     const row=this.ensure().get(id)
@@ -295,150 +316,16 @@ export class ConnectionService {
     const live = this.#entry(row.id)?.connection ?? runtime?.lastConnection
     return { ...toConnectionView(row, live, layout.workbenches[row.id], this.#lastRunForView(row.id, records), { includeSharedQuerySql }), lifecycle: projection ? { ...projection } : undefined, recoveryPaused: runtime?.recoveryPaused, closing: runtime?.closing, recentFault: runtime?.recentFault ? {...runtime.recentFault} : undefined }
   }
-  snapshot(includeSharedQuery = true): DatabaseWorkspaceSnapshot {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = this.ensure()
-    const layout = this.#layout(rows)
-    // lastRun 由执行记录现算后补进公共投影：与 getSharedQuery 同源，一次快照只建一次按连接索引。
-    const byConnection = this.#executions?.recordsByConnection() || new Map()
-    return {
-      connections: [...rows.values()].map(row => this.#projectConnection(row, layout, byConnection.get(row.id) || [], includeSharedQuery)),
-      ...(this.#folders.length ? { folders: this.#folders.map(folder => ({ ...folder })) } : {}),
-      lastActiveId: layout.lastActiveId && rows.has(layout.lastActiveId) ? layout.lastActiveId : undefined,
-      ...(layout.tabs?.length ? { tabs: layout.tabs } : {}),
-      ...(layout.activeTabId ? { activeTabId: layout.activeTabId } : {}),
-      passwordStorage: this.store.passwordStorage,
-      revision: this.#revision,
-      structureRevision: this.#structureRevision,
-    }
-  }
-  state(id: string): ConnectionStateReceipt {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = this.ensure()
-    const row = rows.get(id)
-    const connection = row ? this.#projectConnection(row, this.#layout(rows), this.#executions?.recordsFor(id) || []) : undefined
-    return { ...(connection ? { connection } : {}), revision:this.#revision, structureRevision:this.#structureRevision }
-  }
-  importConnections(items: unknown): {
-    created: ReturnType<typeof publicConnection>[]
-    skipped: { name: string; host: string; port?: number; username: string; database: string; reason: 'duplicate' | 'invalid'; message?: string }[]
-  } {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = new Map(structuredClone([...this.ensure()]))
-    const result = reconcileImportConnections(items, rows)
-    if (result.created.length) { this.commitConnections(result.nextRows, this.#folders, true) }
-    return { created: result.created.map(row => publicConnection(row)), skipped: result.skipped }
-  }
-  /** 扫描 Navicat 并对账：标注新增/更新/未变化/冲突，以及源已移除的条目。 */
-  async navicatScan(): Promise<NavicatScanResult> {
-    const scan = await scanNavicatConnections()
-    if (!scan.supported || (!scan.items.length && !scan.queries.length)) return scan
-    return reconcileNavicatScan(scan, [...this.ensure().values()], this.#folders, this.navicatSources.load(), this.#importLookup())
-  }
-  /** 重复导入的对账落盘：新增、原地更新；冲突与源已移除只提示。 */
-  async syncNavicat(items: unknown): Promise<{
-    created: ReturnType<typeof publicConnection>[]
-    updated: ReturnType<typeof publicConnection>[]
-    unchanged: number
-    foldersCreated: number
-    skipped: { name: string; host: string; port?: number; username: string; database: string; reason: 'duplicate' | 'conflict' | 'invalid'; message?: string }[]
-  }> {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = new Map(structuredClone([...this.ensure()]))
-    const result = reconcileSyncNavicat(items, rows, structuredClone(this.#folders), this.navicatSources.load())
-    if (result.created.length || result.updated.length || result.foldersCreated) this.commitConnections(result.nextRows, result.nextFolders, result.created.length > 0 || result.foldersCreated > 0)
-    this.navicatSources.save(result.nextMapping)
-    // 登录要素变化后断掉旧会话，避免界面显示新配置却仍用旧主机。
-    for (const id of result.loginChangedIds) {
-      if (!this.#entry(id)?.connection.live) continue
-      try { await this.disconnect(id) } catch { /* 已离线 */ }
-    }
-    return { created: result.created.map(row => publicConnection(row)), updated: result.updated.map(row => publicConnection(row)), unchanged: result.unchanged, foldersCreated: result.foldersCreated, skipped: result.skipped }
-  }
-  /** 导入/扫描共用的模板查找端口：只读模板存储，不写。 */
-  #importLookup(): ImportLookup {
-    return {
-      templateGet: id => this.templates.get(id, true),
-      queryEntry: (connectionId, dialect, title, schema) => {
-        const summary = this.templates.search(title, dialect, connectionId).find(item => item.title === title && (item.schema || '') === schema)
-        return summary ? this.templates.get(summary.id, true) : undefined
-      },
-    }
-  }
-  /** 把 Navicat 查询写入当前连接的「查询」列表；内容变化时新增版本而不是覆盖。 */
-  async importQueries(items: unknown): Promise<{
-    imported: { name: string; connectionName: string; merged: boolean; version: number }[]
-    unchanged: { name: string; connectionName: string; version: number }[]
-    skipped: { name: string; connectionName: string; message: string }[]
-  }> {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const result = await reconcileImportQueries(items, [...this.ensure().values()], this.navicatSources.load(),
-      (dialect, connectionId, body) => this.knowledge.dispatch(dialect, connectionId, body) as Promise<{ id?: unknown; title?: unknown; merged?: unknown; version?: unknown }>,
-      this.#importLookup())
-    if (result.mappingChanged) this.navicatSources.save(result.nextMapping)
-    return { imported: result.imported, unchanged: result.unchanged, skipped: result.skipped }
-  }
-  /** 整理文件夹结构与连接顺序：先完整校验，再一次性落盘。 */
-  organizeWorkspace(input: unknown): DatabaseWorkspaceSnapshot {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const result = applyOrganize(input, this.ensure())
-    this.commitConnections(result.nextRows, result.nextFolders, true)
-    return this.snapshot()
-  }
-  /** 单连接移动：校验操作前修订，只替换目标行，其他连接与文件夹原样保留。 */
-  moveConnection(input: unknown): ConnectionStateReceipt {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const result = applyMove(input, this.ensure(), this.#folders, this.#structureRevision)
-    if (!result.unchanged) this.commitConnections(result.nextRows, this.#folders, true)
-    return this.state(result.id)
-  }
-  activate(id?: string): void {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = this.ensure()
-    if (id && !rows.has(id)) throw new Error('连接不存在。')
-    const layout = this.#layout(rows)
-    layout.lastActiveId = id || null
-    this.conversations.save(layout, new Set(rows.keys()))
-    this.#bump()
-  }
-  /** 工作台级页签：与连接无关，整份替换。指向已删除连接的页签不在这里清理。 */
-  saveWorkbenchTabs(input: unknown): { tabs: PersistedWorkbenchTab[]; activeTabId?: string } {
-    if (this.#closed) throw new Error('插件已关闭。')
-    const rows = this.ensure()
-    const layout = this.#layout(rows)
-    const source = input && typeof input === 'object' ? input as { tabs?: unknown; activeTabId?: unknown } : {}
-    const tabs = sanitizeWorkbenchTabs(source.tabs)
-    const activeTabId = typeof source.activeTabId === 'string' && tabs.some(tab => tab.id === source.activeTabId) ? source.activeTabId : undefined
-    layout.tabs = tabs
-    layout.activeTabId = activeTabId
-    this.conversations.save(layout, new Set(rows.keys()))
-    this.#bump()
-    return { tabs, ...(activeTabId ? { activeTabId } : {}) }
-  }
-  saveWorkbench(id: string, patch: unknown): ConnectionWorkbench {
-    if (this.#closed || !this.ensure().has(id)) throw new Error('连接不存在。')
-    const rows = this.#rows!
-    const incoming = patch && typeof patch === 'object' ? patch as ConnectionWorkbench : {}
-    if (Object.hasOwn(incoming, 'visibleSchemas')) throw new Error('请单独保存共享过滤设置。')
-    const { sharedQuery: _ignored, aiDocument: _document, aiCollab: _legacy, ...rest } = incoming
-    const current = this.#layout(rows)
-    // 浏览器不能覆盖文档与旧模型字段；旧字段随 spread 原样保留。
-    const workbench = sanitizeConversationWorkbench({ ...current.workbenches[id], ...rest })
-    current.workbenches[id] = workbench
-    this.conversations.save(current, new Set(rows.keys()))
-    return publicConnection(this.#rows!.get(id)!, undefined, workbench).workbench || workbench
-  }
-  saveVisibleSchemas(id: string, value: unknown): ConnectionWorkbench {
-    if (this.#closed || !this.ensure().has(id)) throw new Error('连接不存在。')
-    const candidate = new Map(this.ensure())
-    const next = { ...candidate.get(id)! }
-    const visible = coerceVisibleSchemas(value)
-    if (visible.length) next.visibleSchemas = visible
-    else delete next.visibleSchemas
-    candidate.set(id, next)
-    this.commitConnections(candidate)
-    return publicConnection(next, undefined, this.#layout(candidate).workbenches[id]).workbench || {}
-  }
+  importConnections(items: unknown) { return this.imports.importConnections(items) }
+  navicatScan() { return this.imports.navicatScan() }
+  syncNavicat(items: unknown) { return this.imports.syncNavicat(items) }
+  importQueries(items: unknown) { return this.imports.importQueries(items) }
+  organizeWorkspace(input: unknown) { return this.imports.organizeWorkspace(input) }
+  moveConnection(input: unknown) { return this.imports.moveConnection(input) }
+  activate(id?: string): void { this.workspace.activate(id) }
+  saveWorkbenchTabs(input: unknown) { return this.workspace.saveWorkbenchTabs(input) }
+  saveWorkbench(id: string, patch: unknown) { return this.workspace.saveWorkbench(id, patch) }
+  saveVisibleSchemas(id: string, value: unknown) { return this.workspace.saveVisibleSchemas(id, value) }
   get storageDegraded(): boolean { return this.conversations.storageDegraded }
   getSharedQuery(id: string): SharedQuery {
     const d = this.getExecutionDocument(id)
