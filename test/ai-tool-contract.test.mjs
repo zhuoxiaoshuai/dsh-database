@@ -92,8 +92,9 @@ test('worker 回执与宿主还原都必须保留 errno/sqlState', () => {
   assert.match(worker, /errno:\s*error\?\.errno/)
   assert.match(worker, /sqlState:\s*error\?\.sqlState/)
   const service = readFileSync(new URL('../src/host/connection-service.ts', import.meta.url), 'utf8')
-  assert.match(service, /errno:\s*reply\.errno/)
-  assert.match(service, /sqlState:\s*reply\.sqlState/)
+  const gateway = readFileSync(new URL('../src/host/connection-catalog-gateway.ts', import.meta.url), 'utf8')
+  assert.match(gateway, /errno:\s*reply\.errno/)
+  assert.match(gateway, /sqlState:\s*reply\.sqlState/)
 })
 
 test('家族自回的 ok:false（多语句部分失败）也带执行回执', () => {

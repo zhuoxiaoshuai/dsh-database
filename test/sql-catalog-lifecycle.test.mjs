@@ -118,8 +118,8 @@ test('catalog keeps captured target and remains usable after human control or ed
 
 test('cancellation between MySQL table and indexes prevents the second request', async t => {
   const f = await fixture(t), abort = new AbortController()
-  const original = f.service.catalog.bind(f.service)
-  f.service.catalog = async (...args) => { const result = await original(...args); if (args[2].kind === 'table') abort.abort(); return result }
+  const original = f.service.catalogGateway.catalog.bind(f.service.catalogGateway)
+  f.service.catalogGateway.catalog = async (...args) => { const result = await original(...args); if (args[2].kind === 'table') abort.abort(); return result }
   await assert.rejects(f.run({ kind: 'table', table: 'records' }, abort.signal), /未知/)
   assert.equal(f.dispatched().length, 1)
   const record = f.executions.list('owner')[0]

@@ -365,6 +365,7 @@ test('every connection API action is registered in a scope', async () => {
 
 test('manual SQL preflight lives in one place', () => {
   const text = read('src/host/connection-service.ts')
-  assert.match(text, /#preflightManualDispatch/)
-  assert.match(text, /action !== 'manual-query'/)
+  const gateway = read('src/host/connection-catalog-gateway.ts')
+  assert.match(gateway, /preflightManualDispatch/)
+  assert.match(gateway, /action !== 'manual-query'/)
 })
