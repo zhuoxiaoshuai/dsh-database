@@ -1,7 +1,9 @@
 import { SQL_CATALOG_MAX_OFFSET } from '../../shared/limits.ts'
-import { isAbortError, isCatalogView, supportsTableStats, type CatalogResult, type Connection, type TableStatsResult, type WorkspaceBridge } from '../../shared/workbench.ts'
+import { isCatalogView, supportsTableStats, type CatalogResult, type Connection, type WorkspaceBridge } from '../../shared/workbench.ts'
 import { resolvePrimaryKeys } from '../../shared/primary-keys.ts'
 import { anySignal } from '../../shared/abort-signal.ts'
+import { aborted, describeCatalogError, isOversizeDetailError, restoreCancelled, unrefTimer, type LoadOptions, type LoadState, type LoadTask } from './schema-cache-support.ts'
+import { SchemaStats, type TableStats, type TableStatsLoadState } from './schema-stats.ts'
 
 export type CachedTable = {
   name: string
@@ -11,25 +13,9 @@ export type CachedTable = {
 }
 
 export type CachedDetail = CatalogResult & { primaryKeys: string[] }
-export type TableStats = TableStatsResult['items'][number]
+export type { TableStats } from './schema-stats.ts'
 
 type PrefetchJob = { key: string; connection: Connection; work(signal: AbortSignal): Promise<void>; controller: AbortController }
-
-type LoadTask<T> = {controller:AbortController; promise:Promise<T>; waiters:number; settled:boolean}
-type LoadOptions = {refresh?:boolean;signal?:AbortSignal;background?:boolean;batched?:boolean;quiet?:boolean;detailScope?:'keys'|'full'}
-type LoadState<T> = { status: 'loading' | 'ready' | 'error'; value?: T; error?: string; epoch: number; promise?: Promise<void>; failedAt?: number; task?: LoadTask<T>; partial?: boolean; stale?: boolean; refreshing?: boolean }
-type StatsQueue = { connection: Connection; schema: string; pending: string[]; running: boolean; attempts: number }
-
-function restoreCancelled<T>(map: Map<string, LoadState<T>>): void {
-  for (const [key, entry] of map) {
-    if (!entry.task) continue
-    entry.task.controller.abort()
-    // Some bridges do not reject promptly on abort. Restore the visible snapshot now;
-    // a late rejection is ignored because the cancelled task is no longer current.
-    if (entry.value !== undefined) map.set(key, { ...entry, status: 'ready', task: undefined, refreshing: false })
-    else map.delete(key)
-  }
-}
 
 export type SchemaCacheOptions = {
   now?(): number
@@ -41,64 +27,12 @@ export type SchemaCacheOptions = {
 }
 
 const DEFAULT_ERROR_BACKOFF_MS = 8000
-/** 把目录读取失败分成可操作的三类：超时 / 权限 / 连接中断。UI 直接展示分类后的文案。 */
-function describeCatalogError(error: unknown, fallback: string): string {
-  const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
-  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  // TiDB 的 PD 抖动是瞬时错误（语句未执行），优先于普通超时单独提示，避免用户误以为是库挂了。
-  if (/PD server timeout|tikv:9001/i.test(message)) return `TiDB 集群 PD 响应超时（数据库侧短时不可用），已保留读到的表，请稍后重试。${message ? `（${message}）` : ''}`
-  if (code === 'connection_timeout' || /超时|timeout|timed out|deadline/i.test(message)) return `读取元数据超时，数据库响应过慢。${message ? `（${message}）` : ''}`
-  if (/denied|not allowed|权限|1142|1044|1045/i.test(message)) return `没有读取该库元数据的权限。${message ? `（${message}）` : ''}`
-  if (code === 'connection_closed' || code === 'connection_offline' || /连接已(关闭|中断|变化)|Connection lost|gone away|ECONNRESET|ECONNREFUSED|2006|2013/i.test(message)) return `数据库连接已中断，请重新连接。${message ? `（${message}）` : ''}`
-  return message || fallback
-}
-/** Host 元数据回执上限是 1 MiB；整表详情超限时补全退化为纯列读取。 */
-const OVERSIZE_DETAIL_ERROR = /超过\s*1\s*MiB/
-function isOversizeDetailError(error: unknown): boolean {
-  return error instanceof Error && OVERSIZE_DETAIL_ERROR.test(error.message)
-}
 /** 目录预取并发上限；对象搜索复用同一条上限，避免为了快而抬高并发。 */
 export const DEFAULT_PREFETCH_CONCURRENCY = 4
 const DEFAULT_EMIT_COALESCE_MS = 120
-/** 统计批大小按回执字节自适应：超过上限就减半，避免一次性拉回大回执。 */
-const STATS_BATCH_SIZE = 100
-const STATS_REPLY_LIMIT_BYTES = 256 * 1024
-const STATS_YIELD_MS = 200
-/** 统计延后：首屏只排可见数量（约一屏），其余按空闲窗口分批补，避免表列表一到就全量排队。 */
-const STATS_FIRST_SCREEN = 24
-const STATS_CHUNK_SIZE = 96
-const STATS_CHUNK_POLL_MS = 200
-/** 视口优先：同一合并窗口内的可见行合成一条统计请求，插到空闲批次前面。 */
-const VIEWPORT_COALESCE_MS = 60
 /** 后台补全重试上限：同一批统计 / 同一张表的列结构最多尝试 3 次，之后把错误留在状态里。 */
 const COMPLETION_ATTEMPTS = 3
-const STATS_RETRY_MS = 500
 const COLUMN_RETRY_MS = 400
-const STATS_ENCODER = new TextEncoder()
-
-function statsReplyBytes(reply: unknown): number {
-  try { return STATS_ENCODER.encode(JSON.stringify(reply)).byteLength } catch { return 0 }
-}
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
-  if (typeof timer === 'object' && timer && 'unref' in timer) (timer as NodeJS.Timeout).unref()
-}
-
-/** 空闲窗口：浏览器用 requestIdleCallback，其余环境退化为 200ms 定时；返回取消函数。 */
-function idleWindow(run: () => void): () => void {
-  const scope = globalThis as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }
-  if (typeof scope.requestIdleCallback === 'function') {
-    const id = scope.requestIdleCallback(run, { timeout: 1200 })
-    return () => scope.cancelIdleCallback?.(id)
-  }
-  return delayTimer(run, 200)
-}
-
-function delayTimer(run: () => void, ms: number): () => void {
-  const timer = setTimeout(run, ms)
-  unrefTimer(timer)
-  return () => clearTimeout(timer)
-}
 
 export class SchemaCache {
   #schemas = new Map<string, LoadState<Record<string, unknown>[]>>()
@@ -106,12 +40,9 @@ export class SchemaCache {
   #tables = new Map<string, LoadState<CachedTable[]>>()
   #columns = new Map<string, LoadState<CatalogResult>>()
   #details = new Map<string, LoadState<CachedDetail>>()
-  #stats = new Map<string, LoadState<TableStats>>()
-  #statsQueues = new Map<string, StatsQueue>()
-  #visibleLanes = new Map<string, { connection: Connection; schema: string; names: Set<string>; timer?: ReturnType<typeof setTimeout> }>()
+  #statsModel: SchemaStats
   #listeners = new Set<() => void>()
   #catalog: NonNullable<WorkspaceBridge['catalog']>
-  #tableStats?: NonNullable<WorkspaceBridge['tableStats']>
   #now: () => number
   #errorBackoffMs: number
   #prefetchConcurrency: number
@@ -127,19 +58,26 @@ export class SchemaCache {
   #generationRankSeq = 0
   #requests = new Map<string, Set<AbortController>>()
   #emitTimer: ReturnType<typeof setTimeout> | undefined
-  #statsActive = false
-  /** 统计泵的牌号：cancelPending 换牌后，旧泵迟到的 finally 不得回收新泵的占位。 */
-  #statsPumpSeq = 0
-  #statsEpoch = 0
-  #statsRevision = 0
-  #foregroundAt = 0
+  #loadEpoch = 0
   constructor(catalog: NonNullable<WorkspaceBridge['catalog']>, options: SchemaCacheOptions = {}) {
     this.#catalog = catalog
-    this.#tableStats = options.tableStats
     this.#now = options.now || Date.now
     this.#errorBackoffMs = options.errorBackoffMs ?? DEFAULT_ERROR_BACKOFF_MS
     this.#prefetchConcurrency = Math.max(1, options.prefetchConcurrency ?? DEFAULT_PREFETCH_CONCURRENCY)
     this.#emitCoalesceMs = options.emitCoalesceMs ?? DEFAULT_EMIT_COALESCE_MS
+    this.#statsModel = new SchemaStats({
+      tableStats: options.tableStats,
+      now: () => this.#now(),
+      generationKey: connection => this.#generationKey(connection),
+      tablesKey: (connection, schema) => this.#tablesKey(connection, schema),
+      detailKey: (connection, schema, table) => this.#detailKey(connection, schema, table),
+      isRetired: generation => this.#retired.has(generation),
+      inBackoff: state => this.#inBackoff(state),
+      emit: () => this.#emit(),
+      emitSoon: () => this.#emitSoon(),
+      mergeComments: (connection, schema, byName) => this.#mergeComments(connection, schema, byName),
+      nextEpoch: () => ++this.#loadEpoch,
+    })
   }
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener)
@@ -188,13 +126,10 @@ export class SchemaCache {
     }
     this.#markGeneration(gen)
     this.#currentGeneration.set(connection.id, gen)
-    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns, this.#stats] as const) {
+    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns] as const) {
       for (const key of [...map.keys()]) {
         if (key.startsWith(prefix) && key !== gen && !key.startsWith(gen + '\0')) map.delete(key)
       }
-    }
-    for (const key of [...this.#statsQueues.keys()]) {
-      if (key.startsWith(prefix) && key !== gen && !key.startsWith(gen + '\0')) this.#statsQueues.delete(key)
     }
   }
   #inBackoff(state: LoadState<unknown> | undefined): boolean {
@@ -233,47 +168,21 @@ export class SchemaCache {
     return this.#columns.get(this.#detailKey(connection, schema, table))
   }
   statsSnapshot(connection: Connection, schema: string, table: string): TableStats | undefined {
-    return this.#stats.get(this.#detailKey(connection, schema, table))?.value
+    return this.#statsModel.statsSnapshot(connection, schema, table)
   }
   /** UI 三态依据：undefined=未知，loading=加载中，ready+value=真实值（0 也是真实值）。 */
-  statsStatus(connection: Connection, schema: string, table: string): LoadState<TableStats> | undefined {
-    return this.#stats.get(this.#detailKey(connection, schema, table))
+  statsStatus(connection: Connection, schema: string, table: string): TableStatsLoadState | undefined {
+    return this.#statsModel.statsStatus(connection, schema, table)
   }
-  statsRevision(): number { return this.#statsRevision }
+  statsRevision(): number { return this.#statsModel.statsRevision() }
   /**
    * 后台表统计：按 schema 排队、每批 100 表、可插队、全局最多 1 批在飞。
    * 不占用 catalog 的 exclusive 通道，也不会让未知统计冒充 0。
    */
   loadTableStats(connection: Connection, schema: string, tables: readonly string[], options: { priority?: boolean; force?: boolean } = {}): void {
-    if (!schema || !tables.length || !this.#tableStats || !supportsTableStats(connection.dialect)) return
+    if (!schema || !tables.length || !supportsTableStats(connection.dialect)) return
     try { this.#prune(connection) } catch { return }
-    const queueKey = this.#tablesKey(connection, schema)
-    let queue = this.#statsQueues.get(queueKey)
-    if (!queue) { queue = { connection, schema, pending: [], running: false, attempts: 0 }; this.#statsQueues.set(queueKey, queue) }
-    const queued = new Set(queue.pending.map(name => name.toLowerCase()))
-    const added: string[] = []
-    for (const raw of tables) {
-      const name = String(raw || '').trim()
-      if (!name) continue
-      const lower = name.toLowerCase()
-      if (added.some(item => item.toLowerCase() === lower)) continue
-      const state = this.#stats.get(this.#detailKey(connection, schema, name))
-      // force 用于用户点错误图标重试：绕过 8s 退避，但已成功/在飞的行依旧不动。
-      if (state?.status === 'ready' || state?.status === 'loading' || (!options.force && this.#inBackoff(state))) continue
-      // 先占位 loading，UI 显示“统计加载中”而不是把未知渲染成 0。
-      this.#stats.set(this.#detailKey(connection, schema, name), { status: 'loading', epoch: ++this.#statsEpoch })
-      if (!queued.has(lower)) added.push(name)
-    }
-    if (options.priority) {
-      const focused = new Set(tables.map(name => String(name).toLowerCase()))
-      queue.pending = [...queue.pending.filter(name => focused.has(name.toLowerCase())), ...queue.pending.filter(name => !focused.has(name.toLowerCase()))]
-    }
-    queue.pending.push(...added)
-    if (added.length || options.priority) {
-      this.#statsRevision += 1
-      this.#emitSoon()
-      void this.#pumpStats(queueKey)
-    }
+    this.#statsModel.loadTableStats(connection, schema, tables, options)
   }
   /**
    * 统计延后调度：表列表到达后不再全量排队。首屏只排约一屏的可见表，其余在空闲窗口按批补，
@@ -281,141 +190,14 @@ export class SchemaCache {
    * 取消只停止后续分批，已入队的批次会继续完成，因此不会留下永远转圈的行。
    */
   deferTableStats(connection: Connection, schema: string, tables: readonly string[], options: { first?: number; chunk?: number; idle?: (run: () => void) => () => void } = {}): () => void {
-    if (!schema || !tables.length || !this.#tableStats || !supportsTableStats(connection.dialect)) return () => {}
-    const names: string[] = []
-    const seen = new Set<string>()
-    for (const raw of tables) {
-      const name = String(raw || '').trim()
-      const lower = name.toLowerCase()
-      if (!name || seen.has(lower)) continue
-      seen.add(lower)
-      names.push(name)
-    }
-    if (!names.length) return () => {}
-    const first = Math.max(0, options.first ?? STATS_FIRST_SCREEN)
-    const chunk = Math.max(1, options.chunk ?? STATS_CHUNK_SIZE)
-    const idle = options.idle ?? idleWindow
-    let cancelled = false
-    let cancelWait: (() => void) | undefined
-    let cursor = 0
-    let size = first > 0 ? first : chunk
-    const waitSettled = (batch: string[], next: () => void): void => {
-      cancelWait = delayTimer(() => {
-        if (cancelled) return
-        if (batch.some(name => this.statsStatus(connection, schema, name)?.status === 'loading')) { waitSettled(batch, next); return }
-        next()
-      }, STATS_CHUNK_POLL_MS)
-    }
-    const step = (): void => {
-      if (cancelled || cursor >= names.length) return
-      const batch = names.slice(cursor, cursor + size)
-      cursor += batch.length
-      size = chunk
-      this.loadTableStats(connection, schema, batch)
-      waitSettled(batch, step)
-    }
-    cancelWait = idle(step)
-    return () => {
-      cancelled = true
-      cancelWait?.()
-      cancelWait = undefined
-    }
+    return this.#statsModel.deferTableStats(connection, schema, tables, options)
   }
   /**
    * 视口优先：行进入视口就补该表统计，并以 priority 插到空闲批次前面。
    * 同一合并窗口（60ms）内的多次可见回调合成一条统计语句，滚动时不会一行一条。
    */
   prioritizeTableStats(connection: Connection, schema: string, tables: readonly string[]): void {
-    if (!schema || !tables.length || !this.#tableStats || !supportsTableStats(connection.dialect)) return
-    const key = this.#tablesKey(connection, schema)
-    let lane = this.#visibleLanes.get(key)
-    if (!lane) { lane = { connection, schema, names: new Set() }; this.#visibleLanes.set(key, lane) }
-    for (const raw of tables) { const name = String(raw || '').trim(); if (name) lane.names.add(name) }
-    if (lane.timer) return
-    lane.timer = setTimeout(() => {
-      lane.timer = undefined
-      const names = [...lane.names]
-      lane.names.clear()
-      if (names.length) this.loadTableStats(lane.connection, lane.schema, names, { priority: true })
-    }, VIEWPORT_COALESCE_MS)
-    unrefTimer(lane.timer)
-  }
-  async #pumpStats(queueKey: string): Promise<void> {
-    if (this.#statsActive) return
-    const queue = this.#statsQueues.get(queueKey)
-    if (!queue || queue.running || !queue.pending.length || !this.#tableStats) return
-    this.#statsActive = true
-    queue.running = true
-    const pump = ++this.#statsPumpSeq
-    let batchSize = STATS_BATCH_SIZE
-    try {
-      while (queue.pending.length) {
-        if (this.#statsQueues.get(queueKey) !== queue || this.#retired.has(this.#generationKey(queue.connection))) return
-        // 批间让路：前台目录请求静默 200ms 后才发下一批。
-        const waitMs = this.#foregroundAt + STATS_YIELD_MS - this.#now()
-        if (waitMs > 0) await new Promise<void>(resolve => { const timer = setTimeout(resolve, waitMs); unrefTimer(timer) })
-        if (this.#statsQueues.get(queueKey) !== queue) return
-        const batch = queue.pending.splice(0, batchSize)
-        const epoch = ++this.#statsEpoch
-        let reply: TableStatsResult
-        try {
-          reply = await this.#tableStats(queue.connection, { schema: queue.schema, tables: batch })
-        } catch (error) {
-          if (this.#statsQueues.get(queueKey) !== queue) return
-          queue.attempts += 1
-          // 补全最多尝试 3 次：还失败就写错误状态并停止，不静默丢弃、也不无限重试。
-          if (queue.attempts < COMPLETION_ATTEMPTS && !this.#retired.has(this.#generationKey(queue.connection))) {
-            // 失败后按「已失败批次的一半」重试：同一批整包重发只会把同一个超时再撞三次，拆小才有机会过。
-            batchSize = Math.max(1, Math.min(batchSize, Math.ceil(batch.length / 2)))
-            queue.pending.unshift(...batch)
-            this.#statsRevision += 1
-            this.#emitSoon()
-            await new Promise<void>(resolve => { const timer = setTimeout(resolve, STATS_RETRY_MS * queue.attempts); unrefTimer(timer) })
-            continue
-          }
-          for (const name of batch) {
-            const key = this.#detailKey(queue.connection, queue.schema, name)
-            if (this.#stats.get(key)?.status === 'ready') continue
-            this.#stats.set(key, { status: 'error', epoch, failedAt: this.#now(), error: error instanceof Error ? error.message : '无法读取表统计' })
-          }
-          queue.pending = []
-          queue.attempts = 0
-          this.#statsRevision += 1
-          this.#emit()
-          return
-        }
-        if (this.#statsQueues.get(queueKey) !== queue || this.#retired.has(this.#generationKey(queue.connection))) return
-        const byName = new Map<string, TableStats>()
-        for (const row of reply.items || []) { const name = String(row?.name || '').toLowerCase(); if (name) byName.set(name, row) }
-        for (const name of batch) {
-          const key = this.#detailKey(queue.connection, queue.schema, name)
-          const state = this.#stats.get(key)
-          if (state && state.epoch > epoch) continue
-          const value = byName.get(name.toLowerCase())
-          this.#stats.set(key, { status: 'ready', value, epoch })
-        }
-        this.#mergeComments(queue.connection, queue.schema, byName)
-        queue.attempts = 0
-        if (statsReplyBytes(reply) > STATS_REPLY_LIMIT_BYTES && batchSize > 1) batchSize = Math.max(1, Math.floor(batchSize / 2))
-        this.#statsRevision += 1
-        this.#emitSoon()
-        // 批间让出事件循环，避免后台统计挤占前台列补全。
-        await new Promise<void>(resolve => { const timer = setTimeout(resolve, 0); unrefTimer(timer) })
-      }
-    } finally {
-      queue.running = false
-      // 只有当前这一泵能释放占位：cancelPending 之后旧泵的 await 才返回，
-      // 若无条件置 false，就会把新泵的「在飞」清掉，放行第二个、第三个泵同时打统计。
-      if (pump === this.#statsPumpSeq) {
-        this.#statsActive = false
-        if (this.#statsQueues.get(queueKey) === queue && queue.pending.length) void this.#pumpStats(queueKey)
-        else this.#drainStats()
-      }
-    }
-  }
-  #drainStats(): void {
-    if (this.#statsActive) return
-    for (const [key, queue] of this.#statsQueues) if (queue.pending.length) { void this.#pumpStats(key); return }
+    this.#statsModel.prioritizeTableStats(connection, schema, tables)
   }
   /** SHOW FULL TABLES 不给注释：统计通道（SHOW TABLE STATUS）补到时就地更新，拿不到就保留原值。 */
   #mergeComments(connection: Connection, schema: string, byName: Map<string, TableStats>): void {
@@ -469,7 +251,6 @@ export class SchemaCache {
       }
     }
   }
-  #loadEpoch = 0
   cancelPending(): void {
     this.#jobs = []
     restoreCancelled(this.#schemas)
@@ -480,10 +261,7 @@ export class SchemaCache {
     for (const job of this.#running) job.controller.abort()
     for (const requests of this.#requests.values()) for (const controller of requests) controller.abort()
     // 统计批次不强杀在飞请求：清空队列后，回包会因队列身份不匹配被丢弃。
-    // 换牌后旧泵的 finally 不再回收占位，新请求可以立刻起一个新泵，不会叠出第三个。
-    this.#statsQueues.clear()
-    this.#statsPumpSeq++
-    this.#statsActive = false
+    this.#statsModel.cancelPending()
     if (this.#emitTimer) {clearTimeout(this.#emitTimer); this.#emitTimer = undefined}
   }
   readiness(connection: Connection, schema: string): {
@@ -522,24 +300,23 @@ export class SchemaCache {
   }
   #retireGeneration(key: string): void {
     this.#retired.add(key)
-    for (const map of [this.#schemas,this.#summaries,this.#tables,this.#details,this.#columns,this.#stats]) for (const [entryKey,entry] of map) if(entryKey===key||entryKey.startsWith(key+'\0')) entry.task?.controller.abort()
+    for (const map of [this.#schemas,this.#summaries,this.#tables,this.#details,this.#columns]) for (const [entryKey,entry] of map) if(entryKey===key||entryKey.startsWith(key+'\0')) entry.task?.controller.abort()
     this.#jobs = this.#jobs.filter(job => this.#generationKey(job.connection) !== key)
     for (const job of this.#running) if (this.#generationKey(job.connection) === key) job.controller.abort()
     for (const controller of this.#requests.get(key) || []) controller.abort()
     // 统计层按 generation 取消：删除队列即可，在飞批次回包会被身份校验丢弃。
-    for (const queueKey of [...this.#statsQueues.keys()]) if (queueKey.startsWith(key + '\0')) this.#statsQueues.delete(queueKey)
-    this.#statsRevision += 1
+    this.#statsModel.retireGeneration(key)
     this.#drainPrefetch()
   }
   #aborted(error: unknown, signal?: AbortSignal): boolean {
-    return isAbortError(error, signal)
+    return aborted(error, signal)
   }
   #throwIfAborted(signal?: AbortSignal): void {
     if (!signal?.aborted) return
     throw Object.assign(new Error('请求已取消。'), { name: 'AbortError' })
   }
   async #fetchCatalog(connection: Connection, input: Parameters<NonNullable<WorkspaceBridge['catalog']>>[1], signal?: AbortSignal): Promise<CatalogResult> {
-    this.#foregroundAt = this.#now()
+    this.#statsModel.markForeground()
     this.#throwIfAborted(signal)
     const key = this.#generationKey(connection)
     if (this.#retired.has(key)) throw Object.assign(new Error('连接已变化。'), { name: 'AbortError' })
@@ -741,9 +518,7 @@ export class SchemaCache {
     this.#carryMap(this.#tables, from, to)
     this.#carryMap(this.#details, from, to)
     this.#carryMap(this.#columns, from, to)
-    this.#carryMap(this.#stats, from, to)
-    for (const key of [...this.#statsQueues.keys()]) if (key.startsWith(from + '\0')) this.#statsQueues.delete(key)
-    this.#statsRevision += 1
+    this.#statsModel.carryGeneration(from)
   }
   #carryMap<T>(map: Map<string, LoadState<T>>, from: string, to: string): void {
     for (const [key, entry] of [...map]) {
@@ -759,20 +534,17 @@ export class SchemaCache {
     const key = this.#generationKey(connection)
     this.#retireGeneration(key)
     const prefix = key + '\0'
-    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns, this.#stats] as const) {
+    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns] as const) {
       for (const key of [...map.keys()]) if (key.startsWith(prefix) || key === this.#generationKey(connection)) this.#revoke(map as Map<string,LoadState<unknown>>,key)
     }
-    for (const queueKey of [...this.#statsQueues.keys()]) if (queueKey === key || queueKey.startsWith(prefix)) this.#statsQueues.delete(queueKey)
-    this.#statsRevision += 1
+    this.#statsModel.invalidateGeneration(key)
     this.#emit()
   }
   invalidateTable(connection: Connection, schema: string, table: string): void {
     const key = this.#detailKey(connection,schema,table)
     this.#revoke(this.#details,key)
     this.#revoke(this.#columns,key)
-    this.#stats.delete(key)
-    for (const queue of this.#statsQueues.values()) queue.pending = queue.pending.filter(name => name.toLowerCase() !== table.toLowerCase())
-    this.#statsRevision += 1
+    this.#statsModel.invalidateTable(connection,schema,table)
     this.#emit()
   }
 }
