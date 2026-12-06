@@ -8,7 +8,7 @@
 | MySQL | 子集通过（2026-12-05，`test/sql-execution`、`query-policy`） | **FAIL（2026-12-06）** 12/14 项通过；探针旧签名、`EXPLAIN` 拒绝、手工预检均已修，`sit: batch receipts` 已按 unknown 契约对齐并通过；现失败于 `committed receipt faults`（探针异步阻断与整批派发不匹配，非产品缺陷），证据 `artifacts/p2-mysql.log`、`docs/p2-1-findings.md` | 同上（容器 `mysql:8`，实为 8.4.11） | NOT_RUN | NOT_RUN | NOT_RUN |
 | Oracle | 子集通过（2026-12-05，策略/执行相关） | NOT_RUN（`gvenzl/oracle-free:23.26.2-slim` 本机无镜像且 Docker Hub 不可达） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
 | OceanBase Oracle | 未纳入本轮子集 | NOT_RUN（本机无 OB 实例） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
-| Redis | 未纳入本轮子集 | **FAIL（2026-12-06）** 脚本已对齐当前 `ConnectionService` 接口，命令/键/扫描/路由阶段通过，最后卡在“连接尚未完成必要资源初始化”断言，证据 `artifacts/p2-redis.log` | 同上（容器 `redis:7.4-alpine`，摘要 `sha256:7f7d30b7…`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| Redis | 未纳入本轮子集 | **FAIL（2026-12-06）** 脚本已对齐接口；共享 worker 握手资源收集已修，`plain/relay open` 等前序阶段通过，现失败于 relay 取消后的 `disconnect`（清空排队请求抛 `queue_drained`），证据 `docs/p2-1-findings.md` | 同上（容器 `redis:7.4-alpine`，摘要 `sha256:7f7d30b7…`） | NOT_RUN | NOT_RUN | NOT_RUN |
 | Kafka | 未纳入本轮子集 | **FAIL / BLOCKED（2026-12-06）** 主体探针与 inspection/readonly 通过；TLS 组 ACL 用例已确认真正进入 join，broker 返回 `Group authorization failed`，但 KafkaJS 3.x 把它折叠成 `KafkaJSGroupCoordinatorNotFound` 且不保留 cause，产品无法显式映射（上游限制），证据 `docs/p2-1-findings.md` | 同上（容器 `apache/kafka:latest`，摘要与脚本 pin 一致） | NOT_RUN | NOT_RUN | NOT_RUN |
 | Nacos | 未纳入本轮子集 | NOT_RUN（本地有 `nacos/nacos-server:v2.5.1` 镜像，但 `test:nacos-live` 需要外部实例与凭据） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
 
