@@ -9,7 +9,7 @@ import { ConnectionRuntime, type ConnectionEntry as Entry, type ConnectionAttemp
 import { ConnectionScheduler } from './connection-scheduler.ts'
 import { WarmWorkerPool } from './warm-worker-pool.ts'
 import { CatalogPersistStore, catalogPersistKey } from './catalog-persist.ts'
-import { connectionFailure, recoveryDelay } from './connection-failure.mjs'
+import { connectionFailure } from './connection-failure.mjs'
 import type { ConnectionLifecycle, ConnectionStart, ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
 import { Worker } from 'node:worker_threads'
 import { randomUUID, createHash } from 'node:crypto'
@@ -24,6 +24,7 @@ import { normalizeSourceConnection } from './connection-import.ts'
 import { ConnectionImport } from './connection-import-service.ts'
 import { ConnectionWorkspaceProjection } from './connection-workspace-projection.ts'
 import { ConnectionStateStore } from './connection-state-store.ts'
+import { ConnectionRecovery } from './connection-recovery.ts'
 import { NavicatSourceStore } from './navicat-sources.ts'
 import { KnowledgeService } from './knowledge-service.ts'
 import { knowledgeAdmission, legacyTemplateUsage } from './knowledge-admission.ts'
@@ -57,7 +58,7 @@ import { LaneMetrics, resultBytes, workerChannel, type LaneMetric } from './work
 export { connectionFingerprint, validateConnection } from '../shared/connection-input.ts'
 
 import {
-  MAX_LIVE, STABLE_RECOVERY_MS, MAX_AI_STATEMENTS, MAX_READONLY, MAX_GLOBAL_READONLY, MAX_AI_READONLY, MAX_GLOBAL_AI_READONLY,
+  MAX_LIVE, MAX_AI_STATEMENTS, MAX_READONLY, MAX_GLOBAL_READONLY, MAX_AI_READONLY, MAX_GLOBAL_AI_READONLY,
   LIGHTWEIGHT_WORKER_ENTRIES, fail, isRequestScopedResource, isRequestScopedReadOnly,
   workerError, sameLogin, keepVisibleSchemas, sameSavedConnection, waitWhile, workerInitFailureMessage,
   defaultWorkerFactory, lastRunFromExecutions,
@@ -89,6 +90,7 @@ export class ConnectionService {
   #connectionRunning = new Map<string, string>()
   #executions?: ExecutionStore
   private readonly stateStore: ConnectionStateStore
+  private readonly recovery: ConnectionRecovery
   #maintaining = new Set<string>()
   #maintenanceReads = new Set<string>()
   readonly templates: SqlTemplateStore
@@ -139,6 +141,32 @@ export class ConnectionService {
         connectionId: id, generation: this.#entry(id)?.connection.generation,
         revision: document.revision, text: document.text, schema: document.context.schema || '', controller: document.controller,
       }, executionId => this.#executions?.get(executionId, true)?.result),
+    })
+    this.recovery = new ConnectionRecovery({
+      get closed() { return facade.#closed },
+      get inflight() { return facade.#inflight },
+      set inflight(value: number) { facade.#inflight = value },
+      get rows() { return facade.#rows },
+      get requests() { return facade.#requests },
+      requestDepth: id => facade.#requests.get(id)?.size ?? 0,
+      get sharedWorkers() { return facade.#sharedWorkers },
+      get maintaining() { return facade.#maintaining },
+      get readSlots() { return facade.#readSlots },
+      get catalogSlots() { return facade.#catalogSlots },
+      get laneMetrics() { return facade.#laneMetrics },
+      record: id => facade.#record(id),
+      clearRetry: id => facade.connectionRuntime.clearRetry(id),
+      entry: id => facade.#entry(id),
+      bump: () => facade.#bump(),
+      isChanging: id => facade.#isChanging(id),
+      layout: rows => facade.#layout(rows),
+      beginConnection: (raw, operationId, replaceId, kind, reconnectOffline) => facade.#beginConnection(raw, operationId, replaceId, kind, reconnectOffline),
+      idleGap: worker => facade.#idleGap(worker),
+      markIdle: worker => facade.#markIdle(worker),
+      busyAdd: entry => facade.#busyAdd(entry),
+      busyDone: entry => facade.#busyDone(entry),
+      quarantineRequest: (entry, requestId) => facade.#quarantineRequest(entry, requestId),
+      assertAttempt: (id, attempt, epoch) => facade.#assertAttempt(id, attempt, epoch),
     })
     this.navicatSources = new NavicatSourceStore(this.store.root)
     this.imports = new ConnectionImport({
@@ -451,8 +479,8 @@ export class ConnectionService {
     if (this.#entry(id) !== entry) return
     // 共享 worker 长活：连接摘除时摘掉本连接挂在其上的全部监听器。
     if (entry.listeners) for (const [target, event, listener] of entry.listeners) target.off(event, listener)
-    this.#clearRevive(id)
-    this.#clearStable(id)
+    this.recovery.clearRevive(id)
+    this.recovery.clearStable(id)
     if (reason === 'closed') this.#record(id).recentFault = {stage:'carrier', generation:entry.connection.generation, reason:cause, at:Date.now()}
     // 连接被删除才清掉跨会话快照；普通断开/崩溃保留，下次重连才有的先用。
     if (reason === 'removed') this.#catalogPersist.drop({ connectionId: id })
@@ -466,7 +494,7 @@ export class ConnectionService {
     this.#bump()
     if (entry.connection.generation) this.#executions?.invalidateGeneration(id, entry.connection.generation, reason === 'removed' ? 'removed' : 'disconnect')
     this.#readSlots.cancel(id)
-    if (reason === 'closed' && this.#record(id).everReady) this.#scheduleRevive(id)
+    if (reason === 'closed' && this.#record(id).everReady) this.recovery.scheduleRevive(id)
   }
   async #waitLifecycle(id: string, op: 'disconnect' | 'remove' | 'update', signal?: AbortSignal): Promise<void> {
     if (op === 'update' && (this.#maintaining.has(id) || this.#maintenanceReads.has(id))) throw fail('维护操作正在执行，请等待结果后再编辑连接。', CONNECTION_ERROR_CODES.busy)
@@ -562,7 +590,7 @@ export class ConnectionService {
     if(this.#isChanging(id) && runtime.attempt?.projection.kind!=='recover')
       throw fail('连接正在更新。',CONNECTION_ERROR_CODES.busy)
     if (!runtime.recoveryPaused) { runtime.recoveryPaused=true; runtime.epoch++; this.#bump() }
-    this.#clearRevive(id)
+    this.recovery.clearRevive(id)
     if(runtime.attempt?.projection.kind==='recover') await this.#cancelAttempt(id)
   }
   resumeRecovery(id:string):void {
@@ -571,7 +599,7 @@ export class ConnectionService {
     if (!runtime.recoveryPaused) return
     runtime.recoveryPaused=false
     this.#bump()
-    this.#scheduleRevive(id)
+    this.recovery.scheduleRevive(id)
   }
   async #cancelAttempt(id: string): Promise<void> {
     const runtime = this.#runtime.get(id), attempt = runtime?.attempt
@@ -582,7 +610,7 @@ export class ConnectionService {
       attempt.controller.abort()
       this.#connectSlots.cancel(id)
       this.#bump()
-      if (attempt.worker && attempt.worker !== runtime.entry?.worker) await this.#releaseWorker(attempt.worker, id)
+      if (attempt.worker && attempt.worker !== runtime.entry?.worker) await this.recovery.releaseWorker(attempt.worker, id)
     }
   }
   #assertAttempt(id: string, attempt: ConnectionAttempt, epoch: number): void {
@@ -607,7 +635,7 @@ export class ConnectionService {
     const reserved = [...this.#runtime.entries()].filter(([key, value]) => key !== id && (value.entry || ['queued', 'running'].includes(value.attempt?.projection.status || ''))).length
     if (reserved >= MAX_LIVE || (!replaceId && rows.size >= 100)) throw fail('连接数量已达上限，请先断开不用的连接。', CONNECTION_ERROR_CODES.busy)
     const previousDesired = originalSaved?.desiredState
-    this.#clearRevive(id)
+    this.recovery.clearRevive(id)
     runtime.recoveryBlocked = false
     const epoch = ++runtime.epoch
     const projection: ConnectionLifecycle = { operationId, kind: kind || (replaceId ? 'update' : 'connect'), status: 'queued' }
@@ -636,13 +664,13 @@ export class ConnectionService {
         if (kind !== 'recover') await this.#waitLifecycle(id, 'update', attempt.controller.signal)
         this.#assertAttempt(id, attempt, epoch)
         const result = kind==='recover' && runtime.entry
-          ? await this.#recover(id,attempt,epoch)
+          ? await this.recovery.recover(id,attempt,epoch)
           : await this.#openCandidate(input, false, id, attempt, epoch) as Connection
         this.#assertAttempt(id, attempt, epoch)
         if (reconnectOffline) runtime.recoveryPaused=false
         projection.status = 'succeeded'; projection.message = result.passwordWarning
-        runtime.everReady = true; this.#clearRevive(id); this.#markStable(id); this.#bump()
-        if (runtime.entry?.connection.health === 'degraded') this.#scheduleRevive(id)
+        runtime.everReady = true; this.recovery.clearRevive(id); this.recovery.markStable(id); this.#bump()
+        if (runtime.entry?.connection.health === 'degraded') this.recovery.scheduleRevive(id)
         // 已保存连接的 folderId 属于工作区归类：最终结果里带上，避免客户端本地合并时把连接闪回根级。
         return { ...result, ...(originalSaved?.folderId ? { folderId: originalSaved.folderId } : {}), lifecycle: { ...projection }, desiredState: 'online' as const }
       } catch(error){cleanup=(error as {cleanup?:Promise<void>}).cleanup;throw error}
@@ -659,7 +687,7 @@ export class ConnectionService {
         if (originalSaved && runtime.entry?.connection.live && this.#rows!.has(id)) this.setDesiredState(id, previousDesired || 'online')
         runtime.recoveryBlocked = !runtime.entry?.connection.resources && projection.category !== 'network'
         this.#bump()
-        if ((projection.category === 'network' || runtime.entry?.connection.resources?.some(item => item.state !== 'ready' && item.category === 'network' && !isRequestScopedResource(item.id))) && runtime.everReady) this.#scheduleRevive(id)
+        if ((projection.category === 'network' || runtime.entry?.connection.resources?.some(item => item.state !== 'ready' && item.category === 'network' && !isRequestScopedResource(item.id))) && runtime.everReady) this.recovery.scheduleRevive(id)
       }
       throw error
     })
@@ -686,7 +714,7 @@ export class ConnectionService {
     const runtime = getSourceRuntime(input.dialect)
     const savedLogin = !testOnly && original && originalSaved && sameLogin(originalSaved.settings, input)
     if (savedLogin && !input.password && !input.caPem && !input.resetSavedCa && input.useSavedPassword) {
-      if (original.connection.health !== 'ready') await this.#recover(replaceId!, attempt, epoch)
+      if (original.connection.health !== 'ready') await this.recovery.recover(replaceId!, attempt, epoch)
       if (attempt) this.#assertAttempt(replaceId!, attempt, epoch!)
       if (this.#closed || this.#entry(replaceId!) !== original || !sameSavedConnection(this.#rows!.get(replaceId!), originalSaved)) throw fail('原连接已变化或被删除，请刷新后重试。', CONNECTION_ERROR_CODES.stale)
       const latest = this.#rows!.get(replaceId!)
@@ -738,7 +766,7 @@ export class ConnectionService {
     const controller = attempt?.controller || new AbortController()
     if (testOnly) this.#tests.set(worker, { controller, token: connectionToken })
     if (attempt) attempt.worker = worker
-    if (!shared) this.#carriers.set(worker,false)
+    if (!shared) this.recovery.carriers.set(worker,false)
     let dead = false
     const dropped = (cause?: unknown) => {
       dead = true
@@ -749,7 +777,7 @@ export class ConnectionService {
     worker.on('error', dropped)
     worker.on('exit', dropped)
     const retire = () => {
-      this.#carriers.delete(worker)
+      this.recovery.carriers.delete(worker)
       // 只摘掉登记在本载体上的共享项，避免误删后续建立的新共享载体。
       if (sharedWorkerKey && this.#sharedWorkers.get(sharedWorkerKey)?.worker === worker) this.#sharedWorkers.delete(sharedWorkerKey)
     }
@@ -772,8 +800,8 @@ export class ConnectionService {
         message:message=>{if(joinShared&&message.connectionId!==connectionToken)return;if(message.resource){return};if(message.ready||message.ok)finish(undefined,message.result);else if(message.error || message.ready===false || message.ok===false)finish(Object.assign(new Error(message.error || '连接已中断。'),{category:message.category || connectionFailure(message.error),databaseCode:message.databaseCode,stage:message.stage,operation:message.operation,vendorCode:message.vendorCode,sqlState:message.sqlState}))},
         error:err=>{console.warn('[database] connection worker failed during init',err);finish(new Error(workerInitFailureMessage(err)))},
         exit:()=>finish(fail('连接已关闭。',CONNECTION_ERROR_CODES.closed)),
-        timeout:()=>{finish(fail(connectTimeoutMessage(testOnly),CONNECTION_ERROR_CODES.timeout));void this.#releaseWorker(worker,connectionToken).catch(()=>{})},
-        abort:()=>{finish(fail('连接操作已取消。',CONNECTION_ERROR_CODES.cancelled));void this.#releaseWorker(worker,connectionToken).catch(()=>{})},
+        timeout:()=>{finish(fail(connectTimeoutMessage(testOnly),CONNECTION_ERROR_CODES.timeout));void this.recovery.releaseWorker(worker,connectionToken).catch(()=>{})},
+        abort:()=>{finish(fail('连接操作已取消。',CONNECTION_ERROR_CODES.cancelled));void this.recovery.releaseWorker(worker,connectionToken).catch(()=>{})},
         send:()=>{onSent();worker.postMessage({input:payload,testOnly,connectionId:connectionToken});payload.password='';payload.caPem='';input.password=''},
       })))
       if (result.resources) {if (!Array.isArray(result.resources) || result.resources.length > 32 || result.resources.some(resource => !workerReplyHeaderValid({resource}))) throw new Error('连接资源回执无效。');for(const resource of result.resources)collect(resource)}
@@ -831,7 +859,7 @@ export class ConnectionService {
       // 共享登记只在载体确认支持归属标（runtimeProtocol 2）后生效；旧协议 worker 保持独占与预热行为。
       const shareable = !!sharedWorkerKey && result.runtimeProtocol === 2
       if (!joinShared && !shareable && this.#sharedWorkers.get(sharedWorkerKey!)?.worker === worker) this.#sharedWorkers.delete(sharedWorkerKey!)
-      if (!joinShared) this.#carriers.set(worker,result.runtimeProtocol===2)
+      if (!joinShared) this.recovery.carriers.set(worker,result.runtimeProtocol===2)
       this.#record(id).entry = { worker, connection, touched: Date.now(), busy: 0, cooperative:result.runtimeProtocol===2 }; retained = true
       // 连接已稳定建立：后台补一个干净 worker，让下一次连接省掉启动与驱动加载成本；共享载体常驻，无需预热。
       if (!processTransport && !joinShared && !shareable) this.#warmWorkers.warm(workerUrl)
@@ -844,12 +872,12 @@ export class ConnectionService {
           if ((joinShared || shareable) ? message.connectionId !== id : (message.connectionId !== undefined && message.connectionId !== id)) return
           const current = this.#entry(id)
           if (current?.worker !== worker || this.#rows?.get(id)?.desiredState !== 'online') return
-          if (message.closed || message.health === 'closed') { dropped(message.reason); void this.#releaseWorker(worker, id, false).catch(()=>{}); return }
-          if (message.resource) { this.#applyResource(current, message.resource); return }
+          if (message.closed || message.health === 'closed') { dropped(message.reason); void this.recovery.releaseWorker(worker, id, false).catch(()=>{}); return }
+          if (message.resource) { this.recovery.applyResource(current, message.resource); return }
           if (!message.resourceId && ((message.connectionCategory || message.category) === 'authentication' || (message.connectionCategory || message.category) === 'configuration')) {
-            this.#record(id).recoveryBlocked = true; this.#clearRevive(id)
+            this.#record(id).recoveryBlocked = true; this.recovery.clearRevive(id)
           }
-          if (message.health && !message.resourceId) this.#applyHealth(current, message.health,
+          if (message.health && !message.resourceId) this.recovery.applyHealth(current, message.health,
             message.connectionCategory || message.category ? connectionFailure({ category: message.connectionCategory || message.category }) : undefined, message.requestId !== undefined)
         } catch (error) {
           // 事件回调内抛错会成为宿主 uncaughtException；此处只记录并丢弃该条事件
@@ -866,12 +894,12 @@ export class ConnectionService {
         const previous = original.connection.generation
         // 重连后旧 worker 若为共享载体，先摘旧连接的监听器再引用计数释放。
         if (original.listeners) for (const [target, event, listener] of original.listeners) target.off(event, listener)
-        if (original.worker === worker) this.#releaseSharedReference(worker)
-        else void this.#releaseWorker(original.worker, id, original.cooperative).catch(() => {})
+        if (original.worker === worker) this.recovery.releaseSharedReference(worker)
+        else void this.recovery.releaseWorker(original.worker, id, original.cooperative).catch(() => {})
         if (previous) this.#executions?.invalidateGeneration(id, previous, 'reconnect')
       }
       return structuredClone({ ...publicConnection(stored, connection, this.#layout(this.#rows!).workbenches[id]), passwordWarning })
-    } finally { input.password = ''; input.caPem = ''; secret = ''; caPem = ''; testSignal?.removeEventListener('abort', abortTest); if (resourceListener) worker.off('message', resourceListener); this.#tests.delete(worker); if (!retained) { worker.off('error', dropped); worker.off('exit', dropped); worker.off('exit', retire); await this.#releaseWorker(worker, connectionToken) } }
+    } finally { input.password = ''; input.caPem = ''; secret = ''; caPem = ''; testSignal?.removeEventListener('abort', abortTest); if (resourceListener) worker.off('message', resourceListener); this.#tests.delete(worker); if (!retained) { worker.off('error', dropped); worker.off('exit', dropped); worker.off('exit', retire); await this.recovery.releaseWorker(worker, connectionToken) } }
   }
   async remove(id:string):Promise<void> { await this.#closeConnection(id,true) }
   async disconnect(id:string):Promise<void> { await this.#closeConnection(id,false) }
@@ -888,7 +916,7 @@ export class ConnectionService {
     runtime.closing=true
     runtime.epoch++
     runtime.recoveryBlocked=true
-    this.#clearRevive(id)
+    this.recovery.clearRevive(id)
     this.#readSlots.cancel(id)
     this.#catalogSlots.cancel(id)
     const entry=this.#entry(id)
@@ -898,7 +926,7 @@ export class ConnectionService {
       await this.#cancelAttempt(id)
       try { await this.#waitLifecycle(id,remove?'remove':'disconnect') } catch { /* deadline escalates to carrier shutdown */ }
       if(entry) {
-        await this.#releaseWorker(entry.worker,id,entry.cooperative)
+        await this.recovery.releaseWorker(entry.worker,id,entry.cooperative)
         if(this.#entry(id)===entry) this.#dropEntry(id,entry,remove?'removed':'disconnect')
       }
       if(remove) this.#executions?.invalidateConnection(id,'removed')
@@ -1149,7 +1177,7 @@ export class ConnectionService {
           if (progress && (this.#entry(id) === entry || (entry.unexpectedlyClosed && !this.#hasEntry(id))) && (session === undefined || this.sessionValid(session))) finish(undefined, { ...progress, status: 'unknown', message: text, collectedAt: new Date().toISOString(), source: '插件已接收的 DDL 逐步执行回执' })
           else finish(new Error(text))
           if (this.#entry(id) === entry) { this.#dropEntry(id, entry, 'closed') }
-          void this.#releaseWorker(entry.worker, id, false).catch(() => {})
+          void this.recovery.releaseWorker(entry.worker, id, false).catch(() => {})
         }
         let cleanup: Promise<void> | undefined
         const quarantineCancellation = () => cleanup ||= this.#quarantineRequest(entry, requestId)
@@ -1221,8 +1249,8 @@ export class ConnectionService {
         if (executionId && input.kind === 'execute') this.#executions?.observeMaintenance(executionId, { status: typeof result.status === 'string' ? result.status : undefined, message: typeof result.message === 'string' ? result.message : undefined })
       }
       if (entry.connection.health === 'ready') {
-        this.#markStable(id)
-        this.#clearRevive(id)
+        this.recovery.markStable(id)
+        this.recovery.clearRevive(id)
       }
       if(action === 'catalog'){const copy=structuredClone(result);if((result as {cleanup?:Promise<void>}).cleanup)Object.defineProperty(copy,'cleanup',{value:(result as {cleanup?:Promise<void>}).cleanup});return copy};return result
     } finally { this.#inflight = Math.max(0, this.#inflight - 1); oracleBudget?.close();this.#busyDone(entry) }
@@ -1236,211 +1264,11 @@ export class ConnectionService {
       let cleared = false
       const clear = () => { if (cleared) return; cleared = true; clearTimeout(timer); entry.worker.off('message', receipt); entry.worker.off('exit', clear); entry.worker.off('error', stopCarrier); owned!.delete(requestId); entry.cancelling = Math.max(0, (entry.cancelling || 0) - 1); this.#busyDone(entry); resolve(); this.#readSlots.drain(); this.#catalogSlots.drain() }
       const receipt = (reply: unknown) => { if (workerReplyHeaderValid(reply) && reply.requestId === requestId && !reply.progress && !reply.sqlProgress && !reply.cleanupPending && (!reply.cleanup || reply.cleanup.status === 'released')) clear() }
-      const stopCarrier = () => { if (this.#entry(entry.connection.id) === entry) this.#dropEntry(entry.connection.id, entry, 'closed', 'resource-cleanup-timeout'); void this.#releaseWorker(entry.worker, entry.connection.id, false).then(clear,()=>{}) }
+      const stopCarrier = () => { if (this.#entry(entry.connection.id) === entry) this.#dropEntry(entry.connection.id, entry, 'closed', 'resource-cleanup-timeout'); void this.recovery.releaseWorker(entry.worker, entry.connection.id, false).then(clear,()=>{}) }
       const timer = setTimeout(stopCarrier, RESOURCE_CLEANUP_GRACE_MS)
       timer.unref()
       entry.worker.on('message', receipt); entry.worker.once('exit', clear); entry.worker.once('error', stopCarrier)
     });owned.set(requestId,promise);return promise
-  }
-  #applyResource(entry: Entry, resource: import('../shared/worker-protocol.ts').ResourceState): void {
-    const previous = entry.connection.resources || []
-    const old = previous.find(item => item.id === resource.id)
-    const epochs=entry.resourceEpochs ??= new Map()
-    if ((old && old.epoch > resource.epoch) || resource.epoch < (epochs.get(resource.id) ?? -1) || (resource.epoch===epochs.get(resource.id)&&!old)) return
-    epochs.set(resource.id,resource.epoch)
-    const resources = [...previous.filter(item => item.id !== resource.id), ...(resource.state === 'retired' ? [] : [resource])]
-    const damaged = resources.filter(item => item.state !== 'ready')
-    const runtime=this.#record(entry.connection.id)
-    if (resource.state === 'degraded' || resource.state === 'offline') runtime.recentFault = {
-      stage:'resource', resource:resource.id, resourceEpoch:resource.epoch, generation:entry.connection.generation,
-      reason:connectionFailure({category:resource.category}), at:Date.now(),
-    }
-    if(resource.state==='ready'||resource.state==='retired'||resource.category!=='network')runtime.resourceRetries.delete(resource.id)
-    else if(!runtime.resourceRetries.has(resource.id)||runtime.resourceRetries.get(resource.id)!.epoch!==resource.epoch){const attempts=runtime.resourceBackoff.get(resource.id)??0;runtime.resourceBackoff.set(resource.id,attempts+1);runtime.resourceRetries.set(resource.id,{epoch:resource.epoch,attempts,next:Date.now()+recoveryDelay(attempts)});this.#clearRevive(entry.connection.id)}
-    entry.connection = { ...entry.connection, resources, live: true, health: damaged.length ? 'degraded' : 'ready' }
-    this.#bump()
-    // revive 灵敏度分级：请求级资源（query:*）的 network 抖动不触发全局重建，
-    // 由上方 resourceRetries/backoff 机制推进 epoch，下次请求自然重建；连接级资源维持 revive。
-    if (damaged.some(item => item.category === 'network' && !isRequestScopedResource(item.id))) this.#scheduleRevive(entry.connection.id)
-    else if (!damaged.length) { this.#markStable(entry.connection.id); this.#clearRevive(entry.connection.id) }
-  }
-  #applyHealth(entry: Entry, health: Connection['health'], category?: ConnectionFailureCategory, fromRequest = false): void {
-    const id = entry.connection.id, runtime = this.#record(id)
-    if (!health || runtime.entry !== entry || this.#rows?.get(id)?.desiredState !== 'online') return
-    // A successful query is not proof that the catalog/control transport recovered.
-    if (health === 'ready' && fromRequest && entry.connection.health !== 'ready') return
-    if (category === 'authentication' || category === 'configuration') { runtime.recoveryBlocked = true; this.#clearRevive(id) }
-    if (entry.connection.health !== health) { entry.connection = { ...entry.connection, health, live: health === 'ready' || health === 'degraded' }; this.#bump() }
-    if (health === 'ready') { this.#clearRevive(id); this.#markStable(id) }
-    else if (!runtime.recoveryBlocked && (health === 'degraded' || health === 'offline')) this.#scheduleRevive(id)
-  }
-  #clearRevive(id: string): void { if (this.connectionRuntime.clearRetry(id)) this.#bump() }
-  /** Backoff restarts only after the connection has stayed fully ready for STABLE_RECOVERY_MS; a connect that drops at once keeps growing the delay. */
-  #markStable(id: string): void {
-    const runtime = this.#record(id)
-    if (runtime.stableTimer) return
-    runtime.stableTimer = setTimeout(() => {
-      runtime.stableTimer = undefined
-      runtime.retryAttempts = 0
-      runtime.resourceBackoff.clear()
-    }, STABLE_RECOVERY_MS)
-    runtime.stableTimer.unref()
-  }
-  #clearStable(id: string): void {
-    const runtime = this.#record(id)
-    if (runtime.stableTimer) clearTimeout(runtime.stableTimer)
-    runtime.stableTimer = undefined
-  }
-  #scheduleRevive(id: string): void {
-    this.#clearStable(id)
-    const runtime = this.#record(id), row = this.#rows?.get(id)
-    if (this.#closed || !row || row.desiredState !== 'online' || !runtime.everReady || runtime.recoveryPaused || runtime.closing || runtime.recoveryBlocked || runtime.timer || this.#isChanging(id) || runtime.entry?.connection.health === 'ready') return
-    if (!runtime.entry && !canReuseSavedLogin({ dialect: row.settings.dialect, hasPassword: !!row.protectedPassword })) {
-      if (runtime.attempt) { runtime.attempt.projection.category = 'authentication'; runtime.attempt.projection.message = '连接已关闭，请重新输入密码连接。'; this.#bump() }
-      runtime.recoveryBlocked = true
-      return
-    }
-    if (runtime.entry?.connection.resources && !runtime.entry.connection.resources.some(item => item.state !== 'ready' && item.category === 'network')) {this.#clearRevive(id); return}
-    const retryTimes=[...runtime.resourceRetries.values()].map(item=>item.next)
-    const delay = runtime.entry?.connection.resources && retryTimes.length ? Math.max(0,Math.min(...retryTimes)-Date.now()) : recoveryDelay(runtime.retryAttempts)
-    if (runtime.attempt) runtime.attempt.projection.nextRetryAt = Date.now() + delay
-    runtime.timer = setTimeout(() => { runtime.timer = undefined; this.#runRevive(id) }, delay)
-    runtime.timer.unref(); this.#bump()
-  }
-  #runRevive(id: string): void {
-    const runtime = this.#record(id), row = this.#rows?.get(id)
-    if (this.#closed || !row || row.desiredState !== 'online' || runtime.recoveryPaused || runtime.closing || runtime.recoveryBlocked || this.#isChanging(id)) return
-    if (!runtime.entry?.connection.resources && (runtime.entry?.busy || this.#maintaining.has(id) || this.#readSlots.active(id) || this.#catalogSlots.active(id))) { this.#scheduleRevive(id); return }
-    if (runtime.entry?.cancelling && runtime.attempt?.projection.kind === 'recover') {this.#scheduleRevive(id);return}
-    runtime.retryAttempts++
-    if(runtime.entry?.connection.resources){runtime.recoveryResources=[...runtime.resourceRetries].filter(([,retry])=>retry.next<=Date.now()).map(([resource,retry])=>{retry.attempts++;retry.next=Date.now()+recoveryDelay(retry.attempts);return resource});if(!runtime.recoveryResources.length){this.#scheduleRevive(id);return}}
-    try { this.#beginConnection({ ...row.settings, password: '', useSavedPassword: true, rememberPassword: true }, randomUUID(), id, 'recover') }
-    catch (error) { runtime.recoveryBlocked = ['authentication','configuration'].includes(connectionFailure(error)); this.#scheduleRevive(id) }
-  }
-  async #rpc(entry: Entry, action: string, input: Record<string, unknown>, timeout: number, signal?: AbortSignal): Promise<CatalogResult & ConnectionTest & { health?: string; databaseKeyCounts?: Record<string, number> }> {
-    const requestId = randomUUID()
-    const channel = workerChannel(action, input)
-    const startedAt = performance.now()
-    const idleMs = this.#idleGap(entry.worker)
-    let dispatchedAt: number | undefined
-    this.#inflight += 1
-    const inflight = this.#inflight
-    const depth = this.#requests.get(entry.connection.id)?.size ?? 0
-    const record = (failed: boolean, value?: unknown, error?: unknown) => {
-      const endedAt = performance.now()
-      const code = (error as { code?: unknown })?.code
-      this.#laneMetrics.record({ action, channel, ms: endedAt - startedAt, queueMs: (dispatchedAt ?? endedAt) - startedAt, failed,
-        ...(failed ? { code: typeof code === 'string' ? code : (error as Error)?.name } : {}),
-        bytes: resultBytes(this.#laneMetrics.tracing, value), idleMs, connection: entry.connection.id, worker: entry.worker.threadId, inflight, depth })
-    }
-    this.#busyAdd(entry)
-    try {
-      const result = await workerExchange<CatalogResult & ConnectionTest & {health?:string;databaseKeyCounts?:Record<string,number>}>(entry.worker,requestId,timeout,signal,finish=>({
-        exit:()=>finish(fail('连接已关闭。',CONNECTION_ERROR_CODES.closed)),
-        message:reply=>{
-          if(reply.cleanup)return
-          if (this.#entry(entry.connection.id) !== entry || signal?.aborted) { finish(fail('连接载体已断开，请重试。', CONNECTION_ERROR_CODES.carrierDropped)); return }
-          if(reply.health && !reply.resourceId)this.#applyHealth(entry,reply.health === 'closed' ? 'offline' : reply.health,
-            reply.connectionCategory || reply.category ? connectionFailure({ category: reply.connectionCategory || reply.category }) : undefined)
-          const cleanup=reply.cleanupPending?this.#quarantineRequest(entry,requestId):undefined
-          if(reply.error)finish(Object.assign(workerError(reply.error,reply.code),{category:reply.connectionCategory || reply.category || connectionFailure(reply.error),...(cleanup?{cleanup}:{})}))
-          else{if(cleanup && reply.result && typeof reply.result==='object')Object.defineProperty(reply.result,'cleanup',{value:cleanup});finish(undefined,reply.result)}
-        },
-        timeout:()=>{const cleanup=this.#quarantineRequest(entry,requestId);entry.worker.postMessage({cancel:true,requestId,connectionId:entry.connection.id});finish(Object.assign(fail(connectTimeoutMessage(false),CONNECTION_ERROR_CODES.timeout),{cleanup}))},
-        abort:()=>{
-          const error=fail('连接操作已取消。',CONNECTION_ERROR_CODES.cancelled)
-          if(this.#record(entry.connection.id).recoveryPaused){finish(error);return}
-          const cleanup=this.#quarantineRequest(entry,requestId)
-          entry.worker.postMessage({cancel:true,requestId,connectionId:entry.connection.id})
-          finish(Object.assign(error,{cleanup}))
-        },
-        send:()=>{ dispatchedAt = performance.now(); entry.worker.postMessage({requestId,action,channel,connectionId:entry.connection.id,input:{...input,resources:this.#record(entry.connection.id).attempt?.projection.kind==='recover' ? this.#record(entry.connection.id).recoveryResources : entry.connection.resources?.filter(item=>item.state!=='ready' && item.category==='network').map(item=>item.id)}}) },
-      }))
-      record(false, result)
-      return result
-    } catch (error) {
-      record(true, undefined, error)
-      throw error
-    } finally { this.#markIdle(entry.worker); this.#busyDone(entry); this.#inflight = Math.max(0, this.#inflight - 1) }
-  }
-  async #recover(id: string, attempt?: ConnectionAttempt, epoch?: number): Promise<Connection> {
-    const entry = this.#entry(id)
-    const stored = this.#rows!.get(id)
-    if (!entry || !stored) throw fail('连接不存在或当前对话已失效。', CONNECTION_ERROR_CODES.offline)
-    if (attempt) { attempt.worker = entry.worker; this.#assertAttempt(id, attempt, epoch!) }
-    try {
-      const result = await this.#rpc(entry, 'revive', {}, HOST_TIMEOUTS.connect, attempt?.controller.signal)
-      await (result as {cleanup?:Promise<void>}).cleanup
-      if(this.#entry(id)!==entry || entry.unexpectedlyClosed)throw fail('恢复期间连接已关闭。',CONNECTION_ERROR_CODES.closed)
-      if (attempt) this.#assertAttempt(id, attempt, epoch!)
-      entry.connection = {
-        ...entry.connection,
-        live: true,
-        health: entry.connection.resources?.some(item => item.state !== 'ready') ? 'degraded' : 'ready',
-        version: result.version || entry.connection.version,
-        database: result.database || entry.connection.database,
-        ...(result.databaseKeyCounts ? { databaseKeyCounts: result.databaseKeyCounts } : {}),
-      }
-      this.#markStable(id)
-      this.#clearRevive(id)
-      this.#bump()
-      return structuredClone(publicConnection(stored, entry.connection, this.#layout(this.#rows!).workbenches[id]))
-    } catch (error) {
-      if (!attempt?.controller.signal.aborted && this.#entry(id)===entry) entry.connection = { ...entry.connection, live: !!entry.connection.resources, health: entry.connection.resources ? 'degraded' : 'offline' }
-      this.#clearRevive(id)
-      this.#bump()
-      throw error
-    }
-  }
-  #carriers = new Map<Worker,boolean>()
-  #shutdowns = new WeakMap<Worker,Promise<void>>()
-  #workerReleases = new WeakMap<Worker,Map<string,Promise<void>>>()
-  #releaseSharedReference(worker: Worker): void {
-    const key = [...this.#sharedWorkers].find(([, shared]) => shared.worker === worker)?.[0]
-    const shared = key === undefined ? undefined : this.#sharedWorkers.get(key)
-    if (shared) shared.refs = Math.max(0, shared.refs - 1)
-    if (shared?.refs === 0) {
-      this.#sharedWorkers.delete(key!)
-      void this.#shutdown(worker).catch(() => {})
-    }
-  }
-  /** 按连接释放载体：轻源共享 worker 走引用计数（末位销毁线程），独占 worker 原样关闭。 */
-  async #releaseWorker(worker: Worker, connectionId: string, cooperative?: boolean): Promise<void> {
-    let releases = this.#workerReleases.get(worker)
-    if (!releases) { releases = new Map(); this.#workerReleases.set(worker, releases) }
-    const existing = releases.get(connectionId)
-    if (existing) return existing
-    const task = (async () => {
-      let sharedKey: string | undefined
-      for (const [key, shared] of this.#sharedWorkers) if (shared.worker === worker) { sharedKey = key; break }
-      if (sharedKey === undefined) { await this.#shutdown(worker, cooperative); return }
-      const shared = this.#sharedWorkers.get(sharedKey)!
-      shared.refs = Math.max(0, shared.refs - 1)
-      if (shared.refs > 0 && !this.#closed) {
-        // 还有其他连接在用：只发桶级协作关闭，线程保留复用。
-        worker.postMessage({ requestId: `release-${connectionId}`, action: 'shutdown', connectionId })
-        return
-      }
-      this.#sharedWorkers.delete(sharedKey)
-      await this.#shutdown(worker, cooperative ?? this.#carriers.get(worker))
-    })()
-    releases.set(connectionId, task)
-    task.catch(() => { if (releases!.get(connectionId) === task) releases!.delete(connectionId) })
-    return task
-  }
-  #shutdown(worker:Worker, cooperative = this.#carriers.get(worker)):Promise<void> {
-    const existing=this.#shutdowns.get(worker)
-    if(existing)return existing
-    const task=Promise.resolve().then(async()=>{
-      try {
-        if(cooperative){const requestId=randomUUID();await workerExchange(worker,requestId,RESOURCE_CLEANUP_GRACE_MS,undefined,finish=>({message:reply=>{if(reply.result)finish(undefined,reply.result)},exit:()=>finish(),timeout:()=>finish(new Error('资源关闭未完成。')),send:()=>worker.postMessage({requestId,action:'shutdown'})}))}
-      } finally {await worker.terminate()}
-    }).finally(()=>{this.#carriers.delete(worker)})
-    this.#shutdowns.set(worker,task)
-    // 关闭失败（协作关闭超时等）不留在缓存里：否则后续调用会反复拿到已 reject 的 Promise，
-    // 再叠加一处未接 catch 的调用就会升级为宿主进程的未处理 rejection。
-    task.catch(()=>{ if(this.#shutdowns.get(worker)===task) this.#shutdowns.delete(worker) })
-    return task
   }
   #disposeTask?: Promise<void>
   dispose(): Promise<void> { return this.#disposeTask ??= this.#dispose() }
@@ -1449,10 +1277,10 @@ export class ConnectionService {
     this.#catalogPersist.dispose()
     for(const tasks of this.#requests.values()) for(const [task,request] of tasks) if(request.readOnly) task.abort()
     this.#connectSlots.close(); this.#readSlots.close(); this.#catalogSlots.close()
-    const workers = new Set<Worker>(this.#carriers.keys())
+    const workers = new Set<Worker>(this.recovery.carriers.keys())
     for (const [id, runtime] of this.#runtime) {
-      this.#clearRevive(id)
-      this.#clearStable(id)
+      this.recovery.clearRevive(id)
+      this.recovery.clearStable(id)
       runtime.attempt?.controller.abort()
       if (runtime.entry) workers.add(runtime.entry.worker)
       if (runtime.attempt?.worker) workers.add(runtime.attempt.worker)
@@ -1465,7 +1293,7 @@ export class ConnectionService {
         runtime.closing=true
         try { await this.#waitLifecycle(id,'disconnect') } catch { /* bounded drain */ }
       }
-      await this.#shutdown(worker)
+      await this.recovery.shutdown(worker)
     }))
     await Promise.allSettled([...this.#runtime.values()].flatMap(runtime => runtime.attempt ? [runtime.attempt.promise] : []))
     await this.#warmWorkers.dispose()
@@ -1473,6 +1301,7 @@ export class ConnectionService {
     await this.#executions?.dispose()
   }
 }
+
 
 
 
