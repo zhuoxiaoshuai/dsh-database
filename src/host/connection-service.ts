@@ -1241,9 +1241,15 @@ export class ConnectionService {
     if (signal?.aborted) throw fail('请求已取消。', CONNECTION_ERROR_CODES.cancelled)
     const run = () => this.#dispatch(undefined, id, generation, action, input, signal, authorized, hooks)
     if ((action === 'query' || action === 'manual-query') && !authorized && !hooks) {
+      const entry = this.#entry(id)
+      // 手工 SQL 与 AI 共用同一套预检：整批先授权，任一句不合法就整批不派发，避免前半截写入后才发现错误。
+      if (entry && typeof input.sql === 'string' && input.sql.trim()) {
+        await authorizeStatement(entry.connection.dialect, input.sql, typeof input.schema === 'string' && input.schema.trim() ? input.schema : defaultExecutionSchema(entry.connection))
+        // 手工 SQL 的行锁会把连接和事务长时间占住；策略层保持“交给数据库”，这里在派发前拦下。
+        if (/\bFOR\s+(?:UPDATE|SHARE)\b/i.test(input.sql)) throw new Error('不支持 FOR UPDATE / FOR SHARE 行锁语句。')
+      }
       // executeText 不解析语句、也不校验库归属，这里必须补上和 #dispatch 同一条检查，
       // 否则人工 SQL 能访问连接不拥有的 schema。
-      const entry = this.#entry(id)
       if (entry && typeof input.schema === 'string' && input.schema.trim() && !connectionOwnsSchema(entry.connection, input.schema)) throw new Error('当前连接无权访问此数据库。')
       return await this.executeText({ owner: undefined, connectionId: id, generation, text: input.sql, signal, initiator: 'user', context: { schema: input.schema ?? (entry ? defaultExecutionSchema(entry.connection) : '') }, options: { sql: { sourceKind: 'sql', entry: action, input: input as Record<string, unknown> } } }) as CatalogResult
     }

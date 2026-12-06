@@ -30,10 +30,10 @@ export async function checkRootRepairSql(input, schema, readValue) {
       const explain = input.dialect === 'oracle' ? 'EXPLAIN PLAN FOR' : 'EXPLAIN'
       stage = `${environment}: fail-closed syntax`
       for (const sql of [`${explain} ${write(99)}`, `UPDATE row_limit SET value=99 WHERE id=1; ${explain} ${write(98)}`, 'SELECT id FROM']) {
-        await assert.rejects(request(sql))
+        await assert.rejects(request(sql), `must reject fail-closed syntax: ${sql}`)
         assert.equal(Number(await readValue()), before, 'preflight cannot dispatch any earlier write')
       }
-      await assert.rejects(request('SELECT id FROM row_limit FOR UPDATE'))
+      await assert.rejects(request('SELECT id FROM row_limit FOR UPDATE'), 'must reject locking read: SELECT ... FOR UPDATE')
       for (const locked of [
         'SELECT * FROM (SELECT * FROM row_limit FOR UPDATE) t',
         'SELECT * FROM row_limit WHERE id = (SELECT id FROM row_limit WHERE id=1 FOR UPDATE)',
