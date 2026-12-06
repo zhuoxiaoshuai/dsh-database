@@ -59,3 +59,21 @@ Kafka 对 group READ 拒绝的标准表现就是 coordinator 查找失败，而�
 1. MySQL：确认 `EXPLAIN` + DML 是“拒绝”还是“允许执行计划”；按结论改产品或验收。
 2. Redis：加 stage 日志定位资源初始化断言。
 3. Kafka：修授权错误映射（低风险、可补定向单测）。
+
+## 2026-12-06 追加：Kafka 组 ACL 与 MySQL 批次回执
+
+### Kafka：`Group authorization failed` 被 KafkaJS 折叠，无法显式映射（BLOCKED）
+
+- 复现：`node --experimental-strip-types scripts/kafka-tls-probe.mjs`，夹具已创建 topic 并写入 1 条消息，PEEK 不再提前返回，确实进入 `consumer.joinGroup`。
+- broker 已经明确返回：`GroupCoordinator(key:10) error: "Not authorized to access group: Group authorization failed"`。
+- 但 KafkaJS 3.x 在 `cluster.findGroupCoordinatorMetadata` 里对非 `GROUP_COORDINATOR_NOT_AVAILABLE` 的错误直接 `bail(e)`，最终统一抛 `KafkaJSGroupCoordinatorNotFound('Failed to find group coordinator')`（`node_modules/kafkajs/src/cluster/index.js:384-419`），**原始授权错误没有挂在 `cause`/`error` 上**。
+- 因此产品层无法在不读取 KafkaJS 私有日志的前提下把“组无权限”和“协调器不存在”区分开；此前设想的错误码翻转不具备可判据，已放弃。
+- 结论：`kafka-tls-probe.mjs:142` 的组 ACL 断言保持失败，登记为 **BLOCKED（上游库限制）**。topic ACL 未执行（脚本在组断言处终止）。
+- 可选后续：改用 Kafka 原生协议 Fetch（不加入消费组）或换客户端；属产品级改造，需单独立项。
+
+### MySQL：批次回执按现模型对齐（PASS，fault 探针另计）
+
+- 确认产品语义：部分批次已提交时，回执只能给出 `effect=unknown`、`status=unknown`、`steps=[{status:'unknown'}]`；不补逐条 `succeeded/failed/not-run`（避免用推断冒充事实）。
+- 验收改为同一契约：`scripts/root-repair-sql-probe.mjs` 的 effect/status/steps 断言同步；`executions.get` 恢复为 `(executionId, includeResult)` 真实签名（旧写法把 owner 当 id，恒 undefined）。
+- `sit: batch receipts` 段已通过（提交值、单条生命周期、未知回执）。
+- 下一段 `committed receipt faults` 失败：`independent commit observation timed out`。实测记录已 `succeeded` 且 `dispatched`，但探针在 `upstream.data` 里异步查库再决定是否阻断，三条语句在阻断生效前已被服务器全部执行（最终值为 999，观察不到 marker 201+index）。属**探针设计**与当前整批派发不匹配，不是产品回执缺陷；未改断言，登记待重做（需逐条派发或在语句间插入可观测断点）。
