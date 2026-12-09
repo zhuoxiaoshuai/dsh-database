@@ -239,18 +239,7 @@ export function WorkbenchShell({
       return next.length===ids.length && next.every((id,index)=>id===ids[index])?ids:next
     })
   }, [connections])
-  // 连接成功后自动展开该连接的下一级目录（只展开连接这一层，库/表等深层仍由用户点开）。
-  // 只认「会话期间从离线变为在线」：页面加载时已在线的连接不抢展开；kind=recover 的自动恢复也不展开。
-  const previousLive = useRef<Map<string, boolean>>(new Map())
-  useEffect(() => {
-    const newlyLive = connections.filter(item => !!item.live && previousLive.current.get(item.id) === false && item.lifecycle?.kind !== 'recover')
-    for (const item of connections) previousLive.current.set(item.id, !!item.live)
-    if (!newlyLive.length) return
-    setExpandedIds(ids => {
-      const missing = newlyLive.map(item => item.id).filter(id => !ids.includes(id))
-      return missing.length ? [...ids, ...missing] : ids
-    })
-  }, [connections])
+  // 连接成功后不自动展开：所有连接默认折叠，由用户点开或一键展开。
   useEffect(() => {
     const roots = catalogChildren(connection)
     if (!clientModules.get(connection.dialect).tree?.render) setCatalogRoot(current => preferredCatalogRoot(roots, current, connection.workbench?.visibleSchemas))

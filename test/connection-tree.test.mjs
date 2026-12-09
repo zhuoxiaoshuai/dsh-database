@@ -119,13 +119,12 @@ test('a new connection placed in a folder submits only that node', () => {
   assert.doesNotMatch(placement, /applySnapshot/)
 })
 
-test('a connection that just went live auto-expands one level; recovery does not', () => {
+test('connections stay collapsed after going live until the user expands them', () => {
   const workbench = readFileSync(new URL('../src/client/workspace/shell/workbench-shell.tsx', import.meta.url), 'utf8')
-  // 连接成功后只自动展开连接这一级（挂出第一层目录），库/表等深层仍由用户点开；
-  // 页面加载时已在线的连接（previousLive 未记录过 false）与 kind=recover 的自动恢复都不展开。
-  assert.match(workbench, /previousLive\.current\.get\(item\.id\) === false/)
-  assert.match(workbench, /item\.lifecycle\?\.kind !== 'recover'/)
-  assert.match(workbench, /missing\.length \? \[\.\.\.ids, \.\.\.missing\] : ids/)
+  // 所有连接统一默认折叠：连接成功不自动展开下一级，由用户点开或一键展开。
+  assert.match(workbench, /const \[expandedIds, setExpandedIds\] = useState<string\[\]>\(\(\) => \[\]\)/)
+  assert.doesNotMatch(workbench, /const newlyLive = connections\.filter/)
+  assert.doesNotMatch(workbench, /previousLive/)
 })
 
 test('every expandable tree row toggles on double-click, not just some levels', () => {
