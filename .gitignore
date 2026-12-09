@@ -20,7 +20,7 @@ design/
 2026-11-*/
 site/shots/
 .probe-obj.json
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 scripts/.probe-*
 
 # verify-report：验收输出不入库，只保留门禁输入与处置依据
