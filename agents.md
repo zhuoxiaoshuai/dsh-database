@@ -30,9 +30,9 @@
 - `request` 按 `ConnectionTrustRequest` 形状构造：`{ headers: req.headers, method: req.method, url: new URL(req.url ?? '/', 'http://x').href, socket: req.socket }`。url 的 origin 用占位符 `http://x` 即可（宿主 webServer dispatch 内部就是 `new URL(req.url, 'http://x')`），真实 authority 由 `headers.host` 承载，不要自己拼真实 origin。
 - `admit` 失败形态判别：`{ rejection: 403 }` = 来源不信任（Host fence）；`{ rejection: 401 }` = 无有效凭据；`{ rejection: 503 }` = 认证服务不可用。
 
-## 3. engines.dsh 兼容声明
+## 3. 安装不做 DSH 版本门禁
 
-`package.json` 的 `engines` 必须带 `dsh` 范围（当前 `">=0.2.2-rc.2 <0.3.0"`）。宿主规则：**engines.dsh 一旦声明就独自决定兼容性，peerDependencies 不再参与**；匹配用 semver `includePrerelease: true`。**engines.node 统一为 `">=24"`**，与当前 DSH 0.2.x 插件验收基线一致，不保留 0.1.x 或 Node 20 兼容分支。改动 engines 后用 `dsh --profile <名> --dump-config` 验证组合树无 skip。
+`package.json` **不声明 `engines.dsh`，也不对 `@deepseek-ai/dsh*` 声明 peer 版本范围**。宿主只在缺少这两类声明时不做兼容性判定，安装与启动因此不会被版本区间拦下；环境不匹配时允许部分能力不可用，由运行时自行降级或报错。`engines.node` 统一为 `">=24"`（仅提示，不参与 DSH 安装判定），不保留 0.1.x 或 Node 20 兼容分支。
 
 ## 4. 宿主对接层的验证方式
 

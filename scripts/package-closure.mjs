@@ -36,7 +36,7 @@ for (const path of files) {
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 assert.equal(pkg.name, 'dsh-database')
 assert.equal(pkg.engines.node, EXPECTED_NODE_ENGINES)
-assert.equal(pkg.engines.dsh, '>=0.2.2-rc.2 <0.3.0')
+assert.equal(pkg.engines.dsh, undefined)
 assert.equal(pkg.dsh.manifestVersion, 1)
 assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
 assert.deepEqual([...files].filter(path => /^cordis(?:\.[^/]+)?\.yml$/.test(path)), ['cordis.patch.yml'])

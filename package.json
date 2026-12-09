@@ -1,6 +1,6 @@
 {
   "name": "dsh-database",
-  "version": "0.1.0-alpha.12.432",
+  "version": "0.1.0-alpha.12.453",
   "license": "MIT",
   "author": "liu",
   "description": "MySQL, Oracle, Redis, Kafka and Nacos inside DeepSeek Harness. Written entirely with AI.",
@@ -24,8 +24,7 @@
   ],
   "type": "module",
   "engines": {
-    "node": ">=24",
-    "dsh": ">=0.2.2-rc.2 <0.3.0"
+    "node": ">=24"
   },
   "main": "lib/index.js",
   "bin": {
@@ -255,10 +254,10 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.0-alpha.1 <5",
-    "@deepseek-ai/dsh-session": ">=0.2.2-rc.2 <0.3.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.2 <0.3.0",
     "react": ">=18.0.0",
-    "react-dom": ">=18.0.0"
+    "react-dom": ">=18.0.0",
+    "@deepseek-ai/dsh-session": "*",
+    "@deepseek-ai/dsh-tools": "*"
   },
   "peerDependenciesMeta": {
     "react": {

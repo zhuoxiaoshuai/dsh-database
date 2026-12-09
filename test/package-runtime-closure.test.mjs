@@ -20,11 +20,11 @@ test('runtime output mapping ships each source once with complete relative depen
  assert.ok(files.has(resolve('lib/shared/sql-lex.mjs')))
 })
 
-test('manifest targets only current DSH and keeps one canonical patch',()=>{
+test('manifest keeps the canonical patch and no DSH version gate',()=>{
  const pkg=JSON.parse(readFileSync('package.json','utf8'))
  assert.equal(pkg.name,'dsh-database')
  assert.equal(pkg.engines.node,EXPECTED_NODE_ENGINES)
- assert.equal(pkg.engines.dsh,'>=0.2.2-rc.2 <0.3.0')
+ assert.equal(pkg.engines.dsh,undefined)
  assert.equal(pkg.dsh.manifestVersion,1)
  assert.equal(pkg.dsh.bundle.patch,'./cordis.patch.yml')
  assert.ok(pkg.files.includes('lib/**/*.js.map'))
