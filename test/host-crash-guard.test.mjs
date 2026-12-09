@@ -92,6 +92,8 @@ test('plugin dispose failure is reported but never escapes the host', async t =>
     connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
     sessions: { get: () => undefined },
     tools: { register: () => {} },
+    // cordis 的取值口：工作集服务不在时返回 undefined，插件按未安装处理。
+    get: name => ctx[name],
     effect: callback => { const value = callback(); disposers.push(typeof value === 'function' ? value : () => value) },
     on: () => () => {},
   }
@@ -99,7 +101,7 @@ test('plugin dispose failure is reported but never escapes the host', async t =>
   console.warn = (...args) => { warns.push(args.join(' ')) }
   t.after(() => { console.warn = warn })
   apply(ctx)
-  assert.equal(disposers.length, 2, '释放与状态路由各注册一个 effect')
+  assert.equal(disposers.length, 3, '释放、工作集与状态路由各注册一个 effect')
   await disposers[0]()
   await tick()
   assert.deepEqual(unhandled, [], '卸载回调抛错不能被宿主当成未处理 rejection')

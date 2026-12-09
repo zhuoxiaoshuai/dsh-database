@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { pathToFileURL } from 'node:url'
-import { registerDatabase, tryRegisterDatabase } from '../src/host/register.ts'
+import { registerDatabase, tryRegisterDatabase, WindowTokenStore } from '../src/host/register.ts'
 import { connectionApi } from '../src/host/connection-api.ts'
 import { connectionInput, temporaryDirectory } from './helpers.mjs'
 
@@ -21,6 +21,8 @@ function fixture(t, admission = { peer: { principal: { kind: 'owner' } } }) {
     sessions: { get: id => id === 'conversation-a' ? { id } : undefined },
     // 官方 PeerAdmission；只有系统浏览器匿名路由在 handler 内调用 admit。
     connection: { admit: request => { admissions.push(request); return admission } },
+    // cordis 的无 inject 校验取值口：宿主代码统一用 ctx.get('connection')。
+    get(name) { return ctx[name] },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name) },
@@ -144,6 +146,46 @@ test('window token issuance has a hard cap and returns a client error at overflo
   const overflow = await invoke(route, { method: 'POST', url: '/plugins/database/window-open?urlOnly=1', headers: { host: '127.0.0.1:3080' }, peer })
   assert.equal(overflow.status, 429)
   assert.match(JSON.parse(overflow.body).error, /上限/)
+})
+
+test('window-open admits the caller through connection.admit when WebServer passes no peer', async t => {
+  // dsh 0.2.2-rc.5 的 handler 只有 (req, res)：没有 peer 时不得再无条件 401。
+  const { routes, admissions } = fixture(t, { peer: { id: 'peer-admit', principal: { kind: 'owner' } } })
+  const open = await invoke(routes.get('/plugins/database/window-open'), {
+    method: 'POST',
+    url: '/plugins/database/window-open?urlOnly=1&conversationId=conversation-a',
+    headers: { host: '127.0.0.1:3080' },
+  })
+  assert.equal(open.status, 200)
+  assert.ok(new URL(JSON.parse(open.body).url).searchParams.get('db_window'))
+  assert.equal(admissions.length, 1)
+  assert.equal(admissions[0].headers.host, '127.0.0.1:3080')
+})
+
+test('window-open rejects with 401 when admit has no peer and WebServer passes no peer', async t => {
+  const { routes } = fixture(t, { rejection: 403 })
+  const response = await invoke(routes.get('/plugins/database/window-open'), {
+    method: 'POST', url: '/plugins/database/window-open?urlOnly=1', headers: { host: '127.0.0.1:3080' },
+  })
+  assert.equal(response.status, 401)
+  assert.match(JSON.parse(response.body).error, /DSH 认证/)
+})
+
+test('window session slides on every authenticated request', () => {
+  let now = 0
+  const store = new WindowTokenStore({ now: () => now, handoffTtlMs: 1000, sessionTtlMs: 1000 })
+  const { token } = store.issue('peer-a', 'conversation-a')
+  const session = store.consumeHandoff(token)?.sessionToken
+  assert.ok(session)
+  // 900ms 认证顺延到 1900ms；此后 1500ms 通过证明第一次滑动，2000ms 通过证明第二次滑动。
+  now = 900
+  assert.equal(store.authenticateSession(session)?.conversationId, 'conversation-a')
+  now = 1500
+  assert.equal(store.authenticateSession(session)?.conversationId, 'conversation-a')
+  now = 2000
+  assert.equal(store.authenticateSession(session)?.conversationId, 'conversation-a')
+  now = 3100
+  assert.equal(store.authenticateSession(session), undefined)
 })
 
 test('window return long polling caps waiters and releases them on disconnect', async t => {

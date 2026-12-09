@@ -2,7 +2,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type {} from '@deepseek-ai/dsh-client-connection'
+import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ConnectionService } from './connection-service.ts'
@@ -18,7 +18,28 @@ import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 
-export interface DatabaseRegistration { available: boolean; error?: string; storageDegraded(): boolean; dispose(): Promise<void> }
+export interface DatabaseTargetChild {
+  readonly id: string
+  readonly label: string
+}
+
+export interface DatabaseTarget {
+  readonly id: string
+  readonly label: string
+  readonly environment?: string
+  readonly readOnly?: boolean
+  /** 连接下已缓存的数据库/schema；没有就不展示二级选择。 */
+  readonly children?: readonly DatabaseTargetChild[]
+}
+
+export interface DatabaseRegistration {
+  available: boolean
+  error?: string
+  storageDegraded(): boolean
+  /** 工作集目标快照；每次调用现取，连接增删后不用重启。 */
+  targets?(): readonly DatabaseTarget[]
+  dispose(): Promise<void>
+}
 
 /** 仅用于 AI 工具与窗口委托校验活会话；工作台 HTTP 认证由 webServer auth 准入完成。 */
 export function conversationOwnerId(id: string): boolean {
@@ -29,7 +50,8 @@ export function conversationOwnerId(id: string): boolean {
  *  一次性委托 token 只用于首次换取短时 HttpOnly 会话 cookie，不作为可复用 bearer credential。 */
 const WINDOW_COOKIE = 'db_window'
 const WINDOW_HANDOFF_TTL_MS = 60_000
-const WINDOW_SESSION_TTL_MS = 30 * 60_000
+/** 窗口页是「搬家」后的长期工作台：每次认证请求滑动续期，避免 30 分钟到点整页失效。 */
+const WINDOW_SESSION_TTL_MS = 8 * 60 * 60_000
 const WINDOW_TOKEN_CAP = 128
 const RETURN_WAITER_CAP = 64
 
@@ -72,7 +94,10 @@ export class WindowTokenStore {
   authenticateSession(token: string): WindowGrant | undefined {
     this.#purge()
     const entry = this.#sessions.get(token)
-    return entry?.grant
+    if (!entry) return undefined
+    // 滑动续期：窗口页持续轮询时，服务端与浏览器 cookie 的有效期一起顺延。
+    entry.expiresAt = this.#now() + this.#sessionTtlMs
+    return entry.grant
   }
 }
 
@@ -149,25 +174,38 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules
   }
   const windowCookieHeader = (token: string) => `${WINDOW_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/plugins/database; Max-Age=${Math.floor(WINDOW_SESSION_TTL_MS / 1000)}`
   type WindowAuth = { granted: true; grant?: WindowGrant; token?: string } | { granted: false; status: 401 | 403 | 503 }
-  /** 窗口页与窗口 API 的认证：一次性委托 token 优先，其次 DSH admit，最后短时 cookie 会话。 */
+  /**
+   * dsh 0.2.2-rc.5 起 WebServer 不再向 handler 传 peer，认证要在路由内自己做。
+   * 这里用 connection.admit 验证调用方的浏览器凭据；认证服务不可用时返回 undefined。
+   */
+  const admitRequest = (req: IncomingMessage): { peer: { id?: string } } | { rejection: 401 | 403 | 503 } | undefined => {
+    try {
+      // ctx.get 不走 inject 校验：connection 服务在新旧宿主都在，nested authentication 已移除。
+      const connection = ctx.get('connection') as HostConnectionHandle | undefined
+      const admission = connection?.admit({
+        headers: req.headers, method: req.method,
+        url: new URL(req.url || '/', 'http://x').href, socket: req.socket,
+      })
+      if (admission !== undefined && 'peer' in admission) return { peer: admission.peer as { id?: string } }
+      if (admission !== undefined) return { rejection: admission.rejection }
+    } catch { /* 认证服务不可用时按未认证处理。 */ }
+    return undefined
+  }
+  /** 窗口页与窗口 API 的认证：一次性委托 token 优先，其次 DSH admit，最后滑动续期的 cookie 会话。 */
   const windowAuth = (req: IncomingMessage): WindowAuth => {
     const fromQuery = new URL(req.url || '', 'http://localhost').searchParams.get(WINDOW_COOKIE) || undefined
     if (fromQuery) {
       const rotated = windowTokens.consumeHandoff(fromQuery)
       if (rotated) return { granted: true, grant: rotated.grant, token: rotated.sessionToken }
     }
-    let hostRejection: 401 | 403 | 503 = 401
-    try {
-      const admission = ctx.connection.admit({
-        headers: req.headers, method: req.method,
-        url: new URL(req.url || '/', 'http://x').href, socket: req.socket,
-      })
-      if ('peer' in admission) return { granted: true }
-      hostRejection = admission.rejection
-    } catch { /* 认证服务不可用时仍允许有效的短时窗口会话。 */ }
+    const admission = admitRequest(req)
+    if (admission !== undefined && 'peer' in admission) return { granted: true }
     const cookie = cookieValue(req, WINDOW_COOKIE)
     const grant = cookie ? windowTokens.authenticateSession(cookie) : undefined
-    return grant === undefined ? { granted: false, status: hostRejection } : { granted: true, grant }
+    // 会话 cookie 每次通过都回写一次，让浏览器端 Max-Age 与服务端过期时间同步顺延。
+    return grant === undefined
+      ? { granted: false, status: admission !== undefined && 'rejection' in admission ? admission.rejection : 401 }
+      : { granted: true, grant, token: cookie }
   }
   try {
     const requestedConversation = (req: IncomingMessage): string => new URL(req.url || '', 'http://localhost').searchParams.get('conversationId') || ''
@@ -294,14 +332,19 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules
           res.end(JSON.stringify(body))
         }
         if (req.method !== 'POST') { send(405, { error: '仅支持 POST。' }); return }
-        if (!peer) { send(401, { error: '需要通过 DSH 认证访问。' }); return }
+        // 旧宿主由 WebServer 传入 peer；dsh 0.2.2-rc.5 的 handler 只有 (req, res)，改由 connection.admit 自证。
+        const caller = peer ?? (() => {
+          const admission = admitRequest(req)
+          return admission !== undefined && 'peer' in admission ? admission.peer : undefined
+        })()
+        if (!caller) { send(401, { error: '需要通过 DSH 认证访问。' }); return }
         const origin = loopbackOrigin(req.headers.host)
         if (origin === undefined) { send(400, { error: '无法确定工作台地址（Host 非本机地址）。' }); return }
         const requestUrl = new URL(req.url || '', 'http://localhost')
         const conversation = requestUrl.searchParams.get('conversationId') || ''
         if (conversation && !liveOwner(conversation)) { send(404, { error: '当前对话已失效。' }); return }
         let issued: { token: string; nonce: string }
-        try { issued = windowTokens.issue(peer.id, conversation) }
+        try { issued = windowTokens.issue(String(caller.id ?? ''), conversation) }
         catch { send(429, { error: '浏览器工作台授权数量已达上限，请稍后重试。' }); return }
         const query = `${WINDOW_COOKIE}=${issued.token}&nonce=${issued.nonce}${conversation ? `&conversationId=${encodeURIComponent(conversation)}` : ''}`
         const url = `${origin}/plugins/database/window?${query}`
@@ -403,6 +446,21 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules
   return {
     available: true,
     storageDegraded: () => executions.storageDegraded || service.storageDegraded,
+    targets: () => {
+      try {
+        return service.list().map(connection => ({
+          id: connection.id,
+          label: `${connection.name} · ${connection.environment.toUpperCase()}`,
+          ...(connection.environment === 'unset' ? {} : { environment: connection.environment }),
+          readOnly: connection.environment !== 'sit',
+          ...(Array.isArray(connection.databases) && connection.databases.length > 0
+            ? { children: connection.databases.map(database => ({ id: database, label: database })) }
+            : {}),
+        }))
+      } catch {
+        return []
+      }
+    },
     async dispose() {
       await disposeStep('session-listener', stopRemoved)
       unregisterTools()
