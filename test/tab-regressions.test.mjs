@@ -137,14 +137,8 @@ const commandDocument = () => ({
   confirmedController: undefined, saveFailed: false, retrySave() {}, takeOver: async () => {}, returnToAi: async () => {},
   edit() {}, run: async () => ({}),
 })
-const emptyKnowledge = () => ({
-  items: [], actions: [], selectedId: undefined, select() {}, analysis: undefined, onRefresh() {},
-  search: '', setSearch() {}, title: '', setTitle() {}, summary: '', setSummary() {}, tags: '', setTags() {},
-  busy: false, editorDisabled: false, error: '', runError: '', text: '', setText() {},
-  tryRun: async () => {}, save: async () => {}, archive: async () => {}, useForQuery() {}, tidy: {}, executionInfo: undefined, result: undefined,
-})
 
-async function loadCommandWorkspace(runtime) {
+async function loadCommandWorkspace(runtime, probes = {}) {
   const policy = await import('../src/client/workspace/source/navigation-policy.ts')
   return loadModule('../src/client/workspace/source/source-workspace.tsx', runtime, {
     './workspace-navigation.ts': await loadModule('../src/client/workspace/source/workspace-navigation.ts', runtime, { './navigation-policy.ts': policy }),
@@ -156,7 +150,8 @@ async function loadCommandWorkspace(runtime) {
     '../parts/retained-workspace.tsx': { useWorkspaceMemory: () => ({ value: undefined, save() {} }), useWorkspaceUsage() {}, useWorkspaceVisible: () => true },
     './use-execution-document.ts': { useExecutionDocument: commandDocument },
     '../../ai-query-bus.ts': { useDocumentResultBus: () => ({ current: undefined, stale: false, accept() {}, items: [] }) },
-    '../knowledge/use-knowledge-library.ts': { useKnowledgeLibrary: emptyKnowledge },
+    '../knowledge/command-queries-page.tsx': { CommandQueriesPage: probes.CommandQueriesPage || function CommandQueriesPage() {} },
+    '../knowledge/command-query-save.tsx': { useCommandQuerySave: () => ({ open() {}, close() {}, confirm: async () => {}, dialog: null, busy: false, error: '', success: '' }) },
   })
 }
 
@@ -207,6 +202,37 @@ test('关闭命令页签后重渲染不得被合并 effect 补回', async () => 
   runtime.render(CommandWorkspace, commandProps(navigation, true))
 
   assert.ok(!navigation.state.tabs.some(tab => tab.id === 'ai'), '已关闭的页签不得被 defaultItems 合并补回')
+})
+
+test('命令工作台查询分类: should 渲染列表页 when 切到查询', async () => {
+  const runtime = hookRuntime()
+  const probes = { CommandQueriesPage: function CommandQueriesPage() {} }
+  const { CommandWorkspace } = await loadCommandWorkspace(runtime, probes)
+  const navigation = fakeNavigation([])
+  const frame = runtime.render(CommandWorkspace, { ...commandProps(navigation, false), objectScope: 'queries' })
+  const homeTab = navigation.state.tabs.find(tab => tab.id === OBJECT_LIST_TAB_ID)
+  const content = frame.props.pages.content(homeTab, true)
+  const queries = findElement(content, node => node.type === probes.CommandQueriesPage)
+  assert.ok(queries, '查询分类必须渲染列表页，而不是旧经验库')
+  assert.equal(queries.props.active, true, '对象页签处于激活态时列表应可加载')
+  assert.equal(typeof queries.props.onOpen, 'function', '列表必须能把条目打开到命令台')
+  assert.equal(typeof queries.props.onNew, 'function', '列表必须提供新建查询入口')
+})
+
+test('命令台保存: should 调用 knowledge-publish and 空标题不传 title when 确认保存', async () => {
+  const runtime = hookRuntime()
+  const calls = []
+  const { useCommandQuerySave } = await loadModule('../src/client/workspace/knowledge/command-query-save.tsx', runtime)
+  const bridge = { templates: async (action, body) => { calls.push([action, body]); return { id: 'k1', title: 'GET 操作' } } }
+  const connection = { id: 'r1', generation: 'g1', name: '缓存', dialect: 'redis' }
+  let saved
+  runtime.render(useCommandQuerySave, bridge, connection).open('GET foo')
+  await runtime.render(useCommandQuerySave, bridge, connection, item => { saved = item }).confirm('')
+  const next = runtime.render(useCommandQuerySave, bridge, connection)
+
+  assert.deepEqual(calls, [['knowledge-publish', { connectionId: 'r1', generation: 'g1', text: 'GET foo' }]])
+  assert.match(next.success, /已保存为/, '保存成功后应给出可见回执')
+  assert.equal(saved.title, 'GET 操作', '保存回执应回传给调用方')
 })
 
 test('mergeDefaultTabs: should 只追加缺失项 and 无缺失时返回原引用 when 关闭页签后重渲染', () => {

@@ -9,6 +9,8 @@ import { copyText } from '../workspace/parts/feedback/clipboard.ts'
 import { KnowledgeTidyReview } from '../workspace/knowledge/knowledge-tidy.tsx'
 import { KnowledgeListShell } from '../workspace/knowledge/knowledge-list-shell.tsx'
 import { useKnowledgeTidy } from '../workspace/knowledge/use-knowledge-tidy.ts'
+import { absoluteTime, relativeTime } from '../workspace/knowledge/knowledge-time.ts'
+import { KNOWLEDGE_SORT_KEYS, KNOWLEDGE_SORT_LABEL, type KnowledgeSortKey } from '../workspace/knowledge/knowledge-sort.ts'
 import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
 import { ObjectListShell, type ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
 import { TreeMenu } from '../workspace/tree/tree-menu.tsx'
@@ -31,29 +33,7 @@ export type QuerySummary = {
   features?: { tables?: string[] }
 }
 
-type SortKey = 'updated' | 'title' | 'version'
 type Status = 'loading' | 'ready' | 'error'
-
-const STATUS_LABEL: Record<SortKey, string> = { updated: '最近更新', title: '标题', version: '版本' }
-
-/** 相对时间只用于扫读；悬停 title 给完整时间，避免列宽被长日期撑开。 */
-function relativeTime(iso: string): string {
-  const time = Date.parse(iso)
-  if (!Number.isFinite(time)) return '—'
-  const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000))
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} 小时前`
-  const days = Math.floor(hours / 24)
-  if (days < 30) return `${days} 天前`
-  return new Date(time).toLocaleDateString('zh-CN')
-}
-
-function absoluteTime(iso: string): string {
-  const time = Date.parse(iso)
-  return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN') : '—'
-}
 
 function errText(caught: unknown): string {
   return caught instanceof Error && caught.message ? caught.message : '读取查询失败'
@@ -86,7 +66,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   onTab?(id: string): void
 }): React.ReactElement {
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<SortKey>('updated')
+  const [sort, setSort] = useState<KnowledgeSortKey>('updated')
   const [rows, setRows] = useState<QuerySummary[]>([])
   const [status, setStatus] = useState<Status>('loading')
   const [error, setError] = useState('')
@@ -202,8 +182,8 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
       onTab={onTab}
       tools={<div className="db-queries-head db-queries-head-tools">
         <SearchField label="搜索查询" value={query} onChange={setQuery} placeholder="搜索标题、表或标签" clearLabel="清空搜索" />
-        <select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as SortKey)}>
-          {(['updated', 'title', 'version'] as SortKey[]).map(key => <option key={key} value={key}>{STATUS_LABEL[key]}</option>)}
+        <select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as KnowledgeSortKey)}>
+          {KNOWLEDGE_SORT_KEYS.map(key => <option key={key} value={key}>{KNOWLEDGE_SORT_LABEL[key]}</option>)}
         </select>
         {!!unassigned.length && <button type="button" className="db-sql-toolbar-btn" aria-pressed={showUnassigned}
           title="历史查询保存时未记录所属库；再次保存会归入当前库"

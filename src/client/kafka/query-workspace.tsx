@@ -1,7 +1,8 @@
 import {ResourceActions} from '../workspace/parts/controls/resource-actions.tsx'
+import {useCommandQuerySave} from '../workspace/knowledge/command-query-save.tsx'
 import {useWorkspaceMemory,useWorkspaceUsage} from '../workspace/parts/retained-workspace.tsx'
 import { useEffect, useRef, useState } from 'react'
-import { Play, Square } from 'lucide-react'
+import { Play, Save, Square } from 'lucide-react'
 import type { ManualQueryProps } from '../workspace/source/source-workspace.tsx'
 import { ExecutionWorkbench } from '../workspace/source/execution-workbench.tsx'
 import { QueryResultFrame, type QueryResultPane } from '../workspace/parts/layout/query-result-frame.tsx'
@@ -19,6 +20,7 @@ export function KafkaQueryWorkspace({ bridge, connection, value, onChange, onUse
   const [hasSelection, setHasSelection] = useState(false), [selectionText, setSelectionText] = useState(''), [busy, setBusy] = useState(false), [stopping, setStopping] = useState(false)
   const [steps, setSteps] = useState<KafkaStep[]>(memory.value?.steps || []), [active, setActive] = useState(memory.value?.active || 0), [pane, setPane] = useState<QueryResultPane>('result')
   const [error, setError] = useState(''), [resultOpen, setResultOpen] = useState(true), [resultKey, setResultKey] = useState('')
+  const save = useCommandQuerySave(bridge, connection)
   const [resultGeneration,setResultGeneration]=useState(memory.value?.generation)
   const pending = useRef<AbortController | null>(null), serial = useRef(0), mounted = useRef(true)
   const current = useRef({ bridge, connection, value }); current.current = { bridge, connection, value }
@@ -80,6 +82,7 @@ export function KafkaQueryWorkspace({ bridge, connection, value, onChange, onUse
       toolbar={<div className="db-catalog-tools db-sql-toolbar">
         <ResourceActions items={[
           {id:'run',label:busy?'执行中…':hasSelection?'执行选中':'执行全部',priority:'primary',icon:<Play size={14}/>,disabled:busy||!connection.live,onClick:()=>void run()},
+          {id:'save',label:'保存',icon:<Save size={14}/>,disabled:busy||!value.trim(),onClick:()=>save.open(value)},
           {id:'stop',label:'停止',icon:<Square size={14}/>,visible:busy,disabled:stopping,onClick:stop},
         ]}/>
         <KafkaCommandBuilder bridge={bridge} connection={connection} names={(editorContext as KafkaNames) || { topics: [], groups: [] }} disabled={busy} onGenerate={command => { if (!editor.current) throw new Error('查询编辑器尚未就绪。'); editor.current.append(command) }} />
@@ -97,5 +100,6 @@ export function KafkaQueryWorkspace({ bridge, connection, value, onChange, onUse
       </QueryResultFrame>} />
     <p className="db-command-hint">{hasSelection ? '执行选中内容' : '执行全部命令'} · 按换行或分号分隔，依次执行，失败即停止。{kafkaParameterHint(value)}</p>
     {confirmation}
+    {save.dialog}
   </>
 }

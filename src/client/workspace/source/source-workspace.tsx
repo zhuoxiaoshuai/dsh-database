@@ -2,7 +2,7 @@ import {ResourceActions} from '../parts/controls/resource-actions.tsx'
 import {useWorkspaceMemory,useWorkspaceUsage,useWorkspaceVisible} from '../parts/retained-workspace.tsx'
 import {WorkbenchTooltips} from '../parts/overlay/tooltip.tsx'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Play, Square } from 'lucide-react'
+import { Play, Save, Square } from 'lucide-react'
 import type { Connection, WorkspaceBridge } from '../../../shared/workbench.ts'
 import type { WorkspaceTab } from '../parts/layout/workspace-tabs.tsx'
 import { useNavigationConfiguration, useWorkspaceNavigation, type NavigationConfig, type NavigationItem, type WorkspaceNavigation } from './workspace-navigation.ts'
@@ -15,8 +15,8 @@ import { AiQueryFrame } from '../../ai-executions.tsx'
 import { AiControlBar } from './ai-control-bar.tsx'
 import { useExecutionDocument } from './use-execution-document.ts'
 import { useDocumentResultBus } from '../../ai-query-bus.ts'
-import { useKnowledgeLibrary } from '../knowledge/use-knowledge-library.ts'
-import { KnowledgeLibrary } from '../knowledge/knowledge-library.tsx'
+import { CommandQueriesPage } from '../knowledge/command-queries-page.tsx'
+import { useCommandQuerySave } from '../knowledge/command-query-save.tsx'
 import { useWorkbenchTheme } from '../parts/theme/use-workbench-theme.ts'
 import { ResourceError } from '../parts/feedback/resource-error.tsx'
 import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, newQueryTabId } from './object-list.ts'
@@ -196,7 +196,6 @@ function WorkspaceFrame({ connection, sourceName, pages, navigation }: { connect
 }
 
 export function CommandWorkspace({ navigation, bridge, connection, sourceName, overview, homeTab, extraTabs, keepTab, Editor, ManualQuery, Result, runText, confirmDocumentRun, hint, queryTabLabel = '查询', initialQuery = '', queryFooter, status, editorContext, executionContext = {}, executionContextKey = '', executionContextLabel, objectScope: controlledScope, onObjectScope, extra, externalNavigation }: CommandWorkspaceProps & { bridge: WorkspaceBridge; connection: Connection; navigation: WorkspaceNavigation; externalNavigation?: boolean }): React.ReactElement {
-  const { active } = navigation
   // 统一页签模型：对象 / AI 归工作台级页签条，命令源只负责内容，以及按需打开的服务页签。
   const homeId = OBJECT_LIST_TAB_ID
   // 对象页签的两个分类：对象（各源的列表/概览）与查询（已保存的命令）。
@@ -251,25 +250,10 @@ export function CommandWorkspace({ navigation, bridge, connection, sourceName, o
   /** 命令台文本存在页签自己身上：同一连接可以同时开多个查询页签，各自独立。 */
   const patchQueryText = (id: string, text: string) =>
     navigation.setTabs(previous => previous.map(item => item.id === id ? { ...item, text } : item))
-  const knowledge = useKnowledgeLibrary(bridge, connection, active === OBJECT_LIST_TAB_ID && objectScope === 'queries', (text, signal) => runText(text, signal), useForQuery, executionContextKey)
   useEffect(() => { if (document.error) setAiResultOpen(true) }, [document.error])
   const editor = (value: string, onChange: (text: string) => void, onRun: (text: string) => void, disabled = false) => <div className="db-command-row"><Editor disabled={disabled} value={value} onChange={onChange} onRun={onRun} editorContext={editorContext} /></div>
   const result = (value: unknown, readOnly = false) => <Result result={value} onUse={readOnly ? undefined : useForQuery} />
   const alert = (text: string) => <ResourceError message={text}/>
-  /**
-   * 对象页签的「查询」分类：已保存的命令列表与编辑区。
-   * 原先是独立的「经验库」页签，现在和 SQL 一样落在对象页签里，不再单占一条。
-   */
-  const savedQueries = () => <KnowledgeLibrary sectionTitle="查询" sourceName={sourceName} items={knowledge.items.map(item => ({ id: item.id, title: item.title, summary: item.summary, subtitle: `${item.analysis.operation} · v${item.version}` }))} selectedId={knowledge.selectedId} onSelect={knowledge.select}
-    analysis={knowledge.analysis}
-    actions={knowledge.actions}
-    contextLabel={executionContextLabel}
-    onRefresh={knowledge.onRefresh}
-    note={<p className="db-info-note db-knowledge-note" title="未完成语义分析；当前仅按命令及参数原文指纹去重。保存不会执行，试运行时重新检查权限。">未完成语义分析；当前仅按命令及参数原文指纹去重。保存不会执行，试运行时重新检查权限。</p>}
-    search={knowledge.search} onSearch={knowledge.setSearch} title={knowledge.title} onTitle={knowledge.setTitle} summary={knowledge.summary} onSummary={knowledge.setSummary}
-    tags={knowledge.tags} onTags={knowledge.setTags} busy={knowledge.busy} editorDisabled={knowledge.editorDisabled} error={knowledge.error} runError={knowledge.runError} canRun={!!knowledge.text.trim() && !!connection.live}
-    onRun={() => void knowledge.tryRun()} onSave={() => void knowledge.save()} onArchive={id => void knowledge.archive(id)} onUse={knowledge.useForQuery} tidy={knowledge.tidy}
-    executionInfo={knowledge.executionInfo} editor={editor(knowledge.text, knowledge.setText, () => void knowledge.tryRun(), knowledge.editorDisabled)} result={knowledge.result ? result(knowledge.result) : null} />
   return <WorkspaceFrame connection={connection} sourceName={sourceName} navigation={navigation} tabsLabel={`${sourceName} 页签`} pages={{
     // 交给帧层登记/激活：切回本源时知道哪些 id 属于自己（避免沿用上一个源的 active）。
     initialItems: commandNavigation.initialItems, initialActive: OBJECT_LIST_TAB_ID, fallback: OBJECT_LIST_TAB_ID,
@@ -298,7 +282,10 @@ export function CommandWorkspace({ navigation, bridge, connection, sourceName, o
             <button type="button" role="tab" aria-selected={objectScope === 'queries'} className={objectScope === 'queries' ? 'db-text-button is-active' : 'db-text-button'} onClick={() => setObjectScope('queries')}>查询</button>
           </div>
           <div className="db-object-scope-body">
-            {objectScope === 'queries' ? savedQueries() : overview(useForQuery, item.id === navigation.active)}
+            {objectScope === 'queries'
+              ? <CommandQueriesPage bridge={bridge} connection={connection} active={item.id === navigation.active} sourceName={sourceName}
+                  onOpen={openCommandQuery} onNew={() => openCommandQuery('')} />
+              : overview(useForQuery, item.id === navigation.active)}
           </div>
         </div>
       </div>}
@@ -379,13 +366,16 @@ function DefaultManualQuery({ bridge, connection, value: queryText, onChange: se
 
 
   const hintText = hint?.(queryText)
+  const save = useCommandQuerySave(bridge, connection)
   return <><ExecutionWorkbench className="db-sql-run-workspace db-command-console" resultKey={queryResult ? String(sequence.current) : queryError || undefined} resultOpen={resultOpen} onResultOpenChange={setResultOpen}
     toolbar={<div className="db-catalog-tools db-sql-toolbar"><ResourceActions items={[
       {id:'run',label:'执行',icon:<Play size={14}/>,priority:'primary',disabled:busy||!connection.live,onClick:()=>void run(queryText)},
+      {id:'save',label:'保存',icon:<Save size={14}/>,disabled:busy||!queryText.trim(),onClick:()=>save.open(queryText)},
       {id:'stop',label:'停止',icon:<Square size={14}/>,visible:busy,onClick:stop},
     ]}/></div>}
     editor={<div className="db-command-row"><Editor value={queryText} onChange={setQueryText} onRun={text=>void run(text)} editorContext={editorContext}/></div>}
     result={<QueryResultFrame>{queryError ? <ResourceError message={queryError}/> : queryResult ? <Result result={queryResult} onUse={resultGeneration===connection.generation?onUse:undefined}/> : undefined}</QueryResultFrame>} />
     {hintText && <p className="db-command-hint">{hintText}</p>}
-    {queryFooter?.(setQueryText)}</>
+    {queryFooter?.(setQueryText)}
+    {save.dialog}</>
 }
