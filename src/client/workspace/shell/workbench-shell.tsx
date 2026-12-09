@@ -38,6 +38,7 @@ import { WorkspaceTabs, type WorkspaceTab, type WorkspaceTaskAction } from '../p
 import { useWorkspaceNavigation } from '../source/workspace-navigation.ts'
 import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
 import { applyVisibleOrder, resolveTabTarget, nextQueryTabName, nextTabSequence } from '../../../shared/workbench-tabs.ts'
+import { kafkaObjectTab } from '../../kafka/object-tab.ts'
 import { copyText } from '../parts/feedback/clipboard.ts'
 import { DialogFrame } from '../parts/overlay/dialog-frame.tsx'
 import { allowNavigation } from '../parts/navigation-guard.ts'
@@ -117,17 +118,18 @@ export function WorkbenchShell({
     workbenchTabs.setTabs(previous => patchHomeList(previous, id, list))
   }
   const catalogCategory = (root: string): 'topics' | 'groups' => root === 'groups' ? 'groups' : 'topics'
-  /** 左树具体对象：Topic 打开/复用详情并激活；消费组只更新列表选中。 */
+  /** 左树具体对象：Topic / 消费组都打开/复用详情页签并激活。 */
   const selectCatalogObject = (item: Connection, root: string, selection: CatalogObjectSelection) => {
     const category = catalogCategory(root)
     if (selection.kind === 'topic') {
       updateHomeList(item.id, { category: 'topics', name: selection.title })
       setCatalogRoot('topics', item.id)
-      workbenchTabs.open({ id: `object:${item.id}:topics:topic:${selection.title}`, kind: 'object', ownerConnectionId: item.id, schema: 'topics', name: selection.title, objectKind: 'topic' } as { id: string })
+      workbenchTabs.open(kafkaObjectTab(item.id, 'topic', selection.title) as { id: string })
       return
     }
     updateHomeList(item.id, { category, name: selection.title })
     setCatalogRoot(category, item.id)
+    workbenchTabs.open(kafkaObjectTab(item.id, 'group', selection.title) as { id: string })
   }
   useEffect(()=>{const prune=(old:Record<string,any>)=>{const entries=Object.entries(old).filter(([key])=>connections.some(c=>c.id===key));return entries.length===Object.keys(old).length?old:Object.fromEntries(entries)};setCatalogRoots(prune);setSourceRefresh(prune)},[connections])
   const [filterTarget, setFilterTarget] = useState<string>()

@@ -15,6 +15,7 @@ import type { WorkspaceSourceContext } from '../workspace-sources.tsx'
 import type { StandardSourceBindings } from './types.ts'
 import type { ClientSourceModule } from './types.ts'
 import { kafkaHistory } from '../kafka/history-view.tsx'
+import { kafkaObjectTab } from '../kafka/object-tab.ts'
 import type { ExplorerPage } from '../../shared/explorer.ts'
 import { OBJECT_LIST_TAB_ID, readHomeList } from '../workspace/source/object-list.ts'
 
@@ -51,7 +52,12 @@ function useKafkaBindings({ host, connection, navigation, refreshToken, onHomeLi
   }
   const openTopic = (topic: string) => {
     patchList({ category: 'topics', name: topic })
-    navigation?.open({ id: `object:${connection.id}:topics:topic:${topic}`, kind: 'object', ownerConnectionId: connection.id, schema: 'topics', name: topic, objectKind: 'topic' } as { id: string })
+    navigation?.open(kafkaObjectTab(connection.id, 'topic', topic) as { id: string })
+  }
+  // 消费组与 Topic 同等对待：双击/点选都打开详情页签，避免“点了没反应”。
+  const openGroup = (group: string) => {
+    patchList({ category: 'groups', name: group })
+    navigation?.open(kafkaObjectTab(connection.id, 'group', group) as { id: string })
   }
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
@@ -96,24 +102,26 @@ function useKafkaBindings({ host, connection, navigation, refreshToken, onHomeLi
     }, [props.result])
     return <KafkaResultView {...props} canWrite={connection.environment === 'sit' && !!props.onUse} />
   }, [onNames, connection.environment])
-  // 对象页签只放列表；Topic 详情另开 object 页签，消费组只更新列表选中。
+  // 对象页签只放列表；Topic / 消费组详情都另开 object 页签。
   return { sourceName: 'Kafka', editorContext: names,
     homeTab: { id: homeId, label: '对象' },
     // 命令源的共享 overview 属于 Redis/Nacos；Kafka 的对象列表是全局唯一的对象页签。
     keepTab: item => item.id !== 'overview',
     overview: (_onUse, active) => <KafkaObjectList bridge={host} connection={connection} category={category} refreshToken={refreshToken} active={active}
       selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={openTopic}
-      onSelectGroup={name => patchList({ category: 'groups', name })}/>,
+      onOpenGroup={openGroup}/>,
     extraTabs: {
       describe: item => {
         if (item.kind !== 'object') return undefined
-        const tab = item as { id: string; schema?: string; name?: string }
-        return { id: tab.id, label: `${tab.schema || 'topics'}.${tab.name || ''}`, title: `${connection.name} · ${tab.name || ''}`, closable: true, kind: 'object' }
+        const tab = item as { id: string; schema?: string; name?: string; objectKind?: string }
+        const group = tab.objectKind === 'group'
+        return { id: tab.id, label: group ? `消费组 · ${tab.name || ''}` : `${tab.schema || 'topics'}.${tab.name || ''}`, title: `${connection.name} · ${tab.name || ''}`, closable: true, kind: 'object' }
       },
       content: (item, active, onUse) => {
         if (item.kind !== 'object') return undefined
-        const tab = item as { id: string; name?: string }
+        const tab = item as { id: string; name?: string; objectKind?: string }
         if (!tab.name) return undefined
+        if (tab.objectKind === 'group') return <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="groups" group={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
         return <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="topics" topic={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
       },
     },

@@ -31,12 +31,14 @@ function asGroupTopic(value: TopicDetail | KafkaGroupResult | KafkaGroupTopicRes
   return value
 }
 
-function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, refreshToken = 0, onUse, active = true, selection, jump, onNavigate, onReturn, onSelectObject }: {
+function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, group, refreshToken = 0, onUse, active = true, selection, jump, onNavigate, onReturn, onSelectObject }: {
   bridge: WorkspaceBridge
   connection: Connection
   catalog?: Mode
   /** 固定展示某个 Topic 的详情；由独立 object 页签传入。 */
   topic?: string
+  /** 固定展示某个消费组的详情；由独立 object 页签传入。 */
+  group?: string
   refreshToken?: number
   onUse(text: string): void
   active?: boolean
@@ -50,7 +52,8 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
 }): React.ReactElement {
   const mode: Mode = catalog === 'groups' ? 'groups' : 'topics'
   const topicNode = (name: string): ExplorerNode => ({ ref: `topic:${encodeURIComponent(name)}`, title: name, kind: 'topic', hasChildren: false })
-  const [selected, setSelected] = useState<ExplorerNode | undefined>(() => topic ? topicNode(topic) : undefined)
+  const groupNode = (name: string): ExplorerNode => ({ ref: `group:${encodeURIComponent(name)}`, title: name, kind: 'group', hasChildren: true })
+  const [selected, setSelected] = useState<ExplorerNode | undefined>(() => topic ? topicNode(topic) : group ? groupNode(group) : undefined)
   const [detail, setDetail] = useState<TopicDetail | KafkaGroupResult | KafkaGroupTopicResult>()
   const [detailError, setDetailError] = useState('')
   const [detailBusy, setDetailBusy] = useState(false)
@@ -130,6 +133,11 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     if (!topic || !active || !connection.live) return
     void open(topicNode(topic))
   }, [topic, connection.id, connection.generation, connection.live, active])
+  // 消费组 object 页签：同样固定在传入的组上，与 Topic 页签共用同一套详情渲染。
+  useEffect(() => {
+    if (!group || !active || !connection.live) return
+    void open(groupNode(group))
+  }, [group, connection.id, connection.generation, connection.live, active])
   // 左树选中对象后打开详情；同一对象重复点选时 sequence 递增，重新读取。
   useEffect(() => {
     if (topic || !active || !selection) return
@@ -238,7 +246,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     {/* 列表 ↔ 详情是同一区域的两种状态：返回列表不清搜索、不重置分页以外的东西 */}
     {(onReturn || selected) && <div className="db-kafka-detail-nav">
       {onReturn && <button className="db-text-button" onClick={onReturn}>返回来源 Topic</button>}
-      {selected && !topic && <button className="db-text-button" onClick={resetDetails}>返回列表</button>}
+      {selected && !topic && !group && <button className="db-text-button" onClick={resetDetails}>返回列表</button>}
     </div>}
     <ResourceHeading actionLabel={selected ? '更多 Kafka 操作' : undefined}
       title={headingTitle || (selected ? (mode === 'groups' ? '消费组总览' : 'Topic 总览') : (mode === 'groups' ? '消费组列表' : 'Topic 列表'))}

@@ -28,7 +28,7 @@ export type WorkspaceSourceContext = {
   catalogRoot: string
   /** 左树分类根（Kafka topics/groups 等），只用于树自身的展开与高亮。 */
   onCatalogRoot?(id: string): void
-  /** 左树具体对象：Topic 打开详情页签，消费组只更新对象列表。 */
+  /** 左树具体对象：Topic / 消费组都打开详情页签。 */
   onCatalogObject?(root: string, selection: CatalogObjectSelection): void
   /** 对象列表状态唯一写入通道：只更新唯一对象页签的 state.lists，不激活。 */
   onHomeList?(list: ObjectListState): void

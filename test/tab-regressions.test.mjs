@@ -354,6 +354,7 @@ async function loadWorkbenchShell(runtime, retained, descriptor = { showsSchemaT
     '../source/object-list.ts': await import('../src/client/workspace/source/object-list.ts'),
     '../../../shared/workbench-tabs.ts': await import('../src/shared/workbench-tabs.ts'),
     '../../../shared/workbench.ts': await import('../src/shared/workbench.ts'),
+    '../../kafka/object-tab.ts': await import('../src/client/kafka/object-tab.ts'),
     '../../data-sources/registry.ts': extra.clientModules || { clientModules: { get: () => ({ tree: undefined }) } },
     '../../sql/workspace-catalogs.ts': { useWorkspaceCatalogs: () => ({ cache: { schemasStatus: () => undefined }, cacheTick: 0 }) },
     './connection-search.tsx': { ConnectionSearchNotice: () => null, useConnectionSearch: () => ({ query: '', index: { connections: new Map() }, status: 'idle', start() {}, cancel() {} }) },
@@ -669,6 +670,7 @@ async function loadKafkaModule(runtime, probes) {
     '../kafka/connection-fields.tsx': { kafkaConnectionForm: function kafkaConnectionForm() {} },
     '../kafka/overview.tsx': { KafkaOverview: probes.KafkaOverview },
     '../kafka/object-list.tsx': { KafkaObjectList: probes.KafkaObjectList },
+    '../kafka/object-tab.ts': await import('../src/client/kafka/object-tab.ts'),
     '../kafka/catalog-tree.tsx': { KafkaCatalogTree: function KafkaCatalogTree() {} },
     '../kafka/editor.tsx': { KafkaCommandEditor: function KafkaCommandEditor() {} },
     '../kafka/query-workspace.tsx': { KafkaQueryWorkspace: function KafkaQueryWorkspace() {} },
@@ -680,7 +682,7 @@ async function loadKafkaModule(runtime, probes) {
   })
 }
 
-test('Kafka 对象列表: should 打开/复用 Topic 详情并激活、消费组只更新列表 when 列表内操作', async () => {
+test('Kafka 对象列表: should 打开/复用 Topic 与消费组详情并激活 when 列表内双击', async () => {
   const runtime = hookRuntime()
   const probes = {
     KafkaObjectList: function KafkaObjectList() {},
@@ -719,12 +721,13 @@ test('Kafka 对象列表: should 打开/复用 Topic 详情并激活、消费组
   assert.equal(navigation.state.tabs.filter(tab => tab.id === objectId).length, 1, '同一 Topic 不得重复开详情')
   assert.equal(navigation.state.active, objectId)
 
-  // 消费组：只更新列表选中/分类，不开详情页签、不改 active。
-  const activeBeforeGroup = navigation.state.active
-  list.props.onSelectGroup('billing-group')
+  // 消费组双击：与 Topic 一致，打开详情页签、激活并写列表选中。
+  navigation.state.active = OBJECT_LIST_TAB_ID
+  list.props.onOpenGroup('billing-group')
+  const groupId = 'object:k1:groups:group:billing-group'
   assert.deepEqual(readHomeList(navigation.state.tabs, 'k1'), { category: 'groups', name: 'billing-group' })
-  assert.equal(navigation.state.tabs.length, 2, '消费组不得开新页签')
-  assert.equal(navigation.state.active, activeBeforeGroup, '消费组不得改变当前激活')
+  assert.ok(navigation.state.tabs.some(tab => tab.id === groupId), '消费组双击必须打开详情页签')
+  assert.equal(navigation.state.active, groupId, '打开消费组详情必须激活')
   assert.equal(navigation.state.tabs.filter(tab => tab.id === OBJECT_LIST_TAB_ID).length, 1)
 
   const objectTab = navigation.state.tabs.find(tab => tab.id === objectId)
@@ -733,6 +736,13 @@ test('Kafka 对象列表: should 打开/复用 Topic 详情并激活、消费组
   assert.equal(described.closable, true)
   assert.equal(bindings.extraTabs.content({ id: OBJECT_LIST_TAB_ID, kind: 'objects' }), undefined, '列表页签不渲染详情')
   assert.equal(bindings.extraTabs.content(objectTab).type, probes.KafkaOverview, '详情页签渲染 Topic 详情')
+
+  const groupTab = navigation.state.tabs.find(tab => tab.id === groupId)
+  assert.equal(bindings.extraTabs.describe(groupTab).label, '消费组 · billing-group', '消费组页签标题必须标明类型')
+  const groupContent = bindings.extraTabs.content(groupTab)
+  assert.equal(groupContent.type, probes.KafkaOverview, '消费组详情复用同一套 Kafka 详情组件')
+  assert.equal(groupContent.props.group, 'billing-group', '消费组详情按固定组打开')
+  assert.equal(groupContent.props.catalog, 'groups')
   runtime.unmount()
 })
 
