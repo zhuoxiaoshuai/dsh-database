@@ -4,7 +4,7 @@ import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live
 import {SearchField} from './workspace/parts/controls/search-field.tsx'
 import {EmptyState} from './workspace/parts/feedback/empty-state.tsx'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { isCatalogView } from '../shared/workbench.ts'
+import { catalogObjectKind } from '../shared/workbench.ts'
 import type { Connection } from '../shared/workbench.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import { FieldDetailPane } from './field-detail-pane.tsx'
@@ -69,7 +69,7 @@ function ObjectHomeContents({
   // 右栏宽度 / 段 / 收起 / 抽屉与工作区 dock 共用同一份状态机（264 / 40 / 280 与 ≤1024 断点都在共享层）。
   const detail = useObjectDetailState({ defaultCollapsed: false, containerWidth: width })
   const { compact } = detail
-  const rows = objects.filter(item => folder === 'view' ? isCatalogView(item.kind) : !isCatalogView(item.kind))
+  const rows = objects.filter(item => folder === 'view' ? catalogObjectKind(item.kind) === 'view' : catalogObjectKind(item.kind) === 'table')
     .filter(item => !query.trim() || String(item.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) || String(item.comment || '').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   // 名字先到先渲染；统计延后到空闲窗口分批补齐，不再在列表到达时全量排队。
   useEffect(() => {

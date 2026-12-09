@@ -1,5 +1,5 @@
 import { SQL_CATALOG_MAX_OFFSET } from '../../shared/limits.ts'
-import { isCatalogView, supportsTableStats, type CatalogResult, type Connection, type WorkspaceBridge } from '../../shared/workbench.ts'
+import { catalogObjectKind, supportsTableStats, type CatalogResult, type Connection, type WorkspaceBridge } from '../../shared/workbench.ts'
 import { resolvePrimaryKeys } from '../../shared/primary-keys.ts'
 import { anySignal } from '../../shared/abort-signal.ts'
 import { aborted, describeCatalogError, isOversizeDetailError, restoreCancelled, unrefTimer, type LoadOptions, type LoadState, type LoadTask } from './schema-cache-support.ts'
@@ -424,7 +424,7 @@ export class SchemaCache {
       let pageIndex=0
       for(let offset=0;offset<=SQL_CATALOG_MAX_OFFSET;offset+=100){
         const page=await this.#fetchCatalog(connection,{kind:'tables',schema,offset,refresh:options.refresh&&offset===0,background:options.background},signal)
-        for(const row of page.items||[]){const name=String(row.name||'');if(name)items.push({name,kind:isCatalogView(row.kind)?'view':'table',comment:String(row.comment||''),record:row})}
+        for(const row of page.items||[]){const name=String(row.name||'');if(name)items.push({name,kind:catalogObjectKind(row.kind),comment:String(row.comment||''),record:row})}
         // 每页立即发布，表名可用时间只受首页 RTT 影响，不被后续分页拖住。
         if(this.#publishPartial(this.#tables,key,epoch,items.slice())&&(!options.quiet||options.refresh)){
           if(pageIndex===0)this.#emit();else this.#emitSoon()

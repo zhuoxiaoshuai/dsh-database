@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SchemaCache } from '../src/client/schema/schema-cache.ts'
 
+test('SYSTEM VIEW objects are cached as tables while real views stay views', async () => {
+  const cache = new SchemaCache(async (_connection, input) => input.kind === 'tables'
+    ? { items: [{ name: 'TABLES', kind: 'SYSTEM VIEW' }, { name: 'ORDERS_V', kind: 'VIEW' }] }
+    : { columns: [] })
+  const c = { id: 'system-view', generation: 'g', dialect: 'mysql' }
+  const rows = await cache.loadTables(c, 'information_schema')
+  assert.deepEqual(rows.map(row => [row.name, row.kind]), [['TABLES', 'table'], ['ORDERS_V', 'view']])
+})
+
 test('index-only results do not satisfy column or key metadata reads', async () => {
   const calls = []
   const cache = new SchemaCache(async (_connection, input) => {

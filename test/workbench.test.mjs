@@ -1,8 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { exportResult, quoteIdentifier, selectTable, unavailableBridge } from '../src/shared/workbench.ts'
+import { catalogObjectKind, exportResult, quoteIdentifier, selectTable, unavailableBridge } from '../src/shared/workbench.ts'
 import { previewBridge, connections } from '../preview/fixture.ts'
 const result = { columns: ['id', 'note'], rows: [['9007199254740993', '客户, "备注"'], [null, '=1+1']], elapsedMs: 1, truncated: true }
+test('catalog listing treats MySQL SYSTEM VIEW objects as tables', () => {
+  const cases = [
+    ['SYSTEM VIEW', 'table'],
+    ['system  view', 'table'],
+    [' VIEW ', 'view'],
+    ['BASE TABLE', 'table'],
+    ['', 'table'],
+    [undefined, 'table'],
+  ]
+  for (const [kind, expected] of cases) assert.equal(catalogObjectKind(kind), expected, String(kind))
+})
 test('CSV escapes separators/quotes and neutralizes formulas without losing large integer digits', () => {
   const csv = exportResult(result, 'csv')
   assert.ok(csv.includes('9007199254740993')); assert.ok(csv.includes('"客户, ""备注"""')); assert.ok(csv.includes("'=1+1"))

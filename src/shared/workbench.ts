@@ -418,6 +418,16 @@ export function quoteIdentifier(dialect: Dialect, name: string): string {
 export function isCatalogView(kind: unknown): boolean {
   return /VIEW/i.test(String(kind || ''))
 }
+/**
+ * 列表分组口径：MySQL 把 INFORMATION_SCHEMA 下的对象报告为 SYSTEM VIEW，
+ * 但它们应像表一样浏览（表列表、字段、结构），不能只出现在「视图」分类。
+ * 视图语义仍由 isCatalogView 判断，只读/结构维护不受影响。
+ */
+export function catalogObjectKind(kind: unknown): 'table' | 'view' {
+  const text = String(kind || '')
+  if (/SYSTEM\s+VIEW/i.test(text)) return 'table'
+  return isCatalogView(text) ? 'view' : 'table'
+}
 
 function schemaNameOf(item: string | { name?: unknown }): string {
   return typeof item === 'string' ? item : String(item?.name || '')
