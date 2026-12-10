@@ -68,7 +68,7 @@
 .db-form-advanced[open]{display:flex;flex-direction:column;gap:8px}
 .db-remember-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .db-connection-success{color:var(--db-ok);font-size:12px;padding:4px 0}
-.db-workbench{box-sizing:border-box;--db-control-height:25px;--db-inline-height:24px;--db-row-height:23px;--db-row-head:27px;--db-row-head-comment:38px;--db-tree-icon:17px;--db-tab-height:26px;--db-rtab-height:24px;--db-scrollbar-gutter:15px;--db-font-size:12px;--db-code-size:12px;--db-code-line-height:1.7;--db-font:var(--dsw-font-family,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);--db-mono:var(--ds-font-family-code,Consolas,"Microsoft YaHei UI","PingFang SC",monospace);font:var(--db-font-size)/1.5 var(--db-font);color:var(--db-text);background:var(--db-panel);height:100%;min-height:0;width:100%;position:relative;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:db-workbench;isolation:isolate;color-scheme:inherit}
+.db-workbench{box-sizing:border-box;--db-h-ctl:25px;--db-h-inline:24px;--db-h-bar:26px;--db-h-xs:20px;--db-h-compact:17px;--db-control-height:var(--db-h-ctl);--db-inline-height:var(--db-h-inline);--db-row-height:23px;--db-row-head:27px;--db-row-head-comment:38px;--db-tree-icon:17px;--db-tab-height:26px;--db-rtab-height:24px;--db-scrollbar-gutter:15px;--db-font-size:12px;--db-code-size:12px;--db-code-line-height:1.7;--db-font:var(--dsw-font-family,Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);--db-mono:var(--ds-font-family-code,Consolas,"Microsoft YaHei UI","PingFang SC",monospace);font:var(--db-font-size)/1.5 var(--db-font);color:var(--db-text);background:var(--db-panel);height:100%;min-height:0;width:100%;position:relative;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:db-workbench;isolation:isolate;color-scheme:inherit}
 .db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench,html.dark .db-workbench,html[data-theme=dark] .db-workbench{color-scheme:dark}
 .db-workbench *{box-sizing:border-box}
 .db-workbench button,.db-workbench input:not([type=checkbox]),.db-workbench select{font:inherit}
@@ -80,7 +80,7 @@
 .db-workbench input:not([type=checkbox])::placeholder{color:var(--db-muted)}
 .db-workbench svg{flex-shrink:0}
 .db-workbench h2,.db-workbench h3,.db-workbench p{margin:0}
-.db-workbench .db-icon-button{width:25px;height:25px;border-radius:var(--db-radius-control);padding:0;color:var(--db-muted);flex-shrink:0}
+.db-workbench .db-icon-button{width:var(--db-h-ctl);height:var(--db-h-ctl);border-radius:var(--db-radius-control);padding:0;color:var(--db-muted);flex-shrink:0}
 .db-workbench .db-icon-button:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
 .db-main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;overflow:hidden}
 
@@ -603,7 +603,7 @@
    量的是哪一层要说清：设计里 172 挂在 .fb-field 容器上、内层 input 是 flex:1 且无边框；
    我方没有 .fb-field wrapper，外框角色由这个 input 自身承担（它的边框即字段边框），
    图标与计数靠 m06-16 的内距让位、绝对定位画在框内。改这里的 172 = 改字段外框，不是改文字宽。 */
-.db-workbench .db-query-result-search-slot .db-grid-search-input{width:172px;min-width:172px;max-width:172px;height:20px;min-height:20px;max-height:20px;padding:0 5px;border-color:var(--db-line-strong);background:var(--db-surface);font-size:11px}
+.db-workbench .db-query-result-search-slot .db-grid-search-input{width:172px;min-width:172px;max-width:172px;height:var(--db-h-xs);min-height:var(--db-h-xs);max-height:var(--db-h-xs);padding:0 5px;border-color:var(--db-line-strong);background:var(--db-surface);font-size:11px}
 .db-query-result-search-slot .db-grid-search-count{min-width:34px;font-size:10px}
 .db-workbench .db-query-result-search-slot .db-grid-search>button.db-grid-search-btn{height:19px;padding:0 5px;font-size:10px}
 .db-cell-preview-bar{flex:none;width:100%;height:24px;min-height:24px;max-height:24px;margin:0;padding:0 8px;display:flex!important;justify-content:flex-start!important;gap:8px;overflow:hidden;border-top:var(--db-border-width) solid var(--db-line)!important;background:var(--db-panel)!important;font:12px/24px var(--db-mono)!important;color:var(--db-muted)!important}
@@ -1056,7 +1056,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-knowledge-error-action{height:26px;padding:0 12px;border:var(--db-border-width) solid color-mix(in srgb,var(--db-error) 35%,var(--db-line));background:var(--db-panel);color:var(--db-error);border-radius:var(--db-radius-control);font:inherit;font-size:12px;cursor:pointer;flex-shrink:0}
 /* 经验库单行工具条：主按钮 · 来源上下文 · 标题/简介/标签 · 语义提示 */
 .db-knowledge-bar.db-sql-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:6px 12px 8px}
-.db-knowledge-bar.db-sql-toolbar .db-sql-toolbar-btn{height:26px;padding:0 11px;font-size:12px}
+.db-knowledge-bar.db-sql-toolbar .db-sql-toolbar-btn{height:var(--db-h-bar);padding:0 11px;font-size:12px}
 .db-knowledge-ctx{flex-shrink:0;max-width:220px;font-size:12px;color:var(--db-muted);padding:0 10px;border-left:var(--db-border-width) solid var(--db-line);border-right:var(--db-border-width) solid var(--db-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 元信息表给足基准宽度：工具条放不下时整块换行，三个标签再按等分吃满该行，输入框不会被挤成一个字。 */
 .db-knowledge-bar .db-template-meta-inline{display:flex;flex-wrap:nowrap;align-items:center;gap:10px;flex:1 1 480px;min-width:0;padding:0;border:0;background:transparent}
@@ -1176,7 +1176,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-workbench .db-primary{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}
 .db-workbench .db-primary:hover:not(:disabled){background:var(--db-accent-hover);border-color:var(--db-accent-hover)}
 .db-workbench .db-primary:active:not(:disabled){background:var(--db-accent-active);border-color:var(--db-accent-active)}
-.db-workbench .db-text-button{color:var(--db-muted);gap:6px;min-height:24px;font-size:12px;padding:3px 6px;border-radius:var(--db-radius-control)}
+.db-workbench .db-text-button{color:var(--db-muted);gap:6px;min-height:var(--db-h-inline);font-size:12px;padding:3px 6px;border-radius:var(--db-radius-control)}
 /* 裸 `.db-grid` 与数据网格同属一格高体系：设计 `.grid td` 以 height/line-height = 22 定义 23px 行
    （--row-grid 23 - 1），行内文字按钮不得用工具栏 24px 最小高度把行撑高。
    查询表不是 .db-grid 数据网格：它的 26px 行高由 25px 图标按钮撑开，文字按钮保持默认 24，本规则不作用过去。 */
@@ -1196,7 +1196,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-workbench .db-grid th,.db-workbench .db-grid td{border-right:0}
 /* 行号列与数据区之间保留 1px 分隔线（设计稿 td.rownum）。 */
 .db-workbench .db-grid .db-row-number{border-right:var(--db-border-width) solid var(--db-line)}
-.db-workbench .db-grid .db-text-button{min-height:24px;height:24px;line-height:18px;padding:0 4px}
+.db-workbench .db-grid .db-text-button{min-height:var(--db-h-inline);height:var(--db-h-inline);line-height:18px;padding:0 4px}
 .db-info-note{margin:0;padding:2px 0;font-size:12px;line-height:1.5;min-height:0;background:transparent;border:0;border-radius:0;color:var(--db-muted);overflow-wrap:anywhere}
 .db-warning-note{margin:0;padding:2px 0 2px 8px;font-size:12px;line-height:1.5;border-left:2px solid var(--db-warn);color:var(--db-text);overflow-wrap:anywhere}
 /* 告警条（「结果未知」/风险提示）块级形态：淡琥珀底 + 1px 琥珀边框 + 2px 左指示条。
@@ -2086,7 +2086,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-queries-head>.db-catalog-search input:focus{outline:none}
 .db-queries-sort{height:26px;min-height:26px;padding:0 6px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px}
 /* 页内按钮不复用工具条作用域选择器，需单独给出 26px 控件刻度，避免落到浏览器默认 21.5px。 */
-.db-queries-head>.db-sql-toolbar-btn{display:inline-flex;align-items:center;gap:4px;height:26px;min-height:26px;padding:0 10px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px;line-height:1;white-space:nowrap;flex-shrink:0}
+.db-queries-head>.db-sql-toolbar-btn{display:inline-flex;align-items:center;gap:4px;height:var(--db-h-bar);min-height:var(--db-h-bar);padding:0 10px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px;line-height:1;white-space:nowrap;flex-shrink:0}
 .db-queries-head>.db-sql-toolbar-btn:hover:not(:disabled){background:var(--db-hover)}
 .db-queries-head>.db-sql-toolbar-btn.db-primary{background:var(--db-accent);border-color:var(--db-accent);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}
 .db-queries-head>.db-sql-toolbar-btn.db-primary:hover:not(:disabled){background:var(--db-accent-hover)}
@@ -2281,7 +2281,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
    高 25→17、横向内距 6→4、主按钮定宽 72→48；图标按钮与 picker 不在此列。
    17 低于闸门 24px 命中区下限，按具名豁免放行（scripts/style-gate-metrics.mjs HEIGHT_EXEMPTIONS）。 */
 .db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-primary,
-.db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-text-button{height:17px;min-height:17px;padding-inline:4px;line-height:1.2}
+.db-workbench .db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar .db-text-button{height:var(--db-h-compact);min-height:var(--db-h-compact);padding-inline:4px;line-height:1.2}
 .db-workbench .db-editor .cm-gutters{width:38px;min-width:38px;box-sizing:border-box;padding:0;background:var(--db-panel);color:var(--db-placeholder);border-right:1px solid var(--db-line)}
 .db-workbench .db-editor .cm-gutter{width:100%;min-width:0}
 .db-workbench .db-editor .cm-lineNumbers .cm-gutterElement{width:100%;min-width:0;box-sizing:border-box;padding:0 7px 0 0;color:var(--db-placeholder)}
