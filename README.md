@@ -1,19 +1,61 @@
 # DSH Database
 
 [![MIT](https://img.shields.io/badge/license-MIT-0B7285?style=flat-square)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-Web-5B4CF0?style=flat-square)](cordis.patch.yml)
-![written entirely with AI](https://img.shields.io/badge/written-entirely%20with%20AI-555?style=flat-square)
-[![stars](https://img.shields.io/github/stars/zhuoxiaoshuai/dsh-database?style=flat-square)](https://github.com/zhuoxiaoshuai/dsh-database)
+[![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
+[![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)](#mysql)
+[![Oracle](https://img.shields.io/badge/Oracle-F80000?style=flat-square&logo=oracle&logoColor=white)](#oracle)
+[![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)](#redis)
+[![Kafka](https://img.shields.io/badge/Kafka-231F20?style=flat-square&logo=apachekafka&logoColor=white)](#kafka)
+[![Nacos](https://img.shields.io/badge/Nacos-2E7D32?style=flat-square)](#features)
+[![OceanBase Oracle](https://img.shields.io/badge/OceanBase%20Oracle-1B6FB5?style=flat-square)](#features)
+[![AI co-edit](https://img.shields.io/badge/AI%20co--edit-5B4CF0?style=flat-square)](#ai-collaboration-and-permissions)
+[![Graded writes](https://img.shields.io/badge/graded%20writes-0B7285?style=flat-square)](#ai-collaboration-and-permissions)
 
-Connect to MySQL, Oracle, Redis, Kafka and Nacos from the right sidebar of a DeepSeek Harness conversation. Browse objects, run queries, and share a query editor with AI. SQL grid maintenance and a knowledge library support database work; bounded Kafka reads and SIT repair actions support diagnosis.
+Six data sources in one plugin, in the right sidebar of a DeepSeek Harness conversation: MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle (candidate). You and AI edit the same query document; write access depends on the environment you label.
 
-This repository was written entirely with AI.
+The repository is written entirely with AI.
 
-[中文](README.zh.md) · [Install](#install) · [First use](#first-use) · [Permissions](#ai-collaboration-and-permissions) · [Development](#development) · [Docs](docs/README.md)
+[中文](README.zh.md) · [Highlights](#why-dsh-database) · [Install](#install) · [First use](#first-use) · [Permissions](#ai-collaboration-and-permissions) · [Docs](docs/README.md)
 
 ![Workbench](docs/screenshots/workbench.png)
 
 Names in the screenshots are test data.
+
+## Contents
+
+- [Why DSH Database](#why-dsh-database)
+- [What's new](#whats-new)
+- [Features](#features)
+- [Install](#install)
+- [First use](#first-use)
+- [Connection lifecycle and isolation](#connection-lifecycle-and-isolation)
+- [AI collaboration and permissions](#ai-collaboration-and-permissions)
+- [MySQL](#mysql) · [Oracle](#oracle) · [Redis](#redis) · [Kafka](#kafka) · [AI tools](#ai-tools)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Contributing](#contributing)
+- [Capability matrix](#capability-matrix) · [Acceptance records](#compatibility-and-acceptance-records)
+- [License](#license)
+
+## Why DSH Database
+
+- **Six sources, one workbench.** MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle (candidate) share the sidebar, tabs, editor, lists and history.
+- **AI and you share one document.** Typing in AI Query, or clicking **接管** (take over), gives you the text; AI cannot overwrite it. **归还 AI** (return to AI) hands it back. Each query tab keeps its own text.
+- **Writes follow the environment.** SIT lets AI read and write. UAT and PVT keep AI read-only. Human writes always run under the database account, so a read-only account or Redis ACL is the real brake.
+- **Connections do not block each other.** A connecting, failing or recovering connection never blocks another. Recovery backs off from 0.5 to 60 seconds; unknown writes are never replayed.
+- **Grid edits and DDL ask twice.** Preview, confirm, then match the original primary-key row. A conflict rolls back and keeps the draft. DDL stops on the first error.
+- **Written and checked by AI.** The whole repository is AI-written; `npm run check` reruns type checks, unit tests, doc truth, style and build.
+
+## What's new
+
+`0.1.0-alpha.12.453`:
+
+- The plugin registers itself as a workset data source, so a conversation can pin a connection and schema.
+- MySQL `SYSTEM VIEW` objects now appear under tables; real views stay under views.
+- Redis and Kafka query lists match the SQL query list, and both consoles can save a command without running it.
+- Kafka consumer groups open their own detail tab, like topics.
+- Connections start collapsed; going live no longer expands the tree.
+- Adapted to dsh `0.2.2-rc.5`; the package no longer declares a DSH version gate.
 
 ## Features
 
@@ -23,11 +65,11 @@ Names in the screenshots are test data.
 | Redis | DB/key browsing, types, TTL, values and a single-command console |
 | Kafka | Topics/groups, partitions, watermarks, lag, message previews, bounded search and SIT publish/repair actions |
 | Nacos 2.4.3 | Namespace, Group/Data ID search, configuration publishing/deletion, history/Diff, listeners, service/instance reads and instance enable/disable |
-| OceanBase Oracle (candidate) | Direct connection over a bundled JDBC bridge: catalog, query, EXPLAIN, plain DML and controlled grid edits. Requires an existing Java runtime; live OB acceptance is `NOT_RUN`, see the [guide](docs/datasource/oceanbase-oracle.md) |
+| OceanBase Oracle (candidate) | OB 3.2.3-series Oracle mode over a bundled JDBC bridge: catalog, query, EXPLAIN, plain DML and controlled grid edits. Requires an existing Java runtime; live acceptance is `NOT_RUN`, see the [guide](docs/datasource/oceanbase-oracle.md) |
 
 SQL, Redis and Kafka share query, AI Query, history and knowledge entry points. Nacos reuses the connection shell, tabs, editors, lists and operation records through resource pages. It has no SQL/command document or knowledge library.
 
-Nacos 2.4.3 supports configuration editing, history/Diff, listeners and service instances. Instances can be taken offline or back online from the service detail page (toggles `enabled`, never deletes; ephemeral instances are still governed by client heartbeats). Human writes require preview and confirmation in every environment; AI writes are SIT-only and preserve sensitive values. Publishing checks YAML/JSON/Properties/XML/HTML and shows blocking inline errors in the themed diff; Text is explicitly unvalidated. XML/HTML SIT AI edits preserve protected source. See the [Nacos guide](docs/datasource/nacos.en.md).
+Nacos 2.4.3 supports configuration editing, history/diff, listeners and service instances. Instances can be taken offline or back online from the service detail page: the toggle changes `enabled`, never deletes, and ephemeral instances still follow client heartbeats. Human writes need a preview and confirmation in every environment; AI writes are SIT-only and preserve sensitive values. Publishing checks YAML/JSON/Properties/XML/HTML and shows blocking inline errors in the themed diff; Text is explicitly unvalidated. XML/HTML SIT AI edits preserve protected source. See the [Nacos guide](docs/datasource/nacos.en.md).
 
 ## Install
 
@@ -67,21 +109,30 @@ The download URL above always resolves to the latest published release. The loca
 
 ## First use
 
-1. Install, restart the chosen profile, and open the **Database** tab in the conversation's right sidebar.
-2. Click **＋** beside **我的连接**, select a source, and enter its address, credentials and database/Service Name/DB or brokers. Choose SIT, UAT or PVT.
-3. Optionally click **测试连接** to check the settings, then **连接**. The dialog closes after acceptance and connects in the background. Its row shows progress, cancellation and editable failures. Testing alone does not add a saved connection.
-4. Select a database/schema for SQL. Run `SELECT 1;` for MySQL, `SELECT 1 FROM DUAL;` for Oracle, `PING` for Redis, or `TOPICS` for Kafka in the query page.
-5. For AI collaboration, open **AI Query** and describe the connection, target and task in the conversation, such as “Read the current SQL and explain what it does.” Check the target and permissions before execution.
+You need a database account that can log in. Each step ends with something you can see.
 
-In SQL queries and AI Query, **格式化全文** (format document) becomes **格式化选中** (format selection) when text is selected. Only the selection is replaced, with one-step undo/redo. Formatting selected `A001 A002`, a multiline ID list, or `(001 002)` automatically produces `'A001', 'A002'` or `('001', '002')` for an IN condition. Spaces, newlines, tabs and commas can be mixed; existing outer parentheses, order, duplicates and leading zeros are preserved.
+1. **Open the sidebar.** Restart the profile you installed into, then open the **Database** tab in the conversation's right sidebar.
+2. **Add a connection.** Click **＋** beside **我的连接**, select a source, and fill in its address, credentials and database / Service Name / DB / brokers. Choose SIT, UAT or PVT.
+   > Tip: **测试连接** only checks the form; it does not save the connection.
+3. **Connect.** Click **连接**. The dialog closes, and the row shows progress, cancellation and editable failures.
+4. **Run one statement.** Select a database/schema for SQL, then run `SELECT 1;` (MySQL), `SELECT 1 FROM DUAL;` (Oracle), `PING` (Redis) or `TOPICS` (Kafka).
 
-Automatic conversion requires at least two bare values made of Unicode letters/numbers or underscores, containing no dialect keywords, types or built-in function names, and at least one pair separated without a comma. Existing complete comma lists (such as `1, 2`), quotes, expressions and complex symbols receive SQL whitespace formatting. Formatting without a selection never constructs a value list. A standalone selection `a b` is treated as two values; UUIDs, dates and email addresses are not automatically converted. Whitespace selections do nothing; selections cutting a token, string or comment require reselection. In AI Query, SQL whitespace formatting retains control; string-list conversion and undo/redo take user control. Formatting never executes SQL.
+   **Result:** a result grid appears; a failure stays on the row and keeps the tab open.
+5. **Hand the document to AI.** Open **AI Query** and describe the connection, target and task, for example “Read the current SQL and explain what it does.” Check the target and permissions before you run it.
+
+**Result:** the model works on the same document you see; **接管** and **归还 AI** decide who edits.
+
+Formatting in SQL queries and AI Query: **格式化全文** (format document) becomes **格式化选中** (format selection) when text is selected. Only the selection is replaced, with one-step undo/redo.
+
+Selecting `A001 A002`, a multiline ID list, or `(001 002)` and formatting produces `'A001', 'A002'` or `('001', '002')` for an IN condition. Spaces, newlines, tabs and commas can be mixed; existing outer parentheses, order, duplicates and leading zeros are preserved.
+
+Conversion needs at least two bare values of Unicode letters/numbers or underscores, no dialect keywords, types or built-in function names, and at least one pair separated without a comma. Complete comma lists (`1, 2`), quotes, expressions and complex symbols get SQL whitespace formatting; formatting without a selection never builds a value list. A standalone `a b` counts as two values; UUIDs, dates and email addresses are not converted. Whitespace selections do nothing; selections cutting a token, string or comment ask you to reselect. In AI Query, SQL whitespace formatting keeps control; string-list conversion and undo/redo follow user edits. Formatting never executes SQL.
 
 ## Connection lifecycle and isolation
 
 Connection setup, catalog loading, failures and recovery are managed independently per connection. While A connects, B can connect, query or disconnect. Background completion preserves your selected workspace. Each connection accepts one lifecycle operation at a time; repeated operation IDs do not dispatch twice. Edits validate a candidate Worker before replacement, preserving the original configuration and login on failure or cancellation. Closing the form, changing conversations or losing an HTTP receipt does not undo an accepted background operation. Explicit cancellation, disconnect, deletion or plugin disposal terminates it.
 
-After a successful login, network recovery backs off at 0.5, 1, 2, 5, 15, 30 and 60 seconds, then continues every 60 seconds with ±20% jitter. Authentication, certificate and configuration errors stop recovery. A failed first login retains an offline profile for correction. Explicit disconnect persists offline intent. Pausing automatic recovery lasts for the current Host run and preserves healthy resources. An AI tool must obtain separate approval to reconnect an explicitly offline or paused connection. A successful approved reconnect stays online. AI status tools return immediately and only schedule recovery consistent with that intent. A lost Worker requires another login unless reusable credentials already exist. Passwords and custom CAs retain the existing encrypted saving options.
+After a successful login, network recovery backs off at 0.5, 1, 2, 5, 15, 30 and 60 seconds, then continues every 60 seconds with ±20% jitter. Authentication, certificate and configuration errors stop recovery. A failed first login retains an offline profile for correction. Explicit disconnect persists offline intent. Pausing automatic recovery lasts for the current Host run and preserves healthy resources. An AI tool reconnects an explicitly offline or paused connection with saved credentials, without separate approval, and keeps it online; without reusable credentials it asks you to log in from the workbench first. AI status tools return immediately and only schedule recovery consistent with that intent. A lost Worker requires another login unless reusable credentials already exist. Passwords and custom CAs retain the existing encrypted saving options.
 
 Limits are 20 active or pending logical connections, six simultaneous setup/test tasks, and at most four background recovery tasks. Queries allow three per connection (two AI), and 16 globally (14 AI). On-demand catalog work allows one task per connection, up to the 20-connection ceiling; background catalog work is additionally capped at four tasks globally. Foreground demand is prioritized and connections rotate. Cancelled or timed-out native requests must finish or their Worker is recycled. Old generations invalidate queued catalog work and leave completed results as historical snapshots. Recovery never replays unknown writes. Imported/copied profiles default to offline; older files without desired state retain the existing reusable-login compatibility rules.
 
@@ -217,15 +268,15 @@ Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos
 
 ## Development
 
-Use Node.js 24 or newer. Install dependencies and check from the repository directory:
-
-Building the OceanBase bridge additionally requires a JDK (21 in CI) and Maven: `npm run build` reuses `jdbc/target/` when it is newer than `jdbc/pom.xml` and `jdbc/src`, and resolves Maven artifacts from `artifacts/maven/`. A clean clone has no `jdbc/target/`, so the first build runs Maven.
+Use Node.js 24 or newer. Install dependencies, then run the checks from the repository directory:
 
 ```sh
 npm ci
 npm run check
 npm run test:package-closure
 ```
+
+Building the OceanBase bridge additionally requires a JDK (21 in CI) and Maven. `npm run build` reuses `jdbc/target/` when it is newer than `jdbc/pom.xml` and `jdbc/src`, and resolves Maven artifacts from `artifacts/maven/`. A clean clone has no `jdbc/target/`, so the first build runs Maven.
 
 `check` runs Host/client type checking, unit tests and builds. Package closure separately checks shipped runtime files. Run browser and live-source acceptance separately:
 
@@ -263,7 +314,7 @@ Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. H
 
 | Record | Coverage and limits |
 | --- | --- |
-| [Execution-boundary repair (2026-10-05)](docs/plans/execution-boundary-implementation.md) | Records passing type checks, 768 unit tests, controlled browser checks, build and package closure. Final four-source live reruns, Oracle 19c/SID, installed Desktop and real model calls remain `NOT_RUN` |
+| [Execution-boundary repair (2026-10-05)](docs/plans/execution-boundary-implementation.md) | Records passing type checks, 768 unit tests at that time, controlled browser checks, build and package closure. Final four-source live reruns, Oracle 19c/SID, installed Desktop and real model calls remain `NOT_RUN` |
 | [Kafka repair extension (2026-10-04–05)](docs/plans/kafka-repair-implementation.md) | Controlled regressions and stage-specific isolated broker runs; final-code live rerun and installed/model acceptance remain `NOT_RUN` |
 | [Historical installation/source acceptance](docs/data-source-foundation-progress.md) | Consult for the versions, environments and scope tested at that time |
 
@@ -284,6 +335,13 @@ The plugin package and the standalone web package share one artifact. `lib/previ
 OceanBase Oracle candidate fixes preserve character values, isolate JDBC opening cancellation, pass per-request metadata deadlines, and enforce protected-column and privilege-failure checks on the host. Live OB patch compatibility and network-failure acceptance remain separate requirements.
 
 The six source workbenches share headings, actions, status, metrics, filters and split navigation. Secondary actions move into menus; offline and failed states are distinct, and collapse or recovery preserves displayed content. See the [migration and acceptance record](docs/plans/workbench-common-visual-refactor-2026-10-29.md) and the [redundancy audit](docs/plans/redundancy-audit-2026-11-02.md).
+
+## Contributing
+
+- Open an issue with the exact command, the environment label and what you saw. A screenshot of the grid or the failing row saves more time than a paragraph.
+- Run `npm run check` before a pull request. `docs:check` compares the capability matrix with code, so run `npm run docs:matrix` after changing capabilities.
+- Keep `README.md` and `README.zh.md` in step: every `##` section should exist in both files.
+- Do not record an acceptance you did not run as passed. Keep `NOT_RUN`, its scope and its date.
 
 ## License
 

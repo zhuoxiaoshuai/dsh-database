@@ -1,26 +1,68 @@
 # DSH Database
 
 [![MIT](https://img.shields.io/badge/license-MIT-0B7285?style=flat-square)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-Web-5B4CF0?style=flat-square)](cordis.patch.yml)
-![全程由 AI 编写](https://img.shields.io/badge/全程由_AI_编写-555?style=flat-square)
-[![stars](https://img.shields.io/github/stars/zhuoxiaoshuai/dsh-database?style=flat-square)](https://github.com/zhuoxiaoshuai/dsh-database)
+[![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
+[![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)](#mysql)
+[![Oracle](https://img.shields.io/badge/Oracle-F80000?style=flat-square&logo=oracle&logoColor=white)](#oracle)
+[![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)](#redis)
+[![Kafka](https://img.shields.io/badge/Kafka-231F20?style=flat-square&logo=apachekafka&logoColor=white)](#kafka)
+[![Nacos](https://img.shields.io/badge/Nacos-2E7D32?style=flat-square)](#功能概览)
+[![OceanBase Oracle](https://img.shields.io/badge/OceanBase%20Oracle-1B6FB5?style=flat-square)](#功能概览)
+[![AI co-edit](https://img.shields.io/badge/AI%20co--edit-5B4CF0?style=flat-square)](#ai-协作与权限)
+[![Graded writes](https://img.shields.io/badge/graded%20writes-0B7285?style=flat-square)](#ai-协作与权限)
 
-在 DeepSeek Harness 会话右侧连接 MySQL、Oracle、Redis、Kafka 和 Nacos，浏览对象、运行查询，并与 AI 共用查询编辑器。支持 SQL 网格维护与经验库，以及 Kafka 消息检索和 SIT 排障操作。
+六类数据源装在一个插件里，落在 DeepSeek Harness 会话右侧：MySQL、Oracle、Redis、Kafka、Nacos 和 OceanBase Oracle（候选）。你和 AI 编辑同一份查询文档；能不能写，取决于你给连接标的环境。
 
 这份仓库全程由 AI 编写。
 
-[English](README.md) · [安装](#安装) · [首次使用](#首次使用) · [权限](#ai-协作与权限) · [开发](#开发) · [文档](docs/README.md)
+[English](README.md) · [亮点](#为什么用它) · [安装](#安装) · [首次使用](#首次使用) · [权限](#ai-协作与权限) · [文档](docs/README.md)
 
 ![工作台](docs/screenshots/workbench.png)
 
 截图里的库名、表名是测试数据。
+
+## 目录
+
+- [为什么用它](#为什么用它)
+- [本次更新](#本次更新)
+- [功能概览](#功能概览)
+- [安装](#安装)
+- [首次使用](#首次使用)
+- [连接生命周期与隔离](#连接生命周期与隔离)
+- [AI 协作与权限](#ai-协作与权限)
+- [MySQL](#mysql) · [Oracle](#oracle) · [Redis](#redis) · [Kafka](#kafka) · [AI 工具](#ai-工具)
+- [常见问题](#常见问题)
+- [开发](#开发)
+- [贡献](#贡献)
+- [能力矩阵](#能力矩阵) · [验收记录](#兼容与验收记录)
+- [许可证](#许可证)
+
+## 为什么用它
+
+- **六类数据源，一套工作台。** MySQL、Oracle、Redis、Kafka、Nacos 和 OceanBase Oracle（候选）共用侧栏、页签、编辑器、列表和历史。
+- **AI 和你在同一份文档上。** 在 AI Query 里输入，或点「接管」，文本归你，AI 不能覆盖；点「归还 AI」再交回去。每个查询页签各存各的文本。
+- **写入按环境分级。** SIT 让 AI 读写；UAT 和 PVT 里 AI 只读。人工写入始终走数据库账号权限，真正的刹车是只读账号或 Redis ACL。
+- **连接互不阻塞。** 一条在连接、失败或恢复，不影响另一条。恢复从 0.5 秒退到 60 秒；未知写入绝不重放。
+- **改数和 DDL 要确认两次。** 先预览，再确认，然后按原主键行核对。冲突会回滚并留下草稿；DDL 第一步出错就停。
+- **由 AI 编写，也由 AI 自检。** 整个仓库是 AI 写的；`npm run check` 可复跑类型检查、单元测试、文档真实性、样式和构建。
+
+## 本次更新
+
+`0.1.0-alpha.12.453`：
+
+- 插件注册为工作集数据源，对话里可以固定连接和 Schema。
+- MySQL 的 `SYSTEM VIEW` 归到表列表；真正的视图仍在视图里。
+- Redis 和 Kafka 的查询列表和 SQL 查询页一致，两个命令台都能只保存、不执行。
+- Kafka 消费组有自己的详情页签，和 Topic 一样。
+- 连接默认折叠；连上后不再自动展开目录树。
+- 适配 dsh `0.2.2-rc.5`；包不再声明 DSH 版本门禁。
 
 ## 功能概览
 
 | 数据源 | 常用功能 |
 | --- | --- |
 | MySQL／Oracle | 库／Schema、表、列和结构；多查询与对象页签、SQL 批量、执行计划、网格维护、SQL 经验分析 |
-| OceanBase Oracle（候选） | OB 3.2 系列直连、目录、查询、EXPLAIN、普通 DML 和受控网格编辑；需要已有 Java；OB 实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-oracle.md) |
+| OceanBase Oracle（候选） | OB 3.2.3 系列 Oracle 模式直连、目录、查询、EXPLAIN、普通 DML 和受控网格编辑；需要已有 Java；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-oracle.md) |
 | Redis | DB／Key 浏览、类型、TTL、值和单条命令台 |
 | Kafka | Topic／消费组、分区、水位与 Lag、消息预览、有界检索，以及 SIT 发布与修复 |
 | Nacos 2.4.3 | Namespace、Group/Data ID 搜索、配置发布/删除、历史/Diff、监听者、服务实例读取与上下线 |
@@ -67,15 +109,24 @@ dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/r
 
 ## 首次使用
 
-1. 安装并重启对应 profile 后，打开会话右侧的「数据库」页签。
-2. 点击「我的连接」旁的 **＋**，选择数据源，填写地址、账号及目标库／Service Name／DB 或 Broker 列表，选择 SIT、UAT 或 PVT。
-3. 可先点击「测试连接」检查配置，再点击「连接」。提交后窗口关闭，连接在后台建立；连接行显示进度，可取消或在失败后编辑配置。测试成功本身不会把连接加入列表。
-4. SQL 选择目标库／Schema 后，在查询页执行 MySQL 的 `SELECT 1;` 或 Oracle 的 `SELECT 1 FROM DUAL;`；Redis 执行 `PING`；Kafka 执行 `TOPICS`。
-5. 需要 AI 协作时，打开 **AI Query**，在对话中说明连接、目标和任务，例如“查看当前 SQL，解释它的作用”。执行前核对当前目标与权限。
+需要一个能登录的数据库账号。每一步做完都能看到结果。
 
-SQL 查询和 AI Query 的「格式化全文」在有选区时变为「格式化选中」，只替换选区，支持一次撤销／重做。选中 `A001 A002`、多行编号或 `(001 002)` 后格式化，会自动变为 `'A001', 'A002'` 或 `('001', '002')`，方便构造 IN 条件。空格、换行、Tab 和英文逗号可混用；原有括号、顺序、重复项及前导零会保留。
+1. **打开页签。** 重启你安装时选择的 profile，然后打开会话右侧的「数据库」页签。
+2. **添加连接。** 点击「我的连接」旁的 **＋**，选择数据源，填写地址、账号及目标库／Service Name／DB 或 Broker 列表，并选择 SIT、UAT 或 PVT。
+   > 提示：「测试连接」只校验表单，不会保存连接。
+3. **建立连接。** 点击「连接」。窗口关闭后，连接行显示进度，可取消，失败后可直接改配置。
+4. **跑一条语句。** SQL 先选目标库／Schema，再执行 MySQL 的 `SELECT 1;`、Oracle 的 `SELECT 1 FROM DUAL;`；Redis 执行 `PING`；Kafka 执行 `TOPICS`。
 
-自动转换仅适用于至少两个由字母、数字、中文或下划线组成的非关键字裸值，且至少一对值之间缺少逗号。已有完整逗号列表（如 `1, 2`）、引号、表达式及复杂符号按 SQL 排版；无选区时只排版全文。独立选区 `a b` 按两个值转换；UUID、日期、邮箱等不自动转换。空白选区不处理，截断词元、字符串或注释的选区会提示重新选择。AI Query 中纯排版保持控制权，自动构造字符串列表及撤销／重做按人工编辑接管；格式化不会执行 SQL。
+   **结果：** 出现结果网格；失败会留在连接行上，页签不关。
+5. **交给 AI。** 打开 **AI Query**，说明连接、目标和任务，例如“查看当前 SQL，解释它的作用”。执行前核对当前目标与权限。
+
+**结果：** 模型操作的是你眼前这份文档；用「接管」「归还 AI」决定谁来编辑。
+
+SQL 查询和 AI Query 的格式化：选中文本后，「格式化全文」变为「格式化选中」，只替换选区，支持一次撤销／重做。
+
+选中 `A001 A002`、多行编号或 `(001 002)` 再格式化，会得到 `'A001', 'A002'` 或 `('001', '002')`，方便构造 IN 条件。空格、换行、Tab 和英文逗号可混用；原有括号、顺序、重复项及前导零保留。
+
+自动转换要求至少两个由字母、数字、中文或下划线组成的非关键字裸值，且至少一对值之间缺少逗号。已有完整逗号列表（如 `1, 2`）、引号、表达式及复杂符号按 SQL 排版；无选区时只排版全文。独立选区 `a b` 按两个值转换；UUID、日期、邮箱不自动转换。空白选区不处理，截断词元、字符串或注释的选区会提示重新选择。AI Query 中纯排版保持控制权，自动构造字符串列表及撤销／重做按人工编辑接管。格式化不会执行 SQL。
 
 ## 连接生命周期与隔离
 
@@ -217,7 +268,7 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 ## 开发
 
-需要 Node.js 24 或以上。在仓库目录安装依赖并检查：
+需要 Node.js 24 或以上。先在仓库目录装依赖，再跑检查：
 
 ```sh
 npm ci
@@ -225,7 +276,11 @@ npm run check
 npm run test:package-closure
 ```
 
-`check` 包含 Host／Client 类型检查、单元测试及构建；包闭包检查另行验证运行时文件。数据库实连与浏览器验收单独运行：
+`check` 包含 Host／Client 类型检查、单元测试及构建；包闭包检查另行验证运行时文件。
+
+构建 OceanBase 桥接另需 JDK（CI 用 21）和 Maven。`npm run build` 在 `jdbc/target/` 比 `jdbc/pom.xml`、`jdbc/src` 新时直接复用，Maven 产物从 `artifacts/maven/` 解析；干净克隆没有 `jdbc/target/`，首次构建会跑 Maven。
+
+数据库实连与浏览器验收单独运行：
 
 | 命令 | 前提与范围 |
 | --- | --- |
@@ -261,7 +316,7 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 
 | 记录 | 验证范围与边界 |
 | --- | --- |
-| [执行边界修复（2026-10-05）](docs/plans/execution-boundary-implementation.md) | 记录类型检查、768 项单测、受控浏览器、构建与包闭包通过；最终四源实连重跑、Oracle 19c／SID、安装版 Desktop、真实模型为 `NOT_RUN` |
+| [执行边界修复（2026-10-05）](docs/plans/execution-boundary-implementation.md) | 记录当时通过类型检查、768 项单测、受控浏览器、构建与包闭包；最终四源实连重跑、Oracle 19c／SID、安装版 Desktop、真实模型为 `NOT_RUN` |
 | [Kafka 排障扩展（2026-10-04～05）](docs/plans/kafka-repair-implementation.md) | 记录受控回归与阶段隔离实连；最终代码实连重跑及安装／模型验收为 `NOT_RUN` |
 | [历史安装与数据源验收](docs/data-source-foundation-progress.md) | 查看当时安装版本、环境与覆盖范围 |
 
@@ -282,6 +337,13 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 OceanBase Oracle 候选修复：字符结果保持原值；创建中的 JDBC 会话可按操作取消，迟到资源清理后归还名额；目录预算按请求传递；生成列写入与权限故障由后端校验。真实 OB 补丁及断网恢复仍需独立验收。
 
 工作台公共视觉重构：六类数据源统一使用标题、操作、状态、指标、筛选和分栏组件；次级操作自动收进菜单，离线与失败区分，折叠与恢复保留已有内容。见[迁移与本轮验收记录](docs/plans/workbench-common-visual-refactor-2026-10-29.md)与[冗余审计](docs/plans/redundancy-audit-2026-11-02.md)。
+
+## 贡献
+
+- 提 issue 时带上完整命令、连接环境标签和实际现象。网格或失败行的截图比一段描述省时间。
+- 提 PR 前跑 `npm run check`。`docs:check` 会把能力矩阵和代码对上，改能力后先跑 `npm run docs:matrix`。
+- `README.md` 和 `README.zh.md` 同步改，每个 `##` 章节两边都要有。
+- 没跑过的验收不要写成通过；`NOT_RUN`、范围和日期都保留。
 
 ## 许可证
 

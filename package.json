@@ -16,11 +16,16 @@
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
+    "database",
+    "database-client",
+    "sql-client",
+    "ai-query",
     "mysql",
     "oracle",
     "redis",
     "kafka",
-    "nacos"
+    "nacos",
+    "oceanbase"
   ],
   "type": "module",
   "engines": {
