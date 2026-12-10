@@ -1,5 +1,0 @@
-/* slice: m10-06.css (frozen 444-447) */
-.db-object-sidebar .db-pane-gutter-x{z-index:4}
-.db-object-tree{flex:1;overflow:auto;overscroll-behavior:contain;padding:8px 10px;display:flex;flex-direction:column;gap:8px}
-.db-object-tree>strong{font-size:12px}
-.db-object-tree details>button{display:flex;width:100%;justify-content:flex-start;text-align:left;padding:6px 8px;border-radius:var(--db-radius-control);font-family:var(--db-mono);font-size:12px}

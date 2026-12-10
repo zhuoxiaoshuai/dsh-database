@@ -1,6 +1,0 @@
-/* slice: m10-15.css (frozen 690-694) */
-.is-detail-compact .db-object-home-resizer{display:none}
-.is-detail-compact .db-object-home-detail:not(.is-rail){position:absolute;inset:0 0 0 auto;max-width:calc(100% - 24px);z-index:41;visibility:hidden;pointer-events:none;background:var(--db-overlay-panel);box-shadow:var(--db-shadow)}
-.is-detail-compact .db-object-home-detail.is-open{visibility:visible;pointer-events:auto}
-/* 关闭态宽度已归零：同时去掉左边线，避免 1px 边框仍被计入占位宽。 */
-.is-detail-compact .db-object-home-detail:not(.is-rail):not(.is-open){border-left-width:0}

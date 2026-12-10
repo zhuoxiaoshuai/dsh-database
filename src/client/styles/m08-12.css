@@ -1,8 +1,0 @@
-/* slice: m08-12.css (frozen 1527-1534) */
-@media (max-width:1200px){
-  /* 状态行是操作反馈（不可维护原因、草稿校验失败…），窄档只压缩不隐藏，隐藏等于把报错吞掉。 */
-  /* 窄档整段隐藏原因，只留短词「不可维护」；原因是长句，切半句比不显示更糟（完整原因走 title）。 */
-  .db-maintenance-reason{display:none}
-  .db-grid-edit-tip{display:none}
-}
-/* 结果框宽度分档（容器查询）：空间不足时整项隐藏，不让 flex 把按钮/原因切成半句。 */

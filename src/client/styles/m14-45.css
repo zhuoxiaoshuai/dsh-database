@@ -1,5 +1,0 @@
-/* slice: m14-45.css (frozen 1091-1094) */
-.db-empty-state{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-height:28px;padding:10px;color:var(--db-muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
-
-.db-tooltip-layer{position:fixed;z-index:120;pointer-events:none;padding:6px 8px;color:var(--db-text);background:var(--db-overlay-panel);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);box-shadow:var(--db-shadow);font:12px/1.5 var(--db-font,system-ui);overflow-wrap:anywhere}
-

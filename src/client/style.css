@@ -1,5 +1,4 @@
 @import './theme.css';
-/* generated: 由 src/client/styles/*.css 按 manifest.ranges 拼接，禁止手改（见 B 文档 F2/F3）。 */
 /* v4：页签条与页签本体统一 26px 满高（Navicat 实测页签带本体 26），底部 1px 线在 26 内，不再分两层。 */
 .db-task-strip{position:relative;display:flex;align-items:stretch;height:var(--db-tab-height);min-height:var(--db-tab-height);flex-shrink:0;min-width:0;background:var(--db-nav)}
 /* 条底 1px 线由 .db-task-strip::after 承担，并显式抬到页签之上（z-index:2）：
@@ -211,7 +210,7 @@
 .db-operation-menu button,.db-dropdown button,.db-search-select-menu button{min-height:22px;height:22px;font-size:12px;line-height:22px;padding:0 8px;gap:6px;border-radius:var(--db-radius-control);white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .db-operation-menu [role=separator]{height:1px;margin:2px 4px;background:var(--db-line)}
 .db-operation-menu button[aria-disabled=true]{color:var(--db-disabled-text);background:var(--db-disabled-bg);-webkit-text-fill-color:var(--db-disabled-text);cursor:not-allowed}
-@container db-workbench (max-width:479px){.db-overlay{padding:8px}.db-dialog{padding:8px}.db-dialog-wide,.db-dialog-xwide{height:100%}}
+@media (max-width:479px){.db-overlay{padding:8px}.db-dialog{padding:8px}.db-dialog-wide,.db-dialog-xwide{height:100%}}
 
 .db-dialog fieldset{min-width:0;width:100%;margin:0;padding:0;border:0}
 
@@ -909,7 +908,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 卡片里的品牌图标比列表默认 32px 更大，选型时更容易一眼分辨。 */
 .db-connection-pick-card .db-dialect-logo{width:40px;height:40px}
 /* 新建连接选择页：左侧窄分组索引 + 右侧四列分块卡片；对齐 Navicat 的密度与左边距。 */
-.db-workbench .db-connection-dialog.is-picking{width:min(860px,100%)}
+.db-connection-dialog.is-picking{width:min(860px,100%)}
 .db-connection-pick-layout{display:grid;grid-template-columns:144px minmax(0,1fr);gap:18px;min-height:300px}
 .db-connection-pick-side{display:flex;flex-direction:column;gap:10px;min-width:0;padding-right:12px;border-right:var(--db-border-width) solid var(--db-line)}
 .db-connection-pick-side-group{display:flex;flex-direction:column;gap:1px;min-width:0}
@@ -938,7 +937,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-connection-pick-main .db-connection-pick-card strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .db-connection-pick-empty{margin:0;font-size:12px}
 /* 窄栏仍保持左右结构：左侧压缩成图标+短名，绝不把分组列表移到内容上方。 */
-@container db-workbench (max-width:640px){
+@media (max-width:640px){
   .db-connection-pick-layout{grid-template-columns:132px minmax(0,1fr);gap:12px}
   .db-connection-pick-side-group{min-width:0}
   .db-connection-pick-group-title{padding:2px 3px;font-size:10px}
@@ -955,49 +954,49 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
    只作用于 .db-connection-dialog，不改共享 .db-dialog，避免影响确认框与宽表单。
    颜色全部由 --db-* 派生，不引入新色相。 */
 .db-workbench .db-overlay:has(>.db-connection-dialog){background:linear-gradient(var(--db-backdrop),var(--db-backdrop)),var(--db-backdrop)}
-.db-workbench .db-connection-dialog{padding:0;gap:0;border-color:color-mix(in srgb,var(--db-line) 55%,var(--db-panel));border-radius:12px;box-shadow:var(--db-shadow-soft),0 18px 40px -10px var(--db-backdrop)}
-.db-workbench .db-connection-dialog .db-dialog-heading{min-height:44px;padding:0 8px 0 14px;gap:8px}
-.db-workbench .db-connection-dialog .db-dialog-body{display:flex;flex-direction:column;gap:12px;padding:14px 14px 20px}
-.db-workbench .db-connection-dialog .db-dialog-footer{height:46px;min-height:46px;padding:0 14px;border-top:0;flex-wrap:nowrap}
-.db-workbench .db-connection-dialog .db-dialog-body::-webkit-scrollbar{width:6px;height:6px}
-.db-workbench .db-connection-dialog .db-dialog-body::-webkit-scrollbar-track{background:transparent}
-.db-workbench .db-connection-dialog .db-dialog-body::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--db-muted) 26%,transparent);border-radius:3px}
-.db-workbench .db-connection-dialog .db-dialog-body::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--db-muted) 44%,transparent)}
+.db-connection-dialog{padding:0;gap:0;border-color:color-mix(in srgb,var(--db-line) 55%,var(--db-panel));border-radius:12px;box-shadow:var(--db-shadow-soft),0 18px 40px -10px var(--db-backdrop)}
+.db-connection-dialog .db-dialog-heading{min-height:44px;padding:0 8px 0 14px;gap:8px}
+.db-connection-dialog .db-dialog-body{display:flex;flex-direction:column;gap:12px;padding:14px 14px 20px}
+.db-connection-dialog .db-dialog-footer{height:46px;min-height:46px;padding:0 14px;border-top:0;flex-wrap:nowrap}
+.db-connection-dialog .db-dialog-body::-webkit-scrollbar{width:6px;height:6px}
+.db-connection-dialog .db-dialog-body::-webkit-scrollbar-track{background:transparent}
+.db-connection-dialog .db-dialog-body::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--db-muted) 26%,transparent);border-radius:3px}
+.db-connection-dialog .db-dialog-body::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--db-muted) 44%,transparent)}
 /* 底栏左次右主：测试连接归左侧低频区，取消/主按钮留在右侧。 */
-.db-workbench .db-connection-dialog .db-dialog-foot{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
-.db-workbench .db-connection-dialog .db-dialog-foot-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
-.db-workbench .db-connection-dialog .db-dialog-foot-actions{display:flex;align-items:center;gap:6px;flex:none}
-.db-workbench .db-connection-dialog .db-dialog-test{background:var(--db-tint);border-color:transparent;color:var(--db-text)}
-.db-workbench .db-connection-dialog .db-dialog-test:hover:not(:disabled){background:color-mix(in srgb,var(--db-accent) 14%,var(--db-panel));border-color:transparent;color:var(--db-text)}
-.db-workbench .db-connection-dialog .db-dialog-test:disabled{background:var(--db-disabled-bg);border-color:var(--db-disabled-line);color:var(--db-disabled-text)}
+.db-connection-dialog .db-dialog-foot{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+.db-connection-dialog .db-dialog-foot-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.db-connection-dialog .db-dialog-foot-actions{display:flex;align-items:center;gap:6px;flex:none}
+.db-connection-dialog .db-dialog-test{background:var(--db-tint);border-color:transparent;color:var(--db-text)}
+.db-connection-dialog .db-dialog-test:hover:not(:disabled){background:color-mix(in srgb,var(--db-accent) 14%,var(--db-panel));border-color:transparent;color:var(--db-text)}
+.db-connection-dialog .db-dialog-test:disabled{background:var(--db-disabled-bg);border-color:var(--db-disabled-line);color:var(--db-disabled-text)}
 /* 表单分组：浅底卡片 + 软边 + 8 圆角，卡内 10、卡间 12；标题 13/650。 */
-.db-workbench .db-connection-dialog .db-connection-fields{gap:12px}
-.db-workbench .db-connection-dialog .db-form-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px;border:var(--db-border-width) solid color-mix(in srgb,var(--db-line) 45%,var(--db-panel));border-radius:8px;background:color-mix(in srgb,var(--db-bg) 55%,var(--db-panel))}
-.db-workbench .db-connection-dialog .db-form-card>.db-form-section-title{margin:0;font-size:13px;font-weight:650;line-height:18px;color:var(--db-text)}
-.db-workbench .db-connection-dialog .db-form-card .db-form-label{color:var(--db-muted)}
-.db-workbench .db-connection-dialog .db-form-field{margin-bottom:0}
+.db-connection-dialog .db-connection-fields{gap:12px}
+.db-connection-dialog .db-form-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px;border:var(--db-border-width) solid color-mix(in srgb,var(--db-line) 45%,var(--db-panel));border-radius:8px;background:color-mix(in srgb,var(--db-bg) 55%,var(--db-panel))}
+.db-connection-dialog .db-form-card>.db-form-section-title{margin:0;font-size:13px;font-weight:650;line-height:18px;color:var(--db-text)}
+.db-connection-dialog .db-form-card .db-form-label{color:var(--db-muted)}
+.db-connection-dialog .db-form-field{margin-bottom:0}
 /* 卡片内控件：文本域补统一外观；边框沿用 --db-control-line，保证边界对比度 ≥3。 */
-.db-workbench .db-connection-dialog textarea{box-sizing:border-box;width:100%;min-height:60px;padding:6px 8px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font:12px/1.5 var(--db-mono);resize:vertical}
-.db-workbench .db-connection-dialog textarea::placeholder{color:var(--db-placeholder);-webkit-text-fill-color:var(--db-placeholder);opacity:.55}
+.db-connection-dialog textarea{box-sizing:border-box;width:100%;min-height:60px;padding:6px 8px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font:12px/1.5 var(--db-mono);resize:vertical}
+.db-connection-dialog textarea::placeholder{color:var(--db-placeholder);-webkit-text-fill-color:var(--db-placeholder);opacity:.55}
 /* 双列统一网格：默认 1:1；主机 + 端口行由端口固定 80。 */
-.db-workbench .db-connection-dialog .db-form-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
-.db-workbench .db-connection-dialog .db-form-row:has(>.db-port){grid-template-columns:minmax(0,1fr) 80px}
-.db-workbench .db-connection-dialog .db-port{flex:none}
+.db-connection-dialog .db-form-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.db-connection-dialog .db-form-row:has(>.db-port){grid-template-columns:minmax(0,1fr) 80px}
+.db-connection-dialog .db-port{flex:none}
 /* 高级设置退成卡内分隔段，不再套第二层边框盒。 */
-.db-workbench .db-connection-dialog .db-form-advanced{border:0;border-top:var(--db-border-width) solid var(--db-line);border-radius:0;padding:8px 0 0}
-.db-workbench .db-connection-dialog .db-form-advanced>summary{min-height:24px;line-height:24px;color:var(--db-muted)}
+.db-connection-dialog .db-form-advanced{border:0;border-top:var(--db-border-width) solid var(--db-line);border-radius:0;padding:8px 0 0}
+.db-connection-dialog .db-form-advanced>summary{min-height:24px;line-height:24px;color:var(--db-muted)}
 /* 连接串导入块：文本框与「解析填入」之间补 8px，状态说明再退一档。 */
-.db-workbench .db-connection-dialog .db-form-card>div>label+button{margin-top:8px}
-.db-workbench .db-connection-dialog .db-form-card>div>p{margin-top:6px;font-size:12px;color:var(--db-muted)}
-.db-workbench .db-connection-dialog .db-connection-permission-note{font-size:12px;line-height:1.5}
-.db-workbench .db-connection-dialog .db-error,
-.db-workbench .db-connection-dialog .db-connection-success{margin:0}
-@container db-workbench (max-width:479px){
-  .db-workbench .db-connection-dialog{border-radius:10px}
-  .db-workbench .db-connection-dialog .db-dialog-heading{min-height:42px;padding:0 6px 0 10px}
-  .db-workbench .db-connection-dialog .db-dialog-body{padding:12px 10px 16px;gap:10px}
-  .db-workbench .db-connection-dialog .db-dialog-footer{padding:0 10px}
-  .db-workbench .db-connection-dialog .db-form-card{padding:10px}
+.db-connection-dialog .db-form-card>div>label+button{margin-top:8px}
+.db-connection-dialog .db-form-card>div>p{margin-top:6px;font-size:12px;color:var(--db-muted)}
+.db-connection-dialog .db-connection-permission-note{font-size:12px;line-height:1.5}
+.db-connection-dialog .db-error,
+.db-connection-dialog .db-connection-success{margin:0}
+@media (max-width:479px){
+  .db-connection-dialog{border-radius:10px}
+  .db-connection-dialog .db-dialog-heading{min-height:42px;padding:0 6px 0 10px}
+  .db-connection-dialog .db-dialog-body{padding:12px 10px 16px;gap:10px}
+  .db-connection-dialog .db-dialog-footer{padding:0 10px}
+  .db-connection-dialog .db-form-card{padding:10px}
 }
 .db-tree-twist:focus-visible{outline:2px solid var(--db-accent);outline-offset:1px;border-radius:var(--db-radius-control)}
 .db-workbench .db-grid-copy{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -1066,17 +1065,9 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-knowledge-bar .db-template-meta-inline input{flex:1;min-width:80px;height:26px;min-height:26px;font-size:12px;padding:0 8px}
 .db-knowledge-bar .db-knowledge-note{flex:0 1 240px;min-width:0;margin:0;padding:0;background:transparent;border:0;min-height:0;font-size:12px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 窄栏：元信息表单独占一行，标签与输入框成对排列；语义提示占满该行。 */
-@container db-knowledge (max-width:639px){
-  .db-knowledge-bar .db-template-meta-inline{flex:1 1 100%;flex-wrap:wrap;gap:6px 10px}
-  .db-knowledge-bar .db-template-meta-inline .db-form-label{flex:1 1 140px;flex-direction:column;align-items:stretch;gap:3px;white-space:normal}
-  .db-knowledge-bar .db-template-meta-inline input{width:100%}
-  .db-knowledge-bar .db-knowledge-note{flex:1 1 100%}
-}
 /* 43 字提示实测宽 504；提示宽 = 容器内容宽 − 16，内容宽 ≥520 才放得下。
    ≤519 提前折行，两行按 12px 行高恰好 24，既不裁半句，也不越过 24px 提示高度上限。 */
-@container db-knowledge (max-width:519px){
-  .db-knowledge-bar .db-knowledge-note{white-space:normal;overflow:visible;text-overflow:clip;line-height:12px}
-}
+
 .db-command-console .db-sql-editor-row>.db-command-row{width:100%}
 .db-command-row{flex:1;min-height:0;display:flex;background:var(--db-editor)}
 .db-command-editor{flex:1;min-width:0;min-height:0;display:flex}
@@ -1189,7 +1180,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 裸 `.db-grid` 与数据网格同属一格高体系：设计 `.grid td` 以 height/line-height = 22 定义 23px 行
    （--row-grid 23 - 1），行内文字按钮不得用工具栏 24px 最小高度把行撑高。
    查询表不是 .db-grid 数据网格：它的 26px 行高由 25px 图标按钮撑开，文字按钮保持默认 24，本规则不作用过去。 */
-.db-workbench .db-grid td .db-text-button{min-height:0;height:calc(var(--db-row-height) - 1px);padding-top:0;padding-bottom:0;line-height:inherit}
+.db-workbench .db-grid td .db-text-button{padding-top:0;padding-bottom:0;line-height:inherit}
 
 .db-workbench input:not([type=checkbox]):not([type=radio]),.db-workbench select{border-radius:var(--db-radius-control);border-color:var(--db-control-line)}
 /* 占位文本必须比正文淡：输入框在 m14-05 上设了 -webkit-text-fill-color:var(--db-text)，
@@ -1389,14 +1380,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
   .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
   .db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{width:44px;min-width:44px;max-width:44px}
 }
-@container db-source (max-width:639px){
-  .db-search-tree-backdrop{display:block!important;position:absolute;inset:0;z-index:20;border:0;background:var(--db-backdrop)}
-  .db-search-tree-toggle,.db-search-tree-close{display:inline-flex!important}
-  .db-search-tree-toggle{align-self:flex-start;margin:8px 8px 0;flex-shrink:0;min-height:28px!important;height:28px!important}
-  .db-search-tree{position:absolute;inset:0 auto 0 0;width:min(280px,calc(100% - 48px));max-width:280px;min-width:0;z-index:21;transform:translateX(-105%);visibility:hidden;box-shadow:var(--db-shadow)}
-  .db-search-tree-split.is-open .db-search-tree{transform:none;visibility:visible}
-  .db-search-tree>.db-pane-gutter-x{display:none}
-}
+
 @container db-source (max-width:479px){
   .db-kafka-overview-detail,.db-nacos-config,.db-resource-list:not(.db-search-tree){padding:8px}
   .db-resource-heading h3{max-width:100%}
@@ -1457,7 +1441,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-kafka-assignment-overview .db-kafka-owner-host{color:var(--db-accent);font-variant-numeric:tabular-nums;font-weight:600}
 .db-kafka-partition-chip{display:inline-flex;align-items:center;justify-content:center;min-width:18px;margin:0 3px 2px 0;padding:0 4px;border:var(--db-border-width) solid var(--db-line);border-radius:3px;background:var(--db-surface);color:var(--db-text);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 .db-kafka-partition-range{display:inline-block;padding:0 6px;border:var(--db-border-width) solid var(--db-line);border-radius:3px;background:var(--db-surface);color:var(--db-text);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;cursor:help}
-.db-kafka-lag-partial{margin-left:1px;color:var(--db-warn);font-size:10px;vertical-align:super;line-height:1}
+.db-kafka-lag-partial{margin-left:1px;color:var(--db-warn);font-size:12px;vertical-align:super;line-height:1}
 /* 消费概览筛选：输入框保留原生 input，仅覆盖外观；窄屏时独占一行。 */
 .db-kafka-panel .db-resource-heading .db-resource-summary::before,
 .db-kafka-drilldown .db-resource-heading .db-resource-summary::before{content:none}
@@ -1512,7 +1496,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-kafka-lead-metrics.is-bare{margin-bottom:17px}
 /* 计数固定宽度、右对齐：文案从「个 Topic」换成「个组」时不推着搜索框改宽，切分类布局不动。 */
 .db-kafka-catalog-list .db-kafka-filter-bar>.db-kafka-list-count{margin-left:auto;min-width:112px;text-align:right}
-.db-kafka-catalog-tag{margin-left:6px;padding:0 5px;border-radius:3px;background:color-mix(in srgb,var(--db-accent) 8%,var(--db-panel));color:var(--db-accent);font-size:11px;line-height:15px}
+.db-kafka-catalog-tag{margin-left:6px;padding:0 5px;border-radius:3px;background:color-mix(in srgb,var(--db-accent) 8%,var(--db-panel));color:var(--db-accent);font-size:12px;line-height:16px}
 /* 数字列等宽，避免刷新时列内抖动 */
 .db-num{font-variant-numeric:tabular-nums}
 /* 列表页最后一列右对齐数字贴边，补内边距 */
@@ -1623,14 +1607,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-query-tab>.db-icon-button{visibility:hidden}
 .db-query-tab:is(.is-active,:hover,:focus-within)>.db-icon-button{visibility:visible}
 @media(hover:none){.db-query-tab>.db-icon-button{visibility:visible}}
-@container db-source (max-width:639px){
-  .db-resource-heading>.db-resource-actions{justify-content:flex-start}
-  /* 窄栏 Kafka 详情标题：最多两行，超出部分裁掉；全文由 ResourceHeading 的 title 兜底。
-     摘要与标题同排会额外占一行，一并隐藏（header 的 title 仍含摘要全文，分区数在指标卡与分区表可读）。
-     对象页标题仍保持 nowrap + 省略，不受影响。 */
-  .db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title>h3{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-  .db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title>.db-resource-summary{display:none}
-}
+
 
 .db-object-list-toggle{position:absolute;bottom:4px;left:8px;z-index:2;font-size:12px}
 /* 树底留白与「收起列表」按钮同条件：容器 ≥640 按钮才可见，窄抽屉下不留纯空白带。 */
@@ -1780,12 +1757,8 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* @hierarchy-end */
 /* 窄抽屉用自身开关控制列表；「收起列表」按钮在此宽度下隐藏。
    条件写成带空格 + 提高一级特异性：原来的无空格查询被判为无效条件，且 display 被 .db-workbench button 压过。 */
-@container db-source (max-width:639px){.db-workbench .db-object-list-toggle{display:none}.db-search-tree-split.is-desktop-collapsed .db-search-tree-slot{display:contents}.db-search-tree-split.is-desktop-collapsed .db-search-tree-detail{padding-bottom:0}}
 /* Kafka 窄栏：未选中时的占位提示退成一行文字，不再做成与列表争宽的虚线盒；树行优先保住 Topic 名。 */
-@container db-source (max-width:639px){
-  .db-workbench .db-kafka-overview-detail>.db-empty-state{align-self:flex-start;border:0;background:transparent;justify-content:flex-start;padding:6px 0}
-  .db-search-tree .db-tree-row small.db-kafka-members{display:none}
-}
+
 
 /* Shared navigation toolbar belongs to the tree so folder actions share its ownership. */
 /* 头部不在滚动容器内（滚动的是其后的 .db-object-tree），原先的 position:sticky/z-index:2 是空转，
@@ -2240,7 +2213,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 标题改为 exec 口径：12/600 正文色，带连接数「我的连接 · N」；nowrap/省略是窄栏护栏。 */
 .db-connection-search-toolbar .db-sidebar-title{font-size:12px;font-weight:600;letter-spacing:0;color:var(--db-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .db-connection-search-toolbar .db-sidebar-tools{display:flex;align-items:center;gap:0;flex:none}
-.db-connection-search-toolbar .db-sidebar-tools>.db-icon-button{width:20px;height:20px;min-width:20px;min-height:20px}
+.db-connection-search-toolbar .db-sidebar-tools>.db-icon-button{width:24px;height:24px;min-width:24px;min-height:24px}
 .db-connection-search-toolbar .db-sidebar-search{display:flex;flex:none;min-width:0;margin:0 7px 5px}
 .db-connection-search-toolbar .db-sidebar-search>.db-catalog-search{flex:1;min-width:0;height:24px;padding:0 6px;gap:5px;flex-wrap:nowrap;border:var(--db-border-width) solid var(--db-line);background:var(--db-panel);color:var(--db-placeholder)}
 .db-connection-search-toolbar .db-sidebar-search>.db-catalog-search>svg{width:12px;height:12px;flex:none}
@@ -2408,3 +2381,4 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
    叠加 1px 面板色气隙，压在品牌图上也不糊。连接中 / 自动恢复 / 目录读取共用这一枚。 */
 .db-tree-dialect-mark>.db-tree-conn-busy{position:absolute;right:-3px;bottom:-3px;width:9px;height:9px;display:block;color:var(--db-muted);filter:drop-shadow(0 0 1px var(--db-panel))}
 .db-tree-dialect-mark>.db-tree-conn-busy>svg{display:block;width:9px;height:9px;stroke-width:2.5}
+@media (max-width:480px){.db-resource-summary{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal}}

@@ -1,6 +1,0 @@
-/* slice: m02-13.css (frozen 766-770) */
-.db-search-tree-slot{display:contents}
-.db-search-tree-split{flex:1;min-height:0;position:relative;display:flex;overflow:hidden}
-.db-search-tree-toggle,.db-search-tree-close,.db-search-tree-backdrop{display:none!important}
-.db-search-tree-detail{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--db-panel)}
-.db-search-tree-detail>.db-redis-key-detail,.db-search-tree-detail>.db-kafka-overview-detail{flex:1;min-height:0}

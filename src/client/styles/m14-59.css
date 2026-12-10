@@ -1,9 +1,0 @@
-/* slice: m14-59.css (frozen 1368-1375) */
-.db-meta-pane>.db-resource-actions{justify-content:flex-start;padding:8px 12px}
-.db-resource-actions>.db-btn{max-width:100%;overflow-wrap:anywhere;white-space:normal}
-
-.db-resource-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:8px 12px;flex-shrink:0}
-.db-resource-toolbar-controls{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;flex:1}
-.db-resource-toolbar-controls input:not([type=checkbox]){width:96px;max-width:100%;height:28px;font-size:12px}
-.db-resource-toolbar>.db-resource-actions{margin-left:auto}
-.db-resource-toolbar-tools{display:flex;align-items:center;gap:8px;flex-shrink:0;min-width:0;margin-left:auto}

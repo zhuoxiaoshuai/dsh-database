@@ -1,9 +1,0 @@
-/* slice: m13-22.css (frozen 1696-1703) */
-.db-merge-source-note>summary{list-style:none;cursor:pointer}
-.db-merge-source-note>summary::-webkit-details-marker{display:none}
-.db-merge-source-note>ul{position:absolute;left:0;top:calc(100% + 4px);z-index:25;min-width:220px;margin:0;padding:6px 8px;list-style:none;border:1px solid var(--db-line);border-radius:4px;background:var(--db-panel);box-shadow:0 8px 24px rgba(0,0,0,.24);font-size:12px}
-.db-merge-source-note>ul>li{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
-
-/* ===== 区域验收 B 修复（2026-11-14，GA-04/GA-05） ===== */
-/* GA-04-L07：命令条两组分隔线（宽 1、高 14），三段分组：运行 | 编辑动作 | 保留/选择器。
-   外层 3px 仅做定高/定宽，内层才是被计数的 1px 分隔线，避免同一分隔线被数两次。 */

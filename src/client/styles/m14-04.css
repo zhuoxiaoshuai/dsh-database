@@ -1,6 +1,0 @@
-/* slice: m14-04.css (frozen 57-61) */
-.db-form-section-title{font-size:12px;font-weight:600;margin:4px 0;color:var(--db-text)}
-.db-form-advanced{min-width:0;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);padding:6px 8px;font-size:12px}
-.db-form-advanced>summary{cursor:pointer;min-height:28px;line-height:28px}
-.db-form-advanced[open]{display:flex;flex-direction:column;gap:8px}
-.db-remember-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

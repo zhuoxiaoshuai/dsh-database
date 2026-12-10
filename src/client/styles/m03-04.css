@@ -1,8 +1,0 @@
-/* slice: m03-04.css (frozen 341-347) */
-.db-workbench .db-maintenance-small:hover:not(:disabled):not([aria-disabled=true]):not([aria-pressed=true]){background:var(--db-hover)}
-.db-maintenance-toggle-wrap{display:inline-flex;flex-shrink:0;min-width:0;max-width:none}
-/* 宽档给足空间，不用 ellipsis 切半句；窄档由 ≤1200 媒体查询整段隐藏原因，只留短词。 */
-/* 维护开关不做颜色过渡：开关是状态量，按下即变色，避免 140ms 内取到的仍是旧色。 */
-.db-workbench .db-maintenance-toggle{display:block;max-width:none;overflow:visible;text-overflow:clip;text-align:left;transition:none}
-/* 维护开启态（设计 main-v2#L265）：accent 文字 + tint 底 + tint 边；特异性高于 hover，开启后指针悬停不回退。 */
-.db-workbench .db-maintenance-small.db-maintenance-toggle[aria-pressed=true]{color:var(--db-accent);background:var(--db-tint);border-color:var(--db-tint)}

@@ -1,4 +1,0 @@
-/* slice: m10-01.css (frozen 31-33) */
-.is-connection-compact .db-object-sidebar{position:absolute;left:0;top:0;bottom:0;z-index:42;max-width:calc(100% - 40px);background:var(--db-panel);box-shadow:var(--db-shadow);visibility:hidden;pointer-events:none}
-.is-connection-open.is-connection-compact .db-object-sidebar{visibility:visible;pointer-events:auto}
-.is-connection-compact .db-object-sidebar>.db-pane-gutter-x{display:none}

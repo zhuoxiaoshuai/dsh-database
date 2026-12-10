@@ -1,6 +1,0 @@
-/* slice: m08-05.css (frozen 369-373) */
-.db-grid-search{display:flex;align-items:center;gap:4px;flex:none;height:26px}
-.db-query-result-foot .db-grid-search{flex:1 1 auto;min-width:0}
-.db-workbench .db-grid-search-input{width:11em;min-width:11em;max-width:11em;height:var(--db-inline-height);margin:0;padding:0 6px;border-radius:var(--db-radius-control);font-size:12px}
-.db-grid-search-count{min-width:3.2em;font-size:12px;color:var(--db-muted);text-align:center;font-variant-numeric:tabular-nums}
-.db-workbench .db-grid-search>button.db-grid-search-btn{height:var(--db-inline-height);padding:0 6px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);font-size:12px;line-height:1.4}

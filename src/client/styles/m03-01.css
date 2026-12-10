@@ -1,7 +1,0 @@
-/* slice: m03-01.css (frozen 37-42) */
-.db-execution-view-switch{display:flex;gap:6px;min-height:32px;padding:2px 8px;border-bottom:var(--db-border-width) solid var(--db-line);flex:none}
-.db-execution-view-switch>button{min-height:28px;padding:0 10px;border-radius:var(--db-radius-control);font-size:12px}
-.db-execution-view-switch>button[aria-selected=true]{background:var(--db-tree-sel);color:var(--db-text)}
-.is-compact-view>.db-sql-split>.db-pane-gutter-y{display:none}
-.is-compact-view.showing-editor>.db-sql-split>.db-sql-result,.is-compact-view.showing-result>.db-sql-split>.db-sql-editor-row{display:none!important}
-.is-compact-view>.db-sql-split>.db-sql-editor-row,.is-compact-view>.db-sql-split>.db-sql-result{grid-row:1;min-height:0}

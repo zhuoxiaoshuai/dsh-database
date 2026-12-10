@@ -1,4 +1,0 @@
-/* slice: m14-01.css (frozen 1-3) */
-@import './theme.css';
-/* v4：页签条与页签本体统一 26px 满高（Navicat 实测页签带本体 26），底部 1px 线在 26 内，不再分两层。 */
-.db-task-strip{position:relative;display:flex;align-items:stretch;height:var(--db-tab-height);min-height:var(--db-tab-height);flex-shrink:0;min-width:0;background:var(--db-nav)}

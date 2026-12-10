@@ -1,6 +1,0 @@
-/* slice: m14-61.css (frozen 1391-1395) */
-.db-empty-state.is-centered{flex:1;flex-direction:column;justify-content:center;gap:6px;text-align:center;padding:12px;min-height:120px}
-.db-empty-state>strong{font-size:13px;font-weight:600;color:var(--db-text)}
-.db-empty-state-icon{display:grid;place-items:center;color:var(--db-muted);width:32px;height:32px}
-
-/* 对象页右侧详情抽屉：标签 56px、值左对齐、节标题分组；规则全部限定在抽屉内，不改共用基类。 */

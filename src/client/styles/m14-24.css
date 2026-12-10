@@ -1,4 +1,0 @@
-/* slice: m14-24.css (frozen 516-518) */
-::highlight(db-detail-search){background:color-mix(in srgb,var(--db-warn) 32%,transparent);color:inherit}
-@keyframes db-spin{to{transform:rotate(360deg)}}
-

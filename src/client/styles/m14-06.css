@@ -1,7 +1,0 @@
-/* slice: m14-06.css (frozen 82-87) */
-.db-unsaved-dot{width:5px;height:5px;border-radius:100%;background:var(--db-muted);margin-left:4px}
-
-.db-primary kbd{color:color-mix(in srgb,var(--db-on-accent) 78%,transparent);font:12px var(--db-mono);margin-left:4px;padding-left:7px;border-left:1px solid color-mix(in srgb,var(--db-on-accent) 22%,transparent)}
-.db-workbench .db-text-button:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
-/* 危险文字单一来源：--db-danger 与 --db-error 同值（设计稿只有 --db-error），不得再用 !important。 */
-.db-workbench .db-stop{font-size:12px;color:var(--db-danger)}

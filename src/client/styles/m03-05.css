@@ -1,7 +1,0 @@
-/* slice: m03-05.css (frozen 378-385) */
-.db-workbench .db-sql-toolbar .db-sql-toolbar-btn{height:var(--db-control-height);padding:0 10px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);font-size:var(--db-font-size);line-height:1.4;white-space:nowrap;flex-shrink:0;color:var(--db-text)}
-.db-workbench .db-sql-toolbar .db-sql-toolbar-btn:hover:not(:disabled){background:var(--db-hover)}
-.db-workbench .db-sql-toolbar .db-sql-toolbar-btn.db-primary{color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent);background:var(--db-accent);border-color:var(--db-accent);line-height:var(--db-control-height)}
-.db-workbench .db-sql-toolbar .db-sql-toolbar-btn.db-primary:hover:not(:disabled){background:var(--db-accent-hover);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}
-.db-workbench .db-sql-toolbar .db-menu-owner.db-search-select{display:flex;align-items:center;flex-shrink:0}
-.db-workbench .db-sql-toolbar .db-search-select-input{height:var(--db-control-height);min-height:var(--db-control-height);box-sizing:border-box;padding:0 10px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);font-size:var(--db-font-size);line-height:1.4;width:auto}

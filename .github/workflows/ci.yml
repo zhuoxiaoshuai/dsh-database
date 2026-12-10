@@ -6,7 +6,7 @@ on:
     branches: [main, codex/nacos-p0-shared-framework]
 
 env:
-  # style-ownership compares the real PR/push range plus any working-tree changes.
+  # changed-files compares the real PR/push range plus any working-tree changes.
   DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
 jobs:
@@ -50,12 +50,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install chromium
-      # CSS 生成链必须先于一切样式断言：顺序 freshness → owner → build → tests。
-      # 把 freshness 放在 build 之后等于恒真（分片与 style.css 同源同错）。
-      - run: npm run style:freshness
-      - run: npm run style:owner
+      # CSS 生成链必须先于一切样式断言：先重建 theme.css / style-css.ts，再断言生成物无漂移。
       - run: npm run style:build
-      - run: git diff --exit-code -- src/client/style.css src/client/style-css.ts src/client/theme.css src/client/styles/manifest.json
+      - run: git diff --exit-code -- src/client/style.css src/client/style-css.ts src/client/theme.css
       - run: npm run test:plugin-ui
       - run: npm run test:public-ui
       - run: npm run test:grid-copy

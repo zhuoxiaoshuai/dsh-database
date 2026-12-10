@@ -1,9 +1,0 @@
-/* slice: m08-08.css (frozen 1230-1237) */
-.db-workbench .db-resource-heading.is-section h4,
-.db-workbench .db-structure-pane h3,
-.db-workbench .db-kafka-results>strong,
-.db-workbench .db-cell-detail-head>strong,
-.db-workbench .db-cell-preview-bar>strong,
-.db-workbench .db-ai-drawer-head strong,
-.db-workbench .db-template-list-head>strong{color:var(--db-text);font-size:13px;font-weight:650;line-height:1.35}
-/* 表单小节标题 base 是 12/600，只抬一档到 13/650，不按面板级 14 处理。 */

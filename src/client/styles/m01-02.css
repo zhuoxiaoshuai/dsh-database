@@ -1,5 +1,0 @@
-/* slice: m01-02.css (frozen 34-36) */
-/* 关闭按钮在 26 高的标题行内垂直居中（(26-24)/2=1），原先 top:4 会压到下方 24 高搜索行的右上角 2px（设计缺省，硬要求为不重叠） */
-.db-connection-drawer-close{position:absolute;right:4px;top:1px;z-index:2}
-.is-connection-compact .db-sidebar-toolbar{padding-right:36px}
-.db-connection-backdrop,.db-panel-backdrop{position:absolute;inset:0;z-index:40;background:var(--db-backdrop)!important;border:0;border-radius:0;padding:0}

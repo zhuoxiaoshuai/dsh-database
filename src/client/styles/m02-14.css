@@ -1,6 +1,0 @@
-/* slice: m02-14.css (frozen 827-831) */
-.db-search-tree{width:min(var(--db-search-tree-width,200px),calc(100% - 400px));max-width:320px;flex-shrink:0;min-width:180px;display:grid;grid-template-columns:minmax(0,1fr) 14px;grid-template-rows:auto minmax(0,1fr) auto;background:var(--db-panel);container-type:inline-size;container-name:db-tree}
-.db-search-tree>.db-sidebar-toolbar{grid-column:1;grid-row:1}
-.db-search-tree>.db-search-tree-body{grid-column:1;grid-row:2}
-.db-search-tree>.db-search-tree-foot{grid-column:1;grid-row:3}
-.db-search-tree>.db-pane-gutter-x{position:relative;inset:auto;grid-column:2;grid-row:1/-1;width:14px;height:100%}

@@ -1,4 +1,0 @@
-/* slice: m07-11.css (frozen 963-965) */
-.db-resource-body>.db-table{flex:1;min-height:120px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);overflow:hidden}
-.db-resource-body .db-grid pre{font:12px/1.5 var(--db-mono);margin:2px 0;max-width:320px;max-height:160px;white-space:pre-wrap}
-.db-resource-body .db-grid td:last-child{white-space:nowrap}

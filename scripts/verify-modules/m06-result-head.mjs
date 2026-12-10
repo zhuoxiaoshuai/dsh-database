@@ -15,7 +15,7 @@
  * 宿主启动/注入/清理交给 ./_runner.mjs（runModule）。
  *
  * 硬规则：
- *   - 设计值运行时从设计稿 / 分片原文解析，不手抄实现实测值；
+ *   - 设计值运行时从设计稿 / 手写源原文解析，不手抄实现实测值；
  *   - 键盘断言走真实按键（page.keyboard.press），禁止 dispatchEvent 伪造；
  *   - 交互后的等待等具体元素/数量变化，不用固定 sleep；
  *   - 健全性契约：选择器取不到节点且该元素本应存在 → 直接 FAIL（不回落、不记 NQ）。
@@ -32,7 +32,7 @@ import { runModule } from './_runner.mjs'
 import { createWorkbenchFixture, fixtureConnection } from '../lib/acceptance-shared.mjs'
 
 const DESIGN_MAIN = '.trae/documents/ui-redesign-main-v2.html'
-const CSS_RESTORE = 'src/client/styles/m06-14.css'
+const CSS_RESTORE = 'src/client/style.css'
 
 const VIEWPORTS = [
   { width: 1440, height: 900 },
@@ -147,7 +147,7 @@ async function readDesign() {
     searchGap: px(rule('.fb-field'), 'gap'),
     searchCount: px(rule('.fb-count'), 'min-width'),
     searchGlyph: px(rule('.ic.s11'), 'width'),
-    /** 恢复条是我方扩展（设计无），维度以分片 m06-14.css 原文为准 */
+    /** 恢复条是我方扩展（设计无），维度以 src/client/style.css 原文为准 */
     restoreH: Number(/height:\s*([\d.]+)px/.exec(restoreBody)?.[1] ?? NaN),
     restorePad: fourSides(restoreBody),
     colors: {

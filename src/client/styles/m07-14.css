@@ -1,8 +1,0 @@
-/* slice: m07-14.css (frozen 1503-1509) */
-.db-result-summary-pane{height:100%;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
-.db-result-summary-pane dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
-.db-result-summary-pane dl>div{padding:6px 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel)}
-.db-result-summary-pane dt{font-size:12px;color:var(--db-muted)}
-.db-result-summary-pane dd{margin:2px 0 0;font:12px/1.5 var(--db-mono);color:var(--db-text)}
-.db-result-summary-note{margin:0;font-size:12px;color:var(--db-muted)}
-/* 结果页脚恒定单行 25：长提示先省略，摘要与按钮组不被换行中缝挤压。 */

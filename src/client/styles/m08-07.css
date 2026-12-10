@@ -1,6 +1,0 @@
-/* slice: m08-07.css (frozen 511-515) */
-.db-cell-detail-actions>button.db-cell-detail-icon{display:inline-flex;align-items:center;justify-content:center;width:var(--db-inline-height);padding:0}
-/* 「到底部」：与头部同档 24px 高、12px 字，加载中只换图标不改变按钮尺寸，工具行高度全程不变。 */
-.db-cell-detail-actions>button.db-cell-detail-bottom{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:70px;height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 7px;font-size:12px;white-space:nowrap}
-.db-cell-detail-actions>button.db-cell-detail-bottom:disabled{color:var(--db-muted);cursor:default}
-/* 预览内搜索命中：Custom Highlight 只画底色，不改 DOM 结构。 */

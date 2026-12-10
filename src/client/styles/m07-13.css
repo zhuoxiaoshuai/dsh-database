@@ -1,9 +1,0 @@
-/* slice: m07-13.css (frozen 1253-1260) */
-.db-workbench .db-grid .db-row-number{color:var(--db-placeholder)}
-/* 正文档：单元格值与元数据值统一 400 */
-.db-workbench .db-grid td,
-.db-workbench .db-grid.db-data-grid td .db-cell-text,
-.db-workbench .db-redis-key-grid td,
-.db-workbench .db-redis-key-grid .db-redis-key-cell,
-.db-workbench .db-resource-metadata dd{color:var(--db-text);font-weight:400}
-/* 次要档：元信息、提示、时间与采集信息统一 muted + 400 */

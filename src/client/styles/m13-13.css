@@ -1,7 +1,0 @@
-/* slice: m13-13.css (frozen 996-1001) */
-.db-config-diff-panel.is-navigated .cm-activeLine{outline:1px solid var(--db-accent);outline-offset:-1px}
-.db-config-diff-panel .db-nacos-diff .db-config-error-range{text-decoration:underline wavy var(--db-error)!important;color:var(--db-error)!important;background:color-mix(in srgb,var(--db-error) 15%,var(--db-editor))!important}
-.db-command-editor .cm-editor{background:var(--db-editor);color:var(--db-text)}
-.db-command-editor .cm-scroller{font:13px/1.7 var(--db-mono);overscroll-behavior:contain}
-.db-command-editor .cm-cursor{border-left-color:var(--db-text)}
-.db-command-editor .cm-selectionBackground,.db-nacos-editor .cm-selectionBackground{background:var(--db-selection)!important}

@@ -1,3 +1,0 @@
-/* slice: m03-03.css (frozen 336-337) */
-.db-workbench .db-maintenance-small{height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 7px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px;line-height:var(--db-inline-height);white-space:nowrap}
-/* 导出组作为整项参与分档：窄档由组件收进「更多导出」菜单，不做逐按钮裁切。 */

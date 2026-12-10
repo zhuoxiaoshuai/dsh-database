@@ -1,4 +1,0 @@
-/* slice: m14-34.css (frozen 857-859) */
-.db-workbench .db-btn.db-danger,.db-workbench .db-redis-btn.db-danger{color:var(--db-danger);border-color:color-mix(in srgb,var(--db-danger) 35%,var(--db-line))}
-.db-workbench .db-btn.db-danger:hover:not(:disabled),.db-workbench .db-redis-btn.db-danger:hover:not(:disabled){background:color-mix(in srgb,var(--db-error) 10%,var(--db-panel))}
-.db-workbench .db-btn.db-ok:hover:not(:disabled),.db-workbench .db-redis-btn.db-ok:hover:not(:disabled){background:var(--db-accent-hover);color:var(--db-on-accent);-webkit-text-fill-color:var(--db-on-accent)}

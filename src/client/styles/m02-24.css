@@ -1,3 +1,0 @@
-/* slice: m02-24.css (frozen 1351-1352) */
-@container db-source (max-width:639px){.db-workbench .db-object-list-toggle{display:none}.db-search-tree-split.is-desktop-collapsed .db-search-tree-slot{display:contents}.db-search-tree-split.is-desktop-collapsed .db-search-tree-detail{padding-bottom:0}}
-/* Kafka 窄栏：未选中时的占位提示退成一行文字，不再做成与列表争宽的虚线盒；树行优先保住 Topic 名。 */

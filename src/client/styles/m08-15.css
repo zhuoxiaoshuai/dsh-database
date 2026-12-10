@@ -1,4 +1,0 @@
-/* slice: m08-15.css (frozen 1575-1580) */
-/* 用户 2026-11-16：关闭钮前移到条首（对齐 navicat 查找条的左侧 ×），
-   不再用自动外边距推到条尾；排序交给 bar.tsx 的 DOM 顺序。 */
-.db-workbench .db-grid-search>button.db-grid-search-close{margin-left:0}

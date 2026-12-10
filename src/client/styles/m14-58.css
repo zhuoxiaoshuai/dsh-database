@@ -1,5 +1,0 @@
-/* slice: m14-58.css (frozen 1362-1365) */
-.db-resource-filter{display:flex;flex-direction:column;gap:4px;flex:1 1 140px;min-width:100px;max-width:100%}
-.db-resource-filter>span{font-size:12px;color:var(--db-muted);line-height:16px}
-.db-resource-filters .db-resource-filter>input,.db-resource-filters .db-resource-filter>select{width:100%;min-width:0;flex:none}
-.db-resource-filters:has(>.db-resource-filter){align-items:flex-end;gap:8px}

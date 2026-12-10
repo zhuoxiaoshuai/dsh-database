@@ -1,8 +1,0 @@
-/* slice: m14-55.css (frozen 1288-1294) */
-.db-workbench .db-resource-form,
-.db-workbench .db-resource-form-columns{gap:8px 12px}
-.db-workbench .db-resource-filters,
-.db-workbench .db-resource-pager,
-.db-workbench .db-resource-metrics{gap:8px}
-
-/* H3 主次：页签用 2px 强调下划线 + 600 站在主操作位；工具条退成编辑区命令行（面板底 + 次要按钮 muted）。 */

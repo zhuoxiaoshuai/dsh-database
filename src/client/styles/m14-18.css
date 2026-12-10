@@ -1,6 +1,0 @@
-/* slice: m14-18.css (frozen 208-212) */
-.db-workbench .db-record-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-height:55vh;overflow:auto;padding:8px 2px}
-
-.db-workbench .db-record-fields small{color:var(--db-muted);font-weight:normal}
-@container(max-width:650px){.db-workbench .db-record-fields{grid-template-columns:minmax(0,1fr)}
-}

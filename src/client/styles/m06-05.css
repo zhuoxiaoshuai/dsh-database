@@ -1,3 +1,0 @@
-/* slice: m06-05.css (frozen 364-365) */
-.db-query-result-search-slot{flex:none;display:flex;align-items:center}
-/* 只有页脚里的查找条参与行内伸展（让 Esc 提示贴右）；网格内部槽保持 flex:none，避免抢占网格高度。 */

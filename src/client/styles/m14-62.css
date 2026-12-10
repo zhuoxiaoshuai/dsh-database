@@ -1,9 +1,0 @@
-/* slice: m14-62.css (frozen 1581-1588) */
-.db-kbd{font:10px/1 var(--db-mono);padding:1px 4px;border:var(--db-border-width) solid var(--db-line);border-radius:3px;background:var(--db-panel);color:var(--db-muted)}
-
-/* v4 窄屏档（≤1024）：命令条 28、控件 24、图标按钮 24；左栏内容 176（拖拽缝/滚动条槽另占），右栏由 ObjectHome 收成 40 图标轨。 */
-@media (max-width:1024px){
-  .db-workbench{--db-control-height:24px}
-  .db-workbench .db-icon-button{width:24px;height:24px}
-  .db-workbench .db-catalog-tools.db-sql-toolbar{padding:1.5px 8px}
-}

@@ -1,7 +1,0 @@
-/* slice: m10-07.css (frozen 455-460) */
-.db-object-tab,.db-sql-tab,.db-meta-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.db-object-tab .db-catalog-tools{padding:4px 10px;gap:6px}
-.db-object-tab .db-catalog-tools button{height:var(--db-control-height);padding:0 8px;font-size:12px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel)}
-.db-object-tab .db-catalog-tools button.db-primary{height:var(--db-control-height);padding:0 10px;font-size:12px;line-height:var(--db-inline-height)}
-.db-object-tab .db-catalog-tools input:not([type=checkbox]),.db-object-tab .db-catalog-tools select{height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 8px;border-radius:var(--db-radius-control);font-size:12px}
-.db-object-tab .db-catalog-tools label{gap:6px;font-size:12px}

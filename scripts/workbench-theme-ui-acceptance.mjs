@@ -79,13 +79,15 @@ try {
   const theme=async mode=>{await page.evaluate(mode=>window.fixture.setTheme({paletteId:'mist-green',mode}),mode);await page.waitForFunction(mode=>document.querySelector('[data-instance=main]').dataset.dbScheme===mode,mode);await page.waitForFunction(()=>document.getAnimations().every(animation=>animation.playState!=='running'))}
   const noOverflow=async()=>assert.equal(await main.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'outer workspace does not overflow')
   await page.goto(origin)
-  await main.getByRole('button',{name:'orders',exact:true}).click()
-  await main.getByRole('columnheader',{name:'副本',exact:true}).waitFor()
+  // Topic 列表是表格：单击选中、双击打开详情页签；详情表头 Earliest（低水位）只在打开后出现。
+  await main.locator('.db-kafka-catalog-list').getByRole('row').filter({hasText:'orders'}).first().dblclick()
+  await main.getByRole('columnheader',{name:'Earliest（低水位）',exact:true}).waitFor()
   // Content-container breakpoints, both schemes and matching screenshots for all sources.
+  const openRedisKey=async title=>{await drawer('打开 Key 列表');const leaf=main.locator(`button[data-title="${title}"]:visible`);if(!await leaf.count())await main.getByRole('button',{name:'展开 '+title.split(':')[0],exact:true}).click();await leaf.click()}
   for(const dialect of ['kafka','redis','nacos']){
     await source(dialect)
-    if(dialect==='kafka'){await drawer('打开 Topic 列表');await main.getByRole('button',{name:'orders',exact:true}).click()}
-    if(dialect==='redis'){await drawer('打开 Key 列表');await main.locator('button[data-title="sample:key"]:visible').click();await main.getByLabel('String 值',{exact:true}).waitFor()}
+    if(dialect==='kafka'){await drawer('打开 Topic 列表');await main.locator('.db-kafka-catalog-list').getByRole('row').filter({hasText:'orders'}).first().dblclick()}
+    if(dialect==='redis'){await openRedisKey('sample:key');await main.getByLabel('String 值',{exact:true}).waitFor()}
     for(const width of [420,768,1200]){
       await page.setViewportSize({width,height:850})
       for(const mode of ['light','dark']){await theme(mode);await noOverflow();await page.screenshot({animations:'disabled',path:resolve(out,`${dialect}-${width}-${mode}.png`)})}
@@ -100,7 +102,7 @@ try {
   }
   checks.push('three sources at 420/768/1200 in light/dark, container breakpoints and drawer focus')
   await page.setViewportSize({width:1200,height:850});await theme('light')
-  await source('redis');await main.locator('button[data-title="sample:key"]:visible').click();const value=main.getByLabel('String 值',{exact:true})
+  await source('redis');await openRedisKey('sample:key');const value=main.getByLabel('String 值',{exact:true})
   await value.fill('draft survives theme');await value.evaluate(el=>{el.selectionStart=3;el.selectionEnd=8;el.scrollTop=10})
   const beforeRedis=await value.evaluate(el=>({value:el.value,start:el.selectionStart,end:el.selectionEnd,scroll:el.scrollTop}))
   await main.getByRole('button',{name:'更多 Key 操作'}).click();await page.getByRole('menuitem',{name:'修改 TTL'}).click();await main.getByLabel('TTL 秒数').fill('300')

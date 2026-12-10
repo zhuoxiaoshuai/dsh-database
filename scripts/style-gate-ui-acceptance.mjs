@@ -35,7 +35,9 @@ await build({
       import { QueriesPage } from './src/client/sql/queries-page.tsx'
       import { OracleValuePanel } from './src/client/oracle-value-panel.tsx'
       import { KafkaResultView } from './src/client/kafka/results.tsx'
-      import { KafkaTopicGroups } from './src/client/kafka/inspection-panels.tsx'
+      import { KafkaTopicGroups, KafkaGroupTopics } from './src/client/kafka/inspection-panels.tsx'
+      import { KafkaObjectList } from './src/client/kafka/object-list.tsx'
+      import { AiQueryFrame } from './src/client/ai-executions.tsx'
       import { SchemaCache } from './src/client/schema/schema-cache.ts'
       import { ResourceActions } from './src/client/workspace/parts/controls/resource-actions.tsx'
       import { ReadonlyResultGrid } from './src/client/results.tsx'
@@ -82,7 +84,8 @@ await build({
           return { items: [] }
         },
         // 真实签名是 templates(action, body, signal)，首个参数即动作名。
-        templates: async (action, body) => action === 'knowledge-search' ? { items: knowledgeItems } : action === 'template-search' ? { items: templateItems } : action === 'template-get' ? { ...templateItems[0], originalSql: templateItems[0].originalSql } : action === 'template-tidy-get' || action === 'knowledge-tidy-get' ? { tidy: null } : { items: [] },
+        // 查询页当前走 knowledge-template-search / knowledge-template-get（旧名 template-search 已不再调用）。
+        templates: async (action, body) => action === 'knowledge-search' ? { items: knowledgeItems } : action === 'knowledge-template-search' || action === 'template-search' ? { items: templateItems } : action === 'knowledge-template-get' || action === 'template-get' ? { ...templateItems[0], originalSql: templateItems[0].originalSql } : action === 'template-tidy-get' || action === 'knowledge-tidy-get' ? { tidy: null } : { items: [] },
       }
       const objectConnection = { ...connection, id: 'object', name: 'Object', database: 'business' }
       const mysqlConnection = { ...connection, workbench: { schema: 'app' }, databases: ['app'] }
@@ -163,6 +166,14 @@ await build({
       function KafkaGroupsPanelPage() {
         return <KafkaTopicGroups bridge={bridge} connection={connections.kafka} topic="orders" onNavigate={() => {}} />
       }
+      function KafkaGroupsRoute() {
+        const [opened, setOpened] = React.useState(null)
+        return <React.Fragment>
+          <KafkaObjectList bridge={bridge} connection={connections.kafka} category="groups" refreshToken={0} active
+            onCategory={() => {}} onOpenTopic={() => {}} onOpenGroup={setOpened} />
+          {opened && <KafkaGroupTopics bridge={bridge} connection={connections.kafka} groupId={opened} onTopic={() => {}} active />}
+        </React.Fragment>
+      }
       function ConnectionPage() {
         return <div className="db-catalog-tools"><ConnectionTreeBranch item={connection} selected expanded={false} connecting={false} treeBusy={false} search="" catalogRoot="" onPick={() => {}} onConnect={() => {}} onEdit={() => {}} onCopy={() => {}} onDisconnect={() => {}} onDelete={() => {}} onToggleExpanded={() => {}} onRefresh={() => {}} onFilter={() => {}} onActivateRoot={() => {}} onOpenOverflow={() => {}} onCloseOverflow={() => {}} /></div>
       }
@@ -170,13 +181,16 @@ await build({
         const theme = useWorkbenchTheme()
         return <div className={'db-workbench' + (theme.dark ? ' db-dark' : '')} {...theme.attributes} style={{ ...theme.style, width: '100%', height: '100%' }} data-instance="main" data-style-page={route}>{children}</div>
       }
+      function AiPage() {
+        return <AiQueryFrame bridge={bridge} connection={connections.kafka} subject="ai">
+          <div className="db-ai-placeholder">AI 查询</div>
+        </AiQueryFrame>
+      }
       const SOURCE_ROUTES = {
         kafka: { dialect: 'kafka', catalogRoot: 'topics' },
         'kafka-overview': { dialect: 'kafka', catalogRoot: 'topics' },
         'kafka-internal-topic': { dialect: 'kafka', catalogRoot: 'topics' },
-        'kafka-groups': { dialect: 'kafka', catalogRoot: 'groups' },
         'kafka-query': { dialect: 'kafka', catalogRoot: 'topics' },
-        ai: { dialect: 'kafka', catalogRoot: 'topics' },
         knowledge: { dialect: 'kafka', catalogRoot: 'topics' },
         redis: { dialect: 'redis', catalogRoot: '0' },
         'redis-overview': { dialect: 'redis', catalogRoot: '0' },
@@ -209,6 +223,8 @@ await build({
           {route === 'kafka-peek-warning' && <KafkaResultPage result={{ kind: 'peek', topic: 'orders', partition: 0, start: '0', high: '100', messages: [], elapsedMs: 8, complete: false, reason: 'limit' }} />}
           {route === 'kafka-produce-warning' && <KafkaResultPage result={{ kind: 'produce-batch', topic: 'orders', receipts: [], notSent: 1, failedIndex: 0, status: 'unknown' }} />}
           {route === 'kafka-groups-warning' && <KafkaGroupsPanelPage />}
+          {route === 'kafka-groups' && <KafkaGroupsRoute />}
+          {route === 'ai' && <AiPage />}
           {source && <StandardSourceMount module={clientModules.get(source.dialect)} context={{ host: bridge, connection: connections[source.dialect], connections: Object.values(connections), catalogRoot: source.catalogRoot, refreshToken: 0, conversationId: 'style-gate', onPick: () => {} }} />}
         </Shell>
       }
@@ -268,7 +284,8 @@ async function openKnowledgeDrawer() {
 }
 
 // 安全提示必须落在 .db-warning-note 上；等待该元素同时锁定“没被降级成普通说明”。
-const warnNote = text => main.locator('.db-warning-note', { hasText: text }).first().waitFor()
+// 用页面级作用域：Nacos 发布预览等弹层是 portal，不在 [data-instance=main] 内。
+const warnNote = text => page.locator('.db-warning-note', { hasText: text }).first().waitFor()
 
 const setups = {
   sql: async () => { await main.getByLabel('SQL 编辑器').waitFor(); await main.locator('.db-data-grid tbody tr').first().waitFor() },
@@ -288,13 +305,17 @@ const setups = {
     console.log('[style-gate] kafka: workspace')
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
     console.log('[style-gate] kafka: topic')
-    await main.getByRole('button', { name: 'orders', exact: true }).click()
-    await main.getByRole('columnheader', { name: '副本', exact: true }).waitFor()
+    // Topic 列表是表格：单击选中、双击打开详情页签（catalog-list.tsx onRowDoubleClick）。
+    await main.locator('.db-kafka-catalog-list').getByRole('row').filter({ hasText: 'orders' }).first().dblclick()
+    // 详情表头 Earliest（低水位）只在打开详情后出现；列表自带的「副本」列会与详情重名，不能再用它判定。
+    await main.getByRole('columnheader', { name: 'Earliest（低水位）', exact: true }).waitFor()
   },
   redis: async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
-    // Keys 含 ":" 时树行按段展示，完整 Key 只存在于 data-title（title 现在仅在裁切时挂载）。
-    await main.locator('button[data-title="sample:key"]:visible').click()
+    // Key 含 ":" 时树按段折叠：先展开首段，完整 Key 才会作为叶子出现（data-title 仍是完整 Key）。
+    const leaf = main.locator('button[data-title="sample:key"]:visible')
+    if (!(await leaf.count())) await main.getByRole('button', { name: '展开 sample', exact: true }).click()
+    await leaf.click()
     await main.getByLabel('String 值', { exact: true }).waitFor()
   },
   nacos: async () => {
@@ -328,10 +349,11 @@ const setups = {
     await main.getByRole('textbox', { name: 'Oracle 类型原值编辑', exact: true }).waitFor()
   },
   'connection-form': async () => {
-    await main.getByRole('button', { name: 'Oracle', exact: true }).click()
-    await main.getByRole('textbox').first().waitFor()
+    // 连接表单是 portal 到 body 的弹层，不在 [data-instance=main] 内；类型清单里 Oracle 有侧栏项与卡片两份。
+    await page.getByRole('button', { name: 'Oracle', exact: true }).first().click()
+    await page.getByRole('textbox').first().waitFor()
   },
-  'schema-filter': async () => { await main.getByText('schema_0', { exact: true }).first().waitFor() },
+  'schema-filter': async () => { await page.getByText('schema_0', { exact: true }).first().waitFor() },
   help: async () => {
     await main.getByRole('button', { name: '使用说明', exact: true }).click()
     await page.locator('.db-help-content').waitFor()
@@ -340,54 +362,61 @@ const setups = {
 
   'kafka-overview': async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    await main.getByRole('button', { name: 'orders', exact: true }).click()
-    await main.getByRole('columnheader', { name: '副本', exact: true }).waitFor()
+    await main.locator('.db-kafka-catalog-list').getByRole('row').filter({ hasText: 'orders' }).first().dblclick()
+    await main.getByRole('columnheader', { name: 'Earliest（低水位）', exact: true }).waitFor()
     await warnNote('详情达到大小上限')
   },
   // 内部 Topic 才渲染 .db-kafka-system-row；db-kafka-detail 容器的规则只在它下面命中，
   // 缺这条路由时运行时参与性断言无法覆盖该真实规则。
   'kafka-internal-topic': async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    await main.getByRole('button', { name: '__consumer_offsets', exact: true }).click()
+    await main.locator('.db-kafka-catalog-list').getByRole('row').filter({ hasText: '__consumer_offsets' }).first().dblclick()
     await main.getByText('系统 Topic', { exact: true }).first().waitFor()
   },
   'kafka-groups': async () => {
-    await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    await main.getByRole('button', { name: 'orders-consumer', exact: true }).click()
-    await main.getByText('消费组 Topic 汇总不完整', { exact: false }).waitFor()
+    // 该路由直接以 category="groups" 挂载列表（fixture 不提供工作台 navigation，无法靠点页签切分类），
+    // 因此也没有 SourceWorkspace 的「Kafka 工作区」标签，等列表行本身即可。
+    await main.locator('.db-kafka-catalog-list').getByRole('row').filter({ hasText: 'orders-consumer' }).first().dblclick()
+    // 消费概览默认折叠，折叠态下 .db-warning-note 虽在 DOM 但不可见；先展开再断言可见。
+    const warn = main.getByText('消费组 Topic 汇总不完整', { exact: false })
+    if (!(await warn.first().isVisible().catch(() => false))) {
+      const toggle = main.getByRole('button', { name: '消费概览', exact: true })
+      if (await toggle.count()) await toggle.first().click()
+    }
+    await warn.first().waitFor()
   },
   'kafka-query': async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    // 产品裁决：默认不打开查询页签（OPEN_QUERY_TAB_BY_DEFAULT=false）。测试显式走手动入口，
-    // 顺带证明「查询入口仍可手动打开」；入口不可达时这里会直接失败。
-    const queryTab = main.getByRole('tab', { name: '查询', exact: true })
-    if (!(await queryTab.count())) {
-      await main.getByRole('button', { name: '新建任务', exact: true }).click()
-    }
-    await queryTab.waitFor()
-    assert.equal(await queryTab.count(), 1, '查询页签必须能从手动入口打开')
+    // 「对象 / 查询」是范围切换页签；切到查询范围后，手动入口是列表页的「新建查询」。
+    await main.getByRole('tab', { name: '查询', exact: true }).first().click()
+    await main.getByRole('button', { name: '新建查询', exact: true }).click()
+    // 查询工作台打开后才有的执行按钮：用它证明手动入口确实打开了查询页签。
     await main.getByRole('button', { name: '执行全部', exact: true }).first().waitFor()
   },
   ai: async () => {
-    await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    await main.getByRole('tab', { name: 'AI 查询', exact: true }).click()
+    // AI 查询是页面级组件（AiQueryFrame），不再是源工作区里的同级页签；夹具直接挂载。
     await main.locator('.db-ai-executions').waitFor()
-    await main.getByRole('button', { name: '打开执行历史', exact: true }).click()
+    const history = main.getByRole('button', { name: '打开执行历史', exact: true })
+    if (await history.count()) await history.first().click()
     await main.getByText('fixture AI 记录', { exact: false }).first().waitFor()
   },
   knowledge: async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    await main.getByRole('tab', { name: '经验库', exact: true }).click()
-    await openKnowledgeDrawer()
+    // 经验库随「查询」范围页签渲染（CommandQueriesPage），不再是独立的「经验库」页签。
+    await main.getByRole('tab', { name: '查询', exact: true }).first().click()
     await main.getByText('查看 Topic 列表', { exact: false }).first().waitFor()
   },
   'redis-overview': async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
-    await main.locator('button[data-title="sample:key"]:visible').waitFor()
+    const leaf = main.locator('button[data-title="sample:key"]:visible')
+    if (!(await leaf.count())) await main.getByRole('button', { name: '展开 sample', exact: true }).click()
+    await leaf.waitFor()
   },
   'redis-hash': async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
-    await main.locator('button[data-title="profile:hash"]:visible').click()
+    const leaf = main.locator('button[data-title="profile:hash"]:visible')
+    if (!(await leaf.count())) await main.getByRole('button', { name: '展开 profile', exact: true }).click()
+    await leaf.click()
     await main.getByRole('cell', { name: 'Alice', exact: true }).waitFor()
   },
   'nacos-overview': async () => {
@@ -412,7 +441,8 @@ const setups = {
     await main.getByRole('cell', { name: 'app.yaml', exact: true }).waitFor()
     await main.getByRole('button', { name: '编辑', exact: true }).first().click()
     await main.getByRole('button', { name: '预览发布', exact: true }).click()
-    await main.getByRole('button', { name: '确认发布', exact: true }).click()
+    // 发布确认弹层同样是 portal，须用页面级作用域。
+    await page.getByRole('button', { name: '确认发布', exact: true }).click()
     await warnNote('结果需核对')
   },
   'kafka-peek-warning': async () => { await warnNote('读取未遍历完整范围') },

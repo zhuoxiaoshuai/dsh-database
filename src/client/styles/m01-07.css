@@ -1,6 +1,0 @@
-/* slice: m01-07.css (frozen 592-596) */
-.db-conn-search-notice{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0 7px 4px;padding:3px 5px;font-size:12px;line-height:1.3;color:var(--db-muted);background:var(--db-tint);flex:none;min-width:0}
-.db-conn-search-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.db-conn-search-seg{white-space:nowrap}
-.db-conn-search-notice.is-progress{flex-wrap:nowrap}
-.db-workbench .db-conn-search-notice .db-text-button{min-height:0;padding:0 4px;font-size:12px;line-height:1.3;color:var(--db-accent);flex:none}

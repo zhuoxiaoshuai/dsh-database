@@ -456,7 +456,7 @@ export const HEIGHT_EXEMPTIONS = Object.freeze([
   Object.freeze({
     scope: '.db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar :is(.db-primary,.db-text-button)',
     size: 17,
-    design: '用户 2026-11-16 裁决：命令条按钮缩小 1/3；实现 src/client/styles/m03-16.css 末尾规则',
+    design: '用户 2026-11-16 裁决：命令条按钮缩小 1/3；实现 src/client/style.css 末尾规则',
   }),
 ])
 

@@ -1,6 +1,0 @@
-/* slice: m14-46.css (frozen 1121-1125) */
-.db-resource-badge.is-ok{color:var(--db-ok);background:color-mix(in srgb,var(--db-ok) var(--db-state-mix),var(--db-panel))}
-.db-resource-badge.is-warn{color:var(--db-warn);background:color-mix(in srgb,var(--db-warn) var(--db-state-mix),var(--db-panel))}
-.db-resource-badge.is-error{color:var(--db-error);background:color-mix(in srgb,var(--db-error) var(--db-state-mix),var(--db-panel))}
-.db-resource-badge.is-idle{color:var(--db-muted);background:var(--db-disabled-bg)}
-.db-resource-badge.is-info{color:var(--db-info);background:color-mix(in srgb,var(--db-info) var(--db-state-mix),var(--db-panel))}

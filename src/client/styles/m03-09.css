@@ -1,3 +1,0 @@
-/* slice: m03-09.css (frozen 1296-1297) */
-.db-workbench .db-sql-toolbar .db-sql-toolbar-btn:not(.db-primary){color:var(--db-muted);font-weight:400;background:transparent}
-.db-workbench .db-sql-toolbar .db-sql-toolbar-btn:not(.db-primary):hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}

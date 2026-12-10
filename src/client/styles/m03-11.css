@@ -1,5 +1,0 @@
-/* slice: m03-11.css (frozen 1481-1484) */
-.db-workbench .db-sql-toolbar .db-text-button{min-height:var(--db-control-height);height:var(--db-control-height);padding-block:0}
-
-/* v4 结果区/工具栏对齐（依据设计主稿 ui-redesign-main-v2.html；本组颜色与字号在设计稿内属“按设计稿对齐”，非 Navicat 取证项）。 */
-/* SQL 工具栏 picker：白底 + #D7DEE7 边线、11px 等宽值、内边距 6、控件间距 5；外框宽度归 m04。 */

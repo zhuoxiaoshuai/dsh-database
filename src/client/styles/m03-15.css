@@ -1,5 +1,0 @@
-/* slice: m03-15.css (frozen 1704-1706) */
-/* 用户 2026-11-16：命令条按钮与间隔同缩 1/3，组间分隔列宽 3→2。 */
-.db-workbench .db-sql-toolbar .db-cmd-sep{flex:none;align-self:stretch;display:flex;align-items:center;justify-content:center;width:2px;margin:0}
-.db-workbench .db-sql-toolbar .db-cmd-sep>i{display:block;flex:none;width:1px;height:14px;background:var(--db-line)}
-/* 行数（L13）按直接子元素 top 计数：全部顶对齐，避免分隔线/小图标另起一行。 */

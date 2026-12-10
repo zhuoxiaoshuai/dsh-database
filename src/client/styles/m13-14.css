@@ -1,8 +1,0 @@
-/* slice: m13-14.css (frozen 1054-1060) */
-.db-redis-key-edit-panel{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 12px;border-bottom:var(--db-border-width) solid var(--db-line);flex-shrink:0}
-.db-redis-key-edit-panel input{height:var(--db-control-height);padding:0 8px;max-width:100%}
-.db-redis-key-edit-panel>.db-resource-inline-field{flex:1;min-width:100px}
-.db-redis-key-edit-panel input[aria-label="Key 名"]{flex:1;min-width:0}
-.db-redis-key-edit-panel input[aria-label="TTL 秒数"]{width:90px}
-.db-redis-key-grid .db-redis-btn{height:var(--db-control-height);min-height:var(--db-control-height)}
-/* 帮助等浮层只是主题作用域借用 .db-workbench 类，不建立尺寸容器，名字一并清空。 */

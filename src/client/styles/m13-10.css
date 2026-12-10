@@ -1,6 +1,0 @@
-/* slice: m13-10.css (frozen 966-970) */
-.db-nacos-config-resource{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.db-nacos-config-resource>.db-result-tabs{min-height:32px;padding:0 12px;gap:12px;flex-shrink:0;align-items:center;border-bottom:var(--db-border-width) solid var(--db-line)}
-.db-nacos-config-resource>.db-result-tabs>button{height:28px;min-height:28px}
-.db-nacos-config-resource>div:not(.db-result-tabs):not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-.db-nacos-config-resource>[hidden]{display:none!important}

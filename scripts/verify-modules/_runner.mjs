@@ -212,9 +212,6 @@ function printSummary(summary, assertions, na) {
  * 口径：
  * - styleCssSha / styleCssBytes：运行时实际注入的 src/client/style.css；
  * - styleCssTsSha / styleCssTsBytes：生成物 src/client/style-css.ts（宿主打包时读它）；
- * - slicesManifestSha：manifest.json + 267 个 .css 分片，按文件名升序串联文件名与内容后取
- *   sha256。之所以不单独取 manifest.json：manifest 只记区间与归属，分片内容被手改时它不变；
- *   串联全量分片才能反映「有没有人改过切片」；
  * - sourceTreeSha：src/** 下全部参与构建的源文件（.ts/.tsx/.js/.jsx/.mjs/.cjs/.css/.json），
  *   按相对路径升序串联「路径 + 内容」后取 sha256，另记 sourceFileCount。
  *   口径：style.css 与 style-css.ts 本身就在 src/** 内，所以三份样式指纹是 sourceTreeSha 的子集。
@@ -236,19 +233,6 @@ let PRODUCT_BEFORE = null
 function readArtifact(relative) {
   const buffer = fs.readFileSync(path.join(ROOT, relative))
   return { sha: createHash('sha256').update(buffer).digest('hex'), bytes: buffer.length }
-}
-
-function slicesFingerprint() {
-  const dir = path.join(ROOT, 'src/client/styles')
-  const names = fs.readdirSync(dir)
-    .filter((name) => name.endsWith('.css') || name === 'manifest.json')
-    .sort()
-  const hash = createHash('sha256')
-  for (const name of names) {
-    // 文件名参与哈希：增删/改名同样改变指纹。
-    hash.update(name).update('\0').update(fs.readFileSync(path.join(dir, name))).update('\0')
-  }
-  return { sha: hash.digest('hex'), count: names.length }
 }
 
 function collectSourceFiles(dir, acc) {
@@ -284,15 +268,12 @@ function sourceTreeFingerprint() {
 function productFingerprint() {
   const styleCss = readArtifact(PRODUCT_ARTIFACTS.styleCss)
   const styleCssTs = readArtifact(PRODUCT_ARTIFACTS.styleCssTs)
-  const slices = slicesFingerprint()
   const sourceTree = sourceTreeFingerprint()
   return {
     styleCssSha: styleCss.sha,
     styleCssBytes: styleCss.bytes,
     styleCssTsSha: styleCssTs.sha,
     styleCssTsBytes: styleCssTs.bytes,
-    slicesManifestSha: slices.sha,
-    slicesCount: slices.count,
     sourceTreeSha: sourceTree.sha,
     sourceFileCount: sourceTree.count,
   }
@@ -303,7 +284,7 @@ function markRunStart() {
   PRODUCT_BEFORE = productFingerprint()
 }
 
-const PRODUCT_KEYS = ['styleCssSha', 'styleCssTsSha', 'slicesManifestSha', 'sourceTreeSha']
+const PRODUCT_KEYS = ['styleCssSha', 'styleCssTsSha', 'sourceTreeSha']
 
 /**
  * 跑数前检查（闸门 A 的物证）：打印并落盘当前产物/源码树指纹 + src/** 未提交改动清单。
@@ -332,8 +313,7 @@ function runPrecheck(label = 'manual') {
   fs.writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`)
   console.log(`\n[verify:precheck] label=${label} 时间=${checkedAt} 分支=${git.branch} HEAD=${git.head.slice(0, 12)}`)
   console.log(`[verify:precheck] style.css=${fingerprint.styleCssSha.slice(0, 12)}…(${fingerprint.styleCssBytes}B) ` +
-    `style-css.ts=${fingerprint.styleCssTsSha.slice(0, 12)}…(${fingerprint.styleCssTsBytes}B) ` +
-    `分片=${fingerprint.slicesManifestSha.slice(0, 12)}…(${fingerprint.slicesCount} 项)`)
+    `style-css.ts=${fingerprint.styleCssTsSha.slice(0, 12)}…(${fingerprint.styleCssTsBytes}B)`)
   console.log(`[verify:precheck] sourceTreeSha=${fingerprint.sourceTreeSha}（${fingerprint.sourceFileCount} 文件）`)
   console.log(`[verify:precheck] src/** 未提交改动：${git.srcChanges.length} 项`)
   for (const line of git.srcChanges) console.log(`  ${line}`)
@@ -745,7 +725,7 @@ const RUNTIME_CSS_ARTIFACTS = new Set(['src/client/style.css', 'src/client/theme
 
 /**
  * 变异目标硬校验：`mutate.file` 必须是被测运行时真正加载的文件。
- * 反例：改 `src/client/styles/m06-03.css` 里的 padding，夹具注入的是拼好的 style.css，
+ * 反例：改一个不经 style:build 进入产物的文件里的 padding，夹具注入的是拼好的 style.css，
  * 渲染不变 → 断言照样绿 → 被误读成「这条断言对实现不敏感」，实际是刀子砍在空气上。
  */
 function assertRuntimeTarget(check) {
@@ -1243,8 +1223,7 @@ async function runAll(onlyIds = null, reportOnly = false, skipMigration = false)
   const gapList = rows.filter((row) => row.designGap > 0).map((row) => `${row.id}(${row.designGap})`)
   printTable(rows)
   console.log(`\n[verify:all] 产物指纹（跑后）：style.css=${after.styleCssSha.slice(0, 12)}…(${after.styleCssBytes}B) ` +
-    `style-css.ts=${after.styleCssTsSha.slice(0, 12)}…(${after.styleCssTsBytes}B) ` +
-    `分片集合=${after.slicesManifestSha.slice(0, 12)}…(${after.slicesCount} 项)`)
+    `style-css.ts=${after.styleCssTsSha.slice(0, 12)}…(${after.styleCssTsBytes}B)`)
   // 源码树指纹保留跑前/跑后两个值：只留跑后的话，TSX 在期间被改会被样式指纹相同的假象盖住。
   console.log(`[verify:all] 源码树：跑前=${before.sourceTreeSha.slice(0, 12)}…(${before.sourceFileCount} 文件) ` +
     `跑后=${after.sourceTreeSha.slice(0, 12)}…(${after.sourceFileCount} 文件)`)
@@ -1313,17 +1292,15 @@ const MUTATION_VERDICTS = {
   ok: '看起来有效',
 }
 
-// 冻结守卫锚点（2026-12-02 重新冻结：本批页签与样式分片整理后最后一次 `style:build` 的产物，`style:build:check` exit 0）。
+// 冻结守卫锚点：最近一次 `style:build` 的产物，`style:build:check` exit 0。
 // 体检只在冻结产物上才有意义：变异进行中读到的可能是「改坏未还原」的中间态，产物漂移则说明基线已不是这份。
-// **每次重新冻结基线都必须同步更新这里**，三个字段缺一不可（少更一个，守卫就会永远报偏离）：
-//   styleCssSha       → src/client/style.css 的 sha256（构建产物，实际注入页面的那份）
+// **每次重新冻结基线都必须同步更新这里**，两个字段缺一不可（少更一个，守卫就会永远报偏离）：
+//   styleCssSha       → src/client/style.css 的 sha256（手写源，实际注入页面的那份）
 //   styleCssTsSha     → src/client/style-css.ts 的 sha256（宿主打包时读它）
-//   slicesManifestSha → src/client/styles/ 下 manifest.json + 全部分片，按文件名升序串联「文件名\0内容\0」后的 sha256
 // 取值口径：先 `npm run style:build`，确认 `npm run style:build:check` exit 0，再实测；不得手抄历史值。
 const FROZEN_BASELINE = {
-  styleCssSha: 'd0509df35de39d37a2940b1ddaa69110080683ebf7a777543cecc5408944f97e',
-  styleCssTsSha: 'f13b57fe93f41f04f01dc8ccc10aff7f6267092ddf4ec8cff1c7c0c9f8cd5da8',
-  slicesManifestSha: '5bd8c1c3382427494e15d6d8419fed4a5f62233f44077b8733a1a7c5ec1b06aa',
+  styleCssSha: '8b962f59c0aca1639f9484f17be0e5637079c78fa8a43c2386f7e9c9d495ea8c',
+  styleCssTsSha: 'c3f73971172c30e78f2a86ae0190bd64f711128e3cc5f05840bc67199e59e7b1',
 }
 
 /**
@@ -1331,14 +1308,14 @@ const FROZEN_BASELINE = {
  * 纯函数，不碰文件系统，方便自检用构造输入覆盖。
  * 拒绝时必须同时给出「实测值」与「期望值」，否则无法区分是自己跑错了还是守卫过期了。
  */
-function auditGuard({ lock, styleCssSha, styleCssTsSha, slicesManifestSha }) {
+function auditGuard({ lock, styleCssSha, styleCssTsSha }) {
   if (lock) return '变异进行中，体检不可信（.mutation.lock 存在）'
-  const actualOf = { styleCssSha, styleCssTsSha, slicesManifestSha }
+  const actualOf = { styleCssSha, styleCssTsSha }
   const drift = Object.entries(FROZEN_BASELINE)
     .filter(([key, expected]) => actualOf[key] !== expected)
     .map(([key, expected]) => `${key}：实测 ${actualOf[key] ?? '缺失'} / 期望 ${expected}`)
   return drift.length > 0
-    ? `产物已偏离冻结基线：${drift.join('；')}。若这是刚重新冻结过基线，请同步更新 _runner.mjs 的 FROZEN_BASELINE（三个字段一起改）。`
+    ? `产物已偏离冻结基线：${drift.join('；')}。若这是刚重新冻结过基线，请同步更新 _runner.mjs 的 FROZEN_BASELINE（两个字段一起改）。`
     : null
 }
 
@@ -1430,7 +1407,6 @@ async function auditMutate() {
     lock: fs.existsSync(path.join(ROOT, MUTATION_LOCK)),
     styleCssSha: readArtifact(PRODUCT_ARTIFACTS.styleCss).sha,
     styleCssTsSha: readArtifact(PRODUCT_ARTIFACTS.styleCssTs).sha,
-    slicesManifestSha: slicesFingerprint().sha,
   })
   if (refusal) {
     console.error(`[audit] 拒绝体检：${refusal}`)
@@ -1555,10 +1531,9 @@ function selftest() {
     ['锁存在→拒', auditGuard({ ...base, lock: '{"pid":1}' }), true],
     ['等于基线→放行', auditGuard({ ...base, lock: null }), false],
     ['样式漂移→拒', auditGuard({ ...base, lock: null, styleCssSha: 'deadbeef' }), true],
-    ['分片漂移→拒', auditGuard({ ...base, lock: null, slicesManifestSha: 'deadbeef' }), true],
   ]
   const guardBad = guardCases.filter(([, verdict, refuse]) => Boolean(verdict) !== refuse).map(([name]) => name)
-  console.log(`[selftest] audit 守卫四例（锁拒 / 基线放 / 样式漂移拒 / 分片漂移拒）→ ${guardBad.length ? `FAIL(${guardBad.join(',')})` : 'PASS'}`)
+  console.log(`[selftest] audit 守卫三例（锁拒 / 基线放 / 样式漂移拒）→ ${guardBad.length ? `FAIL(${guardBad.join(',')})` : 'PASS'}`)
   // 换行符分类：声明写 LF、目标文件是 CRLF 时原文 0 命中，必须归 crlf-mismatch 而不是「未落刀」；
   // 原文本来就 LF 的必须照常判 ok，不能被这次重试误伤。
   const crlfFile = 'const a = 1\r\nconst b = 2\r\n'

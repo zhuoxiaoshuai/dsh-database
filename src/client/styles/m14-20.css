@@ -1,3 +1,0 @@
-/* slice: m14-20.css (frozen 338-340) */
-.db-result-export-actions{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
-/* 「更多导出」不在此单点定尺寸：它只在结果头动作组内渲染，沿用 m06-03 的 .db-query-result-head-actions button 24×24（设计 main-v2 L241）。 */
