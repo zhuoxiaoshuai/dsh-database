@@ -35,6 +35,7 @@ export function normalizeKafkaConfig(raw, options = {}) {
   const environment = typeof raw.environment === 'string' ? raw.environment.trim().toLowerCase().slice(0, 16) : ''
   return { name, dialect: 'kafka', brokers: unique, tls, saslMechanism, username: saslMechanism === 'none' ? '' : username,
     password: saslMechanism === 'none' ? '' : password, caPem, environment,
+    ...(raw.readOnly === true ? { readOnly: true } : {}),
     rememberPassword: raw.rememberPassword === true, useSavedPassword: raw.useSavedPassword === true }
 }
 

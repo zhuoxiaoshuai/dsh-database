@@ -7,6 +7,7 @@ import { nativeErrorText } from '../../connect-error.mjs'
 import { formatKafkaCommand, isKafkaWrite, parseKafkaCommand } from './command.mjs'
 import { resolveAiConnection } from '../../ai-connection-resolve.ts'
 import { assertDocumentRevision } from '../../../shared/execution-document.ts'
+import { appendAudit, type AuditEvent } from '../../audit-log.ts'
 
 type Selection = { connectionId?: string; generation?: string }
 const output = { schema: { type: 'string' as const }, render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }] }
@@ -55,16 +56,20 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
     const resolved = selected(args)
     if (!resolved.ok) return JSON.stringify(resolved)
     const connection = resolved.connection
-    if (isKafkaWrite(String(operation.kind)) && connection.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
+    const kind = String(operation.kind)
+    const isWrite = isKafkaWrite(kind)
+    if (isWrite && connection.readOnly === true) throw new Error('该连接已开启只读锁，不能执行 Kafka 写操作。')
+    if (isWrite && connection.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
     const command = formatKafkaCommand(operation)
     // 开关关闭时工厂返回 undefined，行为与以前一致。
-    if (isKafkaWrite(String(operation.kind))) {
+    if (isWrite) {
       const confirmWrite = ctx.writeApproval?.(execution)
       if (confirmWrite) {
         await confirmWrite({
-          action: `执行 Kafka 写操作（${String(operation.kind)}）`,
+          action: `执行 Kafka 写操作（${kind}）`,
           target: `SIT · ${String((connection as { name?: string }).name ?? connection.id)}`,
           detail: command.slice(0, 160),
+          source: 'kafka',
         })
       }
     }
@@ -77,8 +82,37 @@ export function registerKafkaAiTools(ctx: AiToolContext, service: AiDocumentPort
     if (current.controller !== 'ai' || current.text !== command) throw new Error('AI Query 已被修改，操作没有执行。')
     try {
       const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: command, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, options: { type: 'tool' } })
+      if (isWrite) {
+        appendAudit(ctx.audit, {
+          kind: 'write-allowed',
+          source: 'kafka',
+          action: `执行 Kafka 写操作（${kind}）`,
+          outcome: 'allowed',
+          connectionId: connection.id,
+          connectionName: connection.name,
+          environment: connection.environment,
+          statementKind: kind,
+          sessionId: session,
+          ...(typeof operation.topic === 'string' && operation.topic !== '' ? { target: operation.topic } : {}),
+        } satisfies AuditEvent)
+      }
       return JSON.stringify(result)
     } catch (error) {
+      if (isWrite) {
+        appendAudit(ctx.audit, {
+          kind: 'write-error',
+          source: 'kafka',
+          action: `执行 Kafka 写操作（${kind}）`,
+          outcome: 'failed',
+          connectionId: connection.id,
+          connectionName: connection.name,
+          environment: connection.environment,
+          statementKind: kind,
+          sessionId: session,
+          ...(typeof operation.topic === 'string' && operation.topic !== '' ? { target: operation.topic } : {}),
+          errorCode: 'kafka-write-failed',
+        } satisfies AuditEvent)
+      }
       if (error instanceof Error) throw error
       throw new Error(nativeErrorText(error, 'Kafka 读取失败。'))
     }

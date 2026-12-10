@@ -83,7 +83,10 @@ export class ConnectionCatalogGateway {
   async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> {
     const connection = this.host.entry(id)?.connection
     if (!connection || connection.generation !== generation || (!isSqlDataSourceId(connection.dialect))) throw new Error('连接已变化，请刷新。')
-    const prepared = prepareCatalogTool(connection as Connection & {dialect: 'mysql' | 'oracle' | 'oceanbase-oracle'}, input)
+    // 表释义只存在于连接设置里；公开 Connection 视图已带 settings，按 in 收窄到 SQL 连接设置分支。
+    const settings = connection.settings
+    const tableNotes = settings && 'tableNotes' in settings ? settings.tableNotes : undefined
+    const prepared = prepareCatalogTool(connection as Connection & {dialect: 'mysql' | 'oracle' | 'oceanbase-oracle'}, input, tableNotes)
     let result
     try { result = await runOperation(this.host.executions, sqlOperationBinding(owner, connection), { ...prepared.metadata, callId, rootCallId },
       async (workSignal, onDispatched, context) => prepared.read(args => this.catalog(id, generation, args, workSignal, { onDispatched }),
@@ -346,7 +349,7 @@ export class ConnectionCatalogGateway {
         try {
           dispatchedAt = performance.now()
           // readOnly 透传给 worker 侧失败域分级（单一事实源 readOnlyAction），老协议 worker 忽略该字段。
-          entry.worker.postMessage({ requestId, action, channel, connectionId: id, policy:{environment:entry.connection.environment,configRevision:entry.connection.configRevision || 1}, deadline:Date.now()+hostDeadlineFor(action), input: { ...input, connectionId: id }, ...(oracleBudget?{retainValues:oracleBudget.retention}:{}), lane: input.lane === 'manual' ? 'manual' : 'query', ...(authorized ? { authorized } : {}), readOnly })
+          entry.worker.postMessage({ requestId, action, channel, connectionId: id, policy:{environment:entry.connection.environment,configRevision:entry.connection.configRevision || 1,readOnly:entry.connection.settings?.readOnly === true}, deadline:Date.now()+hostDeadlineFor(action), input: { ...input, connectionId: id }, ...(oracleBudget?{retainValues:oracleBudget.retention}:{}), lane: input.lane === 'manual' ? 'manual' : 'query', ...(authorized ? { authorized } : {}), readOnly })
           hooks?.onDispatched?.()
         } catch (error) { finish(error as Error) }
         }

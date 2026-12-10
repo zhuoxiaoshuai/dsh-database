@@ -13,7 +13,7 @@ export interface SourceAiModule {
   sourceId: DataSourceId
   key: string
   register(ctx: AiToolContext, service: SourceAiPort, executions: ExecutionStore,
-    validOwner: (id: string) => boolean, rules: RedactionRule[]): void
+    validOwner: (id: string) => boolean, redactionRules: () => RedactionRule[]): void
 }
 
 const entries: readonly SourceAiModule[] = [

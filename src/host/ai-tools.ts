@@ -13,12 +13,16 @@ import { defaultExecutionSchema, executionTargetSchema, type Connection, type Re
 import { databaseGuideTopics, lookupDatabaseGuide } from './ai-tool-guides.ts'
 import { workbenchEditorViews } from './workbench-editors.ts'
 import { resolveAiConnection } from './ai-connection-resolve.ts'
-import { AI_EXECUTE_MAX_STATEMENTS, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
+import { AI_EXECUTE_MAX_STATEMENTS, AI_RESULT_MAX_BYTES, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
 import { isIP } from 'node:net'
 import { hostModules } from './data-sources/modules.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
 import { optionalTaskId, resolveTaskId } from './task-id.ts'
 import { assertDataExpectShape, evaluateExecutionExpect } from '../shared/expect.ts'
+import { resultCsvExceedsBytes, writeResultFile, type ResultCell } from './result-file.ts'
+import { createHash } from 'node:crypto'
+import { sqlTextWrites, classifyManualSql } from '../shared/sql-text.ts'
+import { appendAudit, type AuditEvent } from './audit-log.ts'
 
 // 构建时由 build.mjs 从 package.json 注入；源码直跑（测试）时回落 'dev'
 declare const __PLUGIN_VERSION__: string
@@ -35,7 +39,7 @@ function lastActiveIdOf(service: SqlAiPort): string | undefined {
 /** 测试替身可能只实现 list()；真实宿主始终有 refs()。 */
 function connectionRefs(service: SqlAiPort): ConnectionRef[] {
   if (service.refs) return service.refs()
-  return service.list().map(item => ({ ...item, family: isSqlDataSourceId(item.dialect) ? 'sql' as const : item.dialect as ConnectionRef['family'], live: !!item.live, database: item.database || '', version: item.version || '', health: item.health || (item.live ? 'ready' : 'offline'), lastActive: false, hasPassword: false }))
+  return service.list().map(item => ({ ...item, family: isSqlDataSourceId(item.dialect) ? 'sql' as const : item.dialect as ConnectionRef['family'], live: !!item.live, database: item.database || '', version: item.version || '', health: item.health || (item.live ? 'ready' : 'offline'), lastActive: false, hasPassword: false, readOnly: item.readOnly === true }))
 }
 
 function resolveSql<Live extends boolean = true>(service: SqlAiPort, connectionId: unknown, generation: unknown, requireLive: Live = true as Live, lastActiveId?: unknown) {
@@ -90,6 +94,72 @@ export function resolveAiExecutionTarget(
   }
 }
 
+/** SQL 写操作审计事件的输入：字段与 AuditEvent 白名单一一对应，不含 SQL 原文与参数。 */
+type SqlWriteAuditInput = {
+  kind: 'write-allowed' | 'write-unknown' | 'write-error'
+  outcome: 'allowed' | 'unknown' | 'failed'
+  action: string
+  connection: Connection
+  target: AiExecutionTarget
+  sql: string
+  session: string
+  executionId?: string
+  tables?: readonly string[]
+  statementKind?: string
+  errorCode?: string
+  reason?: string
+}
+
+/** 构造 SQL 写操作审计事件；sha256 只用于定位语句，绝不写入 SQL 原文。 */
+function sqlWriteAuditEvent(input: SqlWriteAuditInput): AuditEvent {
+  const target = auditTarget(input.target.schema, input.sql)
+  return {
+    kind: input.kind,
+    source: 'sql',
+    action: input.action,
+    outcome: input.outcome,
+    connectionId: input.connection.id,
+    connectionName: input.connection.name,
+    environment: input.connection.environment,
+    schema: input.target.schema,
+    ...(target === undefined ? {} : { target }),
+    ...(input.statementKind === undefined ? {} : { statementKind: input.statementKind }),
+    ...(input.tables === undefined ? {} : { tables: input.tables }),
+    sqlSha256: createHash('sha256').update(input.sql).digest('hex'),
+    ...(input.executionId === undefined ? {} : { executionId: input.executionId }),
+    sessionId: input.session,
+    ...(input.errorCode === undefined ? {} : { errorCode: input.errorCode }),
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
+  }
+}
+
+/** 语句类型分类失败时兜底 WRITE：审计字段异常不得影响执行。 */
+function auditStatementKind(sql: string): string {
+  try {
+    return classifyManualSql(sql)
+  } catch {
+    return 'WRITE'
+  }
+}
+
+/**
+ * 审计 target：优先用执行目标 schema；schema 为空时退回语句类型（如 UPDATE）。
+ * 写入前 trim，空串视为无值，避免落一个空字段。
+ */
+function auditTarget(schema: string, sql: string): string | undefined {
+  const declared = schema.trim()
+  if (declared) return declared
+  const kind = auditStatementKind(sql).trim()
+  return kind === '' ? undefined : kind
+}
+
+/** 仅当元素全为字符串时记录表名，避免把非结构化值写进审计。 */
+function auditTableNames(tables: unknown[]): readonly string[] | undefined {
+  if (tables.length === 0) return undefined
+  if (!tables.every(item => typeof item === 'string')) return undefined
+  return tables as string[]
+}
+
 /**
  * 用 SQL 查结构时直接给出替代调用。
  * 带上 category/code/next：这些回执以前只有 ok/error/help，字段集合与其它失败形状不一致。
@@ -118,6 +188,51 @@ function catalogInsteadOfSql(sql: string): Record<string, unknown> | undefined {
       next: [{ tool: 'database_catalog', args: { kind: 'table' }, note: '补上 schema 与 table 两个参数。' }],
     }
   }
+}
+
+/** 文件回执：只给模型路径与摘要，行内容在文件里。 */
+interface ResultFileReceipt {
+  path: string
+  format: 'csv'
+  rowCount: number
+  bytes: number
+}
+
+/**
+ * 非 SIT：文件内容与模型可见结果同源——omit 列不落盘，mask 单元格保留
+ * masked 对象由写入器统一写成固定标记；全部列都被 omit 时没有可交付内容。
+ */
+function redactedFileData(redacted: Record<string, unknown>): { columns: string[]; rows: ResultCell[][] } | undefined {
+  const columns = Array.isArray(redacted.columns) ? redacted.columns as string[] : []
+  const actions = Array.isArray(redacted.redaction) ? redacted.redaction as unknown[] : []
+  const rows = Array.isArray(redacted.rows) ? redacted.rows as ResultCell[][] : []
+  const keep = columns.map((_, index) => actions[index] !== 'omit')
+  if (!keep.includes(true)) return undefined
+  return {
+    columns: columns.filter((_, index) => keep[index]),
+    rows: rows.map(row => row.filter((_, index) => keep[index])),
+  }
+}
+
+/** 超阈值时写文件；任何失败只返回警告，查询本身不受影响。 */
+async function deliverResultFile(input: {
+  context: AiToolContext
+  owner: string
+  executionId: string
+  columns: string[]
+  rows: readonly (readonly ResultCell[])[]
+}): Promise<{ file: ResultFileReceipt } | { warning: string }> {
+  const written = await writeResultFile({
+    fs: input.context.fs?.(),
+    cwd: input.context.sessionCwd?.(input.owner),
+    executionId: input.executionId,
+    columns: input.columns,
+    rows: input.rows,
+  })
+  if (written.ok) {
+    return { file: { path: written.path, format: written.format, rowCount: written.rowCount, bytes: written.bytes } }
+  }
+  return { warning: `完整结果未能写入：${written.reason}` }
 }
 
 const MAX_STATUS_CONNECTIONS = 20
@@ -228,7 +343,7 @@ function describeSkipped(item: ImportSkip, index: number) {
   }
 }
 
-export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, rules: RedactionRule[] = []): void {
+export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, redactionRules: () => RedactionRule[] = () => []): void {
   const json = (value: unknown) => JSON.stringify(value)
   const liveSummaries = () => service.list().filter(item =>
     isSqlDataSourceId(item.dialect)
@@ -518,6 +633,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       let outcome: Record<string, unknown>
       // 开关关闭时工厂返回 undefined，写入路径与以前完全一致。
       const confirmWrite = ctx.writeApproval?.(execution)
+      // 写语句判定只算一次：成功与异常两条审计路径共用；只读 SELECT 不记审计。
+      const isWriteStatement = sqlTextWrites(sql, connection.dialect)
       try { outcome = await service.runSharedQuery({
         owner: session,
         connectionId: connection.id,
@@ -538,13 +655,31 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         if (typeof receipt.executionId === 'string' && receipt.executionId && executions.get(receipt.executionId)?.status !== 'succeeded') {
           executions.annotate(receipt.executionId, { verdict: 'unknown', checks: [] })
         }
+        // 只有写语句的失败才记审计；effect 未知与普通异常分开标记，便于事后核验。
+        if (isWriteStatement) {
+          const failedExecutionId = typeof receipt.executionId === 'string' && receipt.executionId ? receipt.executionId : undefined
+          const unknown = receipt.effect === 'unknown' || receipt.executionStatus === 'unknown'
+          appendAudit(ctx.audit, sqlWriteAuditEvent({
+            kind: unknown ? 'write-unknown' : 'write-error',
+            outcome: unknown ? 'unknown' : 'failed',
+            action: '执行 SQL 写操作',
+            connection,
+            target,
+            sql,
+            session,
+            ...(failedExecutionId === undefined ? {} : { executionId: failedExecutionId }),
+            ...(unknown
+              ? { reason: 'effect-unknown' }
+              : { errorCode: receipt.executionStatus || receipt.phase || 'execution-failed' }),
+          }))
+        }
         if (!receipt.steps) throw caught
         const statements = (receipt.batch || []).slice(0, AI_EXECUTE_MAX_STATEMENTS).map(result => {
           const data = { ...result, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(result.cellStates?{cellStates:result.cellStates.map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>nested)}))}:{}) }
           if (canAiWrite(connection.environment)) return data
           const { rows: _rows, ...rest } = data
           return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: target.schema, connectionId: connection.id,
-            columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules }) }
+            columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules: redactionRules() }) }
         })
         return json({
           ok: false,
@@ -569,13 +704,17 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       const tables = Array.isArray(outcome.tables) ? outcome.tables : []
       const sit = canAiWrite(connection.environment)
       const redactRows = (sql: string, columns: string[], rows: (string | null)[][], truncated: boolean, elapsedMs: number) => redactQueryResult({
-        sql, tables, schema: target.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules,
+        sql, tables, schema: target.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules: redactionRules(),
       })
-      if (!sit && Array.isArray(model.rows) && outcome.result && typeof outcome.result === 'object') {
-        const result = outcome.result as { columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
-        const redacted = redactRows(String(outcome.sql || args.sql), Array.isArray(result.columns) ? result.columns : [], result.rows || [], !!result.truncated, Number(result.elapsedMs || 0))
+      // 完整行只存在于 outcome.result；model.rows 已被预览预算二次裁剪，不能拿来判阈值或落盘。
+      const result = outcome.result && typeof outcome.result === 'object'
+        ? outcome.result as { columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
+        : undefined
+      let redactedResult: Record<string, unknown> | undefined
+      if (!sit && Array.isArray(model.rows) && result) {
+        redactedResult = redactRows(String(outcome.sql || args.sql), Array.isArray(result.columns) ? result.columns : [], result.rows || [], !!result.truncated, Number(result.elapsedMs || 0))
         delete model.rows
-        Object.assign(model, redacted)
+        Object.assign(model, redactedResult)
       }
       if (!sit && Array.isArray(model.statements)) {
         model.statements = model.statements.map(item => {
@@ -587,6 +726,21 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           return { ...rest, ...redacted }
         })
       }
+      // 多语句本轮不接入文件交付：只对单结果主路径在完整行上判阈值、写文件。
+      const fullRows = result && Array.isArray(result.rows) ? result.rows : []
+      const fileData = sit
+        ? { columns: Array.isArray(result?.columns) ? result.columns : [], rows: fullRows }
+        : redactedResult ? redactedFileData(redactedResult) : undefined
+      const fileSettings = ctx.resultFiles
+      const rowLimit = fileSettings?.maxRows ?? 0
+      // 服务端单条查询硬封顶 DEFAULT_QUERY_ROW_LIMIT(500)，等于阈值时必须交付：
+      // 默认阈值也是 500，用 `>` 会让默认配置永远不触发，文件交付成为死代码。
+      // 字节阈值（AI_RESULT_MAX_BYTES）与行阈值任一满足即交付。
+      const fileDelivery = fileSettings?.enabled === true && !Array.isArray(model.statements) && fileData
+        && ((rowLimit > 0 && fullRows.length >= rowLimit)
+          || resultCsvExceedsBytes(fileData.columns, fileData.rows, AI_RESULT_MAX_BYTES))
+        ? await deliverResultFile({ context: ctx, owner: session, executionId: String(outcome.executionId || ''), columns: fileData.columns, rows: fileData.rows })
+        : undefined
       // 回执里的人称固定为“人工”，对 AI 调用方是误导，改写为 AI 口吻。
       const aiText = (text: unknown) => typeof text === 'string'
         ? text.replace(' · 人工直接提交 · 未发送 AI', ' · 由 AI 发起').replace(' · 未发送 AI', '')
@@ -617,6 +771,34 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           executions.annotate(outcome.executionId, { verdict: evaluation.verdict, checks: evaluation.checks })
         }
       }
+      // 落文件后回执只留摘要与路径；写入失败则保留内联结果并附警告。
+      const receiptModel = fileDelivery === undefined
+        ? model
+        : 'file' in fileDelivery
+          ? (() => {
+            const { rows: _rows, ...rest } = model
+            // 结果在上限处被截断时，文件只是已返回部分，不能说成「完整结果」。
+            const summary = result?.truncated === true
+              ? `已返回的前 ${fileDelivery.file.rowCount} 行已写入 ${fileDelivery.file.path}（结果在上限处被截断）。`
+              : `完整结果共 ${fileDelivery.file.rowCount} 行，已写入 ${fileDelivery.file.path}。`
+            return { ...rest, file: fileDelivery.file, message: summary }
+          })()
+          : { ...model, warning: fileDelivery.warning }
+      // 写成功才记 allowed；只读 SELECT 成功不产生审计。
+      if (succeeded && isWriteStatement) {
+        appendAudit(ctx.audit, sqlWriteAuditEvent({
+          kind: 'write-allowed',
+          outcome: 'allowed',
+          action: '执行 SQL 写操作',
+          connection,
+          target,
+          sql,
+          session,
+          statementKind: auditStatementKind(sql),
+          tables: auditTableNames(tables),
+          executionId: typeof outcome.executionId === 'string' && outcome.executionId ? outcome.executionId : undefined,
+        }))
+      }
       return json({
         ok: succeeded,
         taskId,
@@ -626,7 +808,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
         publish: publish || 'auto',
         sql: outcome.sql,
         tables,
-        ...model,
+        ...receiptModel,
         schema: target.schema,
         resolvedSchema: target.schema,
         schemaSource: target.schemaSource,

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { validateConnection, connectionFingerprint, ConnectionService } from '../src/host/connection-service.ts'
+import { normalizeLegacyStoredSettings } from '../src/host/data-sources/stored-config.ts'
+import { hostPortConnectionInput } from '../src/client/workspace/connection/connection-form-host-port-input.ts'
 import { temporaryDirectory } from './helpers.mjs'
 const input = { name: '', dialect: 'mysql', host: 'localhost', port: 3306, database: '', oracleMode: 'service', username: 'dev', password: ' p@ss ', environment: 'dev' }
 test('MySQL database/name optional, password whitespace preserved, Oracle target required and descriptors rejected', () => {
@@ -10,6 +12,26 @@ test('MySQL database/name optional, password whitespace preserved, Oracle target
   assert.equal(validateConnection({ ...input, host: '[::1]' }).host, '[::1]')
   for (const patch of [{ port: 0 }, { port: 1.5 }, { host: 'db)(INJECT=x)' }, { host: '[::1](INJECT)' }, { host: '[localhost]' }, { username: '' }, { dialect: 'oracle' }, { dialect: 'oracle', database: 'x)(SID=y)' }, { password: 'x'.repeat(4097) }]) assert.throws(() => validateConnection({ ...input, ...patch }))
   assert.equal(validateConnection({ ...input, dialect: 'oracle', database: 'ORCL', oracleMode: 'sid' }).oracleMode, 'sid')
+})
+test('readOnly lock is kept only when explicitly enabled, absent by default', () => {
+  // 存量连接没有该字段：缺省必须保持不存在，序列化结果与升级前一致。
+  assert.equal('readOnly' in validateConnection(input), false)
+  assert.equal(validateConnection({ ...input, readOnly: true }).readOnly, true)
+  assert.equal('readOnly' in validateConnection({ ...input, readOnly: 'yes' }), false)
+})
+test('connection form backfills readOnly when editing and defaults to off', () => {
+  const editing = {
+    id: 'c1', name: '只读库', dialect: 'mysql', environment: 'uat', version: '',
+    settings: { name: '只读库', dialect: 'mysql', host: 'db.test', port: 3306, database: 'app', oracleMode: 'service', username: 'dev', environment: 'uat', readOnly: true },
+    hasPassword: true,
+  }
+  assert.equal(hostPortConnectionInput('mysql', 3306, '', { passwordStorage: true, editing }).readOnly, true)
+  assert.equal(hostPortConnectionInput('mysql', 3306, '', { passwordStorage: true, editing: { ...editing, settings: { ...editing.settings, readOnly: false } } }).readOnly, false)
+  assert.equal('readOnly' in hostPortConnectionInput('mysql', 3306, '', { passwordStorage: true }), false)
+})
+test('stored settings retain readOnly so the edit form can backfill it', () => {
+  assert.equal(normalizeLegacyStoredSettings({ ...input, password: '', readOnly: true }).readOnly, true)
+  assert.equal('readOnly' in normalizeLegacyStoredSettings({ ...input, password: '' }), false)
 })
 test('passwordOptional allows empty password; live validate still requires one', () => {
   const draft = validateConnection({ ...input, password: '' }, { passwordOptional: true })

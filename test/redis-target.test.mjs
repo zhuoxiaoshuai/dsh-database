@@ -394,3 +394,31 @@ test('Redis definite error remains failed and module authorization preserves env
     assert.throws(() => redisExecution.authorize(prepared, 'user', { environment: 'sit' }), /禁止/)
   } finally { if (previous === undefined) delete process.env.DSH_REDIS_COMMAND_BLACKLIST; else process.env.DSH_REDIS_COMMAND_BLACKLIST = previous }
 })
+
+test('readOnly lock refuses Redis write commands and keeps read commands', () => {
+  const binding = { environment: 'sit', settings: { readOnly: true } }
+  const write = redisExecution.prepareText('SET key value', { database: '0' })
+  assert.throws(() => redisExecution.authorize(write, 'user', binding),
+    error => /只读锁/.test(error.message) && error.effect === 'none' && error.code === 'POLICY_DENIED')
+  const read = redisExecution.prepareText('GET key', { database: '0' })
+  assert.equal(redisExecution.authorize(read, 'user', binding).queue, 'manual')
+})
+
+test('Redis AI write tool refuses a readOnly connection without dispatching', async () => {
+  const tools = new Map()
+  const connections = [{ id: 'r1', dialect: 'redis', generation: 'g1', live: true, name: 'one', environment: 'sit', database: '0', version: '', readOnly: true }]
+  let dispatched = 0
+  const service = {
+    list: () => connections,
+    getExecutionDocument: () => ({ controller: 'ai', revision: 1, text: '' }),
+    updateExecutionDocument: () => { throw new Error('readOnly 连接不应改写执行文档') },
+    executeText: async () => { dispatched += 1; return {} },
+    executeRedisReadTool: async () => ({ keys: [] }),
+  }
+  registerRedisAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, service, {}, id => id === 'owner')
+  const execution = { agent: { session: { id: 'owner' } }, callId: 'c', rootCallId: 'r', signal: new AbortController().signal }
+  await assert.rejects(tools.get('redis_execute').execute({ connectionId: 'r1', generation: 'g1', command: 'SET key value' }, execution), /只读锁/)
+  assert.equal(dispatched, 0)
+  await tools.get('redis_key').execute({ action: 'scan', connectionId: 'r1', generation: 'g1' }, execution)
+  assert.equal(dispatched, 0)
+})

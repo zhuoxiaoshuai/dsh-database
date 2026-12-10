@@ -140,7 +140,7 @@ parentPort.once('message', async ({ input, testOnly }) => {
       const run = async () => {
         if (!['catalog', 'table-stats', 'query', 'browse', 'maintenance', 'manual-query', 'oracle-value', 'reconnect', 'revive'].includes(message.action)) throw new Error('此操作尚未开放。')
         if (controller.signal.aborted) throw cancelledError()
-        const executionCredentials={...credentials,environment:policy?.environment || credentials.environment}
+        const executionCredentials={...credentials,environment:policy?.environment || credentials.environment,readOnly:policy?.readOnly === true || credentials.readOnly === true}
         let result
         if (message.action === 'oracle-value') {
           if(input.dialect!=='oracle')throw new Error('大字段接口仅支持 Oracle。')

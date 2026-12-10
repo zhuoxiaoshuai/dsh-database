@@ -30,6 +30,15 @@ test('Kafka publish is one acknowledged send to an existing topic, without paylo
   assert.throws(() => kafkaKnowledgePolicy.analyze(command), /不能保存为经验/)
 })
 
+test('readOnly lock refuses Kafka writes and keeps Kafka reads usable', () => {
+  const binding = { environment: 'sit', settings: { readOnly: true } }
+  const produce = kafkaExecution.prepareText(command)
+  assert.throws(() => kafkaExecution.authorize(produce, 'ai', binding),
+    error => /只读锁/.test(error.message) && error.effect === 'none' && error.code === 'POLICY_DENIED')
+  const topics = kafkaExecution.prepareText('TOPICS')
+  assert.equal(kafkaExecution.authorize(topics, 'ai', binding).queue, 'ai')
+})
+
 test('Kafka publish checks target before sending and treats lost send receipt as unknown', async () => {
   let created = 0
   const absent = { admin: { async fetchTopicMetadata() { return { topics: [] } } }, kafka: { producer() { created++; throw new Error('must not create') } } }

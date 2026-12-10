@@ -727,12 +727,7 @@ test('SIT query returns raw cell values without redaction', async t => {
     tools: { register: tool => tools.set(tool.name, tool) },
     on() { return () => {} },
   }
-  const registration = registerDatabase(ctx, workerUrl, {
-    rules: [
-      { column: 'id', action: 'allow' },
-      { column: 'note', action: 'mask' },
-    ],
-  })
+  const registration = registerDatabase(ctx, workerUrl)
   t.after(async () => {
     await registration.dispose()
     if (oldHome === undefined) delete process.env.DSH_HOME
@@ -741,7 +736,7 @@ test('SIT query returns raw cell values without redaction', async t => {
     else process.env.APPDATA = oldAppdata
   })
   const route = routes.get('/plugins/database/connections')
-  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: connectionInput({ redactionRules: [{ column: 'note', action: 'mask' }] }) } })).body)
   const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
   const status = JSON.parse(await exec(tools.get('database_status'), {}))
   assert.equal(status.connections[0].environment, 'sit')

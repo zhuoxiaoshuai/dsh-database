@@ -12,6 +12,8 @@ import { sourceAiModules } from './data-sources/ai-modules.ts'
 import type { RedactionRule } from './ai-redaction.ts'
 import { aiToolRegistration } from './ai-tool-registration.ts'
 import { createWriteApprover } from './write-approval.ts'
+import { createAuditLog } from './audit-log.ts'
+import { sharedDatabaseRoot } from './dsh-home.ts'
 import { defaultAssetsDir } from './assets.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,6 +46,26 @@ export interface DatabaseRegistration {
 /** 仅用于 AI 工具与窗口委托校验活会话；工作台 HTTP 认证由 webServer auth 准入完成。 */
 export function conversationOwnerId(id: string): boolean {
   return typeof id === 'string' && !!id && id.length <= 160
+}
+
+/** 结果文件交付默认阈值：结果行数超过该值才写文件。 */
+export const DEFAULT_RESULT_FILE_MAX_ROWS = 500
+/** 阈值上限，与插件配置 schema 保持一致。 */
+export const RESULT_FILE_MAX_ROWS_LIMIT = 10000
+
+/** 结果行数阈值归一化到 1–10000；非法值退回默认值。 */
+function normalizeResultFileMaxRows(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_RESULT_FILE_MAX_ROWS
+  return Math.min(RESULT_FILE_MAX_ROWS_LIMIT, Math.max(1, Math.floor(value)))
+}
+
+export interface DatabaseRegistrationOptions {
+  /** SIT 的 AI 写入是否先请求人工批准。 */
+  confirmSitWrites?: boolean
+  /** 大结果文件交付开关；缺省开启。 */
+  resultFilesEnabled?: boolean
+  /** 触发文件交付的行数阈值，范围 1–10000，默认 500。 */
+  resultFileMaxRows?: number
 }
 
 /** 窗口页授权 cookie 名：DSH Desktop 的 webview 不能开新页签，改由宿主拉起系统浏览器。
@@ -133,7 +155,16 @@ export function tryRegisterDatabase(rawContext: Context, workerUrl: URL, options
   }
 }
 
-export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules?: RedactionRule[]; confirmSitWrites?: boolean }): DatabaseRegistration {
+/** 脱敏规则的现读端口：每次 AI 结果脱敏时调用，保存规则后无需重启或重连。 */
+export function createRedactionRuleReader(
+  service: { list(): readonly { id: string; settings?: { redactionRules?: RedactionRule[] } }[] },
+): () => RedactionRule[] {
+  return () => service.list().flatMap(connection =>
+    (connection.settings?.redactionRules ?? []).map(rule =>
+      rule.connectionId ? rule : { ...rule, connectionId: connection.id }))
+}
+
+export function registerDatabase(ctx: Context, workerUrl: URL, options?: DatabaseRegistrationOptions): DatabaseRegistration {
   const liveOwner = (id: string) => {
     if (!conversationOwnerId(id)) return false
     try { return !!ctx.sessions.get(SessionId(id)) } catch { return false }
@@ -422,11 +453,34 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules
     stopRemoved = ctx.on('api-session/removed', (id: SessionId) => { void (async () => service.releaseOwner(id))().catch(error => { console.warn('[database] 释放会话执行记录失败。', error instanceof Error ? error.message : 'unknown') }) })
     const registered = new Map<string, unknown>()
     const confirmSitWrites = options?.confirmSitWrites === true
+    // 每次结果脱敏现读连接设置，规则保存后立即生效；注册时不再冻结数组。
+    const redactionRules = createRedactionRuleReader(service)
+    // 审计落盘目录跨 profile 共享；惰性创建，构造阶段不建目录也不抛异常。
+    const audit = createAuditLog({
+      directory: join(sharedDatabaseRoot(), 'audit'),
+      onError: message => { console.warn(`[database] ${message}`) },
+    })
     const gatedContext={
       defineTool,
       tools:{register:aiToolRegistration(tool=>{const dispose=ctx.tools.register(tool as ToolDefinition);toolDisposers.push(dispose);return dispose},service,liveOwner)},
+      audit,
       // 开关关闭时工厂返回 undefined：24 个工具的写入路径保持原样。
-      writeApproval: (execution: Parameters<typeof createWriteApprover>[1]) => createWriteApprover(ctx, execution, { enabled: confirmSitWrites, toolName: 'database_execute_sql' }),
+      writeApproval: (execution: Parameters<typeof createWriteApprover>[1]) => createWriteApprover(ctx, execution, { enabled: confirmSitWrites, toolName: 'database_execute_sql', audit, source: 'sql' }),
+      // 大结果文件交付：阈值与开关来自插件配置，fs/cwd 按调用现取，缺失时降级为内联。
+      resultFiles: { enabled: options?.resultFilesEnabled !== false, maxRows: normalizeResultFileMaxRows(options?.resultFileMaxRows) },
+      fs: () => {
+        try {
+          // ctx.get 不走 inject 校验：宿主没有 fs 服务时返回 undefined，不影响工具加载。
+          const fs = ctx.get('fs', false)
+          return fs && typeof fs.resolve === 'function' ? fs : undefined
+        } catch { return undefined }
+      },
+      sessionCwd: (id: string) => {
+        try {
+          const cwd = ctx.sessions.get(SessionId(id))?.header?.cwd
+          return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
+        } catch { return undefined }
+      },
     }
     for (const id of sourceAiModules.ids()) {
       const ai = sourceAiModules.get(id)
@@ -435,7 +489,7 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: { rules
       if (previous && previous !== ai.register) throw new Error(`AI 工具组重复且实现不一致：${ai.key}`)
       if (previous) continue
       registered.set(ai.key, ai.register)
-      ai.register(gatedContext, service, executions, liveOwner, options?.rules || [])
+      ai.register(gatedContext, service, executions, liveOwner, redactionRules)
     }
   } catch (error) {
     try { stopRemoved() } catch (stopError) { console.warn('[database] 移除会话监听失败。', stopError instanceof Error ? stopError.message : 'unknown') }

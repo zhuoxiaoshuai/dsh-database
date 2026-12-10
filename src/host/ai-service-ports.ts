@@ -3,6 +3,7 @@ import type { Connection, DatabaseWorkspaceSnapshot, SharedQuery } from '../shar
 import type { ConnectionRef } from './connection-view.ts'
 import type { ExecutionDocument } from '../shared/execution-document.ts'
 import type { TextExecutionRequest } from './text-operation-runner.ts'
+import type { WriteIntent } from './write-approval.ts'
 import type { SqlTemplateStore } from './sql-template-store.ts'
 import type { CatalogToolInput } from './sql-catalog-operation.ts'
 import type { RedisReadTool } from './data-sources/redis/read-operation.ts'
@@ -30,7 +31,7 @@ export interface SqlAiPort extends AiDocumentPort {
   snapshot(): DatabaseWorkspaceSnapshot
   importConnections(items: unknown): { created: Connection[]; skipped: unknown[] }
   getSharedQuery(id: string): SharedQuery
-  runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: { action: string; target: string; detail?: string }) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>>
+  runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>>
   executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>>
 }
 /** Composition supplies the intersection; each module sees only its own capabilities. */

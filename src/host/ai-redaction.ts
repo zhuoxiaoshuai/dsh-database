@@ -1,11 +1,6 @@
-export type RedactionAction = 'allow' | 'mask' | 'omit'
-export type RedactionRule = {
-  connectionId?: string
-  schema?: string
-  table?: string
-  column: string
-  action: RedactionAction
-}
+import type { RedactionAction, RedactionRule } from '../shared/redaction.ts'
+// 类型定义已下沉到共享层，这里仅 re-export，保持既有引用可用。
+export type { RedactionAction, RedactionRule } from '../shared/redaction.ts'
 
 export function queryColumnsReliable(sql: string, tableCount: number): boolean {
   if (tableCount !== 1) return false
@@ -44,6 +39,38 @@ function sensitiveValue(value: string | null): boolean {
   return value !== null && SENSITIVE_VALUE.some(pattern => pattern.test(value))
 }
 
+/** schema/table 标识符大小写不敏感；空值（含纯空白）视为未提供，不参与该级过滤。 */
+function nameKey(value: string | undefined): string {
+  return value === undefined ? '' : value.trim().toLowerCase()
+}
+
+/** 规则匹配的确定性优先级：schema+table+column > table+column > column。 */
+function rulePriority(rule: RedactionRule): number {
+  if (!nameKey(rule.table)) return 1
+  return nameKey(rule.schema) ? 3 : 2
+}
+
+/** 同优先级按规则原顺序取第一条：只有更高优先级才替换已选中的规则。 */
+function matchRule(rules: RedactionRule[], column: string, input: { schema?: string; tables: string[]; connectionId?: string }): RedactionRule | undefined {
+  let matched: RedactionRule | undefined
+  let matchedPriority = 0
+  for (const rule of rules) {
+    if (rule.column.toLowerCase() !== column.toLowerCase()) continue
+    // connectionId 是连接标识，保持严格相等；schema/table 是数据库标识符，按大小写不敏感比较。
+    if (rule.connectionId && rule.connectionId !== input.connectionId) continue
+    const schema = nameKey(rule.schema)
+    if (schema && schema !== nameKey(input.schema)) continue
+    const table = nameKey(rule.table)
+    if (table && !input.tables.some(name => nameKey(name) === table)) continue
+    const priority = rulePriority(rule)
+    if (priority > matchedPriority) {
+      matched = rule
+      matchedPriority = priority
+    }
+  }
+  return matched
+}
+
 export function redactQueryResult(input: {
   sql: string
   tables: string[]
@@ -61,12 +88,7 @@ export function redactQueryResult(input: {
   const rules = input.rules || []
   const actions = input.columns.map((column, index) => {
     if (!reliable) return 'omit' as RedactionAction
-    const match = rules.find(rule =>
-      rule.column.toLowerCase() === column.toLowerCase()
-      && (!rule.connectionId || rule.connectionId === input.connectionId)
-      && (!rule.schema || rule.schema === input.schema)
-      && (!rule.table || input.tables.some(table => table === rule.table))
-    )
+    const match = matchRule(rules, column, { schema: input.schema, tables: input.tables, connectionId: input.connectionId })
     // Built-in credential protection is a floor: an explicit allow rule cannot bypass it.
     if (sensitiveColumn(column) || input.rows.some(row => sensitiveValue(row[index]))) return 'mask' as RedactionAction
     return match?.action || 'allow'

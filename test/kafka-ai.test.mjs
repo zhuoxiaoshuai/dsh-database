@@ -55,6 +55,19 @@ test('Kafka AI publishes the exact read command and returns one execution ID', a
   assert.equal(state.events.length, 0, 'tool delegates document result events to the service lifecycle')
 })
 
+test('Kafka AI write tools refuse a readOnly connection without dispatching', async () => {
+  const state = fixture()
+  state.connection.environment = 'sit'
+  state.connection.readOnly = true
+  const args = { connectionId: 'k1', generation: 'g1', topic: 'demo', key: 'case-1', value: 'hello' }
+  await assert.rejects(state.tools.get('kafka_produce').execute(args, state.execution), /只读锁/)
+  await assert.rejects(state.tools.get('kafka_create_topic').execute({ connectionId: 'k1', generation: 'g1', topic: 'dsh-test-ai', partitions: 1, replicationFactor: 1, cleanupPolicy: 'compact' }, state.execution), /只读锁/)
+  assert.equal(state.document.revision, 0)
+  assert.equal(state.dispatched, 0)
+  await state.tools.get('kafka_topics').execute({ action: 'list', connectionId: 'k1', generation: 'g1' }, state.execution)
+  assert.equal(state.dispatched, 1)
+})
+
 test('Kafka AI produce refuses PVT before changing the document and sends canonical SIT text', async () => {
   const state = fixture()
   const args = { connectionId: 'k1', generation: 'g1', topic: 'demo', key: 'case-1', value: 'hello' }

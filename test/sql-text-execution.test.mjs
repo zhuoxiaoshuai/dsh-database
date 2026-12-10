@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { prepareTextOperation, authorizeTextOperation } from '../src/host/text-execution.ts'
 import { TextOperationRunner } from '../src/host/text-operation-runner.ts'
-import { createSqlTextExecution } from '../src/host/data-sources/sql-execution.ts'
+import { createSqlTextExecution, describeSqlWriteRisk } from '../src/host/data-sources/sql-execution.ts'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { connectionApi } from '../src/host/connection-api.ts'
@@ -138,6 +138,29 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} real SQL executor au
   const authorized = await authorizeStatement(dialect, 'SELECT id FROM records; DROP TABLE records', 'app')
   assert.equal(authorized.kind, 'write')
   assert.deepEqual(authorized.targets, [])
+})
+
+test('SQL write risk reasons reuse the statement classifier and flag missing WHERE', () => {
+  assert.match(describeSqlWriteRisk('DROP TABLE records', 'mysql').join(' '), /DROP/)
+  assert.match(describeSqlWriteRisk('TRUNCATE TABLE records', 'mysql').join(' '), /TRUNCATE/)
+  assert.match(describeSqlWriteRisk('UPDATE records SET id=2', 'mysql').join(' '), /WHERE/)
+  assert.doesNotMatch(describeSqlWriteRisk('DELETE FROM records WHERE id = 1', 'mysql').join(' '), /WHERE/)
+})
+
+test('SQL write approval receives connection, environment, target, full SQL, params and risk', async () => {
+  const seen = []
+  const execution = createSqlTextExecution('mysql'), options = { sourceKind: 'sql', entry: 'shared-query' }
+  const binding = { dialect: 'mysql', environment: 'sit', name: '订单库' }
+  const prepared = execution.prepareText('DELETE FROM records', { schema: 'app' }, options)
+  await execution.authorize(prepared, 'ai', binding, { ...options, confirmWrite: async intent => { seen.push(intent) } })
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].sql, 'DELETE FROM records')
+  assert.deepEqual(seen[0].params, [])
+  assert.equal(seen[0].connection, '订单库')
+  assert.equal(seen[0].environment, 'sit')
+  assert.equal(seen[0].schema, 'app')
+  assert.ok(seen[0].risk.some(text => /DELETE/.test(text)))
+  assert.ok(seen[0].risk.some(text => /WHERE/.test(text)))
 })
 
 test('beforeDispatch context recheck compares content and ignores key order', async () => {

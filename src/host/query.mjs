@@ -1,7 +1,8 @@
 import {trackSourceOperation} from './source-runtime.mjs'
 import { authorizeSelect, authorizeStatement, splitStatements } from './query-policy.mjs'
-import { canAiWrite } from './shared/connection-permission.mjs'
+import { canAiWrite, isConnectionReadOnly } from './shared/connection-permission.mjs'
 import { QUERY_RESULT_BUDGET_BYTES } from './shared/limits.mjs'
+import { sqlTextWrites } from '../shared/sql-text.ts'
 import { cancelledError } from './query-pool.mjs'
 import { SESSION_QUOTA, createQueryPool } from './session-manager.mjs'
 import { DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from './shared/limits.mjs'
@@ -204,7 +205,9 @@ export async function executeSelect(input, credentials, signal, extras = {}) {
 
 // Human SQL follows account permissions in all environments; AI writes remain SIT-only.
 export async function executeDml(input, credentials, signal, authorized, pool) {
-  if (!canAiWrite(credentials.environment)) throw new Error('只读权限连接不能提交写入。')
+  const readOnly = credentials.readOnly === true
+  if (!canAiWrite(credentials.environment, readOnly)) throw Object.assign(new Error(readOnly ? '只读连接不能提交写入。' : '只读权限连接不能提交写入。'),
+    { code: 'POLICY_DENIED', effect: 'none', phase: 'check', sent: false })
   const dialect = getDialect(credentials.dialect)
   if (signal?.aborted) throw cancelledError('执行已取消。')
   const start = Date.now()
@@ -309,6 +312,9 @@ export function manualPageStatement(sql, page, dialect) {
 export async function executeManualSql(input, credentials, signal, progress) {
   if (typeof input.sql !== 'string' || !input.sql.trim()) throw new Error('请输入 SQL。')
   if (signal?.aborted) throw cancelledError('执行已取消。')
+  // 只读锁：只有明确只读形态才放行，其余一律在打开连接前拒绝，避免任何语句被下发。
+  if (isConnectionReadOnly(credentials) && sqlTextWrites(input.sql, credentials.dialect)) throw Object.assign(new Error('该连接已开启只读锁，不能提交写入。'),
+    { code: 'POLICY_DENIED', effect: 'none', phase: 'check', sent: false })
   const start = Date.now(), driver = getDialect(credentials.dialect)
   let db, dispatched = false, retained = false, currentIndex = -1, steps
   const completed = []

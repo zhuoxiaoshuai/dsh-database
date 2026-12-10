@@ -214,6 +214,16 @@ test('closing maintenance makes another caller pending ticket unusable on the sa
   await assert.rejects(maintenance.request({ kind: 'execute', id: ticket.id, confirmed: true }), /审批已失效/)
 })
 
+test('readOnly lock refuses the maintenance entry before any metadata or write is sent', async () => {
+  let catalogReads = 0
+  const maintenance = new Maintenance(() => { catalogReads += 1; return {} }, { environment: 'sit', dialect: 'mysql', readOnly: true })
+  await assert.rejects(
+    maintenance.request({ kind: 'capability', source: 'table', schema: 'app', table: 'user' }),
+    error => /只读锁/.test(error.message) && error.effect === 'none' && error.code === 'POLICY_DENIED',
+  )
+  assert.equal(catalogReads, 0)
+})
+
 test('connection without an environment gets an explicit prompt instead of silent read-only', async () => {
   const maintenance = new Maintenance(mysqlMaintenanceConnection(), { environment: '', dialect: 'mysql' })
   await assert.rejects(

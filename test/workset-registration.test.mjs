@@ -59,7 +59,7 @@ test('apply 立即把数据库注册进工作集，而不是只在卸载时执�
     apply(host.ctx, {})
     assert.equal(host.registrations.length, 1, 'apply 返回后应已注册，不能等到 effect 卸载')
     const declaration = host.registrations[0]
-    assert.equal(declaration.plugin, 'dsh-database')
+    assert.equal(declaration.plugin, 'dsh-db-suite')
     assert.equal(declaration.label, '数据库')
     assert.equal(declaration.instances().length, 0, '空连接列表也应注册，目标选项由连接区提供')
     assert.deepEqual(declaration.fields.map(field => field.key), ['schema', 'limit', 'publish', 'brief'])

@@ -3,6 +3,7 @@ import { toolOwner, type ToolExecution } from './ai-tool-context.ts'
 import { resolveAiConnection, type AiConnectionFamily } from './ai-connection-resolve.ts'
 import { aiToolFailure, aiToolResult } from './ai-tool-contract.ts'
 import { aiResultMeta, aiResultView } from './ai-presentation.ts'
+import type { ResultFileFs } from './result-file.ts'
 
 type Tool = {name:string;output?:unknown;execute(args:Record<string,unknown>,execution:ToolExecution):Promise<unknown>}
 export type AiToolRoute = {kind:'local'} | {kind:'connection';family:AiConnectionFamily;requiresConnection?(args:Record<string,unknown>):boolean}
@@ -11,6 +12,14 @@ export type AiToolContext = {
   tools: { register(tool: unknown, access: AiToolRoute): void }
   /** 写操作审批工厂：开关关闭时返回 undefined，调用方据此跳过一次审批。 */
   writeApproval?: (execution: ToolExecution) => import('./write-approval.ts').WriteApprover | undefined
+  /** AI 写操作审计 sink；缺省时不记录。 */
+  audit?: import('./audit-log.ts').AuditSink
+  /** 大结果文件交付配置；缺省视为关闭，保持既有内联行为。 */
+  resultFiles?: { enabled: boolean; maxRows: number }
+  /** 宿主文件系统服务（按调用现取）；不可用时返回 undefined。 */
+  fs?: () => ResultFileFs | undefined
+  /** 会话工作区绝对路径；取不到时返回 undefined，交付降级为内联。 */
+  sessionCwd?: (sessionId: string) => string | undefined
 }
 
 /** 保留各工具原有的 schema/render，只加呈现投影。 */

@@ -3,12 +3,14 @@ import {normalizeNacosConfigType} from '../shared/nacos-config-types.mjs'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { applyPublicEdits, protectedConfig, aiProjection } from './data-sources/nacos/config-protection.mjs'
 import { runOperation } from './operation-runtime.ts'
+import { isConnectionReadOnly } from '../shared/connection-permission.ts'
+import { writeDenied } from './write-approval.ts'
 import type { Connection } from '../shared/workbench.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { NacosPreviewConsumption } from './nacos-preview-consumption.ts'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-export const NACOS_READ_ACTIONS = ['nacos-namespaces', 'nacos-configs', 'nacos-config', 'nacos-history', 'nacos-listeners', 'nacos-services', 'nacos-service', 'nacos-instances'] as const
+export const NACOS_READ_ACTIONS = ['nacos-namespaces', 'nacos-configs', 'nacos-config', 'nacos-history', 'nacos-listeners', 'nacos-services', 'nacos-service', 'nacos-instances', 'nacos-datasource-discovery'] as const
 /** 实例上下线的输入规范化：只接受明确的目标与布尔状态，其余一律拒绝。 */
 function instanceTarget(input: Record<string, any>) {
   const text = (value: unknown, label: string): string => {
@@ -51,6 +53,8 @@ export class NacosService {
     try {
     validate()
     if(Buffer.byteLength(JSON.stringify(input),'utf8')>524288)throw new Error('Nacos 请求超过 512 KiB，不能提交。')
+    // 只读锁优先于环境分级：配置与实例写入在下发前拒绝，读取路径保持不变。
+    if (isConnectionReadOnly(connection.settings) && (action === 'nacos-write' || action === 'nacos-instance-write')) throw writeDenied('该连接已开启只读锁，不能执行 Nacos 写操作。')
     if (NACOS_READ_ACTIONS.includes(action as any)) {
       const result = actor === 'ai' ? await runOperation(this.executions, {owner,connectionId:connection.id,generation:connection.generation!,connectionName:connection.name,sourceId:'nacos',environment:connection.environment}, {operation:action,title:action,initiator:actor,type:'tool',callId,rootCallId}, (workSignal, dispatched) => send(action,input,workSignal,dispatched), () => 'Nacos 读取完成。', signal) : await send(action, input, signal)
       validate()

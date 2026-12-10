@@ -37,6 +37,24 @@ test('preview distinguishes CAS updates from best-effort create and delete witho
   }
 })
 
+test('readOnly lock refuses Nacos config and instance writes before dispatch', async () => {
+  const service = new NacosService()
+  let sends = 0
+  const send = async () => { sends += 1; return {} }
+  const readOnly = {...connection, settings: {readOnly: true}}
+  await assert.rejects(
+    service.request({ owner: 's', connection: readOnly, action: 'nacos-write',
+      input: {...target, kind: 'update', expectedMd5: 'm', previewToken: 't'}, actor: 'user' }, send, () => {}),
+    error => /只读锁/.test(error.message) && error.effect === 'none' && error.code === 'POLICY_DENIED',
+  )
+  await assert.rejects(
+    service.request({ owner: 's', connection: readOnly, action: 'nacos-instance-write',
+      input: {namespaceId: '', group: 'G', serviceName: 'svc', ip: '1.1.1.1', port: 80, enabled: true}, actor: 'ai' }, send, () => {}),
+    /只读锁/,
+  )
+  assert.equal(sends, 0)
+})
+
 test('latest request cancels only its lane; identity invalidates all lanes', () => {
   const scope=createRequestScope('a'),first=scope.latest('detail'),child=scope.latest('child'),next=scope.latest('detail')
   assert.equal(first.signal.aborted,true); assert.equal(scope.isCurrent(child),true); assert.equal(scope.isCurrent(next),true)

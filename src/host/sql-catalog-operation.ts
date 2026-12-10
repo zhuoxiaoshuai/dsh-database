@@ -7,6 +7,7 @@ const catalogStatement = (dialect: SqlDialect, input: CatalogRequest) => ({mysql
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../shared/limits.ts'
 import { classifyOperationFailure } from '../shared/execution.ts'
+import { collectTableNotes, findTableNote, type TableNote } from '../shared/table-notes.ts'
 import { draftSelects, quoteIdentifier, type CatalogRequest, type CatalogResult, type Connection, type SqlDialect } from '../shared/workbench.ts'
 
 /** 目录工具失败分类：语义接缝，测试直接 import，保持与 classifyOperationFailure 同步。 */
@@ -47,8 +48,22 @@ function summarizeCatalogSection(section: unknown): unknown {
   }
 }
 
-export function prepareCatalogTool(connection: Connection & { dialect: SqlDialect }, args: CatalogToolInput) {
+/** 运行期只接受保存链路归一化后的释义数组；任意一条形状异常都按「未配置」处理，避免回执注入时抛错。 */
+function usableTableNotes(value: unknown): TableNote[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined
+    const note = entry as Record<string, unknown>
+    if (typeof note.table !== 'string' || typeof note.summary !== 'string') return undefined
+    if (note.schema !== undefined && typeof note.schema !== 'string') return undefined
+  }
+  return value as TableNote[]
+}
+
+export function prepareCatalogTool(connection: Connection & { dialect: SqlDialect }, args: CatalogToolInput, tableNotes?: readonly TableNote[]) {
   args = { ...args }
+  // 释义由 gateway 从连接设置传入；未配置或配置损坏时保持 undefined，回执不出现 note/notes 键。
+  const availableNotes = usableTableNotes(tableNotes)
   const kind = args.kind
   if (kind !== 'schemas' && kind !== 'tables' && kind !== 'table') throw new Error('kind 须为 schemas、tables 或 table。')
   if ((kind === 'tables' || kind === 'table') && !args.schema) throw new Error('请提供 schema。')
@@ -98,12 +113,15 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
       const partial = [indexes, result.constraints].find(section => section?.status === 'partial' || section?.truncated === true)
       const warning = partial ? '索引或约束结果达到探测上限，结构信息不完整。' : ''
       const conclusion = `${Array.isArray(columns) ? `读取到 ${columns.length} 个字段。` : '已读取表结构。'}${warning}`
+      // 表释义按 schema + 表名命中后注入回执顶层；未命中时整个 note 键都不出现。
+      const note = findTableNote(availableNotes, args.schema, args.table || '')
       // 默认精简：写 SQL 只需要列名/类型/可空/键/注释，精度与 DDL 按需再取。
       const brief = !wantsFull && !scoped
       if (!brief) {
         return { status: 'succeeded', conclusion, value: {
           columns, indexes, constraints: result.constraints, storage: result.storage, definition: result.definition,
-          source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql } }
+          source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql,
+          ...(note !== undefined ? { note } : {}) } }
       }
       const rows = Array.isArray(columns) ? columns as unknown as Record<string, unknown>[] : []
       const omitted = [
@@ -123,6 +141,7 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
         indexes: summarizeCatalogSection(indexes),
         constraints: summarizeCatalogSection(result.constraints),
         ...(omitted.length ? { omitted } : {}),
+        ...(note !== undefined ? { note } : {}),
         source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql,
         next: [{
           tool: 'database_catalog',
@@ -152,8 +171,12 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
       },
     }
     const count = (result.items || []).length
+    // 表列表只注入命中的释义，键沿用回执里的表名；一条都没命中时整个 notes 键不出现。
+    const tableNoteMap = kind === 'tables' ? collectTableNotes(availableNotes, args.schema, names) : undefined
     return { status: 'succeeded', conclusion: kind === 'schemas' ? (count ? `列出 ${count} 个数据库。` : '没有可见数据库。')
       : (names.length ? `查询成功，返回 ${names.length} 张表，可继续查下一个库。` : '查询成功，未找到匹配的表。'),
-    value: { items: result.items || [], more: !!result.more, ...(kind === 'tables' ? { estimated: true } : {}), source: result.source, collectedAt: result.collectedAt, sql } }
+    value: { items: result.items || [], more: !!result.more, ...(kind === 'tables' ? { estimated: true } : {}),
+      ...(tableNoteMap && Object.keys(tableNoteMap).length ? { notes: tableNoteMap } : {}),
+      source: result.source, collectedAt: result.collectedAt, sql } }
   } }
 }

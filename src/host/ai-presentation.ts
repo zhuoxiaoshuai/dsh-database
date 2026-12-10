@@ -70,8 +70,8 @@ export function aiResultMeta(_args: unknown, value: unknown): AiResultMeta {
   const status = stringOf(receipt.status)
   const executionId = stringOf(receipt.executionId)
   const code = stringOf(receipt.code)
-  // 有 rowCount / columns 却没有 rows：非 SIT 的脱敏结果。
-  const redacted = Array.isArray(receipt.columns) && !Array.isArray(receipt.rows) && (rowCount ?? 0) > 0
+  // 有 rowCount / columns 却没有 rows：非 SIT 的脱敏结果。落盘交付同样没有内联行，但不是脱敏。
+  const redacted = Array.isArray(receipt.columns) && !Array.isArray(receipt.rows) && recordOf(receipt.file) === undefined && (rowCount ?? 0) > 0
   return {
     ...(typeof receipt.ok === 'boolean' ? { ok: receipt.ok } : {}),
     ...(status ? { status } : {}),

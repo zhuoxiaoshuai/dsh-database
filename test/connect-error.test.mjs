@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { nativeDriverError, nativeErrorText } from '../src/host/connect-error.mjs'
+import { mysqlText, redisText } from '../src/shared/connection-text.ts'
 
 test('access denied returns the driver message exactly', () => {
   const message = "Access denied for user 'reader'@'10.0.0.8' (using password: YES)"
@@ -68,6 +69,36 @@ test('native driver errors copy driver fields in order and skip empty fields', (
   const partial = nativeDriverError({ code: 'NJS-500', errno: null, sqlState: undefined, message: 'ORA-12541: TNS:no listener' })
   assert.equal(partial.message, 'ORA-12541: TNS:no listener')
   assert.deepEqual(Object.keys(partial), ['code'])
+})
+
+test('connection-string parse failures never echo plaintext userinfo', () => {
+  // Node 的 URL 解析错误把原始连接串放在 error.input，message 只有 "Invalid URL"；
+  // 回执只能取 message，绝不能把 user:pass@host 带给 UI 或模型。
+  let caught
+  try { new URL('mysql://reader:s3cret@db:bad/name') } catch (error) { caught = error }
+  assert.ok(caught instanceof Error)
+  assert.equal(String(caught.input).includes('s3cret'), true, 'Node 错误对象确实持有明文连接串')
+  const text = nativeErrorText(caught)
+  assert.equal(text.includes('s3cret'), false)
+  assert.equal(text.includes('reader:'), false)
+
+  // 显式携带原始串的包装错误同理：只取 message，不搬运 input 等附加字段。
+  const wrapped = Object.assign(new Error('Invalid URL'), { input: 'redis://user:pass@host:6379/0' })
+  assert.equal(nativeErrorText(wrapped), 'Invalid URL')
+  assert.deepEqual(Object.keys(nativeDriverError(wrapped)), [])
+  assert.equal(nativeDriverError(wrapped).message, 'Invalid URL')
+
+  // 连接串导入入口把解析错误统一换成固定中文文案，同样不回显 userinfo。
+  for (const parse of [
+    () => mysqlText.parse('mysql://user:pass@host:bad/name'),
+    () => redisText.parse('rediss://user:pass@host:bad/0'),
+  ]) {
+    assert.throws(parse, error => {
+      assert.equal(error.message.includes('pass'), false)
+      assert.equal(error.message.includes('user:'), false)
+      return true
+    })
+  }
 })
 
 test('native driver errors fall back to the empty description text', () => {

@@ -94,6 +94,12 @@ export function normalizeConstraints(rows) {
       deleteRule: row.DELETE_RULE ?? row.delete_rule,
       expression: row.SEARCH_CONDITION_VC ?? row.search_condition_vc,
     }
+    // 被引用表名/列只在存在时补充，避免给主键/唯一约束平白多出 undefined 键。
+    // MySQL information_schema 与 Oracle all_constraints 的别名不同，统一在此归一。
+    const referencedTable = row.REFERENCED_TABLE_NAME ?? row.referenced_table_name ?? row.R_TABLE_NAME ?? row.r_table_name
+    const referencedColumn = row.REFERENCED_COLUMN_NAME ?? row.referenced_column_name
+    if (referencedTable != null) item.referencedTable = referencedTable
+    if (referencedColumn != null) item.referencedColumn = referencedColumn
     const column = String(row.COLUMN_NAME ?? row.column_name ?? '')
     if (column) item.columns.push({ name: column, position: Number(row.ORDINAL_POSITION ?? row.ordinal_position ?? row.POSITION ?? row.position ?? 0) })
     grouped.set(name, item)

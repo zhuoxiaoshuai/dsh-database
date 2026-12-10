@@ -1,4 +1,6 @@
 import { isKafkaWrite, parseKafkaCommand } from './command.mjs'
+import { isConnectionReadOnly } from '../../../shared/connection-permission.ts'
+import { writeDenied } from '../../write-approval.ts'
 import type { PreparedTextOperation, AuthorizedTextOperation } from '../module-types.ts'
 import type { Connection } from '../../../shared/workbench.ts'
 import { limitKafkaResult } from './result.mjs'
@@ -13,6 +15,8 @@ export const kafkaExecution = {
     if (actor !== 'user' && actor !== 'ai') throw new Error('执行身份无效。')
     const verified = kafkaExecution.prepareText(prepared.text)
     if (verified.action !== prepared.action || verified.operation !== prepared.operation) throw new Error('Kafka 操作与已解析命令不匹配。')
+    // 只读锁优先于环境分级：写操作在下发前拒绝，读操作不受影响。
+    if (isKafkaWrite(verified.operation.slice('kafka_'.length)) && isConnectionReadOnly(binding.settings)) throw writeDenied('该连接已开启只读锁，不能执行 Kafka 写操作。')
     if (isKafkaWrite(verified.operation.slice('kafka_'.length)) && binding.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
     return {...prepared,stage:'authorized',queue:actor==='ai'?'ai':'manual',input:structuredClone(prepared.input)}
   },

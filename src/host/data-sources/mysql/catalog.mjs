@@ -1,7 +1,7 @@
 import {sourceContext,METADATA_BUDGET_MS} from '../../source-runtime.mjs'
 import { resolvePrimaryKeys } from '../../../shared/primary-keys.mjs'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
-import { boundedName, catalogOptions, checkCatalogAbort, normalizeIndexes, normalizeTableStatsRow, numberish, pageRows, tableStatsReply } from '../catalog-common.mjs'
+import { boundedName, catalogOptions, checkCatalogAbort, normalizeConstraints, normalizeIndexes, normalizeTableStatsRow, numberish, pageRows, tableStatsReply } from '../catalog-common.mjs'
 import { canFallbackToShow, isConnectionLostError, isPermissionError, retryPdTimeout } from './transient.mjs'
 import {statement, tableStatsStatement, likeLiteral, ident} from './catalog-statement.mjs'
 export {statement}
@@ -216,11 +216,19 @@ export async function read(connection, input, signal) {
       : await connection.query({ sql: text, timeout })
     return result[0]
   })
-  if(input.kind==='table'&&['indexes','definition','storage'].includes(input.detailScope)){
+  if(input.kind==='table'&&['keys','indexes','definition','storage'].includes(input.detailScope)){
     const {schema,table,detailScope}=input
     const base={collectedAt,source:'MySQL · 按需详情',detailScope}
     try {
       if(Date.now()>=(context?.optionalDeadline || deadline))return {...base,[detailScope]:{status:'unavailable',reason:'可选详情读取预算已用完。'}}
+      if(detailScope==='keys'){
+        // ER 图需要显式外键：columns + indexes + constraints 一次取齐，被引用表名由 KEY_COLUMN_USAGE 提供。
+        const columns=(await query(`SHOW FULL COLUMNS FROM ${ident(schema)}.${ident(table)}`)).map(column=>({...columnRow(column),precision:numberish(column.precision),scale:numberish(column.scale),length:numberish(column.length)}))
+        const indexes={status:'actual',values:normalizeIndexes(await query(`SHOW INDEX FROM ${ident(schema)}.${ident(table)}`))}
+        const constraintRows=await query('SELECT tc.CONSTRAINT_NAME,tc.CONSTRAINT_TYPE,kcu.COLUMN_NAME,kcu.ORDINAL_POSITION,kcu.REFERENCED_TABLE_NAME,kcu.REFERENCED_COLUMN_NAME FROM information_schema.TABLE_CONSTRAINTS tc JOIN information_schema.KEY_COLUMN_USAGE kcu ON kcu.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND kcu.CONSTRAINT_NAME=tc.CONSTRAINT_NAME AND kcu.TABLE_SCHEMA=tc.TABLE_SCHEMA AND kcu.TABLE_NAME=tc.TABLE_NAME WHERE tc.TABLE_SCHEMA=? AND tc.TABLE_NAME=? ORDER BY tc.CONSTRAINT_NAME,kcu.ORDINAL_POSITION',[schema,table])
+        const constraints={status:'actual',values:normalizeConstraints(constraintRows)}
+        return {...base,columns,indexes,constraints,primaryKeys:resolvePrimaryKeys('mysql',{columns,indexes,constraints})}
+      }
       if(detailScope==='indexes')return {...base,indexes:{status:'actual',values:normalizeIndexes(await query(`SHOW INDEX FROM ${ident(schema)}.${ident(table)}`))}}
       if(detailScope==='definition'){const rows=await query(`SHOW CREATE TABLE ${ident(schema)}.${ident(table)}`);return {...base,definition:{status:'actual',values:rows.map(row=>({ddl:Object.values(row)[1]}))}}}
       if(detailScope==='storage'){

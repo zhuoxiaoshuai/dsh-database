@@ -2,7 +2,7 @@ import { bindSourceResource } from './source-runtime.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { createDmlPlan } from './dml-plan.mjs'
 import { createDdlPlan } from './ddl-plan.mjs'
-import { environmentLabel, canManualWrite, normalizeEnvironment } from './shared/connection-permission.mjs'
+import { environmentLabel, canManualWrite, normalizeEnvironment, isConnectionReadOnly } from './shared/connection-permission.mjs'
 import { getDataSource } from './data-sources/sql-registry.mjs'
 import { MaintenanceError } from './data-sources/maintenance-error.mjs'
 import { analyzeQueryMaintenance, finalizeMaintenanceCapability } from './maintenance-capability.mjs'
@@ -99,6 +99,11 @@ export class Maintenance {
     if(this.#policyRevision!==revision){this.#enabled=undefined;this.#pending.clear();this.#capabilities.clear();this.#policyRevision=revision}
     if (input?.kind === 'ddl-preview' && getDataSource(this.credentials.dialect).capabilities.structureMaintenance === false) throw new MaintenanceError('此数据源不支持结构维护。')
     const environment = normalizeEnvironment(policy?.environment || this.credentials.environment)
+    // 连接级只读锁优先于环境分级：维护能力检查、预览与执行一律拒绝，不读元数据也不下发；
+    // 仅允许关闭维护模式的请求通过，避免开启只读后维护开关无法复位。
+    const readOnly = policy?.readOnly === true || this.credentials.readOnly === true || isConnectionReadOnly(this.credentials)
+    if (readOnly && !(input?.kind === 'enable' && input.enabled !== true)) throw Object.assign(new MaintenanceError('该连接已开启只读锁，维护写入已关闭；请在连接设置中关闭只读后再试。'),
+      { code: 'POLICY_DENIED', effect: 'none', phase: 'check', sent: false })
     if (!canManualWrite(environment)) throw new MaintenanceError(environment === 'unset'
       ? '该连接没有设置环境，维护写入默认关闭；请在连接设置中把权限显式设为 SIT 或 UAT 后再试。'
       : `当前连接权限为 ${environmentLabel[environment]}，结构化写入只允许 SIT 或 UAT 连接；如需编辑请改用可写连接。`)

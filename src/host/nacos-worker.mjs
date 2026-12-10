@@ -4,6 +4,7 @@ import { nativeErrorText } from './connect-error.mjs'
 import { parentPort } from 'node:worker_threads'
 import { NacosHttpClient } from './data-sources/nacos/http-client.mjs'
 import { ConfigurationService } from './data-sources/nacos/configuration-service.mjs'
+import { discoverDatasources } from './data-sources/nacos/datasource-discovery.mjs'
 import { NamingService } from './data-sources/nacos/naming-service.mjs'
 parentPort.once('message', async ({input, testOnly}) => {
   const started = Date.now()
@@ -31,6 +32,18 @@ parentPort.once('message', async ({input, testOnly}) => {
         else if (message.action === 'nacos-health') { await client.request('/v1/console/health/liveness', {text: true,signal}); result = {ok: true} }
         else if (message.action === 'nacos-write') result = await configurations.write(message.input, signal)
         else if (message.action === 'nacos-instance-write') result = await naming.write(message.input, signal)
+        else if (message.action === 'nacos-datasource-discovery') {
+          // 复用同一个 ConfigurationService，按 namespace/group 列出并读取配置；不新开客户端。
+          result = await discoverDatasources({
+            namespaceId: message.input.namespaceId,
+            group: message.input.group,
+            signal,
+            configs: {
+              list: (input, workSignal) => configurations.read('nacos-configs', input, workSignal),
+              read: (input, workSignal) => configurations.read('nacos-config', input, workSignal),
+            },
+          })
+        }
         else if (['nacos-services','nacos-service','nacos-instances'].includes(message.action)) result = await naming.read(message.action,message.input,signal)
         else result = await configurations.read(message.action,message.input,signal)
         return {result}

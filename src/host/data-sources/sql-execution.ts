@@ -1,45 +1,61 @@
 import { authorizeStatement } from '../query-policy.mjs'
-import { canAiWrite } from '../../shared/connection-permission.ts'
+import { canAiWrite, isConnectionReadOnly } from '../../shared/connection-permission.ts'
+import { sqlTextWrites } from '../../shared/sql-text.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../../shared/limits.ts'
+import { writeDenied } from '../write-approval.ts'
+import { tableLockVerdict } from '../../shared/sql-locks.ts'
 import { sqlCompletion, classifySqlInterruption } from '../sql-operation.ts'
+import { enumerateStatements, skipRegion } from '../../shared/sql-lex.ts'
+import { classify, riskOf } from './template-common.ts'
 import type { Result } from '../../shared/workbench.ts'
+import type { WriteIntent } from '../write-approval.ts'
 import { defaultExecutionSchema, executionTargetSchema } from '../../shared/workbench.ts'
 import type { StandardTextExecution } from './module-types.ts'
 
 /** SQL-only entry adaptation and Worker proof; other source operations cannot carry them. */
-export type SqlTextEntryOptions = { sourceKind: 'sql'; entry?: 'default' | 'query' | 'manual-query' | 'shared-query' | 'explain' | 'knowledge'; input?: Record<string, unknown>; confirmWrite?: (intent: { action: string; target: string; detail?: string }) => Promise<void> }
+export type SqlTextEntryOptions = { sourceKind: 'sql'; entry?: 'default' | 'query' | 'manual-query' | 'shared-query' | 'explain' | 'knowledge'; input?: Record<string, unknown>; confirmWrite?: (intent: WriteIntent) => Promise<void> }
 export type SqlWorkerAuthorization = { kind: string; sql: string; tables: string[]; targets?: { schema: string; name: string }[] }
 
-const READ_ONLY_HEAD = /^\s*(?:\(\s*)?(select|show|describe|desc|explain|help|values|table)\b/i
-// select 家族里真正会写盘/加锁的形态：INTO OUTFILE/DUMPFILE、FOR UPDATE/SHARE。
-const READ_ONLY_ESCAPES = /\binto\s+(?:out|dump)file\b|\bfor\s+(?:update|share)\b/i
+type SqlDialect = 'mysql' | 'oracle' | 'oceanbase-oracle'
 
-/** 去掉前导注释，只看语句真正的开头；解析失败时按原文返回。 */
-function leadingSqlText(sql: string): string {
-  let rest = sql.trim()
-  while (rest) {
-    if (rest.startsWith('--') || rest.startsWith('#')) {
-      const eol = rest.search(/\r?\n/)
-      if (eol < 0) return ''
-      rest = rest.slice(eol).trim()
+/** 去掉注释与字符串后判断是否出现顶层 WHERE，避免把字面量里的 where 当成条件。 */
+function hasWhereClause(sql: string, dialect: SqlDialect): boolean {
+  let visible = ''
+  for (let index = 0; index < sql.length;) {
+    const region = skipRegion(sql, index, dialect)
+    if (region.kind !== null) {
+      visible += ' '.repeat(Math.max(1, region.index - index))
+      index = Math.max(region.index, index + 1)
       continue
     }
-    if (rest.startsWith('/*') && !rest.startsWith('/*!') && !rest.startsWith('/*M!')) {
-      const end = rest.indexOf('*/')
-      if (end < 0) return rest
-      rest = rest.slice(end + 2).trim()
-      continue
-    }
-    break
+    visible += sql[index]
+    index += 1
   }
-  return rest
+  return /\bwhere\b/i.test(visible)
 }
 
-/** 只有明确的只读形态才判可重试；WITH 等可能承载写语句的形态一律按写入处理。 */
-function manualSqlWrites(sql: string): boolean {
-  const head = leadingSqlText(sql)
-  if (!READ_ONLY_HEAD.test(head)) return true
-  return READ_ONLY_ESCAPES.test(head)
+/**
+ * 审批文案里的危险原因。语句分类沿用 template-common 的 classify/riskOf，
+ * 这里只把分类结果翻译成人话，不另造一套风险判定。
+ */
+export function describeSqlWriteRisk(sql: string, dialect: SqlDialect): string[] {
+  const reasons: string[] = []
+  for (const statement of enumerateStatements(sql, dialect)) {
+    const text = statement.sql.trim()
+    if (!text) continue
+    const operation = classify(text)
+    if (operation === 'drop') reasons.push('DROP 会删除数据库对象，操作不可回滚')
+    else if (operation === 'truncate') reasons.push('TRUNCATE 会清空整表数据，通常不可回滚')
+    else if (operation === 'alter') reasons.push('ALTER 会变更表结构，可能锁表或丢失数据')
+    else if (operation === 'update' || operation === 'delete') {
+      reasons.push(`${operation.toUpperCase()} 会修改数据`)
+      if (!hasWhereClause(text, dialect)) reasons.push(`${operation.toUpperCase()} 缺少 WHERE 条件，可能影响整表`)
+    } else if (operation === 'insert' || operation === 'replace' || operation === 'merge') {
+      reasons.push(`${operation.toUpperCase()} 会写入数据`)
+    } else if (riskOf(operation) === 'ddl') reasons.push(`${operation.toUpperCase()} 会变更数据库对象`)
+    else if (riskOf(operation) === 'unknown') reasons.push('语句未能完全解析，按写入处理')
+  }
+  return [...new Set(reasons)]
 }
 
 /** Shared SQL coordination; parsing and execution stay in the dialect Providers and Worker. */
@@ -74,8 +90,11 @@ export function createSqlTextExecution(dialect: 'mysql' | 'oracle' | 'oceanbase-
       if (prepared.sourceKind !== 'sql' || binding.dialect !== dialect || !['user', 'ai'].includes(actor) || prepared.entry !== entry
         || prepared.action !== (entry === 'default' || entry === 'manual-query' || entry === 'knowledge' ? 'manual-query' : 'query')) throw new Error('SQL 执行授权无效。')
       if (['default', 'query', 'manual-query', 'knowledge'].includes(entry) && actor !== 'user') throw new Error('此 SQL 入口仅允许人工调用。')
+      // 只读锁优先于环境分级：人工与 AI 的写入都在下发前拒绝，读语句保持可用。
+      const readOnly = isConnectionReadOnly(binding.settings)
       if (actor === 'user') {
         if (typeof prepared.text !== 'string' || !prepared.text.trim()) throw new Error('请输入 SQL。')
+        if (readOnly && sqlTextWrites(prepared.text, dialect)) throw writeDenied('该连接已开启只读锁，不能提交写入。')
         // 人工执行按原文下发（README：Human SQL 直接交给驱动，不解析、不设超时）。
         // 目标只认「请求显式给出的库」或「连接按方言推导的默认目标」；服务名永不作为目标下发。
         const declared = typeof prepared.input.schema === 'string' ? prepared.input.schema.trim() : ''
@@ -84,18 +103,39 @@ export function createSqlTextExecution(dialect: 'mysql' | 'oracle' | 'oceanbase-
         // 避免把可能已提交的写入报成可重试。
         return { ...prepared, stage:'authorized', queue:'manual', action:'manual-query',
           input:{...prepared.input, ...(schema ? { schema } : {}), sql:prepared.text, lane:'manual'},
-          classifyInterruption:(error,lifecycle)=>classifySqlInterruption(error,{...lifecycle,write:manualSqlWrites(prepared.text)}) }
+          classifyInterruption:(error,lifecycle)=>classifySqlInterruption(error,{...lifecycle,write:sqlTextWrites(prepared.text, dialect)}) }
       }
       const statement = await authorizeStatement(dialect, prepared.text, typeof prepared.input.schema === 'string' ? prepared.input.schema : '')
       if (statement.kind === 'show' && entry === 'shared-query') throw new Error('AI Query 暂不执行 SHOW，请使用对象详情或 SQL 查询页。')
-      if (statement.kind === 'write' && actor === 'ai' && !canAiWrite(binding.environment)) throw new Error('只读权限连接不能提交写入。')
+      if (statement.kind === 'write' && actor === 'ai' && !canAiWrite(binding.environment, readOnly)) {
+        throw writeDenied(readOnly ? '该连接已开启只读锁，不能提交写入。' : '只读权限连接不能提交写入。')
+      }
+      // 表级数据锁：AI 执行前按最终目标 schema 判定，命中即拒绝；人工路径不判定。
+      // 多语句已在 authorizeStatement 合并为整批授权，tables/kind 即全批并集，任一表命中就整批不下发。
+      const tableLocks = binding.settings && 'tableLocks' in binding.settings ? binding.settings.tableLocks : undefined
+      if (actor === 'ai' && tableLocks && tableLocks.length > 0) {
+        const targetSchema = executionTargetSchema(binding, typeof prepared.input.schema === 'string' ? prepared.input.schema : '')
+        const verdict = tableLockVerdict(tableLocks, statement.tables, statement.kind, targetSchema || undefined)
+        if (verdict.denied) {
+          const table = verdict.table ?? ''
+          throw writeDenied(verdict.lock?.action === 'deny'
+            ? `数据锁已禁止 AI 访问表 ${table}。`
+            : `数据锁已将表 ${table} 设为 AI 只读，写入被拒绝。`)
+        }
+      }
       // 开关开启时才有人工闸门：在「确定是写 + 环境可写」之后、下发之前问一次。
       if (statement.kind === 'write' && actor === 'ai' && options?.confirmWrite) {
         const schema = typeof prepared.input.schema === 'string' && prepared.input.schema ? prepared.input.schema : ''
         await options.confirmWrite({
           action: `执行写语句${statement.tables.length > 0 ? `（涉及 ${statement.tables.join('、')}）` : ''}`,
           target: [String(binding.environment ?? 'sit').toUpperCase(), schema ? `schema ${schema}` : ''].filter(Boolean).join(' · '),
-          detail: statement.sql.replace(/\s+/g, ' ').slice(0, 160),
+          sql: statement.sql,
+          // AI SQL 不传绑定参数，明确空数组让审批文案写「无」。
+          params: [],
+          risk: describeSqlWriteRisk(statement.sql, dialect),
+          connection: binding.name,
+          environment: binding.environment,
+          schema,
         })
       }
       return {...prepared,stage:'authorized',queue:'ai',text:statement.sql,input:{...prepared.input,sql:statement.sql,lane:'query'},

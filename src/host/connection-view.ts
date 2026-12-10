@@ -12,6 +12,8 @@ export type ConnectionRef = {
   live: boolean
   generation?: string
   environment: Connection['environment']
+  /** 连接级只读锁：AI 工具据此拒绝写入，不需要再读整份 settings。 */
+  readOnly: boolean
   database: string
   version: string
   health?: Connection['health']
@@ -34,6 +36,7 @@ export function toConnectionRef(row: StoredDatabaseConnection, live: Connection 
     live: !!live?.live,
     generation: live?.generation,
     environment: live?.environment || row.settings.environment,
+    readOnly: row.settings.readOnly === true,
     database: live?.database || ('database' in row.settings ? row.settings.database : ''),
     version: live?.version || '',
     health: live?.health || (live?.live ? 'ready' : 'offline'),

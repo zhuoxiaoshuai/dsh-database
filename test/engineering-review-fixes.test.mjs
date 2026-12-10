@@ -33,10 +33,10 @@ test('package scripts keep verify:modules canonical and map globs non-duplicativ
   assert.ok(!pkg.files.includes('lib/client.js.map'))
 })
 
-test('CI gives style ownership a real diff base and checks the generated manifest', () => {
+test('CI gives changed-files a real diff base and rechecks generated CSS artifacts', () => {
   const workflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
   assert.match(workflow, /DIFF_BASE:.*pull_request\.base\.sha.*github\.event\.before/)
-  assert.match(workflow, /src\/client\/styles\/manifest\.json/)
+  assert.match(workflow, /git diff --exit-code -- src\/client\/style\.css src\/client\/style-css\.ts src\/client\/theme\.css/)
   assert.match(workflow, /4\.2\.0-alpha\.1/)
 })
 
@@ -81,13 +81,13 @@ test('normal module runs skip migration-only checks while explicit selection pre
 })
 
 test('CSS check is read-only and works without native TypeScript stripping', () => {
-  const manifestPath = join(ROOT, 'src/client/styles/manifest.json')
-  const before = readFileSync(manifestPath, 'utf8')
+  const stylePath = join(ROOT, 'src/client/style.css')
+  const before = readFileSync(stylePath, 'utf8')
   const noStripTypes = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types')
   const result = spawnSync(process.execPath, [
     ...(noStripTypes ? ['--no-experimental-strip-types'] : []),
     'scripts/gen-database-css.cjs', '--check',
   ], { cwd: ROOT, encoding: 'utf8' })
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
-  assert.equal(readFileSync(manifestPath, 'utf8'), before)
+  assert.equal(readFileSync(stylePath, 'utf8'), before)
 })

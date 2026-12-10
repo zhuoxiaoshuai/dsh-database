@@ -1,5 +1,7 @@
 import { parseRedisCommandArgs } from '../../../shared/redis-command.ts'
-import { authorizeRedisCommand } from '../../redis-policy.ts'
+import { authorizeRedisCommand, isRedisReadOnlyCommand } from '../../redis-policy.ts'
+import { isConnectionReadOnly } from '../../../shared/connection-permission.ts'
+import { writeDenied } from '../../write-approval.ts'
 import { assertRedisDatabaseId, assertRedisClusterDatabase } from '../../redis-request.ts'
 import { redisLivePreview } from '../../redis-live-preview.ts'
 import type { Connection } from '../../../shared/workbench.ts'
@@ -29,6 +31,8 @@ export const redisExecution = {
   authorize(prepared: PreparedTextOperation, actor: 'user' | 'ai', binding: Connection): AuthorizedTextOperation {
     if(prepared.sourceKind !== 'redis')throw new Error('执行数据源不匹配。')
     if (actor !== 'user' && actor !== 'ai') throw new Error('执行身份无效。')
+    // 只读锁优先于环境分级：明确只读命令放行，写命令在下发前拒绝。
+    if (isConnectionReadOnly(binding.settings) && !isRedisReadOnlyCommand(prepared.text)) throw writeDenied('该连接已开启只读锁，不能执行 Redis 写命令。')
     if (actor === 'ai' && binding.environment !== 'sit') throw new Error('UAT／PVT 的 AI 不开放任意 Redis 命令。')
     const args = authorizeRedisCommand(prepared.text)
     const flags = parseRedisCommandArgs(prepared.text).map(arg => arg.bytes)

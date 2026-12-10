@@ -15,6 +15,7 @@ import { sharedQuerySurface } from '../shared/workbench.ts'
 import type { CatalogToolInput } from './sql-catalog-operation.ts'
 import type { RedisReadTool } from './data-sources/redis/read-operation.ts'
 import type { TextExecutionRequest } from './text-operation-runner.ts'
+import type { WriteIntent } from './write-approval.ts'
 
 import { connectionFailure } from './connection-failure.mjs'
 import type { ConnectionLifecycle, ConnectionStart, ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
@@ -367,7 +368,7 @@ export class ConnectionService {
       patch.schema === undefined ? undefined : { schema: patch.schema })
     return this.getSharedQuery(id)
   }
-  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: { action: string; target: string; detail?: string }) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const id = input.connectionId, document = this.getExecutionDocument(id, input.generation)
     const connection = this.#entry(id)?.connection
     if (!connection?.live || getSourceRuntime(document.sourceId).documentKind !== 'sql') throw new Error('请先连接数据库。')
@@ -760,10 +761,17 @@ export class ConnectionService {
       if (this.#closed || this.#entry(replaceId!) !== original || !sameSavedConnection(this.#rows!.get(replaceId!), originalSaved)) throw fail('原连接已变化或被删除，请刷新后重试。', CONNECTION_ERROR_CODES.stale)
       const latest = this.#rows!.get(replaceId!)
       if (!latest) throw fail('原连接已变化或被删除，请刷新后重试。', CONNECTION_ERROR_CODES.stale)
-      const updated = { ...latest, settings: { ...latest.settings, name: input.name, environment: input.environment } }
+      // 只改名/环境/只读锁时不必重新握手；只读锁必须一并落盘，否则编辑回填会被旧设置覆盖。
+      // 脱敏规则、数据锁与表释义显式提供（含空数组）才覆盖，未提供时保留旧值。
+      // 表级锁与释义只属于 SQL 连接，Kafka 输入不携带这两个字段。
+      const tableSettings = input.dialect === 'kafka' ? {} : {
+        ...(input.tableLocks !== undefined ? { tableLocks: input.tableLocks } : {}),
+        ...(input.tableNotes !== undefined ? { tableNotes: input.tableNotes } : {}),
+      }
+      const updated = { ...latest, settings: { ...latest.settings, name: input.name, environment: input.environment, readOnly: input.readOnly === true, ...(input.redactionRules !== undefined ? { redactionRules: input.redactionRules } : {}), ...tableSettings } }
       const candidate = new Map(this.#rows!); candidate.set(replaceId!, updated)
       this.commitConnections(candidate)
-      original.connection = { ...original.connection, name: input.name, environment: input.environment, settings:updated.settings, configRevision:(original.connection.configRevision || 1)+(original.connection.environment === input.environment ? 0 : 1) }
+      original.connection = { ...original.connection, name: input.name, environment: input.environment, readOnly: input.readOnly === true, settings:updated.settings, configRevision:(original.connection.configRevision || 1)+(original.connection.environment === input.environment ? 0 : 1) }
       this.#bump()
       return structuredClone(publicConnection(updated, original.connection, this.#layout(this.#rows!).workbenches[replaceId!]))
     }
@@ -851,7 +859,18 @@ export class ConnectionService {
       if (testOnly) { secret = ''; return { version: result.version, database: result.database, elapsedMs: result.elapsedMs } }
       if (replaceId && (this.#entry(replaceId) !== original || !sameSavedConnection(this.#rows!.get(replaceId), originalSaved))) throw fail('原连接已变化或被删除，请刷新后重试。', CONNECTION_ERROR_CODES.stale)
       const { password: _password, caPem: _caPem, rememberPassword, useSavedPassword: _use, resetSavedCa: _resetCa, ...baseSettings } = input
-      const settings: SourceConnectionSettings = hostModules.get(input.dialect).connection.toSavedSettings?.(input, caPem) || baseSettings
+      const base = hostModules.get(input.dialect).connection.toSavedSettings?.(input, caPem) || baseSettings
+      // 旧客户端不携带规则时沿用已保存规则，避免一次普通重连清空配置。
+      // 表级锁与释义只在 SQL 连接上沿用；Kafka 记录没有这两个字段。
+      const savedSettings = originalSaved && originalSaved.settings.dialect !== 'kafka' ? originalSaved.settings : undefined
+      const settings: SourceConnectionSettings = {
+        ...base,
+        ...(input.redactionRules === undefined && originalSaved?.settings.redactionRules?.length ? { redactionRules: originalSaved.settings.redactionRules } : {}),
+        ...(input.dialect === 'kafka' ? {} : {
+          ...(input.tableLocks === undefined && savedSettings?.tableLocks?.length ? { tableLocks: savedSettings.tableLocks } : {}),
+          ...(input.tableNotes === undefined && savedSettings?.tableNotes?.length ? { tableNotes: savedSettings.tableNotes } : {}),
+        }),
+      }
       let protectedPassword = originalSaved?.protectedPassword
       let protectedCa: string | undefined
       let passwordWarning: string | undefined
@@ -879,7 +898,7 @@ export class ConnectionService {
       // 恢复同一条已保存连接时沿用原配置版本号：客户端手里的绑定/请求不应因为一次重连被判成“配置已变化”。
       const recovered = attempt?.projection.kind === 'recover'
       const previousConnection = original?.connection ?? this.#record(id).lastConnection
-      const connection: Connection = { id, configRevision: recovered ? (previousConnection?.configRevision ?? 1) : (original?.connection.configRevision || 0)+1, generation: randomUUID(), name: input.name, dialect: input.dialect, environment: input.environment, database: result.database, version: result.version, live: true, health: 'ready', databases: result.databases?.length ? result.databases : [], ...(result.databaseKeyCounts && typeof result.databaseKeyCounts === 'object' ? { databaseKeyCounts: result.databaseKeyCounts as Record<string, number> } : {}), settings }
+      const connection: Connection = { id, configRevision: recovered ? (previousConnection?.configRevision ?? 1) : (original?.connection.configRevision || 0)+1, generation: randomUUID(), name: input.name, dialect: input.dialect, environment: input.environment, readOnly: settings.readOnly === true, database: result.database, version: result.version, live: true, health: 'ready', databases: result.databases?.length ? result.databases : [], ...(result.databaseKeyCounts && typeof result.databaseKeyCounts === 'object' ? { databaseKeyCounts: result.databaseKeyCounts as Record<string, number> } : {}), settings }
       const stored = keepVisibleSchemas(latestSaved ?? originalSaved, { ...(latestSaved ?? originalSaved), id, settings, protectedPassword:undefined, protectedCa:undefined, ...(protectedPassword ? { protectedPassword } : {}), ...(protectedCa ? { protectedCa } : {}) })
       if(result.resources && !(runtime.requiredResources || []).every(id=>initialResources.some(resource=>resource.id===id&&resource.state==='ready')))throw new Error('连接尚未完成必要资源初始化。')
       if(dead) throw fail('连接在保存期间已关闭。',CONNECTION_ERROR_CODES.closed)

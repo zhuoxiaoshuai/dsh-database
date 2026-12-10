@@ -6,6 +6,7 @@ import type { PasswordProtector } from '../password-protector.ts'
 import { windowsPasswordProtector } from '../password-protector.ts'
 import type { Connection, ConnectionFolder, ConnectionWorkbench, SharedQueryLastRun, SourceConnectionSettings } from '../shared/workbench.ts'
 import { coerceVisibleSchemas, sanitizeConnectionWorkbench } from '../shared/workbench.ts'
+import { requireRedactionRules } from '../shared/redaction.ts'
 import { folderIdSet, readConnectionFolders } from '../shared/connection-folders.ts'
 import { hostModules } from './data-sources/modules.ts'
 import { normalizeEnvironment } from '../shared/connection-permission.ts'
@@ -175,6 +176,8 @@ export class SavedDatabaseConnections {
     const folders = readConnectionFolders(file.folders)
     const knownFolders = folderIdSet(folders)
     const rows = file.connections.map(row => {
+      // 保存路径兜底：非法脱敏规则直接拒绝，不能被静默丢弃或写入存储。
+      requireRedactionRules(row.settings?.redactionRules)
       const stored = sanitizeStoredConnection(row)
       // 指向已不存在文件夹的连接回落到根级，避免产生悬挂归类。
       if (stored.folderId && !knownFolders.has(stored.folderId)) delete stored.folderId
@@ -362,6 +365,7 @@ export function publicConnection(row: StoredDatabaseConnection, live?: Connectio
     name: live?.name || row.settings.name,
     dialect: live?.dialect || row.settings.dialect,
     environment: normalizeEnvironment(live?.environment || row.settings.environment),
+    readOnly: row.settings.readOnly === true,
     database: live?.database || ('database' in row.settings ? row.settings.database : ''),
     version: live?.version || '',
     live: !!live?.live,

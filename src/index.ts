@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import z from '@deepseek-ai/schemastery'
-import { registerDatabase, tryRegisterDatabase, type DatabaseTarget } from './host/register.ts'
+import { registerDatabase, tryRegisterDatabase, DEFAULT_RESULT_FILE_MAX_ROWS, RESULT_FILE_MAX_ROWS_LIMIT, type DatabaseTarget, type DatabaseRegistrationOptions } from './host/register.ts'
 import { statusRoute } from './host-contract.ts'
 
 export const name = 'database'
@@ -17,17 +17,28 @@ export const inject = ['connection', 'webServer', 'sessions', 'tools', 'approval
 export interface Config {
   /** 开启后，AI 在 SIT 环境执行 DML/DDL 前会请求一次人工批准；关闭时与以前一致（直接执行）。 */
   confirmSitWrites?: boolean
+  /** 查询结果超过阈值时写入会话工作区文件，只回摘要与路径；默认开启。 */
+  resultFilesEnabled?: boolean
+  /** 触发文件交付的结果行数阈值，范围 1–10000；默认 500。 */
+  resultFileMaxRows?: number
 }
 
 export const Config: z<Config> = z.object({
   confirmSitWrites: z.boolean().default(false).description('SIT 环境的 AI 写入是否需要人工确认。默认关闭：SIT 直接执行，UAT/PVT 仍只读。'),
+  resultFilesEnabled: z.boolean().default(true).description('AI 查询结果超过阈值时写入工作区文件，只回摘要与路径。默认开启。'),
+  resultFileMaxRows: z.number().min(1).max(RESULT_FILE_MAX_ROWS_LIMIT).default(DEFAULT_RESULT_FILE_MAX_ROWS).description('触发文件交付的结果行数阈值。默认 500。'),
 })
 
 export { registerDatabase, tryRegisterDatabase }
 
 export function apply(ctx: Context, config?: Config): void {
   const workerUrl = new URL('./connection-worker.mjs', import.meta.url)
-  const registration = tryRegisterDatabase(ctx, workerUrl, { confirmSitWrites: config?.confirmSitWrites === true })
+  const options: DatabaseRegistrationOptions = {
+    confirmSitWrites: config?.confirmSitWrites === true,
+    resultFilesEnabled: config?.resultFilesEnabled !== false,
+    resultFileMaxRows: config?.resultFileMaxRows ?? DEFAULT_RESULT_FILE_MAX_ROWS,
+  }
+  const registration = tryRegisterDatabase(ctx, workerUrl, options)
   ctx.effect(() => async () => { await registration.dispose() }, 'database: dispose')
   ctx.effect(() => registerWorksetEntries(ctx, registration), 'database: workset entries')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/plugins/database/status', handler: (req, res, _peer) => {
@@ -155,7 +166,7 @@ function registerWorksetEntries(ctx: Context, registration: ReturnType<typeof tr
     if (tools.length === 0) return
     dispose?.()
     dispose = entries.register({
-      plugin: 'dsh-database',
+      plugin: 'dsh-db-suite',
       group: '数据',
       label: '数据库',
       category: 'database',

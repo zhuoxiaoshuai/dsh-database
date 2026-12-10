@@ -19,6 +19,16 @@ function fixture(connections = []) {
   return { tools, calls, execution }
 }
 
+test('nacos write tools refuse a readOnly connection without dispatching', async () => {
+  const state = fixture([{ id: 'n1', dialect: 'nacos', generation: 'g1', live: true, name: 'one', environment: 'sit', readOnly: true }])
+  await assert.rejects(
+    state.tools.get('nacos_config_write').execute({ action: 'publish', namespaceId: '', group: 'G', dataId: 'app.yaml',
+      kind: 'update', previewToken: 'token', expectedMd5: 'md5', edits: [{ oldText: 'a', newText: 'b' }] }, state.execution),
+    /只读锁/,
+  )
+  assert.equal(state.calls.length, 0)
+})
+
 test('nacos merged tools keep optional handles and per-action required fields', () => {
   const { tools } = fixture()
   const namespaces = tools.get('nacos_namespaces').parameters

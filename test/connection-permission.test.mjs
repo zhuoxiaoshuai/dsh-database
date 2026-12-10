@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, globSync } from 'node:fs'
-import { canManualWrite, canAiWrite, normalizeEnvironment, environmentLabel } from '../src/shared/connection-permission.ts'
+import { canManualWrite, canAiWrite, normalizeEnvironment, environmentLabel, isConnectionReadOnly } from '../src/shared/connection-permission.ts'
 
 test('normalizeEnvironment maps legacy values and keeps missing environments unset', () => {
   assert.equal(normalizeEnvironment('dev'), 'sit')
@@ -58,6 +58,43 @@ test('environment labels never promise a capability the gates deny', () => {
   // 文案必须如实区分这两者，不能笼统写「人工只读」。
   assert.match(environmentLabel.pvt, /AI 只读；人工 SQL 按账号权限，网格与结构维护只读/)
   assert.match(environmentLabel.unset, /AI 只读；人工 SQL 按账号权限，网格与结构维护只读/)
+})
+
+test('readOnly lock defaults to false and preserves existing write rules', () => {
+  // 缺省（undefined/false）必须与升级前的环境分级完全一致，存量连接不受影响。
+  for (const env of ['sit', 'dev', 'uat', 'staging', 'pvt', 'prod', 'unset', '']) {
+    assert.equal(canManualWrite(env, undefined), canManualWrite(env), `${env} 缺省人工写入判定漂移`)
+    assert.equal(canManualWrite(env, false), canManualWrite(env), `${env} readOnly=false 人工写入判定漂移`)
+    assert.equal(canAiWrite(env, undefined), canAiWrite(env), `${env} 缺省 AI 写入判定漂移`)
+    assert.equal(canAiWrite(env, false), canAiWrite(env), `${env} readOnly=false AI 写入判定漂移`)
+  }
+})
+
+test('readOnly lock denies manual and AI writes even on sit and uat', () => {
+  assert.equal(canManualWrite('sit', true), false)
+  assert.equal(canManualWrite('uat', true), false)
+  assert.equal(canManualWrite('pvt', true), false)
+  assert.equal(canAiWrite('sit', true), false)
+  assert.equal(canAiWrite('uat', true), false)
+})
+
+test('isConnectionReadOnly treats a missing setting as unlocked', () => {
+  assert.equal(isConnectionReadOnly(undefined), false)
+  assert.equal(isConnectionReadOnly({}), false)
+  assert.equal(isConnectionReadOnly({ readOnly: false }), false)
+  assert.equal(isConnectionReadOnly({ readOnly: true }), true)
+})
+
+test('readOnly lock leaves environment labels and normalization untouched', () => {
+  // 只读锁只影响写通道；读路径依赖的环境标签与归一化必须与升级前逐字一致。
+  assert.deepEqual(environmentLabel, {
+    sit: 'SIT · AI 与人工均可读写',
+    uat: 'UAT · AI 只读，人工可读写',
+    pvt: 'PVT · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
+    unset: '未设置 · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
+  })
+  assert.equal(normalizeEnvironment('dev'), 'sit')
+  assert.equal(normalizeEnvironment('prod'), 'unset')
 })
 
 test('environment select options render the shared labels instead of literals', () => {
