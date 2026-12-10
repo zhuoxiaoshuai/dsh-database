@@ -82,7 +82,44 @@
 2. **PostgreSQL 的层级模型**：database 固定、schema 作 namespace（推荐，贴合现有单层模型），还是保留多库切换。
 3. **MariaDB 是否值得独立类型**：建议先不做。
 
-## 七、证据与未验证
+## 七、骨架对新源的适配性（优势与不足）
+
+### 结论
+
+对"再加一个 SQL 方言"优势明显；对"再加一个数据源族（Mongo／ES）"是骨架最薄的一层；对"新方言的网格编辑与结构维护"只有半插件化，必然改到公共文件。
+
+### 优势（实证）
+
+| 优势 | 证据 |
+|---|---|
+| 执行生命周期统一，新源不重写记录／取消／派发／回执／unknown 语义 | `runOperation` 承接四源 |
+| 方言 hook 化彻底：DML、DDL、浏览、补全、格式化全按 descriptor/driver 取值 | 主链无 `if (dialect==='mysql')` 分支 |
+| 全部 SQL 方言共用一个 worker，按 `input.dialect` 取 provider | `connection-worker.mjs:68` |
+| 打包递归收集，新 provider 自动进包，无 worker 文件清单要改 | `runtime-output-map.mjs:19` |
+| 客户端共享绑定，新方言只需 12 行 descriptor | `client/data-sources/mysql.tsx` |
+| provider 可复用派生，衍生方言成本约为原方言 40% | `oceanbase-oracle` 514 行 vs `oracle` 1255 行 |
+| 双侧注册 fail-fast，半接入无法上线 | `provider-registry.mjs:22-31`（11 个 driver 方法 + maintenance 5/9/12 项） |
+| 运行边界守卫，driver／catalog 不会被误打进 Host 主包 | `runtime-output-map.mjs:61` |
+
+### 不足（按踩坑概率排序）
+
+1. **写路径契约是隐式的**。注册只校验 11 个 driver 方法，但网格编辑与分页实际还依赖约 10 个未校验 hook：`equality`、`bindValue`、`bindPlaceholder`、`columnCapabilities`、`filterBind`、`limitClause`、`projectColumn`、`maxIdentifierBytes` 等（`browse.mjs`、`dml-plan.mjs` 调用）。漏实现不会启动报错，而是第一次改单元格、排序或翻页才失败，发现成本最高。
+2. **标识符大小写没有建模**。`maintenance-capability.mjs:98/119/148` 把 `dialect !== 'mysql'` 当作 Oracle 大写折叠；PostgreSQL 折叠为小写，会把可维护结果误判为不可维护。
+3. **namespace 是单层模型**。`namespaceLabel`／`ownsSchema`／`pickDefaultSchema` 只有一层；PG 的 database > schema 两级语义会拧巴，SQLite 无 namespace 只能靠文案绕过。
+4. **结构维护残留硬语法**。`ddl-plan.mjs:53` 的 `ALTER TABLE … MODIFY`、`:51` 的 `COMMENT ON COLUMN` 及中文文案"MySQL 字段注释…"是写死的；PG 没有 `MODIFY`，必须改公共文件。即"列定义片段是 hook，DDL 语句骨架不是"。
+5. **族级扩展是封闭联合而非开放注册**。`DataSourceId` 是字面量联合，客户端 descriptor 是 4 个 interface 的联合，`Dialect` 再派生。加 MongoDB／Elasticsearch 要动公共类型与 `StandardSourceMount`，门槛约等于再造一个 Redis（worker 12.6 KB + 客户端 33 行 + 结果渲染）。
+6. **能力是静态声明，没有版本探测**。`provider.capabilities` 写死；Oracle 19 单独一套 acceptance 即证据。新库的版本差异（PG 9 与 16、SQLite 的 `RIGHT JOIN` 缺失）只能手写。
+7. **连接指纹靠手写且范围偏窄**。`shared/connection-input.ts:77-82` 只拼 dialect／host／port／username／database 加手写 suffix；SQLite 若把文件路径放进 `database`，会撞上表单 128 字符限制，且 Windows 路径大小写不归一，存在不同库共用缓存 key 的风险。
+8. **catalog 形状固定**。schemas／tables／columns／indexes／constraints／stats 六段，表达不了 PG 的 type／sequence／relkind、SQLite 的 attach／trigger。
+
+### 建议动作
+
+接入 P0 之前先做两处小改造，避免"改到一半发现公共层假设错"：
+
+1. 把写路径 hook 纳入注册校验，或补一份方言契约测试（新增方言跑通即证明 hook 齐全）。
+2. 把"标识符大小写策略"与"namespace 层级"提升为 descriptor 字段，`maintenance-capability` 不再用 `!== 'mysql'` 推断。
+
+## 八、证据与未验证
 
 - 实测：`node -v`（v22.23.2）；Electron run-as-node（24.21.0 / electron 44.7.0，`node:sqlite` 可用）；`sql-formatter@15.8.2` 导出方言清单；各目录文件与行数；`oceanbase-oracle` 注册点 27 文件 44 处。
 - 未验证：SQLite / PostgreSQL 真实实例实连（无实例）、桌面端 SQLite worker 全链路、openGauss 认证兼容性。均需在实施阶段显式标 NOT_RUN，不得折算为通过。
