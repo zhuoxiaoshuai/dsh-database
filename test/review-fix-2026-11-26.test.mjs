@@ -12,10 +12,10 @@ test('resolvePluginTarball picks the newest version, not directory order', () =>
   const dir = mkdtempSync(join(tmpdir(), 'dsh-tgz-'))
   try {
     // 故意按旧→新创建；NTFS 目录序会让 find() 恒选最旧。
-    for (const v of [351, 352, 353, 354, 355]) writeFileSync(join(dir, `dsh-database-0.1.0-alpha.12.${v}.tgz`), 'x')
+    for (const v of [351, 352, 353, 354, 355]) writeFileSync(join(dir, `dsh-db-suite-0.1.0-alpha.12.${v}.tgz`), 'x')
     writeFileSync(join(dir, 'unrelated.tgz'), 'x')
     const picked = resolvePluginTarball({}, [dir])
-    assert.equal(picked, join(dir, 'dsh-database-0.1.0-alpha.12.355.tgz'))
+    assert.equal(picked, join(dir, 'dsh-db-suite-0.1.0-alpha.12.355.tgz'))
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

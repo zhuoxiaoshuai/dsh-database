@@ -42,7 +42,7 @@ try {
     const unpacked = spawnSync('tar.exe', ['-xOf', artifactPath, 'package/package.json'], { encoding: 'utf8', windowsHide: true })
     assert.equal(unpacked.status, 0, unpacked.stderr || 'Unable to read TGZ package.json')
     const packedPackage = JSON.parse(unpacked.stdout)
-    assert.equal(packedPackage.name, 'dsh-database')
+    assert.equal(packedPackage.name, 'dsh-db-suite')
     assert.equal(packedPackage.version, packageJson.version)
     throw notRun('NOT_RUN: current TGZ/version/source binding verified; external EXE build is required and was not invoked')
   }

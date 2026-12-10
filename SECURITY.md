@@ -11,6 +11,22 @@ Once installed, it talks to the databases and brokers you add: MySQL, Oracle, Re
 - Driver and broker errors are returned as the server sent them, to the UI, HTTP, execution message, and model. They are not rewritten, truncated, or redacted. A server error can therefore contain whatever text the server included.
 - Connection files live under `$DSH_HOME/database/`. Do not commit that directory.
 
+## AI tool credential boundary
+
+Passwords exist only in Host memory, or as Windows DPAPI ciphertext when **remember password** is checked. Custom CA material follows the same rule. They are never model-facing AI tool parameters and never appear in tool receipts: no registered tool declares `password`, `caPem`, `rememberPassword` or `useSavedPassword`, tools identify connections by id/generation instead of credentials, and connection-string parse failures return fixed text rather than the original string or its `user:pass@host` userinfo. Driver and broker messages still pass through as the server sent them; they are not the place where the plugin's own credentials are injected.
+
+This boundary is asserted by regression tests: `test/ai-tool-credential-boundary.test.mjs` scans the parameters of every registered `database_*`, `redis_*`, `kafka_*` and `nacos_*` tool, and `test/connect-error.test.mjs` covers userinfo-bearing connection-string parse failures.
+
+Files delivered to the model share the same source as the model-visible result. When a result is written to `.dsh/database-results/` in the session workspace, `omit` columns are not written at all, `mask` cells are written as the fixed marker `[REDACTED]`, and no unredacted original value is persisted. Paths are confined to the session workspace and `..` traversal is rejected.
+
+## Audit log
+
+AI write approvals and their outcomes are appended to `<DSH home>/database/audit/audit.jsonl`. The directory is shared across profiles and is not per-connection. Each line is one JSON object covering pending, approved, denied, unknown and failed events for AI writes.
+
+Records contain only structured summary fields: action, connection id/name, environment, target, statement kind, affected tables, the SHA-256 of the statement and the execution id. Raw SQL text, bound parameters, passwords, CA material and connection strings are never written; redaction stays on the caller side.
+
+The current file rotates at 5 MB and keeps three historical files (`audit.1.jsonl` through `audit.3.jsonl`). Audit failures never change approval or execution semantics: a failed append is reported once and otherwise ignored. This audit covers the AI channel only; human-initiated writes are out of scope for this release.
+
 ## Environment policy
 
 | Environment | Human | AI |

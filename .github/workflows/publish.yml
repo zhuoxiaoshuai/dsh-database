@@ -1,0 +1,43 @@
+name: publish
+
+# 发布只在打 tag 时触发：先过与 CI 相同的四闸门，再发 npm 与 GitHub Release 资产。
+# 需要在仓库 Secrets 配置 NPM_TOKEN；provenance 依赖 id-token。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      # 构建 / lint / 测试 / 文档真值 / 样式闸门 / 打包闭包一次跑齐，红则不发布。
+      - run: npm run check
+      - run: npm run test:package-closure
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # README 的安装链接指向 releases/latest/download/dsh-db-suite.tgz，资产名必须固定。
+      - run: npm pack
+      - run: Copy-Item (Get-ChildItem -Filter 'dsh-db-suite-*.tgz' | Select-Object -First 1).FullName 'dsh-db-suite.tgz'
+      - run: gh release view ${{ github.ref_name }} 2>$null; if ($LASTEXITCODE -ne 0) { gh release create ${{ github.ref_name }} --generate-notes }
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: gh release upload ${{ github.ref_name }} dsh-db-suite.tgz --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

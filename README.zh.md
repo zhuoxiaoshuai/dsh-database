@@ -1,6 +1,6 @@
 # DSH Database
 
-[![MIT](https://img.shields.io/badge/license-MIT-0B7285?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-0B7285?style=flat-square)](LICENSE)
 [![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
 [![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)](#mysql)
 [![Oracle](https://img.shields.io/badge/Oracle-F80000?style=flat-square&logo=oracle&logoColor=white)](#oracle)
@@ -27,6 +27,7 @@
 - [本次更新](#本次更新)
 - [功能概览](#功能概览)
 - [安装](#安装)
+- [最快 3 步](#最快-3-步)
 - [首次使用](#首次使用)
 - [连接生命周期与隔离](#连接生命周期与隔离)
 - [AI 协作与权限](#ai-协作与权限)
@@ -48,7 +49,7 @@
 
 ## 本次更新
 
-`0.1.0-alpha.12.453`：
+`1.0.0`：首个稳定版本。以下是相对 `0.1.0-alpha` 的近期变更。
 
 - 插件注册为工作集数据源，对话里可以固定连接和 Schema。
 - MySQL 的 `SYSTEM VIEW` 归到表列表；真正的视图仍在视图里。
@@ -71,10 +72,17 @@ SQL、Redis、Kafka 共享查询、AI Query、历史和经验入口。Nacos 通�
 
 Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询。人工在所有环境预览确认后可写；AI 仅 SIT 可写，局部修改保留敏感值。服务实例可在服务详情里直接下线/上线（只切 enabled，不删实例；临时实例仍受客户端心跳影响）。发布支持 YAML/JSON/Properties/XML/HTML 校验，在主题一致的对比框中显示错误并阻止提交；Text 明确不校验。XML/HTML 支持 SIT AI 安全局部修改。详见 [Nacos 指南](docs/datasource/nacos.md)。
 
+### 发现、结果与关系视图
+
+- **从 Nacos 发现数据源**：新建连接时选择已有 Nacos 连接，扫描配置里的 `spring.datasource` JDBC URL，解析占位符后列出候选；只预填表单，密码留空，不自动保存或连接。
+- **结果全量导出**：分页结果可逐页拉取后导出 CSV/JSON，上限 50,000 行，可取消；达到上限时在文件名与界面标注截断。
+- **只读 ER 图**：MySQL / Oracle 对象页可查看外键关系图；无外键时按命名约定保守推断并以虚线标注，单次最多 120 张表。
+- **图表与离线报告**：结果区新增图表页签（折线/柱状/饼图，纯 SVG），可导出单文件离线 HTML 报告；报告不含脚本与外链，最多展示 5,000 行。
+
 ## 安装
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
 ```
 
 装完后重启 `dsh web`。需要 Node.js 24 或以上。git 仓库里没有 `lib/`，不要用 `github:` 安装。
@@ -84,7 +92,7 @@ dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/relea
 ```sh
 npm ci
 npm pack
-dsh plugin --profile web add ./dsh-database-<版本>.tgz
+dsh plugin --profile web add ./dsh-db-suite-<版本>.tgz
 ```
 
 `<版本>` 替换成 `npm pack` 输出的文件名，与 `package.json` 一致。
@@ -92,7 +100,7 @@ dsh plugin --profile web add ./dsh-database-<版本>.tgz
 卸载：
 
 ```sh
-dsh plugin --profile web remove dsh-database
+dsh plugin --profile web remove dsh-db-suite
 ```
 
 不要把 `cordis.patch.yml` 再抄进 profile。
@@ -100,12 +108,20 @@ dsh plugin --profile web remove dsh-database
 桌面版的 PATH 里没有 `dsh`。从托盘打开 **DSH 终端**，然后执行：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
 ```
 
 插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
 
 上述下载链接始终指向最近一次正式发布。本地打包的文件名以 `npm pack` 输出为准，与 `package.json` 一致。发布包与本地源码的验收记录应分别核对。
+
+## 最快 3 步
+
+1. **打开页签。** 重启安装时选择的 profile，打开会话右侧的「数据库」页签。
+2. **添加并测试连接。** 点击「我的连接」旁的 **＋**，填写连接信息，点「测试连接」，确认可用后点「连接」（编辑已有连接时为「保存并重连」）。
+3. **执行或交给 AI。** 选择目标后执行一条语句；也可以打开 **AI Query**，让模型处理当前文档。
+
+「测试连接」只校验表单，不会保存连接；保存后连接立即出现在列表。完整流程见[首次使用](#首次使用)。
 
 ## 首次使用
 
@@ -158,7 +174,15 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 
 **UAT／PVT 不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。
 
-导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 归为 PVT，其他未知写法按 UAT 处理。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。详见 [SECURITY.md](SECURITY.md)。
+每条连接可在表单的「敏感列」区配置有序脱敏规则：按列名匹配，可选限定表与 Schema，动作为 `allow`（原样返回）、`mask`（单元格替换为掩码对象）或 `omit`（整列删除）。优先级为 `Schema + 表 + 列` > `表 + 列` > `列`，同优先级取靠前的一条。规则保存后下一次 AI 读取结果立即生效，无需重启或重连。`password`、`token`、`secret` 等内置凭证列，以及命中凭证格式的单元格始终按掩码处理，显式配置 `allow` 也无法绕过。
+
+每条连接还可配置表级**数据锁**：`只读` 让 AI 只能读该表，`禁止访问` 让 AI 读写都被拒绝；可选限定 Schema，表名大小写不敏感，同一张表同时命中时「禁止访问」优先。数据锁只约束 AI，人工 SQL、网格改数和结构维护仍按数据库账号权限执行。多语句执行逐句判定，任一句命中即整批拒绝；无法解析出表名的语句不参与表锁判定，由环境分级与只读锁兜底。
+
+「表释义」可为表补一句话业务含义（可选限定 Schema）。AI 调用 `database_catalog` 时，表详情回执带 `note`，表列表回执带 `notes`（仅命中的表）。释义只作为上下文，不参与权限、锁与脱敏判定。
+
+导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 归为 PVT，其他未知写法按 UAT 处理。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。密码只在 Host 内存或 Windows DPAPI 密文中，不作为 AI 工具参数；CA 私钥材料同理。详见 [SECURITY.md](SECURITY.md)。
+
+AI 写操作的审批与结果（待确认、批准、拒绝、结果未知、异常）会追加到 `<DSH home>/database/audit/audit.jsonl`，该目录跨 profile 共享。每条记录只含结构化摘要：动作、连接、环境、目标、语句类型、涉及表、语句 SHA-256 和执行 ID；不写入 SQL 原文、绑定参数、密码、CA 材料或连接串。文件达到 5MB 时轮转，保留 3 份历史。审计只覆盖 AI 通道，人工写入不在本轮范围；审计写入失败不影响审批与执行结果。另外，AI 交付的大结果 CSV 现在带 UTF-8 BOM，用 Excel 直接打开中文不再乱码。
 
 写操作中断或丢失回执时，结果可能标为「未知」：数据可能已经写入。先核对实际状态，再决定下一步；系统不会自动重放未知写入。重连会使旧请求与执行目标失效。
 
@@ -230,6 +254,8 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 `kafka_scan` 的 `offsets`/`timestamp`、`kafka_produce` 的 `headers` 是对象，`kafka_produce_batch` 的 `messages` 是数组；`kafka_produce` 的 `value`/`key` 可传文本或 `{base64}`。`kafka_peek` 的 `from` 取 `BEGINNING`、`LATEST` 或 `OFFSET`。
 
+AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入当前会话工作区的 `.dsh/database-results/` 目录（CSV），回执只保留摘要、行数与相对路径，模型可继续用读取工具查看该文件；该目录最多保留最近 20 个结果文件，写入新文件时清理最旧。未达阈值时仍内联返回。写入失败（如宿主未提供文件系统或写入被沙箱拒绝）时查询照常成功，退回内联截断结果并附警告。可用插件配置 `resultFileMaxRows` 调整行数阈值，`resultFilesEnabled=false` 关闭文件交付。
+
 <details>
 <summary>展开工具参考</summary>
 
@@ -259,8 +285,10 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 | --- | --- |
 | 插件安装后没有页签 | 重启安装时选择的 profile，刷新页面；不要重复手写 `cordis.patch.yml` |
 | 桌面版找不到 `dsh` | 从托盘打开 DSH 终端 |
+| 测试连接成功，但连接列表里没有这条连接 | 「测试连接」只校验表单，不会保存；点「连接」或「保存并重连」后才会加入列表 |
 | `/plugins/database/connections` 冲突 | 检查旧版 remote-exec 是否仍带数据库页面 |
 | AI 无法更新或执行当前内容 | 检查是否已接管，保存完成后归还 AI；重连后刷新连接状态 |
+| AI 无法修改当前文本 | 文本可能已被你接管；点「归还 AI」交回控制，保存后再让 AI 修改 |
 | Oracle 查询包含 LOB | 选择普通字段；按需 LOB 查看尚未接入 |
 | Redis 命令台 `SELECT` 后左侧 DB 没变 | 在对象树里选择 DB；命令台每次使用独立连接 |
 | 写入显示「未知」 | 回读目标确认实际变化，避免直接重复提交 |
@@ -320,7 +348,7 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 | [Kafka 排障扩展（2026-10-04～05）](docs/plans/kafka-repair-implementation.md) | 记录受控回归与阶段隔离实连；最终代码实连重跑及安装／模型验收为 `NOT_RUN` |
 | [历史安装与数据源验收](docs/data-source-foundation-progress.md) | 查看当时安装版本、环境与覆盖范围 |
 
-以上是按日期保存的证据。本次 README 整理没有重跑数据库、Desktop 或模型验收；当前源码的验证状态须结合对应构建和实际报告确认。
+以上是按日期保存的证据。按 DSH 版本、Node、界面与启动结果整理的证据见[兼容性证据](docs/compatibility.md)，本表不重复。本次 README 整理没有重跑数据库、Desktop 或模型验收；当前源码的验证状态须结合对应构建和实际报告确认。
 
 ## 文档与反馈
 
@@ -347,4 +375,4 @@ OceanBase Oracle 候选修复：字符结果保持原值；创建中的 JDBC 会
 
 ## 许可证
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE) © 2026 刘帅卓

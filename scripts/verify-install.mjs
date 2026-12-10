@@ -32,7 +32,7 @@ function parseArgs(argv) {
 /** 默认安装目录与 install.cmd 的 :bind_harness 保持一致 */
 function defaultInstallDir() {
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'profiles', 'desktop', 'node_modules', 'dsh-database')
+  return join(home, 'profiles', 'desktop', 'node_modules', 'dsh-db-suite')
 }
 
 async function fileSha256(file) {

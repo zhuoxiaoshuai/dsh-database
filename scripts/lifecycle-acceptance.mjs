@@ -33,7 +33,7 @@ try {
   await mkdir(backup, { recursive: true })
   const stage = await mkdtemp(join(run, 'upgrade-package-'))
   report.stage = stage
-  const installedPackage = join(profile, 'node_modules/dsh-database')
+  const installedPackage = join(profile, 'node_modules/dsh-db-suite')
   const packageJson = JSON.parse(await readFile(join(installedPackage, 'package.json'), 'utf8'))
   const oldPackage = join(run, `${packageJson.name}-${packageJson.version}.tgz`)
   await cp(oldPackage, join(backup, 'previous.tgz'))
@@ -68,16 +68,16 @@ try {
   }
   await boot(401); report.checks.push('Restart installed package: authenticated database route registered')
   await command(node, [cli, 'plugin', '--profile', 'web', 'add', join(run, packed.filename)], work)
-  assert.equal(JSON.parse(await readFile(join(profile, 'node_modules/dsh-database/package.json'), 'utf8')).version, packageJson.version)
+  assert.equal(JSON.parse(await readFile(join(profile, 'node_modules/dsh-db-suite/package.json'), 'utf8')).version, packageJson.version)
   await boot(401); report.checks.push('Upgrade to a distinct local prerelease package and restart: route registered')
-  await command(node, [cli, 'plugin', '--profile', 'web', 'remove', 'dsh-database'], work)
+  await command(node, [cli, 'plugin', '--profile', 'web', 'remove', 'dsh-db-suite'], work)
   const manifest = JSON.parse(await readFile(join(profile, 'package.json'), 'utf8'))
-  assert.equal(manifest.dependencies?.['dsh-database'], undefined)
-  assert.equal(manifest.dsh.profile.bundles.includes('dsh-database'), false)
+  assert.equal(manifest.dependencies?.['dsh-db-suite'], undefined)
+  assert.equal(manifest.dsh.profile.bundles.includes('dsh-db-suite'), false)
   await boot(404); report.checks.push('Uninstall through CLI: bundle removed and route absent after restart')
   for (const file of saved) await cp(join(backup, file), join(profile, file))
   await command(node, [cli, 'plugin', '--profile', 'web', 'add', oldPackage], work)
-  assert.notEqual(JSON.parse(await readFile(join(profile, 'node_modules/dsh-database/package.json'), 'utf8')).version, packageJson.version)
+  assert.notEqual(JSON.parse(await readFile(join(profile, 'node_modules/dsh-db-suite/package.json'), 'utf8')).version, packageJson.version)
   await boot(401); report.checks.push('Restore backed-up manifest/lock/patch and re-add the backed-up version through CLI: previous package starts')
   report.status = 'PASS'
 } catch (e) {

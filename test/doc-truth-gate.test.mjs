@@ -1,7 +1,7 @@
 // 门禁自检：合成文本必须能证明 check-doc-truth 会红、也会绿，避免「永远通过」的假门禁。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateReadmes } from '../scripts/check-doc-truth.mjs'
+import { evaluatePackageMeta, evaluateReadmes } from '../scripts/check-doc-truth.mjs'
 
 const limits = await import('../src/shared/limits.mjs')
 
@@ -46,4 +46,37 @@ test('英文文档缺断言点会失败，不会被静默跳过', () => {
   const { failures } = run(goodZh, `${LINK}`)
   assert.equal(failures.length, 4)
   for (const failure of failures) assert.match(failure, /未找到/)
+})
+
+const badge = license => `[![License](https://img.shields.io/badge/license-${license.replace(/-/g, '--')}-0B7285?style=flat-square)](LICENSE)`
+const meta = { license: 'Apache-2.0', version: '1.0.0' }
+const metaEntries = (zhVersion, enVersion) => [
+  { name: 'README.zh.md', text: `${badge('Apache-2.0')}\n\n## 本次更新\n\n\`${zhVersion}\`：说明。\n`, language: 'zh' },
+  { name: 'README.md', text: `${badge('Apache-2.0')}\n\n## What's new\n\n\`${enVersion}\`: note.\n`, language: 'en' },
+]
+
+test('许可证与版本一致时通过', () => {
+  const { failures, assertions } = evaluatePackageMeta(metaEntries('1.0.0', '1.0.0'), meta)
+  assert.deepEqual(failures, [])
+  assert.equal(assertions, 4)
+})
+
+test('中文 README 徽章仍写 MIT 时报错', () => {
+  const entries = [{ name: 'README.zh.md', text: `${badge('MIT')}\n\n## 本次更新\n\n\`1.0.0\`：说明。\n`, language: 'zh' }]
+  const { failures } = evaluatePackageMeta(entries, meta)
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /README\.zh\.md 许可证徽章与 package\.json\.license 不一致/)
+})
+
+test('本次更新版本与 package.json 漂移时报错', () => {
+  const { failures } = evaluatePackageMeta(metaEntries('1.0.0', '0.1.0-alpha.12.453'), meta)
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /README\.md 的「本次更新」写的是 0\.1\.0-alpha\.12\.453，package\.json 是 1\.0\.0/)
+})
+
+test('缺少本次更新节时报错', () => {
+  const entries = [{ name: 'README.zh.md', text: `${badge('Apache-2.0')}\n\n没有该节。\n`, language: 'zh' }]
+  const { failures } = evaluatePackageMeta(entries, meta)
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /缺少「本次更新 \/ What's new」节/)
 })

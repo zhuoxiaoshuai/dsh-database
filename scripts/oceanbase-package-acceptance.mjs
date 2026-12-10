@@ -30,7 +30,7 @@ try{
   const installMode=process.env.DSH_OB_PACKAGE_OFFLINE==='1'?'--offline':'--prefer-offline'
   run(process.execPath,[npm,'install',tarball,'--omit=dev','--ignore-scripts',installMode,'--no-audit','--no-fund'],normal,{...process.env,NODE_PATH:''})
   report.npmInstallMode=installMode
-  const installed=join(normal,'node_modules','dsh-database')
+  const installed=join(normal,'node_modules','dsh-db-suite')
   const standalone=join(isolated,'standalone');await mkdir(standalone)
   run('tar.exe',['-xzf',tarball,'-C',standalone],isolated)
   const standalonePackage=join(standalone,'package')

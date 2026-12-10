@@ -1,6 +1,6 @@
 # DSH Database
 
-[![MIT](https://img.shields.io/badge/license-MIT-0B7285?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-0B7285?style=flat-square)](LICENSE)
 [![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
 [![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)](#mysql)
 [![Oracle](https://img.shields.io/badge/Oracle-F80000?style=flat-square&logo=oracle&logoColor=white)](#oracle)
@@ -27,6 +27,7 @@ Names in the screenshots are test data.
 - [What's new](#whats-new)
 - [Features](#features)
 - [Install](#install)
+- [Fastest 3 steps](#fastest-3-steps)
 - [First use](#first-use)
 - [Connection lifecycle and isolation](#connection-lifecycle-and-isolation)
 - [AI collaboration and permissions](#ai-collaboration-and-permissions)
@@ -48,7 +49,7 @@ Names in the screenshots are test data.
 
 ## What's new
 
-`0.1.0-alpha.12.453`:
+`1.0.0`: first stable release. The following are recent changes since `0.1.0-alpha`.
 
 - The plugin registers itself as a workset data source, so a conversation can pin a connection and schema.
 - MySQL `SYSTEM VIEW` objects now appear under tables; real views stay under views.
@@ -71,10 +72,17 @@ SQL, Redis and Kafka share query, AI Query, history and knowledge entry points. 
 
 Nacos 2.4.3 supports configuration editing, history/diff, listeners and service instances. Instances can be taken offline or back online from the service detail page: the toggle changes `enabled`, never deletes, and ephemeral instances still follow client heartbeats. Human writes need a preview and confirmation in every environment; AI writes are SIT-only and preserve sensitive values. Publishing checks YAML/JSON/Properties/XML/HTML and shows blocking inline errors in the themed diff; Text is explicitly unvalidated. XML/HTML SIT AI edits preserve protected source. See the [Nacos guide](docs/datasource/nacos.en.md).
 
+### Discovery, results and relationships
+
+- **Discover from Nacos**: while creating a connection, pick an existing Nacos connection and scan `spring.datasource` JDBC URLs. Placeholders are resolved before listing candidates; the form is only prefilled, the password stays empty, and nothing is saved or connected automatically.
+- **Export all rows**: paged results can be fetched page by page and exported as CSV/JSON, capped at 50,000 rows and cancellable; hitting the cap marks the file and UI as truncated.
+- **Read-only ER diagram**: MySQL / Oracle object pages show foreign-key relationships. When no foreign keys exist, conservative naming-based edges are drawn as dashed lines; at most 120 tables per view.
+- **Charts and offline reports**: a chart tab (line/bar/pie, pure SVG) sits beside results and can export a single-file offline HTML report with no scripts or external links, showing at most 5,000 rows.
+
 ## Install
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
 ```
 
 Restart `dsh web` afterwards. Node.js 24 or newer is required. The git repository does not ship `lib/`, so do not install from `github:`.
@@ -84,7 +92,7 @@ From a clone you can also pack it locally:
 ```sh
 npm ci
 npm pack
-dsh plugin --profile web add ./dsh-database-<version>.tgz
+dsh plugin --profile web add ./dsh-db-suite-<version>.tgz
 ```
 
 Replace `<version>` with the filename `npm pack` prints; it matches `package.json`.
@@ -92,7 +100,7 @@ Replace `<version>` with the filename `npm pack` prints; it matches `package.jso
 To uninstall:
 
 ```sh
-dsh plugin --profile web remove dsh-database
+dsh plugin --profile web remove dsh-db-suite
 ```
 
 Do not copy `cordis.patch.yml` into the profile by hand.
@@ -100,12 +108,20 @@ Do not copy `cordis.patch.yml` into the profile by hand.
 On Desktop, `dsh` is not on PATH. Open **DSH Terminal** from the tray and run:
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
 ```
 
 It is the same plugin on a different profile. `--profile web` does not install into the desktop app.
 
 The download URL above always resolves to the latest published release. The local pack filename is whatever `npm pack` prints and matches `package.json`. Verify the release package and the local source separately.
+
+## Fastest 3 steps
+
+1. **Open the tab.** Restart the profile you installed into and open the **Database** tab in the conversation's right sidebar.
+2. **Add and test a connection.** Click **＋** beside **我的连接**, fill in the connection, click **测试连接**, then click **连接** (**保存并重连** when editing an existing connection).
+3. **Run one statement or hand it to AI.** Pick a target and run one statement, or open **AI Query** and let the model work on the current document.
+
+**测试连接** only validates the form; it does not save. After saving, the connection appears in the list immediately. See [First use](#first-use) for the full flow.
 
 ## First use
 
@@ -158,7 +174,15 @@ Typing in AI Query or clicking **接管** takes control of the document. AI cann
 
 **UAT/PVT do not prevent human SQL or human Redis writes.** Use a read-only database account or Redis ACL to prohibit writes. AI SQL results on SIT return unredacted cells to the model; ordinary human queries do not automatically send their results to it.
 
-Imported `dev`/`test` labels map to SIT, `staging` to UAT, `prod` to PVT, and unknown labels to UAT. Passwords remain in memory during the current login by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. See [SECURITY.md](SECURITY.md).
+Each connection can define ordered sensitive-column rules in the **敏感列** section of its form: match a column name, optionally scoped by table and schema, with action `allow` (return as-is), `mask` (replace the cell with a mask object), or `omit` (drop the column). Precedence is `schema + table + column` > `table + column` > `column`, and the first rule at the highest matching level wins. Saved rules take effect on the next AI read without restart or reconnect. Built-in credential columns such as `password`, `token`, and `secret`, and any cell matching a credential pattern, are always masked; an explicit `allow` cannot override that floor.
+
+Each connection can also define table-level **data locks**: `readonly` lets AI read the table but not write it, `deny` blocks both; an optional schema scopes the rule, names compare case-insensitively, and `deny` wins when both match. Locks constrain AI only; human SQL, grid edits and structure maintenance still run under the database account. Batches are checked statement by statement, and any hit rejects the whole batch. Statements whose tables cannot be resolved are not covered by table locks and fall back to environment grading and the connection read-only lock.
+
+**Table notes** add one line of business meaning per table (optionally scoped by schema). When AI calls `database_catalog`, a table detail receipt carries `note`, and a table list receipt carries `notes` for matched tables only. Notes are context only and never affect permissions, locks or redaction.
+
+Imported `dev`/`test` labels map to SIT, `staging` to UAT, `prod` to PVT, and unknown labels to UAT. Passwords remain in memory during the current login by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. Passwords live only in Host memory or Windows DPAPI ciphertext and are never AI tool arguments; the same applies to CA private-key material. See [SECURITY.md](SECURITY.md).
+
+AI write approvals and outcomes (pending, approved, denied, unknown, failed) are appended to `<DSH home>/database/audit/audit.jsonl`, a directory shared across profiles. Each line contains only structured summary fields: action, connection, environment, target, statement kind, affected tables, statement SHA-256 and execution ID; raw SQL text, bound parameters, passwords, CA material and connection strings are never written. The file rotates at 5 MB and keeps three historical files. This audit covers the AI channel only; human-initiated writes are out of scope for this release, and audit failures never change approval or execution results. AI-delivered CSV result files now include a UTF-8 BOM, so Chinese text opens correctly in Excel.
 
 An interrupted write or a lost acknowledgement may be reported as **unknown**: the change may already exist. Check the actual target before deciding what to do next. Unknown writes are never automatically replayed. Reconnecting invalidates old requests and execution targets.
 
@@ -230,6 +254,8 @@ Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos
 
 `kafka_scan` takes `offsets`/`timestamp` and `kafka_produce` takes `headers` as objects, and `kafka_produce_batch` takes `messages` as an array; `kafka_produce` `value`/`key` accept text or `{base64}`. `kafka_peek` `from` is `BEGINNING`, `LATEST`, or `OFFSET`. Nacos uses `nacos_config` (search/get/history/listeners), `nacos_config_write` (SIT-only preview/publish/delete), and `nacos_services` (search/detail); see the [Nacos guide](docs/datasource/nacos.en.md).
 
+AI single-statement SQL results that reach 500 rows or exceed 64 KiB are written in full to `.dsh/database-results/` under the session workspace (CSV). The receipt keeps only a summary, row count, and relative path; the model can read the file with its read tools. The directory retains the 20 most recent result files and removes the oldest when a new one is written. Results below the threshold remain inline. If writing fails (for example, the host exposes no filesystem or the sandbox rejects the write), the query still succeeds and falls back to the inline truncated result with a warning. Override the row threshold with the `resultFileMaxRows` plugin setting, or disable delivery with `resultFilesEnabled=false`.
+
 <details>
 <summary>Expand tool reference</summary>
 
@@ -259,8 +285,10 @@ Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos
 | --- | --- |
 | Plugin installed but no tab | Restart the profile you installed into, then refresh; avoid duplicate manual `cordis.patch.yml` entries |
 | `dsh` missing on Desktop | Open DSH Terminal from the tray |
+| Test connection succeeds but the list has no row | **测试连接** only validates the form; it does not save. Click **连接** (or **保存并重连**) to add the connection |
 | `/plugins/database/connections` clash | Check whether an older remote-exec still provides the database UI |
 | AI cannot update or run current text | Check document control; finish saving and return control to AI. Refresh connection status after reconnecting |
+| AI cannot modify the current text | You may hold document control; click **归还 AI** to return it, save, then let AI edit |
 | Oracle query includes a LOB | Select ordinary columns; on-demand LOB viewing is not connected yet |
 | Redis console `SELECT` leaves the tree unchanged | Choose the DB in the tree; each console command uses a separate connection |
 | Write result is unknown | Read the target to verify the change before resubmitting |
@@ -318,7 +346,7 @@ Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. H
 | [Kafka repair extension (2026-10-04–05)](docs/plans/kafka-repair-implementation.md) | Controlled regressions and stage-specific isolated broker runs; final-code live rerun and installed/model acceptance remain `NOT_RUN` |
 | [Historical installation/source acceptance](docs/data-source-foundation-progress.md) | Consult for the versions, environments and scope tested at that time |
 
-These are dated records. This README update did not rerun database, Desktop or model acceptance. Establish the validation status of current source using its build and actual reports.
+These are dated records. Evidence grouped by DSH version, Node, UI and startup result is in [Compatibility evidence](docs/compatibility.md); this table does not repeat it. This README update did not rerun database, Desktop or model acceptance. Establish the validation status of current source using its build and actual reports.
 
 ## Documentation and feedback
 
@@ -345,4 +373,4 @@ The six source workbenches share headings, actions, status, metrics, filters and
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE) © 2026 刘帅卓

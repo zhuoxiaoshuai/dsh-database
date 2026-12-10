@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { homeFromModuleUrl, resolveDshHome } from '../src/host/dsh-home.ts'
 
 function moduleUrlUnderHome(home, segments) {
-  return pathToFileURL(join(home, 'profiles', 'web', 'node_modules', 'dsh-database', 'lib', ...segments)).href
+  return pathToFileURL(join(home, 'profiles', 'web', 'node_modules', 'dsh-db-suite', 'lib', ...segments)).href
 }
 
 test('resolveDshHome prefers $DSH_HOME and expands tilde', () => {

@@ -17,7 +17,7 @@ test('Windows installer preserves tarball paths through a real cmd shim', { skip
   writeFileSync(recorder, 'console.log(JSON.stringify(process.argv.slice(2)))')
   writeFileSync(join(directory, 'dsh.cmd'), `@"${process.execPath}" "${recorder}" %*\r\n`)
   const launchUrl = new URL('../src/launch.ts', import.meta.url).href
-  for (const tarball of [join(directory, '中文 空格', 'dsh-database.tgz'), join(directory, '100% & ! ^ (安装)', 'dsh-database.tgz')]) {
+  for (const tarball of [join(directory, '中文 空格', 'dsh-db-suite.tgz'), join(directory, '100% & ! ^ (安装)', 'dsh-db-suite.tgz')]) {
     const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e',
       `import {installDshPlugin} from ${JSON.stringify(launchUrl)}; await installDshPlugin(['web','desktop'], process.env.TEST_INSTALL_TGZ)`],
       { encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${directory};${process.env.PATH}`, TEST_INSTALL_TGZ: tarball } })
@@ -157,7 +157,7 @@ test('launch installs into DSH when a profile exists and does not listen', async
     env,
     home,
     exists: path => path === join(home, '.dsh', 'profiles', 'web', 'package.json'),
-    resolveTarball: () => 'dsh-database.tgz',
+    resolveTarball: () => 'dsh-db-suite.tgz',
     installPlugin: async (profiles, tarball) => { installed = { profiles, tarball } },
     start: async () => { listened = true; throw new Error('should not listen') },
     openBrowser: () => { throw new Error('should not open a browser') },
@@ -165,7 +165,7 @@ test('launch installs into DSH when a profile exists and does not listen', async
   })
   assert.equal(result.mode, 'plugin')
   assert.equal(listened, false)
-  assert.deepEqual(installed, { profiles: ['web'], tarball: 'dsh-database.tgz' })
+  assert.deepEqual(installed, { profiles: ['web'], tarball: 'dsh-db-suite.tgz' })
 })
 
 test('--standalone skips DSH install even when a profile exists', async () => {
@@ -188,8 +188,8 @@ test('--standalone skips DSH install even when a profile exists', async () => {
 
 test('plugin tarball resolution stays inside the given directories', t => {
   const directory = temporaryDirectory(t, 'standalone-tgz-')
-  writeFileSync(join(directory, 'dsh-database-0.0.0.tgz'), '')
-  assert.equal(resolvePluginTarball({}, [directory]), join(directory, 'dsh-database-0.0.0.tgz'))
+  writeFileSync(join(directory, 'dsh-db-suite-0.0.0.tgz'), '')
+  assert.equal(resolvePluginTarball({}, [directory]), join(directory, 'dsh-db-suite-0.0.0.tgz'))
   assert.equal(resolvePluginTarball({ DSH_DATABASE_TGZ: 'C:/explicit.tgz' }, [directory]), 'C:/explicit.tgz')
-  assert.throws(() => resolvePluginTarball({}, [join(directory, 'missing')]), /未找到 dsh-database 安装包/)
+  assert.throws(() => resolvePluginTarball({}, [join(directory, 'missing')]), /未找到 dsh-db-suite 安装包/)
 })

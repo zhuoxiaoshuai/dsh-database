@@ -302,8 +302,9 @@ test('client code never imports the host', () => {
   }
 })
 
-test('package exports stay the three public entries', () => {
-  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).exports), ['.', './client', './package.json'])
+test('package exports keep the three public entries and the locale contract', () => {
+  // locale 子路径只供宿主 readPluginMeta 读取展示信息，不是运行时入口。
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).exports), ['.', './client', './package.json', './locale/*.json'])
 })
 
 test('sharedQuery is read only by its public projection and legacy migration', () => {

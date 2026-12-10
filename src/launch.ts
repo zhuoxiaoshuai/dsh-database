@@ -64,15 +64,15 @@ export function resolvePluginTarball(env: NodeJS.ProcessEnv = process.env, direc
   let best: { path: string; version: Semver } | undefined
   for (const directory of directories) {
     if (!existsSync(directory)) continue
-    const matches = readdirSync(directory).filter(name => /^dsh-database-(.+)\.tgz$/i.test(name)).sort()
+    const matches = readdirSync(directory).filter(name => /^dsh-db-suite-(.+)\.tgz$/i.test(name)).sort()
     for (const name of matches) {
-      const version = parseSemver(name.slice('dsh-database-'.length, -'.tgz'.length))
+      const version = parseSemver(name.slice('dsh-db-suite-'.length, -'.tgz'.length))
       if (!version) continue
       // Strictly newer only: equal versions keep the earlier directory, then filename order.
       if (!best || compareSemver(version, best.version) > 0) best = { path: join(directory, name), version }
     }
   }
-  if (!best) throw new Error('未找到 dsh-database 安装包（.tgz）。')
+  if (!best) throw new Error('未找到 dsh-db-suite 安装包（.tgz）。')
   return best.path
 }
 

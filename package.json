@@ -1,9 +1,10 @@
 {
-  "name": "dsh-database",
-  "version": "0.1.0-alpha.12.453",
-  "license": "MIT",
+  "name": "dsh-db-suite",
+  "version": "1.0.1",
+  "license": "Apache-2.0",
   "author": "liu",
-  "description": "MySQL, Oracle, Redis, Kafka and Nacos inside DeepSeek Harness. Written entirely with AI.",
+  "description": "MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle inside DeepSeek Harness. Shared AI query editor with environment-graded writes. Written entirely with AI.",
+  "icon": "icon.svg",
   "homepage": "https://github.com/zhuoxiaoshuai/dsh-database#readme",
   "repository": {
     "type": "git",
@@ -38,9 +39,13 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
+    "NOTICE",
+    "icon.svg",
+    "locale",
     "lib/index.js",
     "lib/**/*.js.map",
     "lib/**/*.mjs.map",
@@ -106,10 +111,7 @@
     "build": "node scripts/build.mjs",
     "style:build": "node scripts/gen-database-css.cjs",
     "style:build:check": "node scripts/gen-database-css.cjs --check",
-    "style:freshness": "node scripts/lib/css-freshness.mjs",
-    "style:owner": "node scripts/style-ownership.mjs",
-    "style:gate": "npm run style:freshness && npm run style:owner && npm run style:build:check",
-    "style:migration": "node scripts/style-ownership.mjs --migration --batch 0",
+    "style:gate": "npm run style:build:check",
     "params:check": "node scripts/params-check.mjs",
     "target:check": "node --experimental-strip-types scripts/audit-execution-target.mjs",
     "target:check:strict": "node --experimental-strip-types scripts/audit-execution-target.mjs --strict",

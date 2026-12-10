@@ -11,11 +11,51 @@ const lineOf = (text, index) => text.slice(0, index).split('\n').length
 
 /** 禁止项：README 不得复述某个具体版本，安装文件一律用占位符、下载一律用 latest。 */
 const FORBIDDEN = [
-  { label: '安装包文件名写死了具体版本，应改用 <版本>/<version> 占位', regex: /dsh-database-\d[\w.\-]*\.tgz/g },
+  { label: '安装包文件名写死了具体版本，应改用 <版本>/<version> 占位', regex: /[\w.\-]+-\d+\.\d+\.\d+[\w.\-]*\.tgz/g },
   { label: '下载链接写死了具体版本，应改用 releases/latest', regex: /releases\/download\/v\d[\w.\-]*\//g },
   { label: '正文写死了 package.json 的具体版本', regex: /声明 `alpha\.\d[\w.\-]*`/g },
   { label: '正文写死了 package.json 的具体版本', regex: /declares `alpha\.\d[\w.\-]*`/g },
 ]
+
+/** 本次更新节的标题：中文用「本次更新」，英文用 What's new。 */
+const WHATS_NEW = ['## 本次更新', "## What's new"]
+
+/**
+ * 许可证与版本一致性：README 徽章必须等于 package.json.license，
+ * 「本次更新」节内首个反引号版本必须等于 package.json.version。
+ * 许可证徽章按 npm badge 规则把连字符转义成双连字符（Apache-2.0 → Apache--2.0）。
+ */
+export function evaluatePackageMeta(entries, meta) {
+  const failures = []
+  let assertions = 0
+  const badge = `license-${String(meta.license).replace(/-/g, '--')}-`
+  for (const entry of entries) {
+    const { name: file, text } = entry
+    assertions += 1
+    if (!text.includes(badge)) {
+      failures.push(`${file} 许可证徽章与 package.json.license 不一致；应为 ${badge}…`)
+    }
+    const heading = WHATS_NEW.find(candidate => text.includes(candidate))
+    if (heading === undefined) {
+      failures.push(`${file} 缺少「本次更新 / What's new」节，无法校验版本号`)
+      continue
+    }
+    assertions += 1
+    const start = text.indexOf(heading)
+    const next = text.indexOf('\n## ', start + heading.length)
+    const section = text.slice(start + heading.length, next < 0 ? text.length : next)
+    const match = /`(\d+\.\d+\.\d+[^`]*)`/.exec(section)
+    if (!match) {
+      failures.push(`${file} 的「本次更新」节缺少反引号包裹的版本号`)
+      continue
+    }
+    if (match[1] !== meta.version) {
+      failures.push(`${file} 的「本次更新」写的是 ${match[1]}，package.json 是 ${meta.version}`)
+    }
+  }
+  return { failures, assertions }
+}
+
 
 function rulesFor(language, limits) {
   const MiB = limits.QUERY_RESULT_BUDGET_BYTES / (1024 * 1024)
@@ -68,11 +108,15 @@ export function evaluateReadmes(entries, limits) {
 const invokedDirectly = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (invokedDirectly) {
   const limits = await import('../src/shared/limits.mjs')
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
   const entries = [
     { name: 'README.zh.md', text: readFileSync(join(ROOT, 'README.zh.md'), 'utf8'), language: 'zh' },
     { name: 'README.md', text: readFileSync(join(ROOT, 'README.md'), 'utf8'), language: 'en' },
   ]
-  const { failures, assertions } = evaluateReadmes(entries, limits)
+  const readme = evaluateReadmes(entries, limits)
+  const meta = evaluatePackageMeta(entries, { license: pkg.license, version: pkg.version })
+  const failures = [...readme.failures, ...meta.failures]
+  const assertions = readme.assertions + meta.assertions
   if (failures.length) {
     console.error('文档真值检查失败：')
     for (const message of failures) console.error(`- ${message}`)
