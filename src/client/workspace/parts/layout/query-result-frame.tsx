@@ -4,7 +4,7 @@ import React from 'react'
 import {useDockSplit} from '../../../dock-split-context.ts'
 import {ResultCopyContext, moveResultTabFocus, type ResultCopyApi} from '../../../result-head-context.ts'
 
-export type QueryResultPane = 'result' | 'message' | 'summary'
+export type QueryResultPane = 'result' | 'message' | 'summary' | 'chart'
 export type QueryResultTab = { key: string; label: string }
 
 export type QueryResultFrameProps = {
@@ -16,6 +16,10 @@ export type QueryResultFrameProps = {
   summaryLabel?: string
   /** 摘要页内容：只放本次执行已有数据（行数/耗时/影响行数）。 */
   summaryView?: React.ReactNode
+  /** 图表页签文案；仅在传入 chartView 时出现。 */
+  chartLabel?: string
+  /** 图表页内容：由调用方按当前结果集渲染，未传则不出现「图表」页签。 */
+  chartView?: React.ReactNode
   /** 结果头条状态 chip（如执行成功）。 */
   status?: React.ReactNode
   /** 是否还有结果集可看：为 false 时不渲染「结果」页签。设计 main-v2#L1745 规定结果区不可关尽，
@@ -51,6 +55,8 @@ export function QueryResultFrame({
   messageLabel = '消息',
   summaryLabel = '摘要',
   summaryView,
+  chartLabel = '图表',
+  chartView,
   status,
   showResult = true,
   resultTabs,
@@ -69,7 +75,7 @@ export function QueryResultFrame({
   keepFoot = false,
   footHeight,
 }: QueryResultFrameProps): React.ReactElement {
-  const body = pane === 'message' ? message : pane === 'summary' ? summaryView : children
+  const body = pane === 'message' ? message : pane === 'summary' ? summaryView : pane === 'chart' ? chartView : children
   const tabs = resultTabs && resultTabs.length > 1 ? resultTabs : undefined
   const hasFoot = !!(summary || actions)
   const showFoot = hasFoot || keepFoot
@@ -117,9 +123,10 @@ export function QueryResultFrame({
         {exportActions}
       </div>
       {onPaneChange && <div className="db-query-result-tabs" role="tablist" aria-label="结果视图" onKeyDown={moveResultTabFocus}>
-        {/* 页签顺序按裁决：消息 → 摘要 → 结果；默认仍激活「结果」。 */}
+        {/* 页签顺序按裁决：消息 → 摘要 → 图表 → 结果；默认仍激活「结果」。 */}
         <button type="button" role="tab" aria-selected={pane === 'message'} onClick={() => onPaneChange('message')}>{messageLabel}</button>
         {summaryView !== undefined && <button type="button" role="tab" aria-selected={pane === 'summary'} onClick={() => onPaneChange('summary')}>{summaryLabel}</button>}
+        {chartView !== undefined && <button type="button" role="tab" aria-selected={pane === 'chart'} onClick={() => onPaneChange('chart')}>{chartLabel}</button>}
         {showResult && (tabs
           ? tabs.map(tab => <span className="rtab-item" key={tab.key}>
               <button
