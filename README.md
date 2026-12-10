@@ -49,7 +49,7 @@ Names in the screenshots are test data.
 
 ## What's new
 
-`1.0.0`: first stable release. The following are recent changes since `0.1.0-alpha`.
+`1.0.1`: first stable release. The following are recent changes since `0.1.0-alpha`.
 
 - The plugin registers itself as a workset data source, so a conversation can pin a connection and schema.
 - MySQL `SYSTEM VIEW` objects now appear under tables; real views stay under views.
