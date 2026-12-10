@@ -5,7 +5,7 @@ import {SearchField} from './workspace/parts/controls/search-field.tsx'
 import {EmptyState} from './workspace/parts/feedback/empty-state.tsx'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { catalogObjectKind } from '../shared/workbench.ts'
-import type { Connection } from '../shared/workbench.ts'
+import type { Connection, WorkspaceBridge } from '../shared/workbench.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import { FieldDetailPane } from './field-detail-pane.tsx'
 import type { TreeFocus } from './tree-focus.ts'
@@ -14,6 +14,9 @@ import { usePanelSize } from './workspace/parts/hooks/use-panel-size.ts'
 import { formatBytesText } from './table-structure.tsx'
 import { DetailAiHint, ObjectDetailResizer, ObjectDetailSurface, ObjectFacts, formatDate, statText, useObjectDetailState } from './object-detail-pane.tsx'
 import { ObjectListShell, type ObjectListShellTab } from './workspace/parts/layout/object-list-shell.tsx'
+import { DialogFrame } from './workspace/parts/overlay/dialog-frame.tsx'
+import { ErDiagram } from './er-diagram.tsx'
+import { ER_UNSUPPORTED_MESSAGE, supportsErDiagram } from './er/er-model.ts'
 
 type ObjectKind = 'table' | 'view'
 
@@ -44,7 +47,7 @@ const OBJECT_VIRTUAL_INITIAL = 60
 const OBJECT_ROW_HEIGHT_FALLBACK = 23
 
 function ObjectHomeContents({
-  schema, folder, objects, busy, historical, highlight, connection, cache, treeFocus, onHighlight, onOpen, tabs, activeTab, onTab,
+  schema, folder, objects, busy, historical, highlight, connection, bridge, cache, treeFocus, onHighlight, onOpen, tabs, activeTab, onTab,
 }: {
   schema: string
   folder: ObjectKind
@@ -53,6 +56,7 @@ function ObjectHomeContents({
   historical?: boolean
   highlight: string
   connection: Connection
+  bridge: WorkspaceBridge
   cache: SchemaCache
   treeFocus?: TreeFocus
   onHighlight(name: string, kind: ObjectKind): void
@@ -63,6 +67,7 @@ function ObjectHomeContents({
   onTab?(id: string): void
 }) {
   const [query, setQuery] = useState('')
+  const [erOpen, setErOpen] = useState(false)
   const [columnWidths, setColumnWidths] = useState<Record<ObjectColumnId, number>>(initialColumnWidths)
   const splitRef = useRef<HTMLDivElement>(null)
   const { width } = usePanelSize(splitRef)
@@ -164,6 +169,10 @@ function ObjectHomeContents({
       else cell.removeAttribute('title')
     }
   }, [rows, columnWidths, range.start, range.end])
+  // 关系图只读当前库：引擎不支持、连接断开或未选库时禁用，并在 title 里说明原因。
+  const erUnavailable = !supportsErDiagram(connection.dialect)
+    ? ER_UNSUPPORTED_MESSAGE
+    : !connection.live ? '连接已断开' : !schema ? '请先选择数据库' : undefined
   return <div className={`db-object-home${compact ? ' is-object-compact is-detail-compact' : ''}${detail.open ? ' is-detail-open' : ''}`}>
     <ObjectListShell
       title={folder === 'view' ? '视图' : '表'}
@@ -179,6 +188,7 @@ function ObjectHomeContents({
       </>}
       actions={[
         {id:'open',label:folder==='view'?'打开视图':'打开表',priority:'primary',disabled:!selected||historical||!connection.live,onClick:()=>selected&&onOpen(String(selected.name),folder)},
+        {id:'er',label:'关系图',disabled:!!erUnavailable,disabledReason:erUnavailable,onClick:()=>setErOpen(true)},
         {id:'refresh',label:'刷新',disabled:busy||refreshing||!connection.live||!schema,onClick:()=>void cache.loadTables(connection,schema,{refresh:true}).catch(()=>{})},
       ]}>
     {historical && <p className="db-muted db-info-note">显示上次目录</p>}
@@ -232,6 +242,9 @@ function ObjectHomeContents({
         : <DetailAiHint/>}/>
     </div>
     </ObjectListShell>
+    {erOpen && <DialogFrame title="关系图" size="xwide" context={`${connection.name} · ${schema}`} close={() => setErOpen(false)}>
+      <ErDiagram bridge={bridge} connection={connection} schema={schema}/>
+    </DialogFrame>}
   </div>
 }
 

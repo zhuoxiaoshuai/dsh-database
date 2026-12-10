@@ -51,6 +51,7 @@ export const kafkaConnectionForm: ConnectionFormSource = {
         tls: settings?.tls === true, saslMechanism: settings && 'saslMechanism' in settings ? settings.saslMechanism : 'none',
         username: settings?.username || '', password: '', environment: normalizeEnvironment(editing.environment),
         rememberPassword: !!editing.hasPassword,
+        readOnly: settings?.readOnly === true,
       }
     }
     return {

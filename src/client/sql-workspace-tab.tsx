@@ -25,11 +25,13 @@ import { useTabExecution } from './sql/use-tab-execution.ts'
 import { useQueryMaintenance } from './sql/use-query-maintenance.ts'
 import { canReplaySqlRun, type SqlRunSnapshot} from './sql/run-snapshot.ts'
 import { createSqlBatch, resultTabLabel, runSqlBatch, resolveRunStatements, summarizeBatchOutcome, type SqlStep } from '../shared/sql-batch.ts'
-import { executionTargetSchema, canManualWrite, environmentLabel, normalizeEnvironment, type Result } from '../shared/workbench.ts'
+import { executionTargetSchema, canManualWrite, environmentLabel, normalizeEnvironment, isAbortError, type Result } from '../shared/workbench.ts'
 import { classifyManualSql, stripLeadingComments, wrapExplainSql } from '../shared/sql-text.ts'
 import { gridDraftOperations, commitCellChange, applySavedEdits, rowKey as gridRowKey, selectedCellValue as gridSelectedCellValue, type CellChanges } from './editable-grid-state.ts'
 import { SQL_SPLIT_RATIO_DEFAULT } from './sql-pane-layout.ts'
-import { ResultExportButtons } from './results.tsx'
+import { ResultExportButtons, downloadResult } from './results.tsx'
+import { ChartView } from './charts/chart-view.tsx'
+import { collectAllPages } from './sql/export-all.ts'
 import { archiveResultSet, type ArchivedResultSet } from './sql/result-sets.ts'
 import { ArchivedResultView } from './sql/archived-result-view.tsx'
 import type { SqlWorkspaceTabProps } from './sql/sql-workspace-tab-props.ts'
@@ -87,6 +89,10 @@ function SqlWorkspaceTabContents({
     setEditing(undefined); setConfirmWrite(false)
   }, [viewIdentity])
   const [keepResults, setKeepResults] = useState(false)
+  // 全量导出状态：undefined = 空闲；数值 = 已读取行数（按钮据此显示进度并允许取消）。
+  const [exportRows, setExportRows] = useState<number>()
+  const exportAbort = useRef<AbortController>()
+  useEffect(() => () => exportAbort.current?.abort(), [])
   /** 陈旧结果提示改为浮动通知（用户 2026-11-15）：不占一行、可手动关闭；陈旧条件解除后重置。 */
   const [staleNoticeClosed, setStaleNoticeClosed] = useState(false)
   useEffect(() => { if (!staleResult) setStaleNoticeClosed(false) }, [staleResult])
@@ -453,7 +459,8 @@ function SqlWorkspaceTabContents({
   const pagedResult = result?.paged === true && steps.length === 1 ? result : undefined
   const pageIndex = pagedResult?.page ?? 0
   const turnManualPage = (delta: number) => {
-    if (busy || saving || !pagedResult) return
+    // 全量导出期间占用同一个连接，翻页必须先等导出结束或取消。
+    if (busy || saving || exportAbort.current || !pagedResult) return
     if (hasEdits) { setGridHint('本页有未保存修改，请先保存或撤销后再翻页。'); return }
     if (delta < 0 ? pageIndex <= 0 : !pagedResult.truncated) return
     const original = replaySnapshot()
@@ -461,6 +468,41 @@ function SqlWorkspaceTabContents({
     const next = steps.map((step, index) => index === activeStep ? { ...step, status: 'pending' as const, error: undefined, result: undefined } : step)
     void runBatch(next, { only: activeStep, target: original.schema, page: pageIndex + delta })
   }
+  /** 沿当前分页结果源逐页拉取后导出；取消只停止取数，不产生文件。 */
+  const exportAll = async (format: 'csv' | 'json') => {
+    if (!pagedResult || exportAbort.current) return
+    if (busy) { setGridHint('正在执行查询，暂不能导出全部。'); return }
+    if (saving) { setGridHint('正在保存修改，暂不能导出全部。'); return }
+    if (hasEdits) { setGridHint('本页有未保存修改，请先保存或撤销后再导出全部。'); return }
+    const original = replaySnapshot()
+    const text = original?.statements[0]
+    if (!original) return
+    if (!text) { setGridHint('当前结果缺少原始 SQL，无法导出全部。'); return }
+    const controller = new AbortController()
+    exportAbort.current = controller
+    setExportRows(0)
+    setGridHint('正在导出… 已读取 0 行')
+    try {
+      const collected = await collectAllPages({
+        signal: controller.signal,
+        fetchPage: page => runSql(text, controller.signal, original.schema, page),
+        onProgress: rowsRead => {
+          setExportRows(rowsRead)
+          setGridHint(`正在导出… 已读取 ${rowsRead} 行`)
+        },
+      })
+      const filename = `query-all-${collected.rows.length}${collected.truncated ? '-truncated' : ''}.${format}`
+      downloadResult({ columns: collected.columns, rows: collected.rows, truncated: collected.truncated, elapsedMs: collected.elapsedMs }, format, filename)
+      setGridHint(collected.truncated ? `已导出 ${collected.rows.length} 行（达到上限，已截断）` : `已导出 ${collected.rows.length} 行`)
+    } catch (error) {
+      // abort 必须保留取消语义：提示「已取消导出」且不落任何文件。
+      setGridHint(isAbortError(error, controller.signal) ? '已取消导出' : error instanceof Error ? error.message : '导出全部失败')
+    } finally {
+      if (exportAbort.current === controller) exportAbort.current = undefined
+      setExportRows(undefined)
+    }
+  }
+  const cancelExport = () => exportAbort.current?.abort()
   const foot = resultFoot({ result, pane, busy, steps, activeStep })
   return <div className="db-sql-tab" ref={tabRef}>
     {confirmation}
@@ -506,6 +548,7 @@ function SqlWorkspaceTabContents({
         secondaryHeader={resultSetTabs}
         status={foot.status}
         summaryView={<SqlResultSummary result={result} />}
+        chartView={result && result.columns.length ? <ChartView result={result} /> : undefined}
         resultTabs={steps.length > 1 ? steps.map((_, index) => ({ key: String(index), label: resultTabLabel(index, steps.length) })) : undefined}
         showResult={steps.length > 0}
         activeResultTab={String(activeStep)}
@@ -519,7 +562,7 @@ function SqlWorkspaceTabContents({
         canCloseResultTab={steps.length > 1 && !busy}
         summary={foot.summary}
         exportActions={result?.columns.length ? <ResultExportButtons result={result} /> : null}
-        actions={<SqlTabResultActions pagedResult={pagedResult} busy={busy} saving={saving} pageIndex={pageIndex} turnManualPage={turnManualPage} singleSelect={singleSelect} capabilityBusy={capabilityBusy} maintenanceReason={maintenanceReason} editLocked={editLocked} capability={capability} cell={cell} hasEdits={hasEdits} addRow={addRow} deleteSelected={deleteSelected} save={save} discardEdits={discardEdits} uncertainSave={uncertainSave} gridHint={gridHint} />}
+        actions={<SqlTabResultActions pagedResult={pagedResult} busy={busy} saving={saving} pageIndex={pageIndex} turnManualPage={turnManualPage} exporting={exportRows} exportAll={exportAll} cancelExport={cancelExport} singleSelect={singleSelect} capabilityBusy={capabilityBusy} maintenanceReason={maintenanceReason} editLocked={editLocked} capability={capability} cell={cell} hasEdits={hasEdits} addRow={addRow} deleteSelected={deleteSelected} save={save} discardEdits={discardEdits} uncertainSave={uncertainSave} gridHint={gridHint} />}
         message={steps.length ? <>
           {/* 操作回执（如「结果已删除」）要盖在回执列表之上，否则多结果删一条后回执会被剩余步骤回执挤掉。 */}
           {message && <pre className="db-cell-detail">{message}</pre>}

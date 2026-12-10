@@ -395,13 +395,13 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       }
     }
   }
-  const connected = async (connection: Connection, folderId?: string) => {
+  const connected = async (connection: Connection, folderId?: string, editing = false) => {
     beginMutation()
     const placed = folderId ? { ...connection, folderId } : connection
     setConnections(rows => rows.some(row => row.id === placed.id) ? rows.map(row => row.id === placed.id ? blendLiveConnection(row, placed) : row) : [...rows, placed])
     setForm(undefined)
     if (connection.passwordWarning) showToast(connection.passwordWarning, 'info')
-    else showToast(`已连接 ${connection.name} · ${connection.version}`, 'ok')
+    else showToast(editing ? `已更新连接 ${connection.name} · ${connection.version}` : `已加入连接列表 · 已连接 ${connection.name} · ${connection.version}`, 'ok')
     await placeInFolder(connection.id, folderId)
   }
   const patchWorkbench = useCallback((id: string, patch: ConnectionWorkbench) => {
@@ -554,9 +554,10 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       if (alive.current) applyReceipt(id, receipt)
     }} onUnavailable={reportUnavailable} onWorkbench={(id, patch) => patchWorkbench(id, patch)} />
       : <EmptyState align="center" title="选择或添加数据库连接" icon={<Database size={24}/>} action={<button className="db-primary" onClick={()=>setForm({})}><Plus size={15}/>添加连接</button>}>连接登录在工作区共享，可在不同对话中使用。</EmptyState>}
-    {form && <ConnectionForm bridge={bridge} editing={form.editing} passwordStorage={passwordStorage} recentDialects={recentDialects} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId) }}     onStarted={started => {
+    {form && <ConnectionForm bridge={bridge} editing={form.editing} passwordStorage={passwordStorage} recentDialects={recentDialects} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId, !!form.editing) }}     onStarted={started => {
       const folderId = form.folderId
       applyStarted(started)
+      if (!started.failure) showToast(form.editing ? '已更新连接，正在重连…' : '已加入连接列表，正在连接…', 'ok')
       if (folderId && started.connection) updateConnection({ ...started.connection, folderId })
       if (!started.connection) syncRef.current?.follow(started.connectionId, () => {
         if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))

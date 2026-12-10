@@ -10,6 +10,9 @@ import type { ExplorerListInput, ExplorerReadInput, ExplorerPage } from './explo
 import { sanitizeExecutionDocument, type ExecutionDocument } from './execution-document.ts'
 import type { NavicatImportItem, NavicatQueryItem, NavicatScanResult } from './navicat.ts'
 import type { PersistedWorkbenchTab } from './workbench-tabs.ts'
+import type { RedactionRule } from './redaction.ts'
+import type { TableLock } from './sql-locks.ts'
+import type { TableNote } from './table-notes.ts'
 export type { Environment } from './connection-permission.ts'
 export { environmentLabel, canManualWrite, canAiWrite, normalizeEnvironment } from './connection-permission.ts'
 export type SqlDialect = import('./data-sources/types.ts').SqlDataSourceId
@@ -180,6 +183,8 @@ export interface Connection {
   /** Redis 各 DB 的 Key 数量（连接时由 INFO keyspace 统计，供目录树展示）。 */
   databaseKeyCounts?: Record<string, number>
   settings?: SourceConnectionSettings
+  /** 连接级只读锁（由 settings.readOnly 派生）：AI 工具与 UI 读这个快照，避免再取整份设置。 */
+  readOnly?: boolean
   hasPassword?: boolean
   hasCa?: boolean
   passwordWarning?: string
@@ -205,6 +210,14 @@ export interface ConnectionInput {
   username: string
   password: string
   environment: Environment
+  /** 连接级只读锁：独立于环境分级，开启后所有写入通道拒绝；缺省 false。 */
+  readOnly?: boolean
+  /** 连接级敏感列脱敏规则；缺省表示无规则。 */
+  redactionRules?: RedactionRule[]
+  /** 连接级表数据锁规则；缺省表示无规则。 */
+  tableLocks?: TableLock[]
+  /** 连接级表业务释义；缺省表示无释义。 */
+  tableNotes?: TableNote[]
   rememberPassword?: boolean
   useSavedPassword?: boolean
   resetSavedCa?: boolean
@@ -220,6 +233,10 @@ export interface KafkaConnectionInput {
   username: string
   password: string
   environment: Environment
+  /** 连接级只读锁：独立于环境分级，开启后所有写入通道拒绝；缺省 false。 */
+  readOnly?: boolean
+  /** 连接级敏感列脱敏规则；缺省表示无规则。 */
+  redactionRules?: RedactionRule[]
   rememberPassword?: boolean
   useSavedPassword?: boolean
   resetSavedCa?: boolean
@@ -408,7 +425,7 @@ export interface CatalogResult {
 }
 export interface CatalogSection<T> { status: 'actual' | 'partial' | 'omitted' | 'unavailable'; values: T[]; reason?: string; truncated?: boolean }
 export interface CatalogIndex extends Record<string, unknown> { name: string; unique: boolean; type: string; columns: string[] }
-export interface CatalogConstraint extends Record<string, unknown> { name: string; type: 'primary' | 'unique' | 'foreign' | 'check'; columns: string[]; status?: string; referencedOwner?: unknown; referencedConstraint?: unknown; deleteRule?: unknown; expression?: unknown }
+export interface CatalogConstraint extends Record<string, unknown> { name: string; type: 'primary' | 'unique' | 'foreign' | 'check'; columns: string[]; status?: string; referencedOwner?: unknown; referencedConstraint?: unknown; referencedTable?: string; referencedColumn?: string; deleteRule?: unknown; expression?: unknown }
 
 /** Quote only. Host-side identifier validation and driver quoting live in host/query-policy.mjs. */
 export function quoteIdentifier(dialect: Dialect, name: string): string {

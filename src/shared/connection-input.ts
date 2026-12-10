@@ -1,6 +1,9 @@
 import type { ConnectionInput } from './workbench.ts'
 import { normalizeEnvironment } from './connection-permission.ts'
 import { clientWorkspaceDescriptor, isDataSourceId } from './data-sources/registry.ts'
+import { requireRedactionRules } from './redaction.ts'
+import { requireTableLocks } from './sql-locks.ts'
+import { requireTableNotes } from './table-notes.ts'
 
 export function validateConnection(value: unknown, options?: { passwordOptional?: boolean }): ConnectionInput {
   if (!value || typeof value !== 'object') throw new Error('请填写连接信息。')
@@ -19,12 +22,20 @@ export function validateConnection(value: unknown, options?: { passwordOptional?
   if (v.useSavedPassword !== undefined && typeof v.useSavedPassword !== 'boolean') throw new Error('已保存密码选项不正确。')
   const password = typeof v.password === 'string' && v.password.length <= 4096 ? v.password : ''
   if (passwordRequired(dialect) && !password && !v.useSavedPassword && !options?.passwordOptional) throw new Error('请输入密码。')
+  // 保存路径的脱敏规则校验：非法规则抛字段级错误；未提供时保持字段缺省。
+  const redactionRules = requireRedactionRules(v.redactionRules)
+  const tableLocks = requireTableLocks(v.tableLocks)
+  const tableNotes = requireTableNotes(v.tableNotes)
   return {
     name: str('name', 80).trim() || `${source.displayName} · ${host}:${v.port}`,
     dialect: source.id, host, port: Number(v.port), database, username, password,
     oracleMode: v.oracleMode === 'sid' ? 'sid' : 'service',
     ...source.connection.connectionExtras(v),
     environment,
+    ...(v.readOnly === true ? { readOnly: true } : {}),
+    ...(redactionRules !== undefined ? { redactionRules } : {}),
+    ...(tableLocks !== undefined ? { tableLocks } : {}),
+    ...(tableNotes !== undefined ? { tableNotes } : {}),
     rememberPassword: v.rememberPassword === true,
     useSavedPassword: v.useSavedPassword === true,
     ...(v.resetSavedCa === true ? {resetSavedCa:true} : {}),

@@ -146,7 +146,6 @@ async function loadCommandWorkspace(runtime, probes = {}) {
     // 页签 id/kind 常量与命名规则必须用真模块：mock 成 stub 会让默认页签集合变成 [Stub, undefined]。
     './object-list.ts': await import('../src/client/workspace/source/object-list.ts'),
     '../../../shared/workbench-tabs.ts': await import('../src/shared/workbench-tabs.ts'),
-    './default-tabs.ts': await import('../src/client/workspace/source/default-tabs.ts'),
     '../parts/retained-workspace.tsx': { useWorkspaceMemory: () => ({ value: undefined, save() {} }), useWorkspaceUsage() {}, useWorkspaceVisible: () => true },
     './use-execution-document.ts': { useExecutionDocument: commandDocument },
     '../../ai-query-bus.ts': { useDocumentResultBus: () => ({ current: undefined, stale: false, accept() {}, items: [] }) },

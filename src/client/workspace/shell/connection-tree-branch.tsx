@@ -13,6 +13,7 @@ import { clientModules } from '../../data-sources/registry.ts'
 import { CatalogRootNode } from './catalog-root-node.tsx'
 import { catalogFilterCopy, sqlCatalogFilterCopy } from './catalog-filter-copy.ts'
 import { HighlightText } from '../tree/highlight-text.tsx'
+import { ResourceStatus } from '../parts/feedback/resource-status.tsx'
 import { formatConnectionText } from '../../../shared/connection-text.ts'
 
 /* 状态点改为贴在方言图标右下角（对齐 exec）：几何与配色统一由样式分片给，组件不再写内联定位。 */
@@ -151,6 +152,7 @@ export function ConnectionTreeBranch({
           <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
           <span className="db-tree-conn-meta" data-title={metaLine}>{metaLine}</span>
         </span>
+        {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
         {capabilities.hoverActions && <div className="db-tree-conn-actions" onDoubleClick={event => event.stopPropagation()}>
           {(connecting || !!item.lifecycle?.nextRetryAt) && <button type="button" className="db-icon-button is-pinned" aria-label={`${cancelLabel} ${item.name}`} title={cancelLabel} disabled={blocked} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); cancel() }}><Power size={14} /></button>}
           <button type="button" className="db-icon-button" aria-label={`更多 ${item.name} 操作`} title="更多" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onOpenOverflow({element:event.currentTarget}) }}><Ellipsis size={14} /></button>

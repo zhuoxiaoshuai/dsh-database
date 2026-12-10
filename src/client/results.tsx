@@ -13,8 +13,9 @@ export function resultSummary(result: Result, notice?: string): string {
   return `共 ${result.rows.length} 行 · ${result.elapsedMs} ms${hint ? ` · ${hint}` : ''}`
 }
 
-export function downloadResult(result: Result, format: 'csv' | 'json'): void {
-  downloadBlob(exportResult(result, format), `query-loaded-${result.rows.length}.${format}`)
+/** filename 缺省时保持「导出当前页」的原文件名；全量导出传入带 all-<行数> 的名称。 */
+export function downloadResult(result: Result, format: 'csv' | 'json', filename = `query-loaded-${result.rows.length}.${format}`): void {
+  downloadBlob(exportResult(result, format), filename)
 }
 
 /** 结果头容器低于该宽度时，CSV/JSON 收进「更多导出」菜单（与 style.css 的 db-result 容器查询同档）。 */

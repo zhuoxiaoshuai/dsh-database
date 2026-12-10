@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import { IconButton } from '../workspace/parts/controls/button.tsx'
 import { SqlPickersSlot } from '../sql-pickers-slot.tsx'
-import { Check, Pin, PinOff, Plus, Trash2, X } from 'lucide-react'
+import { Check, Download, FileJson, Pin, PinOff, Plus, Trash2, X } from 'lucide-react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { SchemaCache } from '../schema/schema-cache.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../../shared/limits.ts'
+import { MenuSurface } from '../workspace/parts/overlay/menu.tsx'
+import type { MenuAnchor } from '../workspace/parts/overlay/floating-surface.tsx'
 
 export function SqlTabToolbarExtras({ bridge, connection, connections, onConnectionChange, schema, schemas, cache, onSchemaChange, picked, onPickTable, templateReloadKey, onInsert, keepResults, setKeepResults }: {
   bridge: WorkspaceBridge
@@ -32,12 +35,16 @@ export function SqlTabToolbarExtras({ bridge, connection, connections, onConnect
   </>
 }
 
-export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turnManualPage, singleSelect, capabilityBusy, maintenanceReason, editLocked, capability, cell, hasEdits, addRow, deleteSelected, save, discardEdits, uncertainSave, gridHint }: {
+export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turnManualPage, exporting, exportAll, cancelExport, singleSelect, capabilityBusy, maintenanceReason, editLocked, capability, cell, hasEdits, addRow, deleteSelected, save, discardEdits, uncertainSave, gridHint }: {
   pagedResult?: { message?: string; truncated?: boolean }
   busy: boolean
   saving: boolean
   pageIndex: number
   turnManualPage(delta: number): void
+  /** 非 undefined 表示全量导出进行中，数值为已读取行数。 */
+  exporting?: number
+  exportAll(format: 'csv' | 'json'): void
+  cancelExport(): void
   singleSelect: boolean
   capabilityBusy: boolean
   maintenanceReason?: string
@@ -52,12 +59,21 @@ export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turn
   uncertainSave: { current: boolean }
   gridHint: string
 }): React.ReactElement {
+  const [exportMenu, setExportMenu] = useState<MenuAnchor>()
+  const exportingNow = exporting !== undefined
   return <>
     {pagedResult && <>
-      <button type="button" className="db-maintenance-small" aria-label="上一页" title={pagedResult.message} disabled={busy || saving || pageIndex <= 0} onClick={() => turnManualPage(-1)}>上一页</button>
+      <button type="button" className="db-maintenance-small" aria-label="上一页" title={pagedResult.message} disabled={busy || saving || exportingNow || pageIndex <= 0} onClick={() => turnManualPage(-1)}>上一页</button>
       <span className="db-muted" title={pagedResult.message}>第 {pageIndex + 1} 页 · 每页 {DEFAULT_QUERY_PAGE_SIZE} 行</span>
-      <button type="button" className="db-maintenance-small" aria-label="下一页" title={pagedResult.message} disabled={busy || saving || !pagedResult.truncated} onClick={() => turnManualPage(1)}>下一页</button>
+      <button type="button" className="db-maintenance-small" aria-label="下一页" title={pagedResult.message} disabled={busy || saving || exportingNow || !pagedResult.truncated} onClick={() => turnManualPage(1)}>下一页</button>
     </>}
+    {exportingNow
+      ? <button type="button" className="db-maintenance-small" aria-label="取消导出" title="停止逐页拉取，不会生成文件" onClick={cancelExport}>取消导出 {exporting} 行</button>
+      : pagedResult && <button type="button" className="db-maintenance-small" aria-label="导出全部" title="逐页拉取全部结果后导出" aria-haspopup="menu" aria-expanded={!!exportMenu} onClick={event => setExportMenu({ element: event.currentTarget })}>导出全部</button>}
+    {exportMenu && !exportingNow && pagedResult && <MenuSurface anchor={exportMenu} close={() => setExportMenu(undefined)} label="导出全部">
+      <button type="button" role="menuitem" onClick={() => exportAll('csv')}><Download size={13} aria-hidden="true" />导出全部 CSV</button>
+      <button type="button" role="menuitem" onClick={() => exportAll('json')}><FileJson size={13} aria-hidden="true" />导出全部 JSON</button>
+    </MenuSurface>}
     {singleSelect && (capabilityBusy
       ? <span className="db-muted">正在检查维护能力…</span>
       : maintenanceReason ? <span title={maintenanceReason}>不可维护<span className="db-maintenance-reason">：{maintenanceReason}</span></span> : null)}

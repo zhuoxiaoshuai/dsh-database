@@ -16,13 +16,35 @@ export function normalizeEnvironment(value) {
   return 'unset'
 }
 
-/** 人工 SQL、网格编辑与结构维护可写。 */
-export function canManualWrite(env) {
+/**
+ * 连接级只读锁：独立于 SIT/UAT/PVT 环境分级，开启后所有写入通道一律拒绝。
+ * 缺省（undefined/false）视为未锁定，存量连接行为与升级前一致。
+ * @param {{ readOnly?: boolean } | undefined} settings
+ * @returns {boolean}
+ */
+export function isConnectionReadOnly(settings) {
+  return settings?.readOnly === true
+}
+
+/**
+ * 人工 SQL、网格编辑与结构维护可写。
+ * @param {string} env
+ * @param {boolean} [readOnly] 连接级只读锁优先于环境分级
+ * @returns {boolean}
+ */
+export function canManualWrite(env, readOnly = false) {
+  if (readOnly === true) return false
   const environment = normalizeEnvironment(env)
   return environment === 'sit' || environment === 'uat'
 }
 
-/** AI 可写；同时是 AI 查询结果不脱敏的环境判据（SIT 是唯一 AI 完整访问环境）。 */
-export function canAiWrite(env) {
+/**
+ * AI 可写；同时是 AI 查询结果不脱敏的环境判据（SIT 是唯一 AI 完整访问环境）。
+ * @param {string} env
+ * @param {boolean} [readOnly] 连接级只读锁优先于环境分级
+ * @returns {boolean}
+ */
+export function canAiWrite(env, readOnly = false) {
+  if (readOnly === true) return false
   return normalizeEnvironment(env) === 'sit'
 }
