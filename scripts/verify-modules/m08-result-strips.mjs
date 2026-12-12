@@ -308,7 +308,7 @@ async function readDesign() {
     fieldWidth: px(rule('.fb-field'), 'width'),
     fieldHeight: px(rule('.fb-field'), 'height'),
     countMinWidth: px(rule('.fb-count'), 'min-width'),
-    /** 设计 main-v2#L251：.res-foot{height:24px;border-top:1px}；DEV-D1 裁决页脚实际 25。 */
+    /** 设计 main-v2#L251：.res-foot{height:24px;border-top:1px}；DEV-D1 裁决页脚高度跟随控件刻度（2026-12-11 为 26）。 */
     footHeight: px(rule('.res-foot'), 'height'),
     colors: {
       warn: { light: token('warn')[0], dark: token('warn')[1] },
@@ -420,7 +420,7 @@ async function run() {
     {
       id: 'M08-V1', dim: 'V', mutation: '把 .db-query-result-search-slot 移回页脚内（flex 行内），查找条会与页脚同行，顺序断言必须变红',
       designRef: `设计 spec-v2#L898（${design.strip?.[0] ?? '网格 → 查找条 26 → 分隔条 4 → 字段详情 150（收起为 24 预览条）→ 结果页脚 24'}）`,
-      expected: `纵向顺序 网格 → 查找条 ${findBar} → 分隔条 ${divider} → 详情内容 ${detail}（面板总高 ${detail + divider}）→ 页脚 25（DEV-D1），各段不重叠`,
+      expected: `纵向顺序 网格 → 查找条 ${findBar} → 分隔条 ${divider} → 详情内容 ${detail}（面板总高 ${detail + divider}）→ 页脚=控件刻度（DEV-D1），各段不重叠`,
       // 纯几何：要改产物 style.css，必须等样式窗口发号后再执行（分片改了不影响渲染，装置只认产物）。
       mutate: {
         file: 'src/client/style.css',
@@ -440,11 +440,14 @@ async function run() {
           return { bottom: rect.bottom, top: rect.top }
         })
         const barOk = near(snapshot.find.h, findBar)
-        const footOk = near(snapshot.foot.h, 25, 0.6)
+        // DEV-D1 的页脚高度跟随控件刻度：判「等于页脚按钮高（±1）」而不是钉死 25，
+        // 否则 --db-control-height 调整后按钮会越出 overflow:hidden 的页脚（2026-12-11 刻度 25→26）。
+        const controlHeight = Math.max(0, ...snapshot.foot.buttons.map(button => button.h))
+        const footOk = controlHeight > 0 && snapshot.foot.h >= controlHeight - 0.6 && snapshot.foot.h <= controlHeight + 1
         const orderOk = !!grid && grid.bottom <= snapshot.find.top + 0.5 && snapshot.find.bottom <= snapshot.foot.top + 0.5
         return {
           pass: barOk && footOk && orderOk,
-          actual: `查找条高=${round(snapshot.find.h)}（期望 ${findBar}）页脚高=${round(snapshot.foot.h)}（期望 25）网格底=${round(grid?.bottom)} 查找条=${round(snapshot.find?.top)}-${round(snapshot.find?.bottom)} 页脚顶=${round(snapshot.foot?.top)}`,
+          actual: `查找条高=${round(snapshot.find.h)}（期望 ${findBar}）页脚高=${round(snapshot.foot.h)}（期望=按钮高 ${round(controlHeight)}）网格底=${round(grid?.bottom)} 查找条=${round(snapshot.find?.top)}-${round(snapshot.find?.bottom)} 页脚顶=${round(snapshot.foot?.top)}`,
         }
       },
     },
@@ -607,12 +610,13 @@ async function run() {
     },
     {
       id: 'M08-V5', dim: 'V', mutation: '给 .db-sql-result-foot 去掉 flex-wrap:nowrap，575 下会换行、页脚高翻倍，断言必须变红',
-      designRef: `设计 main-v2#L251（.res-foot 单行定高）+ DEV-D1（裁决 25）+ main-v2#L858-863（页脚无人工 SQL 说明）+ D55 与 2026-11-15 用户裁决（页脚四个维护按钮恒定渲染，≤300 不得用 display:none 拿掉）`,
-      expected: '页脚 25 单行不换行；页脚不含「人工 SQL · 按数据库账号权限执行」；≤300 容器也不隐藏维护入口：四个 data-db-action 锚点均在 DOM、可见、完整落在页脚盒内，动作组与页脚 scrollWidth−clientWidth ≤ 1（零溢出）',
+      designRef: `设计 main-v2#L251（.res-foot 单行定高）+ DEV-D1（页脚跟随控件刻度）+ main-v2#L858-863（页脚无人工 SQL 说明）+ D55 与 2026-11-15 用户裁决（页脚四个维护按钮恒定渲染，≤300 不得用 display:none 拿掉）`,
+      expected: '页脚等于控件刻度且单行不换行；页脚不含「人工 SQL · 按数据库账号权限执行」；≤300 容器也不隐藏维护入口：四个 data-db-action 锚点均在 DOM、可见、完整落在页脚盒内，动作组与页脚 scrollWidth−clientWidth ≤ 1（零溢出）',
       run: async ({ page }) => {
         const snapshot = await measure(page)
         if (!snapshot?.foot) return { pass: false, actual: '未找到结果页脚' }
-        const single = near(snapshot.foot.h, 25, 0.6) && snapshot.foot.scrollHeight <= snapshot.foot.clientHeight + 1
+        const controlHeight = Math.max(0, ...snapshot.foot.buttons.map(button => button.h))
+        const single = controlHeight > 0 && snapshot.foot.h >= controlHeight - 0.6 && snapshot.foot.h <= controlHeight + 1 && snapshot.foot.scrollHeight <= snapshot.foot.clientHeight + 1
         // 该说明节点已按设计删除；断言改成「不存在」，防止有人回填。
         const legacyHint = await page.evaluate((selector) => document.querySelectorAll(`${selector} .db-sql-foot-hint`).length, FOOT)
         const containerWidth = await page.evaluate((selector) => document.querySelector(selector)?.parentElement?.clientWidth ?? 0, FOOT)

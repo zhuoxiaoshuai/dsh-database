@@ -27,6 +27,7 @@
 import { runModule } from './_runner.mjs'
 import { contrastEvaluator } from '../lib/color.mjs'
 import { summarizeVisibleOverflow } from '../lib/visible-overflow.mjs'
+import { UI } from '../lib/ui-contract.mjs'
 
 export const MODULE_ID = 'm14'
 
@@ -49,28 +50,28 @@ export const MODULE_ID = 'm14'
 export const SCALE = Object.freeze({
   bodyFontMin: 12,
   bodyFontMax: 13,
-  controlHeight: 25,
-  controlHeightNarrow: 24,
-  tableRow: 23,
-  tableHead: 27,
-  tabHeight: 26,
-  primaryButton: 25,
-  secondaryButton: 25,
-  ghostButton: 24,
-  iconButton: 25,
-  iconButtonNarrow: 24,
+  controlHeight: UI.control.height,
+  controlHeightNarrow: UI.control.inline,
+  tableRow: UI.grid.row,
+  tableHead: UI.grid.head,
+  tabHeight: UI.tabs.strip,
+  primaryButton: UI.control.height,
+  secondaryButton: UI.control.secondary,
+  ghostButton: UI.control.ghost,
+  iconButton: UI.control.icon,
+  iconButtonNarrow: UI.control.iconNarrow,
   /** 护栏：页级标题与正文的字号比下限（16/12 = 1.333）；标题目标值本身见 DESIGN-GAP-D21。 */
   titleBodyRatioMin: 1.33,
-  subTabContainer: 25,
-  treeRow: 20,
-  statusBar: 21,
+  subTabContainer: UI.resultHead,
+  treeRow: UI.sidebar.treeRow,
+  statusBar: UI.status.height,
 })
 
 /** 设计稿窄屏板的宽度（narrow-v2 通栏 575）；≤ 此宽度按窄屏档取值。 */
 const NARROW_MAX_WIDTH = 575
 
-/** 设计稿 main-v2 L27（--r / --r-float / --r-board）+ L49（控件 3px）。 */
-const RADIUS = Object.freeze({ control: 3, panel: 6, overlay: 2 })
+/** 圆角契约见 scripts/lib/ui-contract.mjs（唯一真源）。 */
+const RADIUS = UI.radius
 
 /**
  * 间距判据：不再使用「4 的倍数」这类自造规则（E §15 V4 作废）。
@@ -243,9 +244,9 @@ const MUTATION_PLAN = Object.freeze({
 const MUTATION_SPECS = Object.freeze({
   'm14-V1': {
     file: 'src/client/style.css',
-    find: '--db-row-head:27px',
-    replace: '--db-row-head:33px',
-    description: '表头 token 27→33（.db-grid th 的 height 取该 token）→ V1 表头高 33≠27',
+    find: `--db-row-head:${UI.grid.head}px`,
+    replace: `--db-row-head:${UI.grid.head + 6}px`,
+    description: `表头 token ${UI.grid.head}→${UI.grid.head + 6}（.db-grid th 的 height 取该 token）→ V1 表头高 ${UI.grid.head + 6}≠${UI.grid.head}`,
   },
   'm14-V2': {
     file: 'src/client/style.css',

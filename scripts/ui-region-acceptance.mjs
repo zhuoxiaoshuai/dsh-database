@@ -22,6 +22,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
+import { PALETTE, UI } from './lib/ui-contract.mjs'
 
 const outdir = resolve(process.env.UI_REGION_OUT || 'artifacts/ui/region-matrix')
 await mkdir(outdir, { recursive: true })
@@ -63,13 +64,13 @@ const GA_REGIONS = [
     name: '左树（搜索框 / 工具条 / 节点行 / 图标 / 展开 / 选中 / 滚动）',
     dims: {
       layout: [
-        act('GA02-L1', 'sidebarWidth', '左栏内容列 180（外框 201 = 180 内容 + 5 gutter + 15 滚动槽 + 1 边框）', '用户要求：左侧不必这么宽，分隔条按中间 5px 样式'),
-        size('GA02-L2', '.db-object-sidebar input', 'height', 24, 2, 'design-measure.json#MAIN/sidebar/.side-search（195×24）'),
-        size('GA02-L3', '.db-conn-tree .db-tree-row', 'height', 38, 3, '用户要求：连接树对齐 exec（连接行 38px）；原 design-measure.json#MAIN/sidebar/.tree-row（209×20）已作废'),
+        act('GA02-L1', 'sidebarWidth', `左栏内容列 ${UI.sidebar.content}（外框 ${UI.sidebar.wide} = ${UI.sidebar.content} 内容 + 5 gutter + 15 滚动槽 + 1 边框）`, '用户要求：左侧不必这么宽，分隔条按中间 5px 样式'),
+        size('GA02-L2', '.db-object-sidebar input', 'height', UI.sidebar.search, 2, '左栏搜索框 30（设计 .side-search 32 含边框）'),
+        size('GA02-L3', '.db-conn-tree .db-tree-row', 'height', UI.sidebar.connRow, 3, '用户要求：连接树对齐 exec（连接行 38px）；原 design-measure.json#MAIN/sidebar/.tree-row（209×20）已作废'),
       ],
       color: [
         color('GA02-C1', '.db-object-sidebar', 'backgroundColor', 'rgb(255, 255, 255)', '用户要求：背景白、选中蓝（面板底 --db-panel）'),
-        color('GA02-C2', '.db-tree-conn-row', 'color', 'rgb(40, 53, 70)', 'design-measure.json#MAIN/sidebar/.tree-row color'),
+        color('GA02-C2', '.db-tree-conn-row', 'color', PALETTE.light.text, 'design-measure.json#MAIN/sidebar/.tree-row color'),
       ],
       function: [
         act('GA02-F1', 'treeExpand', '点击连接行 → 展开库节点（aria-expanded 变化或出现 .db-schema-node）', '01 R-M14'),
@@ -91,14 +92,14 @@ const GA_REGIONS = [
     },
     dims: {
       layout: [
-        size('GA03-L1', '#tab-probe .db-task-strip', 'height', 26, 1, 'main-v2 L22 / L86 / L91（--h-tab:26px 满高）'),
-        size('GA03-L2', '#tab-probe .db-query-tab', 'height', 26, 1, 'main-v2 L86 / L91（页签满高 26）'),
+        size('GA03-L1', '#tab-probe .db-task-strip', 'height', UI.tabs.strip, 1, `视觉口径：页签条满高 ${UI.tabs.strip}px`),
+        size('GA03-L2', '#tab-probe .db-query-tab', 'height', UI.tabs.strip, 1, `视觉口径：页签满高 ${UI.tabs.strip}px`),
         size('GA03-L3', '#tab-probe .db-query-tab.is-active .db-icon-button[aria-label="关闭页签"]', 'width', 20, 1, 'style.css L24（关闭位视觉 20×20；spec-v2 L601）'),
         size('GA03-L4', '#tab-probe .db-query-tab:not(.is-active) .db-unsaved-dot', 'width', 5, 1, 'main-v2 L101 / spec-v2 L604（脏点 5×5）'),
       ],
       color: [
         color('GA03-C1', '#tab-probe .db-query-tab.is-active', 'backgroundColor', 'rgb(255, 255, 255)', 'main-v2 L94（激活页签 --db-panel）'),
-        color('GA03-C2', '#tab-probe .db-query-tab:not(.is-active) .db-task-label', 'color', 'rgb(95, 107, 120)', 'main-v2 L92（未激活文字 --db-muted）'),
+        color('GA03-C2', '#tab-probe .db-query-tab:not(.is-active) .db-task-label', 'color', PALETTE.light.muted, '未激活文字 --db-muted'),
       ],
       function: [
         act('GA03-F1', 'tabSwitch', '点击未激活页签 → 激活态切换', 'main-v2 L94；workspace-tabs.tsx L29–L30'),
@@ -190,8 +191,8 @@ const GA_REGIONS = [
         size('GA07-L4', '.db-query-result-grid .db-object-column-resizer', 'width', 7, 3, 'design-measure.json#MAIN/grid/.col-grip（7×26）；实现类名 .db-object-column-resizer'),
       ],
       color: [
-        color('GA07-C1', '.db-query-result-grid thead th', 'borderBottomColor', 'rgb(185, 196, 210)', 'design-measure.json#MAIN/grid/.grid th border'),
-        color('GA07-C2', '.db-query-result-grid tbody td', 'borderBottomColor', 'rgb(215, 222, 231)', 'design-measure.json#MAIN/grid/.grid td border'),
+        color('GA07-C1', '.db-query-result-grid thead th', 'borderBottomColor', PALETTE.light.lineStrong, 'design-measure.json#MAIN/grid/.grid th border'),
+        color('GA07-C2', '.db-query-result-grid tbody td', 'borderBottomColor', PALETTE.light.line, 'design-measure.json#MAIN/grid/.grid td border'),
       ],
       function: [
         act('GA07-F1', 'rowSelect', '点击单元格 / 行 → 该行进入选中态', '01 R-M30 / R-M31'),
@@ -212,7 +213,7 @@ const GA_REGIONS = [
         size('GA08-L2', '.db-grid-search-input', 'width', 172, 5, 'design-measure.json#MAIN/findbar/.fb-field（172×20）；实现输入框 .db-grid-search-input'),
       ],
       color: [
-        color('GA08-C1', '.db-query-result-grid > .db-query-result-search-slot', 'backgroundColor', 'rgb(246, 248, 250)', 'design-measure.json#MAIN/findbar/.findbar bg；实现背景 var(--db-bg)'),
+        color('GA08-C1', '.db-query-result-grid > .db-query-result-search-slot', 'backgroundColor', PALETTE.light.bg, 'design-measure.json#MAIN/findbar/.findbar bg；实现背景 var(--db-bg)'),
       ],
       function: [
         act('GA08-F1', 'findBar', 'Ctrl+F 聚焦 → 逐字输入 → 命中计数非 0/0', '06 IA-01 / IA-02'),

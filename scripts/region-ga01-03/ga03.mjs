@@ -3,14 +3,16 @@
  * 交互项全部为真实键鼠事件；脏点使用真实 WorkspaceTabs 探针覆盖 dirty 状态。
  */
 import { getBox, getStyles, normalizeColors, hexToRgba, colorDiff, diffOf, waitStable, round } from './measure.mjs'
+import { UI } from '../lib/ui-contract.mjs'
 
+// 色值与刻度统一取自 scripts/lib/ui-contract.mjs（唯一真源）。
 const TOKENS = {
-  light: { panel: '#FFFFFF', nav: '#E8EEF4', hover: '#EDF2F7', lineStrong: '#B9C4D2', accent: '#2563EB', text: '#283546', muted: '#5F6B78', warn: '#9A4A08' },
-  dark: { panel: '#22272F', nav: '#2C323B', hover: '#343B46', lineStrong: '#616B79', accent: '#6BAAFF', text: '#FFFFFF', muted: '#D7DEE8', warn: '#F0B75E' },
+  light: { panel: '#FFFFFF', nav: '#EEF2F7', hover: '#F1F5FA', lineStrong: '#C9D4DF', accent: '#2563EB', text: '#1B242E', muted: '#55616E', warn: '#9A4A08' },
+  dark: { panel: '#1D222A', nav: '#222831', hover: '#2A313B', lineStrong: '#4A5460', accent: '#6BAAFF', text: '#F3F6FA', muted: '#B7C1CD', warn: '#F0B75E' },
 }
 
 const TAB_SOURCE = {
-  height: 'main-v2#L22 / #L86 / #L91（--h-tab:26px 满高）',
+  height: `视觉口径：页签条满高 ${UI.tabs.strip}px`,
   minWidth: 'spec-v2#L605 / #L935（min-width:100px）',
   maxWidth: 'spec-v2#L605 / #L936（max-width:240px，最长 ≈229）',
 }
@@ -74,8 +76,8 @@ async function measureFew(page, { record, viewport, theme, key, tokens, shot, st
   const close = await closeGeometry(page)
 
   if (theme === 'light') {
-    record.add('layout', { id: 'GA-03-L01', item: '页签条高度', designValue: '26px', designSource: TAB_SOURCE.height, measured: { [viewport]: round(strip?.height) }, diff: round(diffOf(strip?.height, 26)), verdict: diffOf(strip?.height, 26) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
-    record.add('layout', { id: 'GA-03-L02', item: '页签本体高度（满高）', designValue: '26px', designSource: TAB_SOURCE.height, measured: { [viewport]: round(short?.height) }, diff: round(diffOf(short?.height, 26)), verdict: diffOf(short?.height, 26) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
+    record.add('layout', { id: 'GA-03-L01', item: '页签条高度', designValue: `${UI.tabs.strip}px`, designSource: TAB_SOURCE.height, measured: { [viewport]: round(strip?.height) }, diff: round(diffOf(strip?.height, UI.tabs.strip)), verdict: diffOf(strip?.height, UI.tabs.strip) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
+    record.add('layout', { id: 'GA-03-L02', item: '页签本体高度（满高）', designValue: `${UI.tabs.strip}px`, designSource: TAB_SOURCE.height, measured: { [viewport]: round(short?.height) }, diff: round(diffOf(short?.height, UI.tabs.strip)), verdict: diffOf(short?.height, UI.tabs.strip) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
   }
   record.add('layout', { id: 'GA-03-L03', item: '页签最小宽', designValue: '100px', designSource: TAB_SOURCE.minWidth, measured: { [key]: `SQL 1 = ${round(short?.width)}` }, diff: round(diffOf(short?.width, 100)), verdict: diffOf(short?.width, 100) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
   record.add('layout', { id: 'GA-03-L04', item: '关闭按钮视觉尺寸', designValue: '20×20', designSource: 'v4 裁决 style.css#L24；spec-v2#L601 旁注', measured: { [key]: `${round(close?.width)}×${round(close?.height)}` }, diff: round(Math.max(diffOf(close?.width, 20), diffOf(close?.height, 20))), verdict: Math.max(diffOf(close?.width, 20), diffOf(close?.height, 20)) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
@@ -208,7 +210,7 @@ async function measureOverflowLayout(page, { record, viewport, stripShot }) {
     return { scrollWidth: list?.scrollWidth || 0, clientWidth: list?.clientWidth || 0, tabHeight: tab?.getBoundingClientRect().height || 0, overflowX: list ? getComputedStyle(list).overflowX : '' }
   })
   record.add('layout', { id: 'GA-03-L10', item: '溢出滚动（页签不换行）', designValue: '横向滚动，不换行', designSource: 'spec-v2#L899', measured: { [viewport]: `${overflow.scrollWidth}/${overflow.clientWidth}，overflow-x=${overflow.overflowX}` }, diff: null, verdict: overflow.scrollWidth > overflow.clientWidth && overflow.overflowX !== 'visible' ? 'PASS' : 'FAIL', evidence: stripShot })
-  record.add('layout', { id: 'GA-03-L11', item: '溢出时页签仍 26 满高', designValue: '26px', designSource: TAB_SOURCE.height, measured: { [viewport]: round(overflow.tabHeight) }, diff: round(diffOf(overflow.tabHeight, 26)), verdict: diffOf(overflow.tabHeight, 26) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
+  record.add('layout', { id: 'GA-03-L11', item: `溢出时页签仍 ${UI.tabs.strip} 满高`, designValue: `${UI.tabs.strip}px`, designSource: TAB_SOURCE.height, measured: { [viewport]: round(overflow.tabHeight) }, diff: round(diffOf(overflow.tabHeight, UI.tabs.strip)), verdict: diffOf(overflow.tabHeight, UI.tabs.strip) <= 0.5 ? 'PASS' : 'FAIL', evidence: stripShot })
 }
 
 /** 溢出动作：任务列表折叠菜单、新建入口直达、横向滚轮。 */

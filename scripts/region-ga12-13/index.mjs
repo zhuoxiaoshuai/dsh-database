@@ -12,6 +12,7 @@ import { formatOcclusion, summarizeOcclusion, TOAST_OCCLUSION_TARGETS } from '..
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { UI } from '../lib/ui-contract.mjs'
 
 const ROOT = resolve('.')
 const REGIONS = resolve('.trae/documents/ui-verification/regions')
@@ -23,24 +24,7 @@ const VIEWPORTS = [
 ]
 const THEMES = ['light', 'dark']
 
-const TOKENS = {
-  light: {
-    text: 'rgb(40, 53, 70)', muted: 'rgb(95, 107, 120)', line: 'rgb(215, 222, 231)',
-    panel: 'rgb(255, 255, 255)', overlay: 'rgb(255, 255, 255)', nav: 'rgb(232, 238, 244)',
-    tint: 'rgb(230, 238, 252)', accent: 'rgb(37, 99, 235)', onAccent: 'rgb(255, 255, 255)',
-    diffAdd: 'rgb(230, 242, 234)', diffRemove: 'rgb(251, 233, 231)',
-    diffAddText: 'rgb(22, 101, 52)', diffRemoveText: 'rgb(153, 27, 27)',
-    warn: 'rgb(154, 74, 8)', error: 'rgb(180, 35, 24)', controlLine: 'rgb(124, 139, 157)',
-  },
-  dark: {
-    text: 'rgb(255, 255, 255)', muted: 'rgb(215, 222, 232)', line: 'rgb(65, 73, 84)',
-    panel: 'rgb(34, 39, 47)', overlay: 'rgb(34, 39, 47)', nav: 'rgb(44, 50, 59)',
-    tint: 'rgb(42, 58, 80)', accent: 'rgb(107, 170, 255)', onAccent: 'rgb(19, 24, 32)',
-    diffAdd: 'rgb(31, 58, 40)', diffRemove: 'rgb(69, 40, 40)',
-    diffAddText: 'rgb(163, 242, 174)', diffRemoveText: 'rgb(255, 208, 200)',
-    warn: 'rgb(240, 183, 94)', error: 'rgb(255, 180, 169)', controlLine: 'rgb(166, 177, 190)',
-  },
-}
+const TOKENS = UI.PALETTE
 
 const near = (a, b, tolerance = 0.5) => Math.abs(a - b) <= tolerance
 const fixed = value => Math.round(value * 100) / 100

@@ -59,5 +59,5 @@ export async function emitRuntime({write=false}={}) {
 
 export function verifyHostBoundary(metafile) {
   for(const input of Object.keys(metafile.inputs))if(/src\/host\/data-sources\/[^/]+\/(?:driver|catalog|maintenance|resources|bridge)\.(?:mjs|ts)$/.test(normalize(input)))throw new Error('Native execution assembly leaked into Host: '+input)
-  for(const output of Object.values(metafile.outputs))for(const item of output.imports)if(/^(?:redis|mysql2|oracledb|kafkajs)(?:\/|$)/.test(item.path))throw new Error('Database driver leaked into Host: '+item.path)
+  for(const output of Object.values(metafile.outputs))for(const item of output.imports)if(/^(?:redis|mysql2|oracledb|kafkajs|pg|mssql|tedious|mongodb)(?:\/|$)/.test(item.path))throw new Error('Database driver leaked into Host: '+item.path)
 }

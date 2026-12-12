@@ -975,7 +975,7 @@ try {
         const pagedBody = page.locator('.db-tab-body:not([hidden])')
         await pagedBody.getByRole('button', { name: '运行', exact: true }).first().click()
         await pagedBody.getByRole('button', { name: '下一页', exact: true }).waitFor()
-        assert.match(await pagedBody.locator('.db-sql-result-foot').innerText(), /本页 1 行 · 第 1 页/, 'paged summary reports the current page, not a total')
+        assert.match(await pagedBody.locator('.db-sql-result-foot').innerText(), /本页 1 行/, 'paged summary reports the current page row count, not a total')
         assert.match(await pagedBody.innerText(), /第 1 页 · 每页 500 行/, 'pager states the page size in the footer')
         assert.equal(await pagedBody.getByRole('button', { name: '上一页', exact: true }).isDisabled(), true, 'first page cannot go back')
         await pagedBody.getByRole('button', { name: '下一页', exact: true }).click()

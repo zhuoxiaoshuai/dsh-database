@@ -30,6 +30,7 @@
 import { readFile } from 'node:fs/promises'
 import { runModule } from './_runner.mjs'
 import { createWorkbenchFixture, fixtureConnection } from '../lib/acceptance-shared.mjs'
+import { UI } from '../lib/ui-contract.mjs'
 
 const DESIGN_MAIN = '.trae/documents/ui-redesign-main-v2.html'
 const CSS_RESTORE = 'src/client/style.css'
@@ -122,8 +123,9 @@ async function readDesign() {
   const closeRule = rule('.rtab-close')
   const restoreBody = /\.db-result-restore\{([^}]*)\}/.exec(restoreCss)?.[1] ?? ''
   return {
-    /** 设计 main-v2#L24：--h-rsub:25px；L223 .res-head{height:var(--h-rsub);border-bottom:1px} */
-    rowSub: Number(/--h-rsub:\s*([\d.]+)px/.exec(main)?.[1] ?? NaN),
+    /** 结果头整行高：契约 scripts/lib/ui-contract.mjs（= --db-rtab-height 35 + 1px 底线；
+        设计 design/mockup-2026-12-10/workbench.html `.rhead{height:36px}`）。 */
+    rowSub: UI.resultHead,
     headBorder: px(headRule, 'border-bottom'),
     /** 设计 main-v2#L225：.rtab{padding:0 6px 0 10px;gap:3px;font-size:12px} */
     tabPad: fourSides(rtabRule),

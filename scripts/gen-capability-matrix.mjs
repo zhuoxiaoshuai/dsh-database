@@ -16,8 +16,12 @@ const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const ENVIRONMENTS = ['sit', 'uat', 'pvt', 'unset']
 const ACCEPTANCE = {
   mysql: ['test:mysql'],
+  'oceanbase-mysql': ['test:ob-mysql'],
   oracle: ['test:oracle', 'test:oracle19-types', 'test:oracle-types-ui'],
   'oceanbase-oracle': ['test:ob', 'test:ob-live'],
+  sqlite: ['test:sqlite'],
+  sqlserver: ['test:sqlserver'],
+  postgresql: ['test:postgres'],
   redis: ['test:redis'],
   kafka: ['test:kafka', 'test:kafka-readonly-ui', 'test:kafka-builder-ui'],
   nacos: ['test:nacos-live', 'test:nacos-ui'],
@@ -64,7 +68,7 @@ lines.push('# 能力矩阵', '')
 lines.push('> 本文件由 `scripts/gen-capability-matrix.mjs` 从代码生成，**不要手工编辑**。')
 lines.push('> 改动数据源能力、共享限额或环境权限后运行 `npm run docs:matrix`；`npm run check` 会校验本文件与代码一致。', '')
 
-const IDENTIFIER_LABEL = { '`': '反引号', '"': '双引号' }
+const IDENTIFIER_LABEL = { '`': '反引号', '"': '双引号', '[]': '方括号' }
 const identifier = quote => IDENTIFIER_LABEL[quote] ?? quote
 
 lines.push('## 数据源', '')

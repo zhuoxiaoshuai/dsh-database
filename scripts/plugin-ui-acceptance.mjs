@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
+import { UI } from './lib/ui-contract.mjs'
 
 const out = resolve('artifacts/ui/plugin-unification/after')
 await mkdir(out, { recursive: true })
@@ -193,7 +194,7 @@ try{
       assert.equal(await stateRoot.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,source+' '+scenario+' '+width+' '+mode)
       assert.equal(await stateRoot.locator('.db-object-sidebar .db-object-tree').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'connection tree never scrolls horizontally')
       assert.equal(await stateRoot.locator('.db-shell-status').evaluate(el=>el.getBoundingClientRect().height<=32),true,'status stays one row')
-      assert.equal(await stateRoot.locator('.db-task-strip').evaluate(el=>Math.abs(el.getBoundingClientRect().height-26)<1),true,'task strip is 26px full height')
+      assert.equal(await stateRoot.locator('.db-task-strip').evaluate((el,h)=>Math.abs(el.getBoundingClientRect().height-h)<1,UI.tabs.strip),true,`task strip is ${UI.tabs.strip}px full height`)
       assert.equal(await stateRoot.locator('.db-tree-conn-row').evaluateAll(rows=>rows.every(row=>{
         const name=row.querySelector('.db-tree-conn>.db-tree-row>.db-tree-label'),actions=row.querySelector('.db-tree-conn-actions');
         if(!name||!actions||getComputedStyle(name).visibility==='hidden')return true;

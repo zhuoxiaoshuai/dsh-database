@@ -886,7 +886,7 @@ try {
   for (const [page, list] of byPage) console.log(`FAIL ${page}: ${list.length}\n` + list.slice(0, 12).map(v => `  ${v.page}@${v.width} ${v.selector} 实测 ${v.measured}，要求 ${v.limit}`).join('\n'))
   for (const [rule, list] of grouped) console.log(`FAIL ${rule}: ${list.length}\n` + list.slice(0, 10).map(v => `  ${v.page}@${v.width} ${v.selector} 实测 ${v.measured}，要求 ${v.limit}`).join('\n'))
   if (violations.length) {
-    const first = violations.slice(0, 5).map(v => `${v.page}@${v.width} ${v.rule} ${v.selector} 实测 ${v.measured}，要求 ${v.limit}`)
+    const first = violations.slice(0, 5).map(v => `${v.page}@${v.width} ${v.rule} ${v.selector} 实测 ${v.measured}，要求 ${v.limit}` + (process.env.STYLE_GATE_DEBUG_HTML ? `\n  HTML ${v.debugHtml || ''}` : ''))
     throw new Error(`style gate failed: ${violations.length} 项不达标\n` + first.join('\n'))
   }
   // 具名豁免可复跑验证（STYLE_GATE_EXEMPTION_CHECK=1）：

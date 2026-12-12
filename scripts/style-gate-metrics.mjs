@@ -85,11 +85,11 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
 
   const violations = [], counts = { containers: 0, controls: 0, texts: 0, hints: 0, rows: 0, headers: 0, textsContrast: 0, boundaries: 0, infoNotes: 0, warningNotes: 0 }
   const limited = new Map()
-  function fail(rule, selector, measured, limit) {
+  function fail(rule, selector, measured, limit, debugHtml) {
     const list = limited.get(rule) || []
     limited.set(rule, list)
     counts[rule] = (counts[rule] || 0) + 1
-    if (list.length < 10) list.push({ rule, selector, measured, limit })
+    if (list.length < 10) list.push({ rule, selector, measured, limit, ...(debugHtml ? { debugHtml } : {}) })
   }
 
   // 这里只收集 CSSOM 解析出的 @container 供源码多重集对账，不做形状限制：
@@ -159,7 +159,10 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
 
   // 多行输入框高度由内容决定，不参与控件高度上限。
   // 全屏遮罩按钮承担点击关闭，不是控件；列表项按钮的高度由行内容决定，按行口径校验。
-  const rowLikeControl = el => el.matches('.db-template-list-main,.db-ai-day-head,.db-ai-item-main')
+  // 表头排序按钮撑满 30px 表头（2026-12-11 表头 27→30），属行类控件，不吃 28 上限。
+  // 页签条与结果页签按容器满高（38 / 35），满高是有意设计，不吃 28 上限；命中区下限仍由页签条本身保证。
+  // 页签条内的「对象/AI」入口与页签同样随条满高，按同族处理。
+  const rowLikeControl = el => el.matches('.db-template-list-main,.db-ai-day-head,.db-ai-item-main,.db-grid th>button,.db-query-tab,.db-query-result-tabs>button') || (el.matches('button') && !!el.closest('.db-task-strip'))
   // 结果区子页签必须与 --db-rtab-height 同刻度（设计稿：页签行 25 = 24 + 1px 底线）。
   const resultTabHeight = parseFloat(getComputedStyle(root).getPropertyValue('--db-rtab-height')) || 24
   const controls = queryAll('button,input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,[role=button],[role=tab],[role=menuitem],[role=option]')
@@ -341,7 +344,15 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
       if (!visible(row)) continue
       counts.rows++
       const height = row.getBoundingClientRect().height
-      if (height > limits.tableRowMaxHeight) fail('table-row-height', describe(row) + ' @table', height.toFixed(1) + 'px', '≤' + limits.tableRowMaxHeight + 'px')
+      if (height > limits.tableRowMaxHeight) {
+        let debugHtml
+        if (process.env.STYLE_GATE_DEBUG_HTML) {
+          debugHtml = [...row.querySelectorAll('*')].map(n => ({ n, h: n.getBoundingClientRect().height }))
+            .filter(x => x.h >= 27).sort((a, b) => b.h - a.h).slice(0, 4)
+            .map(x => `${x.n.tagName}.${(x.n.className || '').toString().slice(0, 30)}:${x.h.toFixed(1)}:${getComputedStyle(x.n).display}/lh${getComputedStyle(x.n).lineHeight}`).join(' | ')
+        }
+        fail('table-row-height', describe(row) + ' @table', height.toFixed(1) + 'px', '≤' + limits.tableRowMaxHeight + 'px', debugHtml)
+      }
     }
     for (const header of table.querySelectorAll('thead th')) {
       if (!visible(header)) continue
@@ -410,12 +421,8 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
  * 该清单随参数传入浏览器执行函数，函数内不引用此模块作用域。
  */
 export const ICON_SIZE_EXEMPTIONS = Object.freeze({
-  // 侧栏 .side-tools 按钮：设计 main-v2 L112-L114 明确「按钮 20×20、图标 13」，按设计值冻结豁免。
-  // 注意：清单里不得出现说不出出处的选择器——「更多查询操作」22px 查无出处，已改实现到 24，不在清单内。
-  'button.db-icon-button[aria-label="刷新目录"]': Object.freeze({ size: 20, design: 'main-v2#L112-L114 .side-tools 按钮 20×20' }),
-  'button.db-icon-button[aria-label="新建连接"]': Object.freeze({ size: 20, design: 'main-v2#L112-L114 .side-tools 按钮 20×20' }),
-  'button.db-icon-button[aria-label="新建文件夹"]': Object.freeze({ size: 20, design: 'main-v2#L112-L114 .side-tools 按钮 20×20' }),
-  'button.db-icon-button[aria-label="收起连接栏"]': Object.freeze({ size: 20, design: '与 .side-tools 同组 20×20（折叠入口）' }),
+  // 2026-12-11：侧栏工具按钮随控件刻度 25 → 26，已满足 24 下限，原先 20×20 的四条具名豁免
+  // 全部失去命中对象（反证脚本判「死豁免」），整组删除。
 })
 
 /**
@@ -427,11 +434,16 @@ export const ICON_SIZE_EXEMPTIONS = Object.freeze({
  * 这两档报红时先分辨「外推值错」还是「实现错」，不要混为一谈。
  */
 export const FONT_SIZE_EXEMPTIONS = Object.freeze([
-  Object.freeze({ scope: '.db-sql-toolbar', maxWidth: 640, size: 11, design: 'narrow-v2#L121 .btn{font-size:11px}（#L123 .btn.primary 继承）' }),
-  // 侧栏分组标题 10px·700·字距 .7 是设计值（main-v2 L111），作用域限定 .db-sidebar-title。
-  Object.freeze({ scope: '.db-sidebar-title', maxWidth: Number.POSITIVE_INFINITY, size: 10, design: 'main-v2#L111 标题 10px·700·字距 .7' }),
+  // 2026-12-11：窄档命令条字号 11 → 12（正文档），原 `.db-sql-toolbar` 11px 豁免随之删除；
+  // 640 下改为命令条横向滚动 + picker 收缩来保单行。
+  // 2026-12-11：侧栏标题实现为 12px（正文档），原先 10px 的豁免已无命中对象，删除。
   // 版本徽章：main-v2#L104 `.ver{...font-size:9.5px...}`、narrow-v2#L95 同值。
   Object.freeze({ scope: '.db-queries-version', maxWidth: Number.POSITIVE_INFINITY, size: 9.5, design: 'main-v2#L104 .ver{font-size:9.5px}；narrow-v2#L95 同值' }),
+  // 连接行副标题：2026-12-12 用户裁决改为「只留类型名（≤10 字）」，不再带 IP / 库名；
+  // 字号 11px 元信息档，与 13px 名称拉开层级；只放行 .db-tree-conn-type 这一处，正文仍按 ≥12 判。
+  Object.freeze({ scope: '.db-tree-conn-type', maxWidth: Number.POSITIVE_INFINITY, size: 11, design: '2026-12-12 用户裁决：行内只留类型名（≤10 字，11px），地址不再进树' }),
+  // 状态栏读数：2026-12-11 视觉改版定为 11px 元信息档（等宽数字、右对齐）。
+  Object.freeze({ scope: '.db-shell-status', maxWidth: Number.POSITIVE_INFINITY, size: 11, design: 'design/mockup-2026-12-10/workbench.html#.status（11px）' }),
   // 缺口说明（2026-11-15 裁决）：main-v2#L141 `.tree-row .side-tag{font-size:9px}` 目前实现未引入 .side-tag，
   // 因此不登记豁免——豁免必须挂在真实存在、可实测的元素上；引入该类时再登记并补验证。
 ])
@@ -446,18 +458,8 @@ export const FONT_SIZE_EXEMPTIONS = Object.freeze([
  * 语义同为冻结值：只有实测高度精确等于 size 且命中 scope 才放行，改成 19/21 立即按 ≥24 判红。
  */
 export const HEIGHT_EXEMPTIONS = Object.freeze([
-  Object.freeze({
-    scope: '.db-conn-tree button.db-tree-label',
-    size: 20,
-    design: 'main-v2#L27 --row-tree:20px / #L129 .tree-row{height:var(--row-tree)}；narrow-v2#L24/L119；spec-v2#L118；D-navicat对照.md#L71/L177 pitch 恒 20',
-  }),
-  // 用户 2026-11-16 裁决：SQL 命令条五个动作按钮（运行/解释/格式化/保存/清空）整体缩小 1/3（25→17）。
-  // 用户直接裁决覆盖 24px 通用下限；只放行该作用域内实测恰为 17 的主/文本按钮，改 18/16 立即按 ≥24 判红。
-  Object.freeze({
-    scope: '.db-sql-run-workspace:not(.db-command-console) .db-sql-toolbar :is(.db-primary,.db-text-button)',
-    size: 17,
-    design: '用户 2026-11-16 裁决：命令条按钮缩小 1/3；实现 src/client/style.css 末尾规则',
-  }),
+  // 2026-12-11：树行 20 → 28（连接行 46），树节点按钮已回到 24px 命中区下限之上；
+  // 2026-11-16 的 17px 命令条豁免也已作废。两份豁免删除后本清单暂为空，保留结构以便后续按需登记。
 ])
 
 export const STYLE_GATE_LIMITS = Object.freeze({
@@ -467,7 +469,8 @@ export const STYLE_GATE_LIMITS = Object.freeze({
   fontMin: 12,
   hintMaxHeight: 24,
   tableRowMaxHeight: 28,
-  tableHeaderMaxHeight: 27,
+  /** 表头 30：比数据行高 2px，靠底色 + 字重 + 下边线区分（2026-12-11 由 27 抬升）。 */
+  tableHeaderMaxHeight: 30,
   /** 两行表头（字段名 + 注释）上限：名称 15px + 注释 13px + 行间 1px + 边框。 */
   tableHeaderCommentMaxHeight: 38,
   accentMaxRatio: 0.015,

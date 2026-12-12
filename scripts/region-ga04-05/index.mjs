@@ -12,6 +12,7 @@ import { launchBrowser } from '../lib/browser.mjs'
 import { startFixtureServer } from '../lib/fixture-server.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { UI } from '../lib/ui-contract.mjs'
 import { createHash } from 'node:crypto'
 import { build } from 'esbuild'
 
@@ -897,13 +898,13 @@ function buildGa04(base, fn, interaction) {
 
   const layout = []
   const toolbarHeight = Object.fromEntries(WIDTHS.map(width => [width, round(snapshots[width].light?.toolbar?.rect?.h ?? 0)]))
-  layout.push(layoutItem({ id: 'GA-04-L01', item: '命令条高度', design: design(30, 28), source: 'main-v2.html#L143 / narrow-v2.html#L120', measured: toolbarHeight }))
+  layout.push(layoutItem({ id: 'GA-04-L01', item: '命令条高度', design: design(UI.control.toolbar, UI.control.toolbarNarrow), source: '契约：scripts/lib/ui-contract.mjs', measured: toolbarHeight }))
   const padding = Object.fromEntries(WIDTHS.map(width => [width, parseFloat(snapshots[width].light?.toolbar?.styles?.['padding-left'] || '0')]))
-  layout.push(layoutItem({ id: 'GA-04-L02', item: '命令条水平内边距', design: design(8, 6), source: 'main-v2.html#L143 / narrow-v2.html#L120', measured: padding }))
+  layout.push(layoutItem({ id: 'GA-04-L02', item: '命令条水平内边距', design: design(10, 8), source: 'design/mockup-2026-12-10/workbench.html .cmd padding:0 10px / 窄档 padding-inline:8px', measured: padding }))
   const gap = Object.fromEntries(WIDTHS.map(width => [width, parseFloat(snapshots[width].light?.toolbar?.styles?.gap || '0')]))
-  layout.push(layoutItem({ id: 'GA-04-L03', item: '控件间距', design: design(5, 4), source: 'main-v2.html#L143 / narrow-v2.html#L120', measured: gap }))
+  layout.push(layoutItem({ id: 'GA-04-L03', item: '控件间距', design: design(6, 6), source: 'design/mockup-2026-12-10/workbench.html .cmd gap:6px（两档同值）', measured: gap }))
   const actionHeight = action('explain', 'height')
-  layout.push(layoutItem({ id: 'GA-04-L04', item: '文本动作高度', design: design(25, 24), source: 'main-v2.html#L24,L144 / narrow-v2.html#L21,L121', measured: actionHeight }))
+  layout.push(layoutItem({ id: 'GA-04-L04', item: '文本动作高度', design: design(UI.control.action, UI.control.inline), source: '契约：scripts/lib/ui-contract.mjs', measured: actionHeight }))
   const labelVisible = Object.fromEntries(WIDTHS.map(width => [width, !!(snapshots[width].light?.actions?.format?.text && snapshots[width].light?.actions?.save?.text && snapshots[width].light?.actions?.clear?.text)]))
   layout.push(boolItem({ id: 'GA-04-L05', item: '格式化/保存/清空 文本标签可见（设计为文本按钮）', design: '三个动作显示文字标签', source: 'main-v2.html#L723–728 / narrow-v2.html#L456–460', measured: labelVisible, note: '实测为纯图标按钮（仅 aria-label），设计稿为文本按钮。' }))
   const formatWidth = action('format', 'width')
@@ -911,7 +912,7 @@ function buildGa04(base, fn, interaction) {
   const separatorCount = Object.fromEntries(WIDTHS.map(width => [width, snapshots[width].light?.toolbar?.separators?.length ?? 0]))
   layout.push(layoutItem({ id: 'GA-04-L07', item: '分组分隔线数量', design: design(2, 2), source: 'main-v2.html#L155 / narrow-v2.html#L126', measured: separatorCount, note: '设计在动作组之间有两处分隔线。' }))
   const pickerHeight = Object.fromEntries(WIDTHS.map(width => [width, round(snapshots[width].light?.pickers?.schema?.rect?.h ?? 0)]))
-  layout.push(layoutItem({ id: 'GA-04-L08', item: 'picker 高度', design: design(25, 24), source: 'main-v2.html#L158 / narrow-v2.html#L132', measured: pickerHeight }))
+  layout.push(layoutItem({ id: 'GA-04-L08', item: 'picker 高度', design: design(UI.control.picker, UI.control.inline), source: '契约：scripts/lib/ui-contract.mjs', measured: pickerHeight }))
   const pickerPadding = Object.fromEntries(WIDTHS.map(width => [width, parseFloat(snapshots[width].light?.pickers?.schema?.styles?.['padding-left'] || '0')]))
   layout.push(layoutItem({ id: 'GA-04-L09', item: 'picker 水平内边距', design: design(6, 5), source: 'main-v2.html#L158 / narrow-v2.html#L132', measured: pickerPadding }))
   const pickerMax = Object.fromEntries(WIDTHS.map(width => [width, parseFloat(snapshots[width].light?.pickers?.schema?.styles?.['max-width'] || '0')]))

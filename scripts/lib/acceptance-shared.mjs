@@ -100,7 +100,7 @@ export const TOAST_FIXED_TARGETS = [
 
 /** 网格可视区允许相交，但不得盖列头 / 滚动条，且 toast 必须可关闭。 */
 export const TOAST_GRID_TARGET = { id: 'LA-02.4', label: '结果网格可视区', selector: '.db-query-result-grid .db-grid-scroll' }
-/** toast 底边距视口底 = 状态栏 21 + 页脚 25 + 查找条 26 + 8。 */
+/** toast 底边距视口底沿用 80（状态栏 + 页脚 + 查找条 + 间距的近似值，容差 1；判定只看是否遮挡）。 */
 export const TOAST_BOTTOM_OFFSET = 80
 export const TOAST_BOTTOM_TOLERANCE_PX = 1
 

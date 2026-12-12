@@ -32,13 +32,15 @@
  */
 import { runModule } from './_runner.mjs'
 import { createWorkbenchFixture, fixtureConnection } from '../lib/acceptance-shared.mjs'
+import { UI } from '../lib/ui-contract.mjs'
 
-const TABS = { strip: 26, tab: 26, close: 20, dirty: 5 }
+// 刻度与左栏宽度取自 scripts/lib/ui-contract.mjs（唯一真源），不在本文件写死。
+const TABS = UI.tabs
 const SPLIT = { line: 4, grip: 26, gripThickness: 2 }
-const STATUS = { height: 21, font: 12, gap: 10 }
+const STATUS = UI.status
 const RAIL = { width: 40, tolerance: 3 }
-// 左栏外宽随档位变化：>1024 内容 180 + 5 gutter + 15 滚动槽 + 1 边框 = 201；<=1024 内容 176 → 197。
-const SIDEBAR = { wide: 201, compact: 197 }
+// 左栏外宽随档位变化：内容宽 + 5 gutter + 15 滚动槽 + 1 边框。
+const SIDEBAR = { wide: UI.sidebar.wide, compact: UI.sidebar.compact }
 // 右栏面板 264 为权威设计值（main-v2 L310 `.rail{width:264px}`）；320 无设计出处，已作废（D-9A 关闭）。
 const DOCK = { panel: 264, drawer: 280, compactMax: 760 }
 
@@ -175,8 +177,8 @@ export const checks = [
   {
     id: 'V2 页签间距与文字内边距',
     dim: 'layout',
-    expected: '页签 gap 2、页签文字左右内边距 8',
-    designRef: 'main-v2 L91-96',
+    expected: `页签 gap ${TABS.gap}、页签文字左右内边距 ${TABS.padX}（design/mockup-2026-12-10/workbench.html .etab{padding:0 10px}）`,
+    designRef: 'design/mockup-2026-12-10/workbench.html#L73 .etab',
     async run({ page }) {
       await focusWorkspace(page)
       const m = await page.evaluate(([stripSelector]) => {
@@ -190,7 +192,7 @@ export const checks = [
         return { gap: parseFloat(style.columnGap), paddingLeft: parseFloat(tabStyle.paddingLeft), paddingRight: parseFloat(tabStyle.paddingRight) }
       }, [OUTER_STRIP])
       if (!m) return { pass: false, actual: null, expected: '页签条存在' }
-      return ok(m.gap === 2 && m.paddingLeft === 8 && m.paddingRight === 8, m, { gap: 2, paddingLeft: 8, paddingRight: 8 })
+      return ok(m.gap === TABS.gap && m.paddingLeft === TABS.padX && m.paddingRight === TABS.padX, m, { gap: TABS.gap, paddingLeft: TABS.padX, paddingRight: TABS.padX })
     },
   },
   {
