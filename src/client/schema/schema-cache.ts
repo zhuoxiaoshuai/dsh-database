@@ -33,6 +33,19 @@ const DEFAULT_EMIT_COALESCE_MS = 120
 /** 后台补全重试上限：同一批统计 / 同一张表的列结构最多尝试 3 次，之后把错误留在状态里。 */
 const COMPLETION_ATTEMPTS = 3
 const COLUMN_RETRY_MS = 400
+/** 数组结果没有 stale 字段：用不可枚举标记把服务端快照身份带到 LoadState。 */
+const STALE_MARK = Symbol('catalog-stale')
+
+function markStale<T>(value: T): T {
+  if (value && typeof value === 'object') Object.defineProperty(value, STALE_MARK, { value: true, configurable: true })
+  return value
+}
+
+function isStaleValue(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  if ((value as Record<symbol, unknown>)[STALE_MARK] === true) return true
+  return (value as { stale?: unknown }).stale === true
+}
 
 export class SchemaCache {
   #schemas = new Map<string, LoadState<Record<string, unknown>[]>>()
@@ -279,6 +292,13 @@ export class SchemaCache {
       columnsReady,
     }
   }
+  /** 已有内容的库：刷新目录时按这些库逐层刷新；首载在飞的库不打断，未展开的库不额外发请求。 */
+  loadedSchemas(connection: Connection): string[] {
+    const prefix = this.#tablesKey(connection, '')
+    const names: string[] = []
+    for (const [key, entry] of this.#tables) if (key.startsWith(prefix) && entry.value !== undefined) names.push(key.slice(prefix.length))
+    return names
+  }
   #enqueue(connection: Connection, key: string, work: (signal: AbortSignal) => Promise<void>): void {
     if (this.#retired.has(this.#generationKey(connection))) return
     const queued = this.#jobs.find(job => job.key === key)
@@ -381,7 +401,7 @@ export class SchemaCache {
     task.promise=work(controller.signal,epoch).then(value=>{
       this.#throwIfAborted(controller.signal)
       if(map.get(key)?.task!==task)throw Object.assign(new Error('目录请求已失效。'),{name:'AbortError'})
-      map.set(key,{status:'ready',value,epoch});notify();return value
+      map.set(key,{status:'ready',value,epoch,...(isStaleValue(value)?{stale:true}:{})});notify();return value
     }).catch(error=>{
       if(map.get(key)?.task===task){
         // 失败/中止只能附加错误：永远保留当前已渲染的值，绝不清空或回退成更旧的快照。
@@ -405,10 +425,12 @@ export class SchemaCache {
     const key=this.#generationKey(connection)
     return this.#load(this.#schemas,key,options,'无法读取数据库列表',async signal=>{
       const items:Record<string,unknown>[]=[]
+      let stale=false
       for(let offset=0;offset<=SQL_CATALOG_MAX_OFFSET;offset+=100){
         const page=await this.#fetchCatalog(connection,{kind:'schemas',offset,refresh:options.refresh&&offset===0,background:options.background},signal)
+        if(page.stale===true)stale=true
         items.push(...(page.items||[]));if(!page.more)break
-      }return items
+      }return stale?markStale(items):items
     })
   }
   async loadSchemaInfo(connection:Connection,schema:string,options:LoadOptions={}):Promise<CatalogResult>{
@@ -421,9 +443,11 @@ export class SchemaCache {
     const key=this.#tablesKey(connection,schema)
     return this.#load(this.#tables,key,options,'无法读取对象',async(signal,epoch)=>{
       const items:CachedTable[]=[]
+      let stale=false
       let pageIndex=0
       for(let offset=0;offset<=SQL_CATALOG_MAX_OFFSET;offset+=100){
         const page=await this.#fetchCatalog(connection,{kind:'tables',schema,offset,refresh:options.refresh&&offset===0,background:options.background},signal)
+        if(page.stale===true)stale=true
         for(const row of page.items||[]){const name=String(row.name||'');if(name)items.push({name,kind:catalogObjectKind(row.kind),comment:String(row.comment||''),record:row})}
         // 每页立即发布，表名可用时间只受首页 RTT 影响，不被后续分页拖住。
         if(this.#publishPartial(this.#tables,key,epoch,items.slice())&&(!options.quiet||options.refresh)){
@@ -431,7 +455,7 @@ export class SchemaCache {
         }
         pageIndex+=1
         if(!page.more)break
-      }return items
+      }return stale?markStale(items):items
     })
   }
   async loadColumns(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CatalogResult>{

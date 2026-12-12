@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { IconButton } from '../workspace/parts/controls/button.tsx'
+import { ResultRowDeleteButton } from '../row-delete-button.tsx'
 import { SqlPickersSlot } from '../sql-pickers-slot.tsx'
-import { Check, Download, FileJson, Pin, PinOff, Plus, Trash2, X } from 'lucide-react'
+import { Check, Download, FileJson, Pin, PinOff, Plus, X } from 'lucide-react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { SchemaCache } from '../schema/schema-cache.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../../shared/limits.ts'
@@ -35,7 +36,7 @@ export function SqlTabToolbarExtras({ bridge, connection, connections, onConnect
   </>
 }
 
-export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turnManualPage, exporting, exportAll, cancelExport, singleSelect, capabilityBusy, maintenanceReason, editLocked, capability, cell, hasEdits, addRow, deleteSelected, save, discardEdits, uncertainSave, gridHint }: {
+export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turnManualPage, exporting, exportAll, cancelExport, singleSelect, capabilityBusy, maintenanceReason, editLocked, capability, hasEdits, addRow, save, discardEdits, uncertainSave, gridHint }: {
   pagedResult?: { message?: string; truncated?: boolean }
   busy: boolean
   saving: boolean
@@ -49,11 +50,9 @@ export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turn
   capabilityBusy: boolean
   maintenanceReason?: string
   editLocked: boolean
-  capability?: { canInsert?: boolean; canDelete?: boolean }
-  cell?: { row: number; col: number }
+  capability?: { canInsert?: boolean; canDelete?: boolean; deleteReason?: string }
   hasEdits: boolean
   addRow(): void
-  deleteSelected(): void
   save(): void
   discardEdits(): void
   uncertainSave: { current: boolean }
@@ -80,9 +79,7 @@ export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turn
     <IconButton data-db-action="row-add" label="新增行" disabled={editLocked || !capability?.canInsert} onClick={() => void addRow()}>
       <Plus size={14} strokeWidth={1.7} aria-hidden="true" />
     </IconButton>
-    <IconButton data-db-action="row-delete" label="删除行" disabled={editLocked || !capability?.canDelete || cell == null || cell.row < 0} onClick={() => void deleteSelected()}>
-      <Trash2 size={14} strokeWidth={1.7} aria-hidden="true" />
-    </IconButton>
+    <ResultRowDeleteButton extraDisabled={editLocked || !capability?.canDelete} hint={capability?.deleteReason || maintenanceReason} />
     <IconButton data-db-action="row-save" label="保存修改" disabled={editLocked || !hasEdits} onClick={() => void save()}>
       <Check size={14} strokeWidth={1.7} aria-hidden="true" />
     </IconButton>

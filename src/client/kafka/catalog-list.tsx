@@ -5,7 +5,7 @@ import { DbTable } from '../workspace/parts/layout/db-table.tsx'
 import { ObjectListShell, type ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
 import { SearchField } from '../workspace/parts/controls/search-field.tsx'
 import { ResourceStatus } from '../workspace/parts/feedback/resource-status.tsx'
-import { kafkaHealthTone, kafkaStateTone } from './group-summary.ts'
+import { kafkaHealthTone, kafkaLowerBound, kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
 import { kafkaInternalTopic } from './describe.ts'
 import { useKafkaCatalogStats } from './catalog-stats.ts'
 
@@ -93,39 +93,48 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
   const rowsNow = dataMode === mode ? visible : []
   const total = dataMode === mode ? nodes.length : 0
   const topics = mode === 'topics'
-  const counter = `${rowsNow.length}/${total} 个${topics ? ' Topic' : '组'}${next ? '+' : ''}`
+  // 计数紧跟标题（style.css 里把标题的 flex:1 收掉），名词由标题承担，
+  // 这里只留「已显示/总数」，避免出现「Topic 24/24 个 Topic」的重复。
+  const counter = `${rowsNow.length}/${total}${next ? '+' : ''}`
   const open = (node: ExplorerNode) => { setPicked(node.ref); onOpen(node) }
   // 两种分类共用同一张表、同一套列槽位（名称 40% / 状态 14% / 数量 14% / 数量 14% / 积压 18%），
   // 切分类只是换数据：列边界、行高、表头位置都不动。
+  // 积压 = 该分组下各分区 Lag 之和；数据不完整时统一显示 ≥N（已知下限），无从判定显示 -
   const lagCell = (stat?: { lag: string | null; partial?: boolean }) => {
     if (!stat) return <span className="db-muted">{stats.busy ? '…' : '-'}</span>
-    if (stat.lag == null) return <span className="db-muted">-</span>
-    const value = `${stat.lag}${stat.partial ? '+' : ''}`
-    return stat.lag !== '0' && stat.lag !== ''
-      ? <span className="db-kafka-lag-chip">{value}</span>
-      : <span className="db-kafka-lag-zero">{value}</span>
+    const text = kafkaLowerBound(stat.lag, !stat.partial)
+    if (text === '-') return <span className="db-muted">-</span>
+    return text === '0'
+      ? <span className="db-kafka-lag-zero">0</span>
+      : <span className="db-kafka-lag-chip" title={stat.partial ? `部分分区未读到，已知下限 ${stat.lag}。` : undefined}>{text}</span>
   }
+  // 列宽：名称吃剩余、度量列钉死像素。原先全用百分比（40/14/14/14/18），
+  // 在 1600px 宽窗口下「分区/副本」会各长到 200px+，一列只有一个两位数，扫读时要横移眼睛。
   const columns = topics ? [
-    { key: 'title', title: 'Topic', width: '40%', render: (node: ExplorerNode) => <span>{node.title}{kafkaInternalTopic(node.title) && <span className="db-kafka-catalog-tag">系统</span>}</span> },
-    { key: 'health', title: '健康', width: '14%', render: (node: ExplorerNode) => <ResourceStatus tone={kafkaHealthTone(node.metadata?.health)}>{String(node.metadata?.health ?? '未知')}</ResourceStatus> },
-    { key: 'partitions', title: '分区', width: '14%', align: 'right' as const, render: (node: ExplorerNode) => <span className="db-num">{String(node.metadata?.partitionCount ?? '-')}</span> },
-    { key: 'replication', title: '副本', width: '14%', align: 'right' as const, render: (node: ExplorerNode) => <span className="db-num">{String(node.metadata?.replicationFactor ?? '-')}</span> },
+    { key: 'title', title: 'Topic', width: 'auto', render: (node: ExplorerNode) => <span>{node.title}{kafkaInternalTopic(node.title) && <span className="db-kafka-catalog-tag">系统</span>}</span> },
+    // 24 行全「正常」时不再画 24 个同色药丸：正常用弱化纯文本，异常才用彩色徽章
+    { key: 'health', title: '健康', width: '84px', render: (node: ExplorerNode) => {
+      const health = String(node.metadata?.health ?? '未知')
+      return health === '正常' ? <span className="db-muted">正常</span> : <ResourceStatus tone={kafkaHealthTone(node.metadata?.health)}>{health}</ResourceStatus>
+    } },
+    { key: 'partitions', title: '分区', width: '76px', align: 'right' as const, render: (node: ExplorerNode) => <span className="db-num">{String(node.metadata?.partitionCount ?? '-')}</span> },
+    { key: 'replication', title: '副本', width: '76px', align: 'right' as const, render: (node: ExplorerNode) => <span className="db-num">{String(node.metadata?.replicationFactor ?? '-')}</span> },
     // 积压 = 该 Topic 上所有关联消费组的分区 Lag 之和；数据不完整时带 +（已知下限）
-    { key: 'lag', title: <span title="该 Topic 上所有关联消费组的积压合计；数据不完整时带 +，表示已知下限。">积压</span>, width: '18%', align: 'right' as const, render: (node: ExplorerNode) => lagCell(stats.topics[node.title]) },
+    { key: 'lag', title: <span title="该 Topic 上所有关联消费组的积压合计；数据不完整时显示 ≥N（已知下限），无从判定显示 -。">积压</span>, width: '104px', align: 'right' as const, render: (node: ExplorerNode) => lagCell(stats.topics[node.title]) },
   ] : [
-    { key: 'title', title: '消费组', width: '40%', render: (node: ExplorerNode) => <span>{node.title}</span> },
-    { key: 'state', title: '状态', width: '14%', render: (node: ExplorerNode) => <ResourceStatus tone={kafkaStateTone(node.metadata?.state)}>{String(node.metadata?.state ?? '未知')}</ResourceStatus> },
-    { key: 'members', title: <span title="活跃成员数 · 总成员数；活跃 = 在线且当前持有分区。">成员</span>, width: '14%', align: 'right' as const, render: (node: ExplorerNode) => {
+    { key: 'title', title: '消费组', width: 'auto', render: (node: ExplorerNode) => <span>{node.title}</span> },
+    { key: 'state', title: '状态', width: '96px', render: (node: ExplorerNode) => <ResourceStatus tone={kafkaStateTone(node.metadata?.state)} title={String(node.metadata?.state ?? '')}>{kafkaStateLabel(node.metadata?.state)}</ResourceStatus> },
+    { key: 'members', title: <span title="活跃成员数 · 总成员数；活跃 = 在线且当前持有分区。">成员</span>, width: '96px', align: 'right' as const, render: (node: ExplorerNode) => {
       const stat = stats.groups[node.title]
       const listed = Number(node.metadata?.members)
       const members = stat?.members ?? (Number.isFinite(listed) ? listed : null)
       return <span className="db-num">{members != null ? `${stat?.active ?? '-'}·${members}` : (stats.busy ? '…' : '-')}</span>
     } },
-    { key: 'topics', title: <span title="该组消费的 Topic 数量。">Topic 数</span>, width: '14%', align: 'right' as const, render: (node: ExplorerNode) => {
+    { key: 'topics', title: <span title="该组消费的 Topic 数量。">Topic 数</span>, width: '88px', align: 'right' as const, render: (node: ExplorerNode) => {
       const stat = stats.groups[node.title]
       return <span className="db-num">{stat ? String(stat.topics) : (stats.busy ? '…' : '-')}</span>
     } },
-    { key: 'lag', title: <span title="该组在全部 Topic 上的积压合计；数据不完整时带 +。">积压</span>, width: '18%', align: 'right' as const, render: (node: ExplorerNode) => lagCell(stats.groups[node.title]) },
+    { key: 'lag', title: <span title="该组在全部 Topic 上的积压合计；数据不完整时显示 ≥N（已知下限），无从判定显示 -。">积压</span>, width: '104px', align: 'right' as const, render: (node: ExplorerNode) => lagCell(stats.groups[node.title]) },
   ]
   const noun = topics ? 'Topic' : '消费组'
   // 回车把词交给服务端，同时清掉本地过滤，避免两个条件叠在一起。
@@ -144,7 +153,7 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
     activeTab={mode}
     onTab={id => onCategory?.(id as Mode)}
     tools={<SearchField label={`筛选 ${noun} 列表`} value={filter} onChange={setFilter} onSubmit={submitSearch}
-      placeholder={`筛选 ${noun}（回车在服务端搜索）`} clearLabel="清空筛选"/>}
+      placeholder={`筛选 ${noun}`} title={`筛选 ${noun}：输入即时过滤已加载的行，回车在服务端全量搜索`} clearLabel="清空筛选"/>}
     actions={[{ id: 'refresh', label: busy ? '刷新中…' : '刷新', disabled: busy, onClick: refresh }]}
     warning={warning || undefined}
     error={error || undefined}

@@ -57,7 +57,7 @@ export function SchemaTreeNode({
   const tablesRefreshing = !!status?.refreshing
   const tablesStale = !!status?.stale
   const tablesLoading = status?.status === 'loading' || tablesRefreshing
-  const loadingLabel = tablesStale ? '显示缓存数据，正在刷新' : '正在读取表和视图'
+  const loadingLabel = tablesRefreshing ? '显示缓存数据，正在刷新' : tablesStale ? '显示缓存数据' : '正在读取表和视图'
   // 刷新失败时保留已渲染内容，但要明确告知可能过期，并提供重试入口。
   const tablesError = status?.status === 'error' ? (status.value ? `未能刷新，以下内容可能已过期。${status.error || ''}` : status.error || '') : ''
   const live = !!connection.live && !historical
@@ -129,7 +129,7 @@ export function SchemaTreeNode({
       onContextMenu={event => openMenu(event, `${name} · 表`)}
       row={<>
         <span className="db-tree-mark">
-          <TreeTypeIcon loading={tablesExpanded && tablesLoading} loadingLabel={tablesStale ? '显示缓存数据，正在刷新表' : '正在读取表'}>
+          <TreeTypeIcon loading={tablesExpanded && tablesLoading} loadingLabel={tablesRefreshing ? '显示缓存数据，正在刷新表' : tablesStale ? '显示缓存数据' : '正在读取表'}>
             <SolidTable size={14} className="db-tree-icon db-tree-icon-table" />
           </TreeTypeIcon>
         </span>
@@ -138,6 +138,8 @@ export function SchemaTreeNode({
     >
       {tables.map(table => tableNode(table, 'table'))}
       {tablesLoading && !tables.length && <p className="db-muted db-tree-hint">正在读取表…</p>}
+      {/* 缓存快照（重连/落盘恢复）不会自动重读：明确标出可能过期，并给同一行的刷新入口。 */}
+      {tablesStale && !tablesLoading && !tablesError && <TreeRetryHint text="显示上次读取的目录，可能已过期。" onRetry={refresh} action="刷新" />}
       {tablesError && <TreeRetryHint text={tablesError} onRetry={() => { void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {}) }} />}
       {!searching && !tablesLoading && !tablesError && !tables.length && <p className="db-muted db-tree-hint">没有匹配的表</p>}
     </TreeBranch>

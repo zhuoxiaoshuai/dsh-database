@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react'
+import { Search } from 'lucide-react'
 import { SqlCmdBar } from './sql-cmdbar.tsx'
 import { SqlEditor } from './editor.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
@@ -188,7 +189,8 @@ export function SqlRunWorkspace({
       onClear={handleClear}
     />
     {formatError && <span className="db-error" role="alert">{formatError}</span>}
-    {toolbarExtra}
+    {/* 环境（连接 › 库 › 表）与模板统一靠右：动作永远从左边起，右侧不随动作数量左右跳。 */}
+    {toolbarExtra && <div className="db-sql-toolbar-scope">{toolbarExtra}</div>}
     {actions.ai && ai && <AiControlBar saveState={ai.saveState} pending={ai.pending} controller={ai.controller} connectionName={ai.connectionName} target={ai.target} onTakeover={ai.onTakeover} onReturnAi={ai.onReturnAi} />}
     {toolbarEnd}
   </div>
@@ -198,7 +200,11 @@ export function SqlRunWorkspace({
       className={className}
       resultKey={resultKey}
       toolbar={toolbar}
-      editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} /></div>{editorExtra}</>}
+      editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} />
+        {/* 查找入口收到编辑器右下角：命令条保持干净，Ctrl+F 之外仍有可点入口。 */}
+        <button type="button" className="db-editor-find" aria-label="查找" title="查找（Ctrl+F）" onClick={() => formatRef.current?.openSearch()}>
+          <Search size={12} strokeWidth={1.7} aria-hidden="true" /><kbd>Ctrl F</kbd>
+        </button></div>{editorExtra}</>}
       result={resultFrame}
       resultHint={resultHint}
       resultOpen={controlledOpen}

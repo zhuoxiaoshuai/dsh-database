@@ -19,6 +19,7 @@ import { useWorkbenchTheme } from '../parts/theme/use-workbench-theme.ts'
 import {DialogFrame} from '../parts/overlay/dialog-frame.tsx'
 import {Button} from '../parts/controls/button.tsx'
 import { connectionMoveFromArrangement, removeConnectionFolder } from './connection-tree-model.ts'
+import { mergeRecentDialects, parseRecentDialects, pushRecentDialect, RECENT_DIALECTS_KEY } from './recent-dialects.ts'
 
 function ensureStyle(): void {
   // 样式注入已抽到 style-runtime，对话里的结果卡片也会调用同一份。
@@ -85,22 +86,27 @@ function deleteCopy(targets: { connections: Connection[]; folders: ConnectionFol
   }
 }
 
+/** 新建连接选择页「最近使用过的」的本地历史键：记录真正用过（连上/打开/新建）的方言。 */
+const readStoredRecentDialects = () => {
+  try { return parseRecentDialects(window.localStorage.getItem(RECENT_DIALECTS_KEY)) } catch { return [] }
+}
+
 export function DatabaseWorkspace({ conversationId, visible = true, preview = false, windowMode = false, onActive, onDialogChange, bridge: bridgeOverride }: Props): React.ReactElement {
   ensureStyle()
   const [connections, setConnections] = useState<Connection[]>([])
   const connectionsRef = useRef(connections); connectionsRef.current = connections
-  /** 新建连接选择页的“最近使用过的”：按连接列表倒序去重，最多 4 个类型。 */
-  const recentDialects = useMemo(() => {
-    const seen = new Set<Connection['dialect']>()
-    const list: Connection['dialect'][] = []
-    for (const row of [...connections].reverse()) {
-      if (seen.has(row.dialect)) continue
-      seen.add(row.dialect)
-      list.push(row.dialect)
-      if (list.length >= 4) break
-    }
-    return list
-  }, [connections])
+  /** 真实使用顺序（最近在前）；只存方言，最多 8 条，跨会话保留。 */
+  const [usedDialects, setUsedDialects] = useState<Connection['dialect'][]>(readStoredRecentDialects)
+  const markDialectUsed = useCallback((dialect: Connection['dialect']) => {
+    setUsedDialects(previous => {
+      const next = pushRecentDialect(previous, dialect)
+      if (next === previous) return previous
+      try { window.localStorage.setItem(RECENT_DIALECTS_KEY, JSON.stringify(next)) } catch { /* 历史只影响排序，写不进去也照常工作 */ }
+      return next
+    })
+  }, [])
+  /** 新建连接选择页的“最近使用过的”：先按真实使用历史，再补连接列表倒序，去重取前 4。 */
+  const recentDialects = useMemo(() => mergeRecentDialects(usedDialects, connections), [usedDialects, connections])
   const workbenchSaves = useRef(new Map<string, { revision: number; state: { confirmed?: ConnectionWorkbench; pending?: Promise<void> } }>())
   const workbenchRevision = useRef(0)
   const [folders, setFolders] = useState<ConnectionFolder[]>([])
@@ -290,7 +296,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
         try {
           const started = await bridge.startConnection({ ...connection.settings, password: '', useSavedPassword: true, rememberPassword: true }, crypto.randomUUID(), connection.id)
           if (started.failure) showToast(started.failure, 'error')
-          else applyStarted(started)
+          else { applyStarted(started); markDialectUsed(connection.dialect) }
           syncRef.current?.follow(started.connectionId)
         } catch (error) { if (alive.current) showToast(error instanceof Error ? error.message : '无法连接。', 'error') }
         finally { endBusy(connection.id) }
@@ -299,6 +305,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       setForm({ editing: connection }); return
     }
     rememberActive(connection.id)
+    markDialectUsed(connection.dialect)
   }
   const cancel = async (id: string) => {
     const operation = connections.find(row => row.id === id)?.lifecycle
@@ -370,7 +377,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     setToast(undefined)
     const copied = await copyText(command)
     if (!alive.current) return
-    showToast(copied ? '已复制连接命令，可粘贴到连接表单的「连接命令或连接串」解析填入。' : '复制失败，请检查剪贴板权限。', copied ? 'ok' : 'error')
+    showToast(copied ? '已复制导入命令，可粘贴到连接表单的「导入命令」解析填入。' : '复制失败，请检查剪贴板权限。', copied ? 'ok' : 'error')
   }
   /** 新建表单不带 folderId，建好后只提交这一行的归位变化。 */
   const placeInFolder = async (connectionId: string, folderId?: string) => {
@@ -402,6 +409,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     setForm(undefined)
     if (connection.passwordWarning) showToast(connection.passwordWarning, 'info')
     else showToast(editing ? `已更新连接 ${connection.name} · ${connection.version}` : `已加入连接列表 · 已连接 ${connection.name} · ${connection.version}`, 'ok')
+    markDialectUsed(connection.dialect)
     await placeInFolder(connection.id, folderId)
   }
   const patchWorkbench = useCallback((id: string, patch: ConnectionWorkbench) => {
@@ -488,6 +496,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     if (!connection) return false
     // Switching retains drafts and running work.
     rememberActive(connection.id)
+    markDialectUsed(connection.dialect)
     return true
   }
   const toastIcon = toast?.kind === 'error' ? <CircleAlert size={16} /> : toast?.kind === 'ok' ? <Check size={15} /> : <Info size={15} />

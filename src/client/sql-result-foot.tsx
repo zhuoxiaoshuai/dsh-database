@@ -26,11 +26,11 @@ export function resultFoot({ result, pane, busy, steps, activeStep }: {
     : undefined
   const summary = result && pane === 'result'
     ? <span>{result.columns.length
-        // 自动分页结果只代表当前页，用「本页 N 行 · 第 X 页」避免被误读成总行数。
+        // 页脚只留「本次结果有几行」这一件事：页号交给分页器、耗时交给状态栏，避免同一屏重复三遍。
         ? result.paged
-          ? `本页 ${result.rows.length} 行 · 第 ${(result.page ?? 0) + 1} 页 · ${result.elapsedMs} ms`
-          : `共 ${result.rows.length} 行 · ${result.elapsedMs} ms${result.truncated ? ' · 已截断' : ''}`
-        : (result.message || `${result.elapsedMs} ms`)}</span>
+          ? `本页 ${result.rows.length} 行`
+          : `共 ${result.rows.length} 行${result.truncated ? ' · 已截断' : ''}`
+        : (result.message || '')}</span>
     : busy
       ? <span className="db-muted" role="status">{formatSqlBatchStatus(steps, true) || '正在执行…'}</span>
       : undefined

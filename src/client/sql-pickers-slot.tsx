@@ -30,31 +30,35 @@ export function SqlPickersSlot({
   onInsert(text: string): void
 }) {
   const switchable = (connections || []).filter(item => item.live)
+  const connectionPicker = onConnectionChange && switchable.length > 1 ? <SearchSelect
+    value={connection.name}
+    options={switchable.map(item => item.name)}
+    onPick={name => {
+      const next = switchable.find(item => item.name === name)
+      if (next && next.id !== connection.id) onConnectionChange(next.id)
+    }}
+    placeholder="连接"
+    ariaLabel="切换连接"
+    className="db-connection-picker"
+    menuWidth={186}
+    keysHint={`${switchable.length} 个连接 · 输入可过滤`}
+    leadingIcon={<Server className="db-picker-icon" size={11} aria-hidden="true" />}
+    trailingIcon={<ChevronDown className="db-picker-caret" size={10} aria-hidden="true" />}
+  /> : null
+  const schemaTablePicker = connection.live && schema ? <SqlToolbarSchemaTable
+    connection={connection}
+    schema={schema}
+    schemas={schemas}
+    cache={cache}
+    onSchemaChange={onSchemaChange}
+    picked={picked}
+    onPickTable={onPickTable}
+  /> : null
   return <>
-    {onConnectionChange && switchable.length > 1 ? <SearchSelect
-      value={connection.name}
-      options={switchable.map(item => item.name)}
-      onPick={name => {
-        const next = switchable.find(item => item.name === name)
-        if (next && next.id !== connection.id) onConnectionChange(next.id)
-      }}
-      placeholder="连接"
-      ariaLabel="切换连接"
-      className="db-connection-picker"
-      menuWidth={186}
-      keysHint={`${switchable.length} 个连接 · 输入可过滤`}
-      leadingIcon={<Server className="db-picker-icon" size={11} aria-hidden="true" />}
-      trailingIcon={<ChevronDown className="db-picker-caret" size={10} aria-hidden="true" />}
-    /> : null}
-    {connection.live && schema ? <SqlToolbarSchemaTable
-      connection={connection}
-      schema={schema}
-      schemas={schemas}
-      cache={cache}
-      onSchemaChange={onSchemaChange}
-      picked={picked}
-      onPickTable={onPickTable}
-    /> : null}
+    {/* 连接 › 库 › 表 共用一层边框：三段是一条路径，不是三个并列控件（设计 2026-12-12）。 */}
+    {connectionPicker || schemaTablePicker
+      ? <span className="db-scope-capsule">{connectionPicker}{schemaTablePicker}</span>
+      : null}
     {bridge.templates ? <SqlToolbarTemplatePicker
       bridge={bridge}
       connectionId={connection.id}

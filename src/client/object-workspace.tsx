@@ -12,6 +12,7 @@ import { isBinaryCell, type DataGridHandle } from './data-grid.tsx'
 import { UnknownGridNotice } from './sql/unknown-grid-notice.tsx'
 import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
 import { QueryResultGrid } from './query-result-grid.tsx'
+import { ResultRowDeleteButton } from './row-delete-button.tsx'
 import { ConfirmWriteDialog } from './confirm-write-dialog.tsx'
 import { executeDmlOp } from './execute-dml.ts'
 import { useGridSave } from './sql/use-grid-save.ts'
@@ -22,6 +23,8 @@ import { indexRowsFromCatalog } from './catalog-indexes.ts'
 import { gridDraftOperations, commitCellChange, rowKey as gridRowKey, rowObject, selectedCellValue as gridSelectedCellValue } from './editable-grid-state.ts'
 import { ResultExportButtons } from './results.tsx'
 import { StructureForm } from './structure-form.tsx'
+import { CsvImportDialog } from './csv-import-dialog.tsx'
+import { batchSizeFor, type CsvImportColumn } from './csv-import.ts'
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import { clientWorkspaceDescriptor } from '../shared/data-sources/registry.ts'
 import { type MaintenanceCapability } from '../shared/maintenance-capability.ts'
@@ -76,11 +79,14 @@ export function ObjectWorkspace({
   const [capabilityBusy, setCapabilityBusy] = useState(false)
   const [capability, setCapability] = useState<MaintenanceCapability>()
   const [structureOpen, setStructureOpen] = useState(false)
+  const [csvOpen, setCsvOpen] = useState(false)
 
   const [changed, setChanged] = useState<Record<string, Record<string, string | null>>>({})
   const [draftRows, setDraftRows] = useState<{ id: string; values: Record<string, string | null> }[]>([])
   const [selected, setSelected] = useState<{ row: number; col: number }>()
   const [editing, setEditing] = useState<{ row: number; col: number }>()
+  // 编辑框里已改但还没提交的值：让页脚保存/撤销在输入过程中就可用，不必先点出单元格。
+  const [editingDirty, setEditingDirty] = useState(false)
   const [dataPane, setDataPane] = useState<QueryResultPane>('result')
   const running = useRef<AbortController | null>(null)
   const requestSequence = useRef(0)
@@ -110,12 +116,14 @@ export function ObjectWorkspace({
     if (!result) return ''
     return gridRowKey(result, keys, row, index)
   }
-  const hasUnsaved = () => Object.keys(changed).length > 0 || draftRows.length > 0
-  const dirty = Object.keys(changed).length > 0 || draftRows.length > 0
+  const hasUnsaved = () => Object.keys(changed).length > 0 || draftRows.length > 0 || editingDirty
+  const dirty = Object.keys(changed).length > 0 || draftRows.length > 0 || editingDirty
   const { confirm, confirmation } = useWorkbenchConfirm()
   const confirmLeave = () => confirm({ title: '放弃对象修改', body: '表数据有未保存更改，确定关闭页签？', confirmLabel: '放弃修改' })
   useNavigationGuard(navigationId || `object:${viewIdentity}`, dirty, confirmLeave, connection.id)
   useEffect(() => { onDirty?.(dirty) }, [dirty])
+  // 编辑结束（提交/取消/结果失效）后由网格上报 false；这里兜底，防止 editing 被外部清空时残留。
+  useEffect(() => { if (!editing) setEditingDirty(false) }, [editing])
   const guardUnsaved = () => {
     if (!hasUnsaved()) return false
     setHint('有未保存的修改，请先保存或撤销后再刷新、筛选、排序或翻页。')
@@ -246,6 +254,7 @@ export function ObjectWorkspace({
     setMaintenanceReason('')
     setCapabilityBusy(false)
     setStructureOpen(false)
+    setCsvOpen(false)
   }, [connection.id, connection.generation, schema, table])
   useEffect(()=>{
     const saved=memory.value
@@ -365,19 +374,72 @@ export function ObjectWorkspace({
       failure: error => setHint(error instanceof Error ? error.message : '保存失败'),
     })
   }
-  const removeRow = async () => {
+  /** 删除选区行：数据行逐条生成 DELETE，草稿行只在本地移除；单行与多行共用这一条路径。 */
+  const removeRows = async (rows: number[]) => {
     if (!ownsResult()) return
     if (uncertainSave.current) return
-    if (!result || selected === undefined || selected.row < 0 || !capability?.canDelete) return
+    if (!result || !capability?.canDelete || !rows.length) return
+    const draftIndexes = [...new Set(rows.filter(row => row < 0).map(row => -row - 1))].sort((a, b) => b - a)
+    const targets = [...new Set(rows.filter(row => row >= 0 && row < result.rows.length))].sort((a, b) => a - b)
+    // 与宿主单次 100 行的影响上限对齐：多选整页时先拦截，避免发到一半才失败。
+    if (targets.length > 100) { setHint('一次最多删除 100 行，请分页选择。'); return }
+    if (!targets.length) {
+      if (draftIndexes.length) setDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
+      return
+    }
+    // 对象页保存后会整页重查：删除数据行若与其它未保存修改混在一起，那些修改会无声消失。
+    if (Object.keys(changed).length || draftRows.length) {
+      setHint('有未保存的修改，请先保存或撤销后再删除行。')
+      return
+    }
     const gate = await ensureMaintenance()
     if (!gate.ok) { setHint(gate.reason); return }
     const epoch = resultEpoch.current
-    gridSave.prepare([{ kind: 'delete', values: {}, original: rowObject(result.columns, result.rows[selected.row]) }], () => ownsResult(epoch))
+    const prepared = gridSave.prepare(targets.map(row => ({ kind: 'delete' as const, values: {}, original: rowObject(result.columns, result.rows[row]) })), () => ownsResult(epoch))
+    if (prepared && draftIndexes.length) setDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
   }
   const catalogIdentityColumns = (detail?.columns || []).filter(isGeneratedColumn).map(column => String(column.name))
   const identityColumns = capability?.identityColumns?.length ? capability.identityColumns : catalogIdentityColumns
   const editableColumns = capability?.columns.filter(column => column.editable).map(column => column.resultColumn)
   const insertableColumns = capability?.columns.filter(column => column.sourceColumn && (capability.insertColumns || []).includes(column.sourceColumn)).map(column => column.resultColumn)
+  // CSV 导入只在可写、可新增、且方言支持单条多行 INSERT 时出现；Oracle 两族保持关闭。
+  const canImportCsv = writable && !!bridge.maintenance && !!capability?.canInsert
+    && dialectCapabilities(connection.dialect).supportsBatchInsert === true
+  const csvColumns = useMemo<CsvImportColumn[]>(() => {
+    const catalog = new Map((detail?.columns || []).map(column => [String(column.name), column]))
+    const allowed = new Set(capability?.insertColumns || [])
+    const identity = new Set(capability?.identityColumns || [])
+    const seen = new Set<string>()
+    const list: CsvImportColumn[] = []
+    for (const column of capability?.columns || []) {
+      const source = column.sourceColumn
+      if (!source || seen.has(source)) continue
+      seen.add(source)
+      const meta = catalog.get(source)
+      const nullable = String(meta?.nullable ?? '').toUpperCase()
+      const hasDefault = meta?.defaultValue !== undefined && meta.defaultValue !== null
+      const generated = isGeneratedColumn(meta || {})
+      list.push({
+        name: source,
+        allowed: allowed.has(source) && !generated,
+        required: (nullable === 'NO' || nullable === 'N') && !hasDefault && !identity.has(source) && !generated,
+      })
+    }
+    return list
+  }, [capability, detail])
+  // 宽表在 SQL Server 上会先撞 2100 个绑定参数上限：批次按可导入列数缩小，仍不超过 100 行。
+  const csvBatchSize = useMemo(() => batchSizeFor(
+    csvColumns.filter(column => column.allowed !== false).length,
+    dialectCapabilities(connection.dialect).batchParameterLimit ?? 65535,
+  ), [csvColumns, connection.dialect])
+  const openCsv = async () => {
+    if (!ownsResult() || uncertainSave.current) { setHint('原结果已失效或上次写入结果未知，请先刷新。'); return }
+    if (hasUnsaved()) { setHint('有未保存的修改，请先保存或撤销后再导入。'); return }
+    const identity = viewRef.current
+    if (!detail?.columns?.length) await loadMeta(false, true)
+    if (viewRef.current !== identity) return
+    setCsvOpen(true)
+  }
   // 所有被拦截的双击都必须给出可见反馈：先说明格级原因，再说明权限/维护态/能力原因。
   const blockedEditHint = (pos: { row: number, col: number }, reason?: string) => {
     if (reason) { setHint(reason); return }
@@ -462,9 +524,10 @@ export function ObjectWorkspace({
               ? <span className="db-muted">正在检查维护能力…</span>
               : maintenanceReason ? <span title={maintenanceReason}>不可维护<span className="db-maintenance-reason">：{maintenanceReason}</span></span> : null)}
             {writable && <button type="button" className="db-maintenance-small" title={capability?.insertReason} disabled={busy || !capability?.canInsert} onClick={() => void addRow()}>新增</button>}
-            {writable && <button type="button" className="db-maintenance-small" title={capability?.deleteReason} disabled={busy || selected === undefined || selected.row < 0 || !capability?.canDelete} onClick={() => void removeRow()}>删除</button>}
-            {writable && <button type="button" className="db-maintenance-small" disabled={busy || saving || (!Object.keys(changed).length && !draftRows.length)} onClick={() => void save()}>保存</button>}
-            {writable && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={busy || (!Object.keys(changed).length && !draftRows.length)} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销修改'}</button>}
+            {writable && canImportCsv && <button type="button" className="db-maintenance-small" title={`每批最多 ${csvBatchSize} 行，失败即停`} disabled={busy || saving} onClick={() => void openCsv()}>导入 CSV</button>}
+            {writable && <ResultRowDeleteButton variant="text" extraDisabled={busy || !capability?.canDelete} hint={capability?.deleteReason} />}
+            {writable && <button type="button" className="db-maintenance-small" disabled={busy || saving || !hasUnsaved()} onClick={() => void save()}>保存</button>}
+            {writable && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={busy || !hasUnsaved()} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销修改'}</button>}
           </span>
         </>}
         message={<pre className="db-cell-detail">{error || (busy ? '正在读取数据…' : '没有消息。')}</pre>}
@@ -475,7 +538,7 @@ export function ObjectWorkspace({
           onEditStart={pos => { void ensureMaintenance().then(gate => { if (!gate.ok) { setHint(gate.reason); return } setEditing(pos); setSelected(pos) }) }}
           onEditBlocked={blockedEditHint}
           onDetailEdit={setSelected}
-          onEditCommit={commitCell} onEditCancel={() => setEditing(undefined)} onRowSelect={row => setSelected({ row, col: 0 })}
+          onEditCommit={commitCell} onEditCancel={() => setEditing(undefined)} onEditDirty={setEditingDirty} onRowSelect={row => setSelected({ row, col: 0 })}
           onDraftChange={(id, column, value) => { setDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row)); setEditing(undefined) }}
           dialect={connection.dialect}
           schema={schema}
@@ -485,6 +548,9 @@ export function ObjectWorkspace({
           columnComments={detail?.columns ? result.columns.map(name => String(catalogColumns.get(name)?.comment || '')) : undefined}
           columnTypes={result.columns.map(name => String(catalogColumns.get(name)?.type || ''))}
           onCopyError={setHint}
+          onRowsDelete={rows => void removeRows(rows)}
+          canDeleteRows={ownsResult() && !uncertainSave.current && writable && !!capability?.canDelete}
+          deleteHint={capability?.deleteReason || capability?.reason || maintenanceReason}
           extraMenu={pos => {
             const cellValue = pos.row < 0 ? draftRows[-pos.row - 1]?.values[result.columns[pos.col]] ?? null : result.rows[pos.row]?.[pos.col] ?? null
             const canWrite = ownsResult() && !uncertainSave.current && writable && (pos.row < 0 ? capability?.canInsert : capability?.canUpdate) && !isBinaryCell(result, pos.col, cellValue)
@@ -563,6 +629,24 @@ export function ObjectWorkspace({
         </>}
       </div>
     </div>}
+    {csvOpen && canImportCsv && <CsvImportDialog
+      bridge={bridge}
+      connection={connection}
+      schema={schema}
+      table={table}
+      columns={csvColumns}
+      batchSize={csvBatchSize}
+      ensure={ensureMaintenance}
+      onClose={() => setCsvOpen(false)}
+      onImported={() => {
+        cache?.invalidateTable(connection, schema, table)
+        setChanged({})
+        setDraftRows([])
+        setEditing(undefined)
+        setSelected(undefined)
+        void loadMeta(true, true)
+        void loadData(applied, { keepScroll: true })
+      }} />}
     {confirmWrite && <ConfirmWriteDialog
       busy={saving}
       error={hint}

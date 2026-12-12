@@ -103,11 +103,15 @@ export function WorkbenchShell({
   useDrawerFocus(narrow && drawerOpen, sideRef, triggerRef, closeDrawer)
   const [collapsed, setCollapsed] = useState(false)
   // 左栏默认 180（可拖 180–320）；拖到 180 以下进入 40 图标轨，轨道仍可拖回。
-  const [sideWidth, setSideWidth] = useState(180)
+  // 默认内容宽 236（外框 257）：连接行两行（名称 13 / 类型简写 10）不再折行。
+  // 2026-12-11 视觉改版；此前 180 会把「MySQL · local」折成三行。
+  // undefined = 用户还没拖过：≤1024 走紧凑默认 176，拖过之后以用户宽度为准，
+  // 否则紧凑档会把拖拽结果吞掉（分隔条能按下却纹丝不动）。
+  const [sideWidth, setSideWidth] = useState<number>()
   const resizeOrigin = useRef<{ width: number; collapsed: boolean }>()
-  const SIDEBAR_MAX = 320, SIDEBAR_FLOOR = 180, SIDEBAR_COLLAPSE = 72
+  const SIDEBAR_MAX = 360, SIDEBAR_FLOOR = 200, SIDEBAR_COLLAPSE = 72
   // 无极缩放：拖拽可连续变窄到 SIDEBAR_COLLAPSE；窄容器仍按 FLOOR 保底，默认布局不变。
-  const sidebarContent = compactTier ? 176 : Math.min(sideWidth, Math.max(SIDEBAR_FLOOR, shellWidth - 400))
+  const sidebarContent = Math.min(sideWidth ?? (compactTier ? 176 : 236), Math.max(SIDEBAR_FLOOR, shellWidth - 400))
   // 默认全折叠：连接子树由用户点开（或一键展开）后才挂载目录树。
   const [expandedIds, setExpandedIds] = useState<string[]>(() => [])
   const [catalogRoots, setCatalogRoots] = useState<Record<string,string>>({})
@@ -229,13 +233,19 @@ export function WorkbenchShell({
     if (clientWorkspaceDescriptor(target.dialect).family !== 'sql') { createQueryTab(target, ''); return }
     const resolved = schemaForConnection(target)
     if (resolved) { createQueryTab(target, resolved); return }
-    if (target.live) await refreshCatalogLayer(cache, target, { layer: 'connection' }).catch(() => {})
+    if (target.live) await refreshCatalogLayer(cache, target, { layer: 'connection' }, undefined, { cascade: false }).catch(() => {})
     createQueryTab(target, schemaForConnection(target))
   }
   const treeBusy=sql?.treeBusy || false, treeFocus=sql?.treeFocus
   useEffect(() => {
     setExpandedIds(ids => {
-      const next = ids.filter(id => connections.some(item => item.id === id))
+      // 断开/连接失败的连接不保留展开记录：离线目录没有可用数据，重连后由用户重新展开。
+      const next = ids.filter(id => {
+        const item = connections.find(row => row.id === id)
+        if (!item) return false
+        const recovering = item.lifecycle?.kind === 'recover' || item.lifecycle?.status === 'queued' || item.lifecycle?.status === 'running'
+        return !!item.live || recovering
+      })
       return next.length===ids.length && next.every((id,index)=>id===ids[index])?ids:next
     })
   }, [connections])
@@ -262,6 +272,23 @@ export function WorkbenchShell({
     ? catalogFilterCopy(clientModules.get(filterConnection.dialect).tree?.filterNoun || '项')
     : sqlCatalogFilterCopy
   const filterCaseInsensitive = !!filterConnection && clientWorkspaceDescriptor(filterConnection.dialect).showsSchemaTree && dialectCapabilities(filterConnection.dialect).namespaceCaseInsensitive
+  /**
+   * 侧栏外框里除了内容之外的固定开销：5px 拖拽线 + 滚动条槽 + 1px 边框。
+   * 三块都由 CSS 常量决定，从渲染结果反算，避免 state 与真实宽度脱节。
+   */
+  const sidebarChromeWidth = () => {
+    const node = sideRef.current
+    if (!node) return PANE_GUTTER + 15 + 1
+    const styles = window.getComputedStyle(node)
+    const scrollbar = Number.parseFloat(styles.getPropertyValue('--db-scrollbar-gutter')) || 15
+    const border = Number.parseFloat(styles.borderRightWidth) || 1
+    return PANE_GUTTER + scrollbar + border
+  }
+  const renderedSideContentWidth = () => {
+    const node = sideRef.current
+    if (!node) return sideWidth ?? (compactTier ? 176 : 236)
+    return Math.max(0, node.getBoundingClientRect().width - sidebarChromeWidth())
+  }
   const startResize = useDragResize((start, next) => {
     const origin = resizeOrigin.current
     if (!origin) return
@@ -269,7 +296,8 @@ export function WorkbenchShell({
     if (origin.collapsed) {
       if (delta <= 0) return
       setCollapsed(false)
-      setSideWidth(Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_COLLAPSE, PANE_RAIL + delta))))
+      // 收起轨外宽 40，展开后内容宽 = 40 + delta − 固定开销；不减去这 21px 会让分隔条比指针多跑一截。
+      setSideWidth(Math.round(Math.min(SIDEBAR_MAX, Math.max(0, PANE_RAIL + delta - sidebarChromeWidth()))))
       return
     }
     const width = origin.width + delta
@@ -278,10 +306,16 @@ export function WorkbenchShell({
     setCollapsed(false)
     // 宽度取整：clientX 在缩放屏上是小数，侧栏宽度带小数会把右侧主区整体推到半像素。
     setSideWidth(Math.round(Math.min(SIDEBAR_MAX, width)))
+  }, () => {
+    if (!resizeOrigin.current) return
+    resizeOrigin.current = undefined
+    // 从收起轨拖出来时宽度保持连续（可能落在 0–72 的过渡带），松手才决定是否回落到图标轨。
+    if (renderedSideContentWidth() < SIDEBAR_COLLAPSE) setCollapsed(true)
   })
   const beginResize = (event: React.PointerEvent) => {
-    // 每次手势只记录起始宽度，避免逐帧把已更新的宽度再叠加一次位移。
-    resizeOrigin.current = { width: sideWidth, collapsed }
+    // 起始宽度取实际渲染值，而不是 state：侧栏有「保底主区宽」上限，state 被夹住时
+    // 用旧 state 会让前几十像素空拖，表现为「拖了没反应 / 位置不准」。
+    resizeOrigin.current = { width: renderedSideContentWidth(), collapsed }
     startResize(event)
   }
   const [actions, setActions] = useState<Record<string, WorkspaceAction>>({})
@@ -504,7 +538,7 @@ export function WorkbenchShell({
           collapsed={collapsed}
           onToggle={() => setCollapsed(value => !value)}
           onExpand={() => setCollapsed(false)}
-          onResize={beginResize}
+          onResize={narrow ? undefined : beginResize}
         />
       </aside>
       <div className="db-shell-pane">

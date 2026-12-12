@@ -9,10 +9,24 @@ export type RefreshTarget = {
   table?: string
 }
 
-/** Layered metadata refresh: never reconnects the Profile, never invalidates sibling layers. */
-export async function refreshCatalogLayer(cache: SchemaCache, connection: Connection, target: RefreshTarget, signal?: AbortSignal): Promise<void> {
+/**
+ * Layered metadata refresh: never reconnects the Profile, never invalidates sibling layers.
+ * 连接层刷新必须带上已加载的库：外部 DDL 新增/删除的表只存在于库层，
+ * 只刷新库名会让左树一直停留在旧表列表（用户看到的“刷新不好使”）。
+ * `cascade: false` 只用于“只要库名”的场景（例如新建查询前解析默认库），避免顺带刷新所有已展开的库。
+ */
+export async function refreshCatalogLayer(
+  cache: SchemaCache,
+  connection: Connection,
+  target: RefreshTarget,
+  signal?: AbortSignal,
+  options: { cascade?: boolean } = {},
+): Promise<void> {
   if (target.layer === 'connection') {
     await cache.loadSchemas(connection, { refresh: true, signal })
+    if (options.cascade === false) return
+    const loaded = cache.loadedSchemas(connection)
+    await Promise.all(loaded.map(schema => cache.loadTables(connection, schema, { refresh: true, signal }).catch(() => {})))
     return
   }
   if (target.layer === 'database' && target.schema) {

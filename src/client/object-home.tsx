@@ -5,6 +5,8 @@ import {SearchField} from './workspace/parts/controls/search-field.tsx'
 import {EmptyState} from './workspace/parts/feedback/empty-state.tsx'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { catalogObjectKind } from '../shared/workbench.ts'
+import { canManualWrite } from '../shared/workbench.ts'
+import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import type { Connection, WorkspaceBridge } from '../shared/workbench.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import { FieldDetailPane } from './field-detail-pane.tsx'
@@ -47,7 +49,7 @@ const OBJECT_VIRTUAL_INITIAL = 60
 const OBJECT_ROW_HEIGHT_FALLBACK = 23
 
 function ObjectHomeContents({
-  schema, folder, objects, busy, historical, highlight, connection, bridge, cache, treeFocus, onHighlight, onOpen, tabs, activeTab, onTab,
+  schema, folder, objects, busy, historical, highlight, connection, bridge, cache, treeFocus, onHighlight, onOpen, onCreateTable, tabs, activeTab, onTab,
 }: {
   schema: string
   folder: ObjectKind
@@ -61,6 +63,8 @@ function ObjectHomeContents({
   treeFocus?: TreeFocus
   onHighlight(name: string, kind: ObjectKind): void
   onOpen(name: string, kind: ObjectKind): void
+  /** 仅表列表出现；权限与方言门禁由列表自己判断，调用方只负责打开建表表单。 */
+  onCreateTable?(): void
   /** 类型筛选（表/视图/查询）由对象页签统一提供，列表只负责渲染与回调。 */
   tabs?: readonly ObjectListShellTab[]
   activeTab?: string
@@ -73,6 +77,9 @@ function ObjectHomeContents({
   const { width } = usePanelSize(splitRef)
   // 右栏宽度 / 段 / 收起 / 抽屉与工作区 dock 共用同一份状态机（264 / 40 / 280 与 ≤1024 断点都在共享层）。
   const detail = useObjectDetailState({ defaultCollapsed: false, containerWidth: width })
+  const canCreateTable = folder === 'table' && !!onCreateTable && !!schema && connection.live
+    && canManualWrite(connection.environment) && !!bridge.maintenance
+    && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false
   const { compact } = detail
   const rows = objects.filter(item => folder === 'view' ? catalogObjectKind(item.kind) === 'view' : catalogObjectKind(item.kind) === 'table')
     .filter(item => !query.trim() || String(item.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) || String(item.comment || '').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
@@ -187,6 +194,7 @@ function ObjectHomeContents({
         {compact&&<button ref={detail.triggerRef} type="button" className="db-text-button" aria-label="打开对象详情" aria-expanded={detail.open} onClick={()=>detail.setOpen(true)}>详情</button>}
       </>}
       actions={[
+        ...(canCreateTable ? [{id:'create',label:'新建表',disabled:!connection.live||!schema,onClick:()=>onCreateTable?.()}] : []),
         {id:'open',label:folder==='view'?'打开视图':'打开表',priority:'primary',disabled:!selected||historical||!connection.live,onClick:()=>selected&&onOpen(String(selected.name),folder)},
         {id:'er',label:'关系图',disabled:!!erUnavailable,disabledReason:erUnavailable,onClick:()=>setErOpen(true)},
         {id:'refresh',label:'刷新',disabled:busy||refreshing||!connection.live||!schema,onClick:()=>void cache.loadTables(connection,schema,{refresh:true}).catch(()=>{})},
@@ -232,7 +240,9 @@ function ObjectHomeContents({
           })}
           {range.end < rows.length && <tr className="db-grid-spacer" aria-hidden="true"><td colSpan={OBJECT_COLUMNS.length} style={{ height: (rows.length - range.end) * rowHeight.current }} /></tr>}
         </tbody></table>
-        {!busy && !rows.length && <EmptyState>没有匹配的{folder === 'view' ? '视图' : '表'}。</EmptyState>}
+        {!busy && !rows.length && <EmptyState>{folder === 'view' ? '没有匹配的视图。' : canCreateTable
+          ? <button type="button" className="db-text-button" onClick={() => onCreateTable?.()}>没有匹配的表，新建第一张表</button>
+          : '没有匹配的表。'}</EmptyState>}
       </div>
       </div>
       {!detail.collapsed && <ObjectDetailResizer onPointerDown={detail.startResize}/>}

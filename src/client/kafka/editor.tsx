@@ -1,4 +1,4 @@
-import {textEditorExtensions} from '../workspace/parts/controls/text-editor-extensions.ts'
+import {duplicateSelectionOrLine, insertFlushNewline, textEditorExtensions} from '../workspace/parts/controls/text-editor-extensions.ts'
 import React, { useEffect } from 'react'
 import { EditorView, keymap } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
@@ -20,7 +20,10 @@ export function KafkaCommandEditor(props: { value: string; disabled?: boolean; o
         const selection = editor.state.selection.main
         current.current.onRun(current.current.apiRef ? (selection.empty ? editor.state.doc.toString() : editor.state.sliceDoc(selection.from, selection.to)) : editor.state.doc.toString())
         return true
-      } }]),
+      } },
+      // 与 SQL 编辑器一致：Ctrl+D 复制选区/整行，回车顶格换行。
+      { key: 'Mod-d', run: duplicateSelectionOrLine },
+      { key: 'Enter', run: insertFlushNewline }]),
       ...textEditorExtensions('Kafka 命令', undefined, undefined, '--'), ...interaction.extensions,
       EditorState.changeFilter.of(transaction => {
         if (transaction.newDoc.length <= KAFKA_DOCUMENT_MAX_LENGTH) return true

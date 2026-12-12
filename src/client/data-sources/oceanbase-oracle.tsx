@@ -1,6 +1,6 @@
 import { obText } from '../../shared/connection-text.ts'
 import { oceanbaseOracleSource } from '../../shared/data-sources/oceanbase-oracle.ts'
-import { hostPortConnectionInput, hostPortRow } from '../workspace/connection/connection-form-host-port.tsx'
+import { endpointRow, hostPortConnectionInput } from '../workspace/connection/connection-form-endpoint.tsx'
 import { sqlConnectionPermissionNote } from '../workspace/connection/connection-form-types.ts'
 import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'
 import { sqlHistory } from './sql-history.tsx'
@@ -12,15 +12,18 @@ export const oceanbaseOracleModule: ClientSourceModule = {
   connection: {
     importText: obText,
     id: 'oceanbase-oracle', displayName: oceanbaseOracleSource.displayName,
-     permissionNote: sqlConnectionPermissionNote,
+    permissionNote: sqlConnectionPermissionNote,
     createInput: options => hostPortConnectionInput('oceanbase-oracle', 2881, '', options, { tenant: '' }),
     showCredentials: () => true,
+    endpoint(input, patch) {
+      if (input.dialect !== 'oceanbase-oracle') return null
+      return endpointRow(input, patch, <label className="db-form-label db-form-key">租户 · 必填<input required value={input.tenant || ''} maxLength={128} onChange={event => patch({ tenant: event.target.value })} /></label>)
+    },
     fields(input, patch) {
       if (input.dialect !== 'oceanbase-oracle') return null
-      return <>{hostPortRow(input, patch)}
+      return <>
         <label className="db-form-label">集群名 · 可选<input value={input.cluster || ''} maxLength={256} onChange={e => patch({ cluster: e.target.value })}/></label>
-        <label className="db-form-label">租户<input required value={input.tenant || ''} maxLength={128} onChange={e => patch({ tenant: e.target.value })}/></label>
-        <details><summary>高级设置</summary><label className="db-form-label">默认 Schema · 可选<input value={input.database} placeholder="留空使用当前账号的默认 Schema" maxLength={128} onChange={e => patch({ database: e.target.value })}/></label></details>
+        <label className="db-form-label">默认 Schema · 可选<input value={input.database} placeholder="留空用账号默认 Schema" maxLength={128} onChange={e => patch({ database: e.target.value })}/></label>
       </>
     },
   },

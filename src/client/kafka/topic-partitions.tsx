@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { KafkaGroupTopicResult, KafkaTopicGroupsResult } from '../../shared/kafka-inspection.ts'
-import { KafkaDescribeTable, type KafkaPartitionConsumption, type KafkaTopicLagSummary } from './describe-table.tsx'
+import { KafkaDescribeTable, type KafkaConsumptionState, type KafkaPartitionConsumption, type KafkaTopicLagSummary } from './describe-table.tsx'
 import type { KafkaPartitionRow } from './describe.ts'
 import { useKafkaInspection } from './use-kafka-inspection.ts'
 
@@ -111,7 +111,13 @@ export function KafkaTopicPartitions({ bridge, connection, topic, partitions, on
   ].filter(Boolean).join(' ') || undefined
   // 一个关联组都没有时不提供消费列：既没有「积压量/消费者 IP」可看，也不该摆两个永远筛空的开关
   const consumptionValue = groupsSettled && !groupIds.length ? undefined : consumption
+  // 指标条的三态：确实没有关联组 / 还没读完 / 读取失败。此前三者都渲染成「-」，读者分不清是空还是坏。
+  const consumptionState: KafkaConsumptionState = groupsState.error && !Object.keys(details).length
+    ? 'failed'
+    : !groupsSettled || consumptionBusy ? 'loading'
+      : !groupIds.length ? 'none'
+        : 'ready'
   return <KafkaDescribeTable topic={topic} partitions={partitions} onUse={onUse} lag={lagSummary ?? lag} heading={false} collectedAt={collectedAt}
-    consumption={consumptionValue} consumptionReady={consumptionReady} consumptionBusy={consumptionBusy} consumptionNote={note}
+    consumption={consumptionValue} consumptionReady={consumptionReady} consumptionBusy={consumptionBusy} consumptionState={consumptionState} consumptionNote={note}
     onRefresh={onRefresh} refreshBusy={refreshBusy}/>
 }

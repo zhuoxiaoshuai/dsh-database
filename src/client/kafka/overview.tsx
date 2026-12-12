@@ -14,7 +14,7 @@ import type { KafkaGroupResult, KafkaGroupTopicResult } from './results.tsx'
 import { KafkaTopicGroups, KafkaGroupTopics, KafkaGroupMembers } from './inspection-panels.tsx'
 import { KafkaCatalogList } from './catalog-list.tsx'
 import { KafkaTopicGroupDrilldown } from './topic-group-drilldown.tsx'
-import { kafkaStateTone } from './group-summary.ts'
+import { kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
 import { ResourceMetrics } from '../workspace/parts/layout/resource-metrics.tsx'
 import { KafkaTableToolbar } from './table-toolbar.tsx'
 import type { CatalogObjectSelection } from '../workspace/workspace-action.ts'
@@ -253,7 +253,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
       trailing={internalTopicNote
         ? <span className="db-kafka-system-row"><ResourceStatus tone="info">系统 Topic</ResourceStatus><span className="db-kafka-system-note">请勿直接消费或修改</span></span>
         : kind === 'relation' && groupTopicDetail?.state
-          ? <ResourceStatus tone={kafkaStateTone(groupTopicDetail.state)}>{groupTopicDetail.state}</ResourceStatus>
+          ? <ResourceStatus tone={kafkaStateTone(groupTopicDetail.state)} title={groupTopicDetail.state}>{kafkaStateLabel(groupTopicDetail.state)}</ResourceStatus>
           : detailBusy && detail ? <span className="db-muted" role="status">刷新中…</span> : undefined}
       summary={selected ? (kind === 'topic' ? topicSummary : kind === 'relation' ? relationSummary : undefined) : (mode === 'groups' ? '单击选中，双击查看成员与 Topic 汇总。' : '单击选中，双击查看详情。')}
       summaryTitle={selected ? topicSummaryTitle : undefined}

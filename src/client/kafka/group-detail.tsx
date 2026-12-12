@@ -6,7 +6,7 @@ import { DbTable } from '../workspace/parts/layout/db-table.tsx'
 import { compareDbIntegers } from '../workspace/parts/layout/db-table.ts'
 import { formatDate } from '../object-detail-pane.tsx'
 import type { KafkaGroupResult, KafkaGroupTopicResult } from './results.tsx'
-import { kafkaPartitionLagOverZero, kafkaStateTone } from './group-summary.ts'
+import { kafkaLowerBound, kafkaPartitionLagOverZero, kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
 import { kafkaPeekCommand } from './describe.ts'
 import { KafkaTableToolbar } from './table-toolbar.tsx'
 
@@ -77,15 +77,16 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpen
   const activeCount = members.filter(member => memberPartitionTotal(member) > 0).length
   const assigned = members.reduce((sum, member) => sum + memberPartitionTotal(member), 0)
   const unassigned = partitionCount === undefined ? undefined : Math.max(0, partitionCount - assigned)
-  const stateBadge = <ResourceStatus tone={kafkaStateTone(group?.state)}>{group?.state || '未知状态'}</ResourceStatus>
+  const stateBadge = <ResourceStatus tone={kafkaStateTone(group?.state)} title={group?.state || ''}>{kafkaStateLabel(group?.state)}</ResourceStatus>
   const collected = group?.collectedAt && <span className="db-kafka-collected">采集时间：{formatDate(group.collectedAt)}</span>
   // 页签内（heading=false）状态徽章并入卡头，命令结果视图（heading=true）保留独立状态行
   const headMeta = heading ? null : stateBadge
   // 数据未到时摘要整行留空：宁可暂时没有数字，也不先渲染「0 个成员」再跳成真实值。
+  // 分隔符由 .db-kafka-toolbar-summary 的 ::before 补；「活跃」改成 分子/分母，避免「1 个活跃」缺名词
   const summary = loading ? undefined : <>
     {headMeta}
     <span className="db-muted">{countText}</span>
-    <span className="db-muted">{activeCount} 个活跃</span>
+    <span className="db-muted" title="活跃成员数 / 组内成员总数；活跃 = 在线且当前持有分区">活跃 {activeCount}/{members.length}</span>
     {unassigned !== undefined && <span className="db-muted">未分配 {unassigned} 个分区</span>}
     {collected}
   </>
@@ -122,10 +123,15 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpen
                 // 位点未回：先留空，等数字一起出来，不写「读取中」
                 if (lagPending) return null
                 const { known, missing } = memberLagTotal(member, lagByPartition || {})
-                if (missing > 0) return <span title={`部分持有分区的积压未读到，已知下限 ${known}。`}>{known}<span className="db-kafka-lag-partial" aria-label="数据不完整">*</span></span>
-                return known === '0' ? <span className="db-kafka-lag-zero">0</span> : <span className="db-kafka-lag-chip">{known}</span>
+                // 不完整时统一 ≥N：原来写 `已知*`，星号在 12px 下几乎看不见，还会与「+」并存
+                const text = kafkaLowerBound(known, missing === 0)
+                const hint = missing > 0 ? `部分持有分区的积压未读到，已知下限 ${known}。` : undefined
+                if (text === '-') return <span className="db-muted" title={hint}>-</span>
+                return text === '0'
+                  ? <span className="db-kafka-lag-zero">0</span>
+                  : <span className="db-kafka-lag-chip" title={hint}>{text}</span>
               }},
-            {key:'memberId',title:'Consumer ID',width:'31%',render:member=>member.memberId
+            {key:'memberId',title:<span title="Kafka memberId（成员标识），由客户端生成，重启后会变。">Consumer ID</span>,width:'31%',render:member=>member.memberId
               ? <span title={member.memberId}>{member.memberId}</span>
               : '-'},
           ]}/></div>}
@@ -225,9 +231,14 @@ export function KafkaGroupAssignmentOverview({ group, partitionCount, onOpenTopi
       ...(lagByPartition ? [{ key: 'lag', title: <span title="该 IP 持有分区的积压之和（当前 Topic）；Lag=0 不等于下游已处理。">积压量</span>, width: '8%', sortable: true, compare: compareDbIntegers,
         render: (row: (typeof rows)[number]) => lagPending
           ? null
-          : row.lagMissing > 0
-            ? <span title={`部分持有分区的积压未读到，已知下限 ${row.lag}。`}>{row.lag}<span className="db-kafka-lag-partial" aria-label="数据不完整">*</span></span>
-            : row.lag === '0' ? <span className="db-kafka-lag-zero">0</span> : <span className="db-kafka-lag-chip">{row.lag}</span>
+          : (() => {
+            const text = kafkaLowerBound(row.lag, row.lagMissing === 0)
+            const hint = row.lagMissing > 0 ? `部分持有分区的积压未读到，已知下限 ${row.lag}。` : undefined
+            if (text === '-') return <span className="db-muted" title={hint}>-</span>
+            return text === '0'
+              ? <span className="db-kafka-lag-zero">0</span>
+              : <span className="db-kafka-lag-chip" title={hint}>{text}</span>
+          })()
       }] : []),
       { key: 'count', title: '分区数', width: '4%', render: row => row.total },
     ]}/>
@@ -264,7 +275,7 @@ export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite 
   const [onlyLag, setOnlyLag] = useState(focusLag)
   useEffect(() => { setOnlyLag(focusLag) }, [focusLag, detail.groupId, detail.topic])
   const rows = onlyLag ? detail.partitions.filter(item => kafkaPartitionLagOverZero(item.lag)) : detail.partitions
-  const stateBadge = detail.state && <ResourceStatus tone={kafkaStateTone(detail.state)}>{detail.state}</ResourceStatus>
+  const stateBadge = detail.state && <ResourceStatus tone={kafkaStateTone(detail.state)} title={detail.state}>{kafkaStateLabel(detail.state)}</ResourceStatus>
   return <div className="db-kafka-results db-kafka-panel">
     {heading && <ResourceHeading title={detail.groupId} summary={<>{detail.topic}{stateBadge}</>}/>}
     <div className={plain ? 'db-kafka-subsection' : 'db-resource-section'}>

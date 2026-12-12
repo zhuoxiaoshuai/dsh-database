@@ -15,6 +15,7 @@ import { catalogFilterCopy, sqlCatalogFilterCopy } from './catalog-filter-copy.t
 import { HighlightText } from '../tree/highlight-text.tsx'
 import { ResourceStatus } from '../parts/feedback/resource-status.tsx'
 import { formatConnectionText } from '../../../shared/connection-text.ts'
+import { connectionTypeTag } from './connection-meta.ts'
 
 /* 状态点改为贴在方言图标右下角（对齐 exec）：几何与配色统一由样式分片给，组件不再写内联定位。 */
 
@@ -58,15 +59,12 @@ export function ConnectionTreeBranch({
   onCloseOverflow(): void
 }): React.ReactElement {
   const capabilities = useTreeCapabilities()
-  const dialectName = clientWorkspaceDescriptor(item.dialect).displayName
-  // 连接行第二行：类型 · 地址（对齐 exec 的两行式连接行；Kafka 没有 host:port，用 Broker 数）。
+  const descriptor = clientWorkspaceDescriptor(item.dialect)
+  const dialectName = descriptor.displayName
   const settings = item.settings
-  const endpoint = settings
-    ? 'host' in settings ? `${settings.host}:${settings.port}`
-      : 'brokers' in settings && settings.brokers.length ? `${settings.brokers.length} 个 Broker` : ''
-    : ''
-  const metaLine = endpoint ? `${dialectName} · ${endpoint}` : dialectName
-  const showsSchemaTree = clientWorkspaceDescriptor(item.dialect).showsSchemaTree
+  // 连接行第二行：只放类型简写（品牌色），地址不再进树——重复显示会抢掉名称。
+  const typeTag = connectionTypeTag(item)
+  const showsSchemaTree = descriptor.showsSchemaTree
   const tree = clientModules.get(item.dialect).tree
   const catalogRoots = tree?.nodes?.(item) ?? tree?.roots ?? []
   // 只有连接成功后才出现下一级入口：未连接 / 连接中 / 连接失败都不渲染箭头与子级。
@@ -150,7 +148,7 @@ export function ConnectionTreeBranch({
         </span>
         <span className="db-tree-conn-main">
           <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
-          <span className="db-tree-conn-meta" data-title={metaLine}>{metaLine}</span>
+          <span className="db-tree-conn-type" data-dialect={item.dialect} title={typeTag.label} aria-label={typeTag.label}>{typeTag.code}</span>
         </span>
         {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
         {capabilities.hoverActions && <div className="db-tree-conn-actions" onDoubleClick={event => event.stopPropagation()}>
@@ -173,7 +171,7 @@ export function ConnectionTreeBranch({
       <TreeMenuSeparator />
       <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onEdit() }}><Pencil size={14} />编辑</button>
       {onMove && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onMove() }}><FolderInput size={14} />移动到文件夹</button>}
-      {copyCommand && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onCopy?.(copyCommand) }}><Copy size={14} />复制连接命令</button>}
+      {copyCommand && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onCopy?.(copyCommand) }}><Copy size={14} />复制导入命令</button>}
       <TreeMenuSeparator />
       {(item.live || item.desiredState === 'online') && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDisconnect?.() }}><Power size={14} />断开</button>}
       <button type="button" role="menuitem" className="db-stop" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDelete?.() }}><Trash2 size={14} />删除</button>

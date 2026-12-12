@@ -19,7 +19,8 @@ import { kafkaObjectTab } from '../kafka/object-tab.ts'
 import type { ExplorerPage } from '../../shared/explorer.ts'
 import { OBJECT_LIST_TAB_ID, readHomeList } from '../workspace/source/object-list.ts'
 
-const logo = { viewBox: '0 0 32 32', artwork: (
+/* 三个圆点 + 连线的实际外框是 3..28 × 3..29，32 画布留白会让图标缩水到 78%，这里裁到墨迹。 */
+const logo = { viewBox: '2.5 2.5 26 27', artwork: (
 <><circle cx="7" cy="16" r="4" fill="currentColor"/><circle cx="24" cy="7" r="4" fill="currentColor"/><circle cx="24" cy="25" r="4" fill="currentColor"/><path d="M10 14 21 8M10 18l11 6" stroke="currentColor" strokeWidth="2"/></>
 ) }
 

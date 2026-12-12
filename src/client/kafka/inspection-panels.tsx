@@ -6,7 +6,7 @@ import { formatDate } from '../object-detail-pane.tsx'
 import type { KafkaGroupSummary, KafkaTopicGroupsResult, KafkaGroupResult, KafkaGroupTopicResult, KafkaTopicOwnersResult, KafkaTopicConsumption } from '../../shared/kafka-inspection.ts'
 import { DbTable } from '../workspace/parts/layout/db-table.tsx'
 import { KafkaGroupDetail, kafkaPartitionLagKey } from './group-detail.tsx'
-import { kafkaLagOverZero, kafkaLagState } from './group-summary.ts'
+import { kafkaLagOverZero, kafkaLagState, kafkaLowerBound } from './group-summary.ts'
 import { useKafkaInspection } from './use-kafka-inspection.ts'
 import { KafkaTopicGroupDrilldown } from './topic-group-drilldown.tsx'
 import { KafkaTableToolbar } from './table-toolbar.tsx'
@@ -223,12 +223,14 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
           { key: 'lag', title: '积压量', width: '12%', render: item => {
             const value = lag[item.groupId]
             if (!value) return <span className="db-muted">{lagBusy ? '读取中…' : '-'}</span>
-            // 与分区页签同一套呈现：精确值走 chip，未追平的 0 显灰，数据不完整标 *
+            // 与分区页签同一套口径：精确值走 chip，未追平的 0 显灰，不完整统一 ≥N
             const exact = value.complete && value.totalLag != null
-            const text = exact ? String(value.totalLag) : (value.knownLag || '0')
-            return exact
-              ? (text === '0' ? <span className="db-kafka-lag-zero">0</span> : <span className="db-kafka-lag-chip">{text}</span>)
-              : <span title={`已知小计 ${text}；仅覆盖 ${value.knownPartitions}/${value.partitionCount} 个分区，实际积压可能更多。`}>{text}<span className="db-kafka-lag-partial" aria-label="数据不完整">*</span></span>
+            const text = kafkaLowerBound(exact ? String(value.totalLag) : value.knownLag, exact)
+            const hint = exact ? undefined : `已知下限 ${value.knownLag}；仅覆盖 ${value.knownPartitions}/${value.partitionCount} 个分区，实际积压可能更多。`
+            if (text === '-') return <span className="db-muted" title={hint}>-</span>
+            return text === '0'
+              ? <span className="db-kafka-lag-zero">0</span>
+              : <span className="db-kafka-lag-chip" title={hint}>{text}</span>
           } },
           { key: 'owners', title: <span title="分区当前持有者所在主机；Kafka 只提供 clientHost / clientId，不含业务服务名。">消费方 IP</span>, width: '38%', render: item => {
             const hosts = [...(ownerHosts.get(item.groupId) || [])]
@@ -248,11 +250,11 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
 
 export function KafkaLagText({ value }: { value: Pick<KafkaGroupSummary, 'totalLag' | 'knownLag' | 'knownPartitions' | 'partitionCount' | 'complete'> }) {
   const complete = value.complete && value.totalLag != null
-  const text = complete ? String(value.totalLag) : `${value.knownLag || 0}+`
+  const text = kafkaLowerBound(complete ? String(value.totalLag) : value.knownLag, complete)
   const hint = complete
     ? `Lag 积压量：${value.totalLag}（数据完整）`
-    : `已知小计 ${value.knownLag}；仅覆盖 ${value.knownPartitions}/${value.partitionCount} 个已返回分区，非全部，实际积压可能更多。`
-  return <span title={hint}>{text}{!complete && <span className="db-kafka-lag-partial" aria-label="数据不完整">*</span>}</span>
+    : `已知下限 ${value.knownLag}；仅覆盖 ${value.knownPartitions}/${value.partitionCount} 个已返回分区，非全部，实际积压可能更多。`
+  return <span title={hint}>{text}</span>
 }
 
 // 组级总览指标卡：Topic 汇总与成员页签共用，保证同级页签切换指标条恒定不跳。
@@ -261,18 +263,19 @@ export function KafkaLagText({ value }: { value: Pick<KafkaGroupSummary, 'totalL
 export function KafkaGroupSummaryMetrics({ summary, loading = false }: { summary?: KafkaGroupSummary; loading?: boolean }) {
   // 指标条先按五格占位撑住高度：数据到了只换数字，整条不会「消失再出现」把下方内容顶动。
   if (!summary) return loading ? <ResourceMetrics items={[
-    {id:'partitions',label:'分区',value:'—'},
+    {id:'partitions',label:'涉及分区',value:'—'},
     {id:'lag',label:'总积压',emphasis:true,value:'—'},
-    {id:'abnormal',label:'异常分区（已知）',value:'—'},
-    {id:'uncommitted',label:'未提交分区（已知）',value:'—'},
+    {id:'abnormal',label:'异常分区',value:'—'},
+    {id:'uncommitted',label:'未提交分区',value:'—'},
     {id:'topics',label:'Topic 数',value:'—'},
   ]}/> : null
+  const partial = summary.complete ? undefined : '读取不完整：只统计已返回的分区，实际数量可能更多'
   return <ResourceMetrics items={[
-    {id:'partitions',label:'分区',value:summary.partitionCount ?? '-'},
-    {id:'lag',label:'总积压',emphasis:true,warning:kafkaLagOverZero(summary),value:summary.complete&&summary.totalLag!=null?summary.totalLag:<small><KafkaLagText value={summary}/></small>},
-    {id:'abnormal',label:'异常分区（已知）',value:summary.abnormalPartitions,warning:summary.abnormalPartitions>0},
-    {id:'uncommitted',label:'未提交分区（已知）',value:summary.uncommittedPartitions},
-    {id:'topics',label:'Topic 数',value:summary.complete?summary.topicCount:'-'},
+    {id:'partitions',label:'涉及分区',value:summary.partitionCount ?? '-',hint:'该消费组所在 Topic 的分区总数'},
+    {id:'lag',label:'总积压',emphasis:true,warning:kafkaLagOverZero(summary),value:summary.complete&&summary.totalLag!=null?summary.totalLag:<KafkaLagText value={summary}/>,hint:'该组在全部 Topic 上的积压合计；≥N 表示只读到部分分区'},
+    {id:'abnormal',label:'异常分区',value:kafkaLowerBound(String(summary.abnormalPartitions), summary.complete),warning:summary.abnormalPartitions>0,hint:partial},
+    {id:'uncommitted',label:'未提交分区',value:kafkaLowerBound(String(summary.uncommittedPartitions), summary.complete),hint:partial},
+    {id:'topics',label:'Topic 数',value:summary.complete?summary.topicCount:'-',hint:partial},
   ]}/>
 }
 
@@ -286,8 +289,8 @@ export function KafkaGroupTopics({ bridge, connection, groupId, onTopic, refresh
     { key: 'topic', title: 'Topic', render: (item: KafkaGroupSummary['topics'][number]) => <button className="db-text-button" onClick={() => onTopic(item.topic)}>{item.topic}</button> },
     { key: 'totalLag', title: 'Lag', render: (item: KafkaGroupSummary['topics'][number]) => <KafkaLagText value={item}/> },
     { key: 'assignedPartitions', title: '已分配分区' },
-    { key: 'abnormalPartitions', title: '异常分区（已知）' },
-    { key: 'uncommittedPartitions', title: '未提交分区（已知）' },
+    { key: 'abnormalPartitions', title: <span title="只统计已读到的分区，实际可能更多。">异常分区</span> },
+    { key: 'uncommittedPartitions', title: <span title="只统计已读到的分区，实际可能更多。">未提交分区</span> },
   ]
   return <div className="db-kafka-panel" aria-busy={loading || undefined}>
     {summary?.warning && <p className="db-warning-note">{summary.warning}</p>}

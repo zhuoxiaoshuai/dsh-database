@@ -231,6 +231,8 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
         />
       })}
       {historical && <p className="db-muted db-tree-hint">显示上次目录</p>}
+      {/* 重连/重启后库列表来自缓存，且不会自动重读：明确标出过期并给刷新入口，表列表同理。 */}
+      {schemasStale && !schemasBusy && !schemasError && !historical && <TreeRetryHint text="显示上次读取的数据库列表，可能已过期。" onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} action="刷新" />}
       {schemasBusy && !visibleSchemas.length && <p className="db-muted db-tree-hint">{schemasStale ? '显示缓存数据，正在刷新…' : '正在读取数据库…'} <button type="button" className="db-text-button" onClick={event => { event.preventDefault(); event.stopPropagation(); cancelLoad() }}>取消</button></p>}
       {cancelled && !schemasBusy && !schemasError && !status && <TreeRetryHint text="已取消读取数据库。" onRetry={retryLoad} />}
       {schemasError && <TreeRetryHint text={schemasError} onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} />}

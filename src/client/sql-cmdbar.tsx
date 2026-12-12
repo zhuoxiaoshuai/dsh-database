@@ -1,4 +1,4 @@
-import { ArrowUpLeft, ListChecks } from 'lucide-react'
+import { AlignLeft, ArrowUpLeft, BookOpen, Eraser, ListChecks, Play, Save, Square } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { Button, IconButton } from './workspace/parts/controls/button.tsx'
 import { FitLabel } from './workspace/parts/controls/fit-label.tsx'
@@ -37,14 +37,13 @@ export function SqlCmdBar({
   actions, busy, hasSelection, runDisabled, explainDisabled, saveDisabled, sql,
   formatSelection, iconActions, onRun, onCancel, onExplain, onRunAll, onSave, onApply, onFormat, onClear,
 }: SqlCmdBarProps): ReactNode {
-  // 主按钮定宽：运行/执行选中/停止 三态共用一个宽度，绝不因文案变化把命令条右侧顶开。
-  // 历史：2026-11-16 用户要求按钮缩小 1/3，定宽写成 min-width 48；但 min-width 挡不住四字文案，
-  // 选词后按钮实际长到 58（用户 2026-11-23 反馈「依然会撑开右侧」）。
-  // 现在 width / min-width / max-width 全部锁 58——正是原先选中态的宽度，最坏情况不会更宽；
-  // 58 - 2 边框 - 2×3 内距 = 50，12px 的「执行选中」占 48，还剩呼吸位；文案再长就由 FitLabel 缩字号。
-  const primaryStyle: CSSProperties = { width: 58, minWidth: 58, maxWidth: 58, flex: '0 0 auto', paddingInline: 3, overflow: 'hidden', justifyContent: 'center' }
+  // 主按钮定宽：运行/运行选中/停止 三态共用一个宽度，绝不因文案变化把命令条右侧顶开。
+  // 历史：2026-11-16 用户要求按钮缩小 1/3，定宽 min-width 48 挡不住四字文案，选词后长到 58（2026-11-23 反馈）。
+  // 2026-12-12 设计稿把主按钮放到 96 并锁定 width/min/max 三值：无选区「运行」（等于跑全部）、
+  // 有选区「运行选中」、执行中「停止」，三条文案同宽，右侧图标与环境选择永不位移。
+  const primaryStyle: CSSProperties = { width: 96, minWidth: 96, maxWidth: 96, flex: '0 0 auto', paddingInline: 0, overflow: 'hidden', justifyContent: 'center' }
   const cancelling = !!(busy && actions.cancel && onCancel)
-  const runLabel = cancelling ? '停止' : hasSelection ? '执行选中' : '运行'
+  const runLabel = cancelling ? '停止' : hasSelection ? '运行选中' : '运行'
   if (!iconActions) return <ResourceActions label="更多查询操作" items={[
     { id: 'run', fit: true, label: runLabel, priority: 'primary', visible: actions.run, disabled: cancelling ? false : runDisabled, style: primaryStyle, onClick: cancelling ? () => onCancel?.() : onRun },
     { id: 'format', label: formatSelection ? '格式化选中' : '格式化全文', visible: actions.format, disabled: busy, onClick: onFormat },
@@ -56,15 +55,15 @@ export function SqlCmdBar({
   ]} />
   return <>
     {actions.run && (cancelling
-      ? <Button variant="primary" style={primaryStyle} onClick={() => onCancel?.()}><FitLabel text={runLabel} /></Button>
-      : <Button variant="primary" disabled={runDisabled} style={primaryStyle} onClick={onRun}><FitLabel text={runLabel} /></Button>)}
+      ? <Button variant="primary" style={primaryStyle} onClick={() => onCancel?.()}><Square size={11} aria-hidden="true" /><FitLabel text={runLabel} /></Button>
+      : <Button variant="primary" disabled={runDisabled} style={primaryStyle} onClick={onRun}><Play size={11} aria-hidden="true" /><FitLabel text={runLabel} /></Button>)}
     <span className="db-cmd-sep" aria-hidden="true"><i /></span>
-    {actions.explain && onExplain && <Button variant="text" disabled={explainDisabled} onClick={() => onExplain?.()}>解释</Button>}
-    {actions.format && <Button variant="text" aria-label={formatSelection ? '格式化选中' : '格式化全文'} disabled={busy} onClick={onFormat}>格式化</Button>}
-    {actions.runAll && <IconButton label="运行全部语句" disabled={runDisabled} onClick={() => onRunAll?.()}><ListChecks size={15} /></IconButton>}
-    {actions.save && onSave && <Button variant="text" aria-label="保存到查询" disabled={saveDisabled} onClick={() => onSave?.()}>保存</Button>}
-    {actions.clear && <Button variant="text" aria-label="清空查询与结果" disabled={busy || !sql} onClick={onClear}>清空</Button>}
-    {actions.applyToQuery && onApply && <IconButton label="复制到当前查询" onClick={() => onApply?.()}><ArrowUpLeft size={15} /></IconButton>}
+    {actions.explain && onExplain && <IconButton label="解释" disabled={explainDisabled} onClick={() => onExplain?.()}><BookOpen size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>}
+    {actions.format && <IconButton label={formatSelection ? '格式化选中' : '格式化全文'} disabled={busy} onClick={onFormat}><AlignLeft size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>}
+    {actions.runAll && <IconButton label="运行全部语句" disabled={runDisabled} onClick={() => onRunAll?.()}><ListChecks size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>}
+    {actions.save && onSave && <IconButton label="保存到查询" disabled={saveDisabled} onClick={() => onSave?.()}><Save size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>}
+    {actions.clear && <IconButton label="清空查询与结果" disabled={busy || !sql} onClick={onClear}><Eraser size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>}
+    {actions.applyToQuery && onApply && <IconButton label="复制到当前查询" onClick={() => onApply?.()}><ArrowUpLeft size={15} aria-hidden="true" /></IconButton>}
     <span className="db-cmd-sep" aria-hidden="true"><i /></span>
   </>
 }

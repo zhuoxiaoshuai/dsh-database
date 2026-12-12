@@ -15,6 +15,22 @@ export function kafkaStateTone(state: unknown): 'ok'|'warn'|'error'|'idle' {
   return KAFKA_STATE_TONES[String(state ?? '').toLowerCase()] ?? 'idle'
 }
 
+// 消费组状态词表：Kafka 只回 Stable / Empty / Dead / PreparingRebalance 等英文原值，
+// 界面其余部分（健康、消费状态）都是中文，此处在同一屏里统一成中文，原值留给 tooltip。
+const KAFKA_STATE_LABELS: Record<string, string> = {
+  stable: '稳定',
+  empty: '空组',
+  dead: '已失效',
+  preparingrebalance: '再平衡中',
+  completingrebalance: '再平衡收尾',
+}
+
+export function kafkaStateLabel(state: unknown): string {
+  const raw = String(state ?? '').trim()
+  if (!raw) return '未知状态'
+  return KAFKA_STATE_LABELS[raw.toLowerCase()] ?? raw
+}
+
 // Topic 节点健康状态（中文词表）→ 徽章色调；与消费组状态徽章同文件维护
 const KAFKA_HEALTH_TONES: Record<string, 'ok'|'error'|'idle'> = { '正常': 'ok', '异常': 'error' }
 export function kafkaHealthTone(health: unknown): 'ok'|'error'|'idle' {
@@ -55,6 +71,23 @@ export function kafkaLagState(summary: Pick<KafkaGroupSummary, 'totalLag' | 'kno
 
 export function kafkaLagStateLabel(state: KafkaLagState): string {
   return state === 'queued' ? '有排队' : state === 'clear' ? '无排队' : '状态待确认'
+}
+
+/**
+ * 「数据不完整」的统一展示口径：完整给原值；不完整且已知大于 0 给 ≥N（已知下限）；
+ * 不完整且已知为 0 无从判定，落回 -（与「未读到」同形）。
+ * 此前同屏并存四种记号（列表 56+ / 卡片 ≥7 / 标签「（已知）」/ 成员表 7*），
+ * 还会叠成 7+*，读者无法判断哪个是精确值。
+ */
+export function kafkaLowerBound(value: string | null | undefined, complete: boolean): string {
+  if (value == null || value === '') return '-'
+  if (complete) return value
+  try {
+    if (BigInt(value) === 0n) return '-'
+    return `≥${value}`
+  } catch {
+    return value
+  }
 }
 
 /** 分区 Lag 的数值判断；非法值按未知处理，不参与“积压分区”筛选。 */

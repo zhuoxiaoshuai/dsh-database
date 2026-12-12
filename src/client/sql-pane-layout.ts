@@ -7,7 +7,8 @@ export const SQL_EDITOR_MIN_LINES = 3
 export const SQL_EDITOR_MIN = SQL_EDITOR_LINE * SQL_EDITOR_MIN_LINES
 // Result header/footer + three visible grid rows + the minimum expanded detail dock.
 export const SQL_RESULT_MIN = 296
-export const SQL_SPLIT_RATIO_DEFAULT = 0.5
+/** 默认 38:62：打开查询先看到结果（2026-12-11 视觉改版，原 50:50 让结果区被压到半屏）。 */
+export const SQL_SPLIT_RATIO_DEFAULT = 0.38
 
 export function clampSplitRatio(
   ratio: number,

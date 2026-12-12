@@ -16,12 +16,12 @@ import { type ObjectKind } from '../tree-pane-actions.ts'
 import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, patchHomeList, readHomeList, type ObjectListCategory, type ObjectListState } from '../workspace/source/object-list.ts'
 import type {} from '../tree-focus.ts'
 import { refreshCatalogLayer } from '../schema/refresh.ts'
-import { catalogSchemaName, coerceVisibleSchemas, composeTableSelect, pickDefaultSchema, type CatalogResult, type ConnectionWorkbench, type KnowledgeTabBinding, type SharedQuery } from '../../shared/workbench.ts'
+import { catalogSchemaName, coerceVisibleSchemas, composeTableSelect, canManualWrite, pickDefaultSchema, type CatalogResult, type ConnectionWorkbench, type KnowledgeTabBinding, type SharedQuery } from '../../shared/workbench.ts'
 import { dialectCapabilities } from '../../shared/dialect-capabilities.ts'
 import { appendSqlText } from '../../shared/sql-text.ts'
 import type {MenuAnchor} from '../workspace/parts/overlay/floating-surface.tsx'
 import {TreeMenu, TreeMenuSeparator} from '../workspace/tree/tree-menu.tsx'
-import {Columns3, BookMarked, Copy, KeyRound, RefreshCw, Table2, TableProperties, Terminal} from 'lucide-react'
+import {Columns3, BookMarked, Copy, KeyRound, Pencil, RefreshCw, Table2, TableProperties, Terminal, Trash2, Eraser} from 'lucide-react'
 import { NoticeToast } from '../workspace/parts/feedback/notice-toast.tsx'
 import { isAbortError } from '../../shared/connection-errors.ts'
 import type { NavigationConfig } from '../workspace/source/workspace-navigation.ts'
@@ -117,7 +117,7 @@ export function useSqlWorkspaceBindings({
   const collabQuery: SharedQuery = { sql: collab.text, schema: collab.document.context.schema || '', revision: collab.document.revision, controller: collab.document.controller, controllerReason: collab.document.controllerReason }
   const [kbDialog, setKbDialog] = useState<KbDialog>()
   const [archiveBusy, setArchiveBusy] = useState(false)
-  const [structureDraft, setStructureDraft] = useState<{ table?: string; metadata?: CatalogResult; executionId?: string }>()
+  const [structureDraft, setStructureDraft] = useState<{ schema?: string; table?: string; metadata?: CatalogResult; executionId?: string; intent?: 'rename' | 'truncate' | 'drop' }>()
   const [schemaFilter, setSchemaFilter] = useState<string[]>(() => coerceVisibleSchemas(connection.workbench?.visibleSchemas))
   const [templateEpoch, setTemplateEpoch] = useState(0)
   const [cacheTick, setCacheTick] = useState(0)
@@ -243,6 +243,9 @@ export function useSqlWorkspaceBindings({
     setActive(id); setMenu(undefined)
   }
   const objectTabLabel = (tab: Tab & { kind: 'object' }) => `${tab.schema}.${tab.name}`
+  // 表级入口与对象页共用同一门禁：可写环境、宿主有维护通道、方言支持结构变更。
+  const canStructure = connection.live && canManualWrite(connection.environment) && !!host.maintenance
+    && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false
   // 新建查询必须始终开新页签：关闭即从工作台布局移除，任何入口都不能把旧页签顶回来。
   // 有工作台入口时由它统一创建（页签带目标连接与库，跨连接混排）。
   const openSql = (sql = '') => {
@@ -453,7 +456,7 @@ export function useSqlWorkspaceBindings({
       return <>{tab.kind === 'objects' && <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
         {category === 'queries'
           ? <QueriesPage bridge={host} connection={connection} active={isActive} schema={schema} onOpen={id => void openKnowledgeTab(id)} onNew={() => openSql()} onSimilar={row => void openSimilarForEntry(row.id)} onArchive={requestArchive} onInsert={row => void insertKnowledge(row.id)} tabs={OBJECT_CATEGORY_TABS} activeTab="queries" onTab={selectCategory} />
-          : <ObjectHome schema={schema} folder={category === 'views' ? 'view' : 'table'} objects={objects} historical={!tableSnapshot && !!displayedTables} busy={treeBusy} highlight={highlight} connection={connection} bridge={host} cache={cache} treeFocus={treeFocus} onHighlight={pickHighlight} onOpen={(name, kind) => { if (connection.live && tableSnapshot) openObject(schema, name, kind) }} tabs={OBJECT_CATEGORY_TABS} activeTab={category} onTab={selectCategory} />}
+          : <ObjectHome schema={schema} folder={category === 'views' ? 'view' : 'table'} objects={objects} historical={!tableSnapshot && !!displayedTables} busy={treeBusy} highlight={highlight} connection={connection} bridge={host} cache={cache} treeFocus={treeFocus} onHighlight={pickHighlight} onCreateTable={canStructure ? () => setStructureDraft({ schema }) : undefined} onOpen={(name, kind) => { if (connection.live && tableSnapshot) openObject(schema, name, kind) }} tabs={OBJECT_CATEGORY_TABS} activeTab={category} onTab={selectCategory} />}
       </div>}
         {tab.kind === 'object' && <ObjectWorkspace bridge={host} connection={connection} schema={tab.schema} table={tab.name} isView={tab.objectKind === 'view'} sub={tab.sub} cache={cache} active={isActive} onSub={sub => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'object' ? { ...item, sub } : item))} onStatus={next => setStatus(old => ({ ...old, [tab.id]: next }))} onDirty={value => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'object' && !!item.dirty !== value ? { ...item, dirty: value } : item))} navigationId={tab.id} />}
         {tab.kind === 'sql' && <SqlWorkspaceTab key={tab.id} bridge={targetHost} connection={targetConnection} schema={targetSchema} schemas={targetSchemas} cache={cache} initialSql={tab.sql} tabId={tab.id} tabName={tab.name} savedExperience={tab.savedExperience} binding={tab.binding} contentEpoch={tab.contentEpoch} templateReloadKey={templateEpoch} active={isActive} onStatus={next => setStatus(old => ({ ...old, [tab.id]: next }))} onSql={sql => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, sql, savedExperience: item.sql === sql ? item.savedExperience : false } : item))} onSavedExperience={() => { refreshAfterWrite(targetConnection.id); setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, savedExperience: true } : item)) }} onBound={receipt => { refreshAfterWrite(targetConnection.id); setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, savedExperience: true, binding: { entryId: receipt.entryId, version: receipt.version, title: receipt.title }, bindingConnectionId: targetConnection.id } : item)) }} onTitle={title => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, name: title } : item))} onDirty={value => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' && !!item.dirty !== value ? { ...item, dirty: value } : item))} onSaveHandle={handler => registerSaveHandle?.(tab.id, handler)} onCloseTab={() => requestCloseTab ? requestCloseTab(tab.id) : closeTab(tab.id)} onCompareMerge={(id, similarId) => openMergeDialog(id, similarId, tab.id)} onOpenSimilar={id => void openKnowledgeTab(id)} onSimilar={(entryId, hits) => openSimilarHits(entryId, hits, tab.id)} onSchemaChange={next => setTabs(old => old.map(row => row.id === tab.id && row.kind === 'sql' ? { ...row, target: { connectionId: row.target?.connectionId || connection.id, schema: next } } : row))} connections={connections} onConnectionChange={next => setTabs(old => old.map(row => row.id === tab.id && row.kind === 'sql' ? { ...row, ownerConnectionId: next, target: { connectionId: next, schema: '' } } : row))} />}
@@ -479,12 +482,29 @@ export function useSqlWorkspaceBindings({
       <button type="button" role="menuitem" onClick={() => openObject(menu.schema, menu.name, menu.objectKind, 'columns')}><Columns3 size={14}/>查看字段</button>
       {menu.objectKind === 'table' && <button type="button" role="menuitem" onClick={() => openObject(menu.schema, menu.name, menu.objectKind, 'indexes')}><KeyRound size={14}/>查看索引</button>}
       <TreeMenuSeparator />
+      {menu.objectKind === 'table' && canStructure && <>
+        <button type="button" role="menuitem" onClick={() => { setStructureDraft({ schema: menu.schema, table: menu.name, intent: 'rename' }); setMenu(undefined) }}><Pencil size={14}/>重命名表…</button>
+        <button type="button" role="menuitem" onClick={() => { setStructureDraft({ schema: menu.schema, table: menu.name, intent: 'truncate' }); setMenu(undefined) }}><Eraser size={14}/>清空表…</button>
+        <button type="button" role="menuitem" className="db-menu-danger" onClick={() => { setStructureDraft({ schema: menu.schema, table: menu.name, intent: 'drop' }); setMenu(undefined) }}><Trash2 size={14}/>删除表…</button>
+        <TreeMenuSeparator />
+      </>}
       <button type="button" role="menuitem" onClick={() => { openSql(`${composeTableSelect(connection.dialect, menu.schema, menu.name)};`); setMenu(undefined) }}><Terminal size={14}/>SQL查询</button>
       <TreeMenuSeparator />
       <button type="button" role="menuitem" onClick={() => { void copyName(menu.name); setMenu(undefined) }}><Copy size={14}/>复制表名</button>
       <button type="button" role="menuitem" onClick={() => { void refreshCatalogLayer(cache, connection, menu ? { layer: 'table', schema: menu.schema, table: menu.name } : { layer: 'connection' }).catch(() => {}); setMenu(undefined) }}><RefreshCw size={14}/>刷新</button>
     </TreeMenu>}
-    {structureDraft && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false && <StructureForm bridge={host} connection={connection} schema={schema} table={structureDraft.table} metadata={structureDraft.metadata} executionId={structureDraft.executionId} onClose={() => setStructureDraft(undefined)} onChanged={() => setStructureDraft(undefined)} />}
+    {structureDraft && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false && <StructureForm bridge={host} connection={connection} schema={structureDraft.schema ?? schema} table={structureDraft.table} metadata={structureDraft.metadata} executionId={structureDraft.executionId} intent={structureDraft.intent} onClose={() => setStructureDraft(undefined)} onChanged={() => {
+      const draft = structureDraft
+      // 结果（含失败与未执行步骤）留在表单里让用户核对；这里只刷新对象列表，不关闭弹窗。
+      void cache.loadTables(connection, draft?.schema ?? schema, { refresh: true }).catch(() => {})
+    }} onRenamed={nextName => {
+      const draft = structureDraft
+      if (!draft?.table) return
+      const schemaName = draft.schema ?? schema
+      // 重命名后旧页签指向已不存在的表：关掉它并打开新表，避免下一次刷新报对象不存在。
+      setTabs(old => old.filter(tab => tab.id !== `object:${connection.id}:${schemaName}:table:${draft.table}`))
+      openObject(schemaName, nextName, 'table')
+    }} />}
     {kbDialog?.kind === 'similar' && <SimilarPanel connectionName={connection.name} hits={kbDialog.hits} onClose={() => setKbDialog(undefined)} onPick={hit => openMergeDialog(kbDialog.entryId, hit.id, kbDialog.initiator)} />}
     {kbDialog?.kind === 'merge' && <KnowledgeMergeDialog bridge={host} connectionId={connection.id} dialect={connection.dialect} schema={schema} targetId={kbDialog.targetId} sourceId={kbDialog.sourceId} onClose={() => setKbDialog(undefined)}
       onMerged={id => { setKbDialog(undefined); refreshAfterWrite(); void rebindMerged(id) }}

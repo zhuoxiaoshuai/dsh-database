@@ -1,9 +1,9 @@
 import React from 'react'
 
 /** 树行首图标的实心版本：fill=currentColor，细节用 evenodd 镂空，避免填充后糊成一团。 */
-type SolidIconProps = { size?: number; className?: string }
+export type SolidIconProps = { size?: number; className?: string }
 
-function Glyph({ size = 16, className, evenOdd, children }: SolidIconProps & { evenOdd?: boolean; children: React.ReactNode }): React.ReactElement {
+export function Glyph({ size = 16, className, evenOdd, children }: SolidIconProps & { evenOdd?: boolean; children: React.ReactNode }): React.ReactElement {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" focusable="false">
     <g {...(evenOdd ? { fillRule: 'evenodd' as const } : {})}>{children}</g>
   </svg>

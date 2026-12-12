@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId, useRef } from 'react'
 import { ResourceHeading } from './resource-list.tsx'
 import { ResourceToolbar } from './resource-toolbar.tsx'
 import type { ResourceAction } from '../controls/resource-actions.tsx'
@@ -34,6 +34,20 @@ export function ObjectListShell({
   paging?: React.ReactNode
   className?: string
 }): React.ReactElement {
+  // 分类页签按 tablist 语义补齐面板关联与左右键：此前只有 role/aria-selected，
+  // 既没有可见选中态（样式在 style.css 里补），也没有键盘切换与 aria-controls。
+  const panelId = useId()
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!tabs?.length || !onTab) return
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    event.preventDefault()
+    const index = Math.max(0, tabs.findIndex(tab => tab.id === activeTab))
+    const target = tabs[(index + step + tabs.length) % tabs.length]
+    onTab(target.id)
+    tabRefs.current[target.id]?.focus()
+  }
   return <div className={`db-object-list-shell${className ? ` ${className}` : ''}`}>
     <div className="db-object-list-head">
       <ResourceHeading title={title} summary={summary}
@@ -41,8 +55,10 @@ export function ObjectListShell({
           ? <>{count != null && <span className="db-object-list-count">{count}</span>}{trailing}</>
           : undefined}/>
       <ResourceToolbar label="列表工具栏" actionsLabel={actionsLabel} actions={actions} tools={<>
-        {tabs && <div className="db-object-list-tabs" role="tablist" aria-label="对象分类">
-          {tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={activeTab === tab.id}
+        {tabs && <div className="db-object-list-tabs" role="tablist" aria-label="对象分类" onKeyDown={onTabKeyDown}>
+          {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`${panelId}-tab-${tab.id}`}
+            aria-selected={activeTab === tab.id} aria-controls={panelId} tabIndex={activeTab === tab.id ? 0 : -1}
+            ref={node => { tabRefs.current[tab.id] = node }}
             className={activeTab === tab.id ? 'db-text-button is-active' : 'db-text-button'}
             onClick={() => onTab?.(tab.id)}>{tab.label}{tab.count != null && <span className="db-object-list-tab-count">{tab.count}</span>}</button>)}
         </div>}
@@ -52,7 +68,8 @@ export function ObjectListShell({
     </div>
     {warning && <p className="db-warning-note">{warning}</p>}
     {error && <ResourceError message={error}/>}
-    <div className="db-object-list-body">{children}</div>
+    <div className="db-object-list-body" id={tabs ? panelId : undefined} role={tabs ? 'tabpanel' : undefined}
+      aria-labelledby={tabs && activeTab ? `${panelId}-tab-${activeTab}` : undefined}>{children}</div>
     {paging && <div className="db-object-list-paging">{paging}</div>}
   </div>
 }

@@ -1,10 +1,10 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { Compartment, Transaction } from '@codemirror/state'
+import { Compartment, Prec, Transaction } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
-import { toggleLineCommentAtLineStart } from './workspace/parts/controls/text-editor-extensions.ts'
+import { duplicateSelectionOrLine, insertFlushNewline, toggleLineCommentAtLineStart } from './workspace/parts/controls/text-editor-extensions.ts'
 import { editorSearchExtensions, openEditorSearch } from './workspace/parts/controls/editor-search.ts'
-import { sql, MySQL, PLSQL } from '@codemirror/lang-sql'
+import { sql, MySQL, MSSQL, PLSQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
 import { workbenchHighlighting, workbenchEditorTheme } from './workspace/parts/theme/editor-theme.ts'
 import { closeCompletion } from '@codemirror/autocomplete'
 import type { Connection, Dialect, SqlDialect } from '../shared/workbench.ts'
@@ -22,7 +22,7 @@ import { captureSqlEditorFormat, sqlFormatEdit, type SqlEditorHandle } from './s
 function dialectSupport(dialect: Dialect) {
   const source = clientWorkspaceDescriptor(dialect)
   if (source.family !== 'sql') throw new Error('此数据源不使用 SQL 编辑器。')
-  const dialects = { mysql: MySQL, oracle: PLSQL, 'oceanbase-oracle': PLSQL } satisfies Record<SqlDialect, typeof MySQL>
+  const dialects = { mysql: MySQL, 'oceanbase-mysql': MySQL, oracle: PLSQL, 'oceanbase-oracle': PLSQL, sqlite: SQLite, sqlserver: MSSQL, postgresql: PostgreSQL } satisfies Record<SqlDialect, typeof MySQL>
   return sql({ dialect: dialects[source.id] })
 }
 
@@ -59,6 +59,11 @@ export function SqlEditor(props: {
       dialectConf.current.of(dialectSupport(current.current.dialect)),
       // 查找/替换必须在自带 keymap 之前注册：searchKeymap 与 defaultKeymap 同优先级，靠前者先命中。
       ...editorSearchExtensions(),
+      // Ctrl+D 与回车定格：searchKeymap 也占用 Mod-d，这里用高优先级抢在它前面。
+      Prec.high(keymap.of([
+        { key: 'Mod-d', run: duplicateSelectionOrLine },
+        { key: 'Enter', run: insertFlushNewline },
+      ])),
       keymap.of([
         { key: 'Mod-Enter', run: editor => {
           const selection = editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)
@@ -150,6 +155,10 @@ export function SqlEditor(props: {
         annotations: [Transaction.userEvent.of('delete'), isolateHistory.of('full')],
         scrollIntoView: true,
       })
+    },
+    openSearch() {
+      const instance = view.current
+      if (instance) openEditorSearch(instance)
     },
   }), [])
   useEffect(() => {
