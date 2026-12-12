@@ -16,7 +16,7 @@ test('Redis has an isolated contract and SQL callers reject it', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(pkg.dependencies.redis, '6.2.1')
   assert.ok(pkg.files.includes('lib/redis-worker.mjs'))
-  assert.deepEqual(registeredAllDataSources(), ['mysql', 'oracle', 'oceanbase-oracle', 'redis'])
+  assert.deepEqual(registeredAllDataSources(), ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis'])
   assert.deepEqual([...supportedAllDataSources], [...registeredAllDataSources(), 'kafka', 'nacos'])
   assert.equal(getRedisDataSource('redis').family, 'redis')
   assert.deepEqual(getRedisDataSource('redis').capabilities, clientWorkspaceDescriptor('redis').capabilities)
@@ -138,6 +138,62 @@ test('probe reads per-database key counts from INFO keyspace', async () => {
   })
   const probe = await driver.probe(mock.client, { database: '0' })
   assert.deepEqual(probe.databaseKeyCounts, { '0': 12, '1': 3 })
+})
+
+test('handshake 一次往返取齐连接元数据，结果与 probe + databases 等价', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const reply = (command, args) => {
+    if (command === 'PING') return 'PONG'
+    if (command === 'INFO' && args[1] === 'server') return 'redis_version:7.2.0\r\n'
+    if (command === 'INFO' && args[1] === 'keyspace') return 'db0:keys=12,expires=1,avg_ttl=0\r\ndb1:keys=3,expires=0,avg_ttl=0\r\n'
+    if (command === 'CONFIG') return ['databases', '4']
+    throw new Error(command)
+  }
+  const batched = redisMock(reply)
+  const session = await driver.handshake(batched.client, { database: '0', redisMode: 'standalone' })
+  const single = redisMock(reply)
+  const probed = await driver.probe(single.client, { database: '0' })
+  const listed = await driver.databases(single.client, { database: '0' })
+  assert.deepEqual(session.probe, probed, '连接回执的版本与 Key 数必须与逐条探测一致')
+  assert.deepEqual(session.databases, listed, '库清单必须与逐条查询一致')
+  // 连接期只发一轮：INFO keyspace 不再重复，CONFIG 与 INFO 同批写出。
+  assert.deepEqual(batched.calls.map(call => call[0]), ['PING', 'INFO', 'INFO', 'CONFIG'])
+  assert.equal(batched.calls.filter(call => call[0] === 'INFO' && call[1][1] === 'keyspace').length, 1)
+})
+
+test('handshake 在 ACL 拒绝 INFO 与 CONFIG 时仍能建立连接', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const mock = redisMock(command => {
+    if (command === 'PING') return 'PONG'
+    throw new Error('NOPERM this user has no permissions to run the command')
+  })
+  const session = await driver.handshake(mock.client, { database: '0', redisMode: 'standalone' })
+  assert.equal(session.probe.version, 'Redis')
+  assert.equal(session.probe.databaseKeyCounts, undefined)
+  assert.equal(session.databases.length, 16)
+  assert.equal(session.databases[0], '0')
+})
+
+test('handshake 对集群只取单库清单且不发送 CONFIG', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const mock = redisMock((command, args) => {
+    if (command === 'PING') return 'PONG'
+    if (command === 'INFO' && args[1] === 'server') return 'redis_version:7.2.0\r\n'
+    if (command === 'INFO' && args[1] === 'keyspace') return ''
+    throw new Error(command)
+  })
+  const session = await driver.handshake(mock.client, { database: '0', redisMode: 'cluster' })
+  assert.deepEqual(session.databases, ['0'])
+  assert.equal(mock.calls.some(call => call[0] === 'CONFIG'), false)
+})
+
+test('handshake 在服务端接了连接却不回包时按截止时间失败', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const driver = getRedisDataSource('redis').driver
+  const silent = { sendCommand: () => new Promise(() => {}) }
+  const pending = assert.rejects(driver.handshake(silent, { database: '0', redisMode: 'standalone' }), /PING 超时/)
+  t.mock.timers.tick(5000)
+  await pending
 })
 
 test('redis explorer forwards type metadata when requested', async () => {

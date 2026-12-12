@@ -10,7 +10,7 @@ import {createRequestScope} from '../workspace/parts/request-scope.ts'
 import {useNavigationGuard} from '../workspace/parts/navigation-guard.ts'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { KeyRound } from 'lucide-react'
-import { SolidFolder, SolidIndex } from '../workspace/tree/solid-icons.tsx'
+import { SolidFolder } from '../workspace/tree/solid-icons.tsx'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { RedisValue } from '../../shared/redis-result.ts'
 import { RedisValueView as Value } from './value.tsx'
@@ -29,6 +29,8 @@ import { RedisKeyTable } from './key-table.tsx'
 import { RedisKeyStream } from './key-stream.tsx'
 import { RedisKeyBitmap } from './key-bitmap.tsx'
 import { RedisKeyCard } from './key-card.tsx'
+import { RedisTypeIcon } from './type-icons.tsx'
+import { redisTypeLabel } from './type-model.ts'
 
 const SCAN_ALL_PAGES = 200
 const SCAN_PAGE_LIMIT = 10
@@ -65,28 +67,22 @@ function flagText(payload: Record<string, unknown> | undefined): string {
   return String(encoded?.result?.value ?? '')
 }
 
-/** Redis TYPE 原始值 → 展示用短名（模块类型收敛为常见名称）。 */
-function keyTypeText(type: string | undefined): string {
-  if (!type) return ''
-  const value = type.toLowerCase()
-  if (value === 'rejson-rl' || value === 'json') return 'json'
-  if (value === 'tsdb-type' || value === 'timeseries') return 'timeseries'
-  if (value.includes('bloom')) return 'bloom'
-  return value
+/** 类型未知时保持中性 Key 图标：类型只由已拿到的 TYPE 结果决定，不猜。 */
+function redisKeyIcon(keyTypes: Record<string, string>, name: string): React.ReactElement {
+  return <RedisTypeIcon type={keyTypes[name]} className="db-search-tree-icon" />
 }
 function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void; keyTypes: Record<string, string> }): React.ReactElement {
   const icon = <SolidFolder className="db-search-tree-icon" />
-  const keyIcon = <SolidIndex className="db-search-tree-icon" />
   const typeTrailing = (name: string) => {
-    const label = keyTypeText(keyTypes[name])
+    const label = redisTypeLabel(keyTypes[name])
     return label ? <span className="db-muted">{label}</span> : undefined
   }
   if (!folder.children.length && folder.key) {
-    return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={keyIcon} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />
+    return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />
   }
   // 目录默认收起；数量是当前已加载 Key 数，未扫完时由面板标题标注。
   return <SearchTreeNode folder text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}>
-    {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={keyIcon} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />}
+    {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />}
     {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} />)}
   </SearchTreeNode>
 }
@@ -449,8 +445,6 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     const page = nextPage(keyType, String(draft.detail.cursor || draft.pageCursor || '0'), Number(draft.detail.offset ?? draft.offset) || 0)
     void read(draft.name, page.cursor, page.offset, { bits: keyType === 'bitmap' || draft.view === 'bit' })
   }
-  const keyIcon = <SolidIndex className="db-search-tree-icon" />
-
   return <>
     {!connection.live && <p className="db-context-line" aria-label="Key 总览状态">总览状态：连接未就绪</p>}
     <SearchTreeSplit available={!!connection.live} open={drawerOpen} onOpenChange={setDrawerOpen} openLabel="打开 Key 列表" toggle={<><KeyRound size={13} />Key</>}
@@ -470,8 +464,8 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
         {names.length ? <>
           {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} keyTypes={keyTypes} />)}
           {tree.leaves.map(name => {
-            const label = keyTypeText(keyTypes[name])
-            return <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={keyIcon}
+            const label = redisTypeLabel(keyTypes[name])
+            return <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={redisKeyIcon(keyTypes, name)}
               trailing={label ? <span className="db-muted">{label}</span> : undefined} onSelect={() => openKey(name)} />
           })}
         </> : null}

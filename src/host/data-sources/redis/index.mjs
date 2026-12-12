@@ -37,8 +37,17 @@ function assertRedisTarget(database, input = {}) {
 function authOptions(input) {
   return { ...(input.username ? { username: input.username } : {}), ...(input.password ? { password: input.password } : {}) }
 }
+/** 握手期单次往返的上限：服务端接了 TCP 却不回包时快速失败，不再等宿主 15 秒兜底。 */
+const HANDSHAKE_TIMEOUT_MS = 5000
+/** 给连接期命令加截止时间；超时后仍在飞行的回复由内部 catch 兜住，不再属于任何人。 */
+function withDeadline(promise, message, ms = HANDSHAKE_TIMEOUT_MS) {
+  let timer
+  const expiry = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(message), { code: 'redis_handshake_timeout', effect: 'none', phase: 'check' })), ms) })
+  promise.catch(() => {})
+  return Promise.race([promise, expiry]).finally(() => clearTimeout(timer))
+}
 function socketOptions(input) {
-  return { connectTimeout: 8000, reconnectStrategy: false, ...(input.tls ? { tls: true, ...(input.caPem ? { ca: input.caPem } : {}) } : {}) }
+  return { connectTimeout: 5000, reconnectStrategy: false, ...(input.tls ? { tls: true, ...(input.caPem ? { ca: input.caPem } : {}) } : {}) }
 }
 function createOptions(input) {
   return { socket: { host: input.host, port: input.port, ...socketOptions(input) }, database: Number(input.database), ...authOptions(input) }
@@ -126,6 +135,8 @@ async function open(input) {
     ? createCluster({
       rootNodes: [{ socket: { host: input.host, port: input.port } }],
       defaults: { ...authOptions(input), socket: socketOptions(input) },
+      // 默认会对所有 master 并行建连，整体耗时取最慢节点；只连实际用到的分片。
+      minimizeConnections: true,
     }).withTypeMapping(blobMapping)
     : createSentinel({
       name: input.sentinelMaster.trim(),
@@ -682,44 +693,70 @@ function configField(reply, name) {
   return ''
 }
 const DATABASE_LIST_CAP = 128
+function keyspaceCounts(value) {
+  const counts = {}
+  for (const match of String(value ?? '').matchAll(/^db(\d+):keys=(\d+)/gm)) counts[match[1]] = Number(match[2])
+  return Object.keys(counts).length ? counts : undefined
+}
+function databaseIds(input, configReply, keyspaceText) {
+  let configured = 0
+  const parsed = Number(configField(configReply, 'databases'))
+  if (Number.isInteger(parsed) && parsed >= 1) configured = Math.min(parsed, DATABASE_LIST_CAP)
+  let highest = 0
+  const current = Number(input?.database)
+  if (Number.isInteger(current) && current >= 0 && current < DATABASE_LIST_CAP) highest = current
+  for (const match of String(keyspaceText ?? '').matchAll(/^db(\d+):/gm)) {
+    const index = Number(match[1])
+    if (index >= 0 && index < DATABASE_LIST_CAP) highest = Math.max(highest, index)
+  }
+  const count = Math.min(DATABASE_LIST_CAP, Math.max(configured || 16, highest + 1, 1))
+  return Array.from({ length: count }, (_, index) => String(index))
+}
+// 连接期的元数据命令一律先发再等：node-redis 会把同一 tick 内的命令合并成一次写出，
+// 高延迟链路上（跨机房/VPN）省下的往返直接体现为连接耗时。
 async function databases(client, input) {
   try {
     if (redisModeOf(input) === 'cluster') return ['0']
-    let configured = 0
-    try {
-      const parsed = Number(configField(await send(client, ['CONFIG', 'GET', 'databases']), 'databases'))
-      if (Number.isInteger(parsed) && parsed >= 1) configured = Math.min(parsed, DATABASE_LIST_CAP)
-    } catch { /* ACL may deny CONFIG */ }
-    let highest = 0
-    const current = Number(input?.database)
-    if (Number.isInteger(current) && current >= 0 && current < DATABASE_LIST_CAP) highest = current
-    try {
-      const info = text(await send(client, ['INFO', 'keyspace']))
-      for (const match of info.matchAll(/^db(\d+):/gm)) {
-        const index = Number(match[1])
-        if (index >= 0 && index < DATABASE_LIST_CAP) highest = Math.max(highest, index)
-      }
-    } catch { /* INFO may be denied */ }
-    const count = Math.min(DATABASE_LIST_CAP, Math.max(configured || 16, highest + 1, 1))
-    return Array.from({ length: count }, (_, index) => String(index))
+    const config = send(client, ['CONFIG', 'GET', 'databases']).catch(() => undefined)
+    const keyspace = send(client, ['INFO', 'keyspace']).catch(() => undefined)
+    const [configReply, info] = await withDeadline(Promise.all([config, keyspace]), 'Redis 库清单读取超时。')
+    return databaseIds(input, configReply, text(info ?? ''))
   } catch {
     const current = String(input?.database ?? '0')
     return DB_NUMBER_RE.test(current) ? [current] : ['0']
   }
 }
 async function probe(client, input) {
-  await send(client, ['PING'])
-  let version = 'Redis'
-  try { version = `Redis ${text(await send(client, ['INFO', 'server'])).match(/^redis_version:(.+)$/m)?.[1]?.trim() || ''}`.trim() }
-  catch { /* INFO may be denied by ACL */ }
+  const alive = send(client, ['PING'])
+  const server = send(client, ['INFO', 'server']).catch(() => undefined)
   // INFO keyspace 一次给出所有 DB 的 Key 数量，目录树无需逐库执行 DBSIZE。
-  let databaseKeyCounts
-  try {
-    const counts = {}
-    for (const match of text(await send(client, ['INFO', 'keyspace'])).matchAll(/^db(\d+):keys=(\d+)/gm)) counts[match[1]] = Number(match[2])
-    if (Object.keys(counts).length) databaseKeyCounts = counts
-  } catch { /* ACL may deny INFO */ }
+  const keyspace = send(client, ['INFO', 'keyspace']).catch(() => undefined)
+  await withDeadline(alive, 'Redis 连接无响应（PING 超时）。')
+  const [serverText, keyspaceText] = await withDeadline(Promise.all([server, keyspace]), 'Redis 版本与 Key 数读取超时。')
+  const version = `Redis ${text(serverText ?? '').match(/^redis_version:(.+)$/m)?.[1]?.trim() || ''}`.trim()
+  const databaseKeyCounts = keyspaceCounts(text(keyspaceText ?? ''))
   return { version, database: String(input.database), databases: [], ...(databaseKeyCounts ? { databaseKeyCounts } : {}) }
+}
+/** 一次往返取齐连接期全部元数据：存活、版本、各库 Key 数、库清单（原先要 5 次串行往返，且 INFO keyspace 重复一次）。 */
+async function handshake(client, input) {
+  const mode = redisModeOf(input)
+  const alive = send(client, ['PING'])
+  const server = send(client, ['INFO', 'server']).catch(() => undefined)
+  const keyspace = send(client, ['INFO', 'keyspace']).catch(() => undefined)
+  const config = mode === 'cluster' ? undefined : send(client, ['CONFIG', 'GET', 'databases']).catch(() => undefined)
+  await withDeadline(alive, 'Redis 连接无响应（PING 超时）。')
+  const [serverText, keyspaceText, configReply] = await withDeadline(Promise.all([server, keyspace, config]), 'Redis 连接元数据读取超时。')
+  const info = text(keyspaceText ?? '')
+  const databaseKeyCounts = keyspaceCounts(info)
+  return {
+    probe: {
+      version: `Redis ${text(serverText ?? '').match(/^redis_version:(.+)$/m)?.[1]?.trim() || ''}`.trim(),
+      database: String(input.database),
+      databases: [],
+      ...(databaseKeyCounts ? { databaseKeyCounts } : {}),
+    },
+    databases: mode === 'cluster' ? ['0'] : databaseIds(input, configReply, info),
+  }
 }
 
 function commandEntries(value) {
@@ -806,6 +843,6 @@ export const redisProvider = Object.freeze({
   connection: {
     validateTarget(database, input) { assertRedisTarget(database, input) },
   },
-  driver: { open, close, probe, databases, execute: send, scan, suggestKeys, key, commandMetadata, revive: open, commandCredentials },
+  driver: { open, close, probe, handshake, databases, execute: send, scan, suggestKeys, key, commandMetadata, revive: open, commandCredentials },
   recovery: Object.freeze({ replayCommands: false, uncertainOnInterruption: true }),
 })

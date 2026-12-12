@@ -40,8 +40,10 @@ async function createBucket(init, connectionId, channel) {
 
     const homeDatabase = databaseId(credentials.database)
     const prepareHome = async client => {
-      probed = await provider.driver.probe(client, credentials)
-      databases = await provider.driver.databases(client, credentials)
+      // 一次往返取齐版本/Key 数/库清单：连接耗时不再随链路 RTT 线性放大。
+      const session = await provider.driver.handshake(client, credentials)
+      probed = session.probe
+      databases = session.databases
     }
     const execute = async (message, context) => {
       const { controller, resourceId } = context

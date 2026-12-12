@@ -3,6 +3,7 @@ import {useWorkbenchConfirm} from '../workspace/parts/overlay/confirm.tsx'
 import React, { useEffect, useState } from 'react'
 import { Check, Copy, RefreshCw} from 'lucide-react'
 import { typeLabel } from './key-model.ts'
+import { RedisTypeIcon } from './type-icons.tsx'
 import { displayBytes } from '../../shared/redis-bytes.ts'
 
 export function RedisKeyToolbar({
@@ -44,7 +45,7 @@ export function RedisKeyToolbar({
   const ttlLabel = ttl === -1 ? '永久' : ttl === -2 ? '不存在' : ttl === undefined ? 'TTL 未知' : `剩余 ${ttl}s`
   return <>
     {confirmation}
-    <ResourceHeading actionLabel="更多 Key 操作" title={label} summary={`${keyType?typeLabel(keyType):'…'} · ${ttlLabel}`} actionItems={[
+    <ResourceHeading icon={<RedisTypeIcon type={keyType} size={18}/>} actionLabel="更多 Key 操作" title={label} summary={`${keyType?typeLabel(keyType):'…'} · ${ttlLabel}`} actionItems={[
       {id:'refresh',label:'刷新 Key',icon:<RefreshCw size={14}/>,disabled:!canRefresh,onClick:onRefresh},
       {id:'copy',label:'复制 Key',icon:<Copy size={14}/>,onClick:onCopy},
       {id:'ttl',label:'修改 TTL',priority:'overflow',disabled:!operable,onClick:()=>setEditing('ttl')},

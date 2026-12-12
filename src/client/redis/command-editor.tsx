@@ -1,6 +1,6 @@
-import {textEditorExtensions} from '../workspace/parts/controls/text-editor-extensions.ts'
+import {duplicateSelectionOrLine, insertFlushNewline, textEditorExtensions} from '../workspace/parts/controls/text-editor-extensions.ts'
 import React, { useEffect, useRef } from 'react'
-import { EditorView } from '@codemirror/view'
+import { EditorView, keymap } from '@codemirror/view'
 import { closeCompletion, completionStatus, startCompletion, type CompletionSource } from '@codemirror/autocomplete'
 import { createCompletionInteraction } from '../completion/interaction.ts'
 import { hasUserTextChange, useEditorHost } from '../workspace/parts/hooks/editor-host.ts'
@@ -50,6 +50,8 @@ export function RedisCommandEditor(props: {
     }
     const interaction = createCompletionInteraction([createRedisCompletionSource(() => current.current.keys || [], () => current.current.metadata), remoteSource])
     return { extensions: [
+        // 与 SQL 编辑器一致：Ctrl+D 复制选区/整行，回车顶格换行。
+        keymap.of([{key:'Mod-d',run:duplicateSelectionOrLine},{key:'Enter',run:insertFlushNewline}]),
         ...textEditorExtensions('Redis 命令',65536,text=>current.current.onRun(text)), ...interaction.extensions,
         EditorView.updateListener.of(update => {
           if (hasUserTextChange(update)) current.current.onChange(update.state.doc.toString())
