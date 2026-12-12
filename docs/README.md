@@ -81,6 +81,10 @@ OceanBase Oracle 直连候选版本的 Java 配置、功能边界与分层验收
 
 连接意图、生命周期、恢复调度、Worker 请求期限与代次（generation）的运行时架构。修改连接层、Worker 协议或超时链路前必读。
 
+### connection-form-spec.md
+
+新建/编辑连接弹窗的表单规范：单卡 + 两列成对、说明只进问号、低频项收进「高级设置」、测试结果贴按钮。改任何连接表单或 `style.css` 的连接区块前必读，验收用 `npm run test:connection-form`。
+
 ### architecture-convergence.md
 
 记录「公共底座收敛」的边界：哪些能力必须公共、哪些允许数据源专属、哪些旧结构已删除。
@@ -116,7 +120,7 @@ docs/datasource/
 | [kafka.md](datasource/kafka.md) / [kafka.en.md](datasource/kafka.en.md) | Kafka 命令、字节与结果上限、写入与未知回执 |
 | [nacos.md](datasource/nacos.md) / [nacos.en.md](datasource/nacos.en.md) | Nacos 范围、写入、脱敏保护、AI 工具 |
 | [manual-sql.md](datasource/manual-sql.md) | 人工 SQL 的 `manual-query` 通道与超时边界 |
-| [connection-text.md](datasource/connection-text.md) | 连接命令/连接串快速填表 |
+| [connection-text.md](datasource/connection-text.md) | 导入命令快速填表 |
 | [oceanbase-oracle.md](datasource/oceanbase-oracle.md) | OceanBase Oracle 候选版接入 |
 | [oracle19-types.md](datasource/oracle19-types.md) | Oracle 19c 类型适配 |
 | [README.md](datasource/README.md) | 数据源文档编写规范 |
@@ -164,4 +168,4 @@ Metadata timeouts cancel or isolate their session instead of resetting the whole
 
 Oracle editor prewarming fetches columns only. Full details are loaded on demand, with a 12-second aggregate metadata budget inside the 15-second Host deadline. Optional unavailable sections remain explicit. Local recovery preserves the tree, editor and results; tab visibility does not execute queries. See [Connection runtime architecture](connection-runtime.md) for adapter registration and validation boundaries.
 
-数据库快速填表支持格式与边界见[连接命令与连接串](datasource/connection-text.md)。
+数据库快速填表支持格式与边界见[导入命令](datasource/connection-text.md)。

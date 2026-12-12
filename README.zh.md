@@ -4,14 +4,16 @@
 [![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
 [![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)](#mysql)
 [![Oracle](https://img.shields.io/badge/Oracle-F80000?style=flat-square&logo=oracle&logoColor=white)](#oracle)
+[![SQL Server](https://img.shields.io/badge/SQL%20Server-CC2927?style=flat-square&logo=microsoftsqlserver&logoColor=white)](#功能概览)
 [![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)](#redis)
 [![Kafka](https://img.shields.io/badge/Kafka-231F20?style=flat-square&logo=apachekafka&logoColor=white)](#kafka)
 [![Nacos](https://img.shields.io/badge/Nacos-2E7D32?style=flat-square)](#功能概览)
 [![OceanBase Oracle](https://img.shields.io/badge/OceanBase%20Oracle-1B6FB5?style=flat-square)](#功能概览)
+[![OceanBase MySQL](https://img.shields.io/badge/OceanBase%20MySQL-1B6FB5?style=flat-square)](#功能概览)
 [![AI co-edit](https://img.shields.io/badge/AI%20co--edit-5B4CF0?style=flat-square)](#ai-协作与权限)
 [![Graded writes](https://img.shields.io/badge/graded%20writes-0B7285?style=flat-square)](#ai-协作与权限)
 
-六类数据源装在一个插件里，落在 DeepSeek Harness 会话右侧：MySQL、Oracle、Redis、Kafka、Nacos 和 OceanBase Oracle（候选）。你和 AI 编辑同一份查询文档；能不能写，取决于你给连接标的环境。
+十类数据源装在一个插件里，落在 DeepSeek Harness 会话右侧：MySQL、OceanBase MySQL、OceanBase Oracle（候选）、Oracle、PostgreSQL、SQL Server、SQLite、Redis、Kafka 和 Nacos。你和 AI 编辑同一份查询文档；能不能写，取决于你给连接标的环境。
 
 这份仓库全程由 AI 编写。
 
@@ -40,7 +42,7 @@
 
 ## 为什么用它
 
-- **六类数据源，一套工作台。** MySQL、Oracle、Redis、Kafka、Nacos 和 OceanBase Oracle（候选）共用侧栏、页签、编辑器、列表和历史。
+- **十类数据源，一套工作台。** MySQL、OceanBase MySQL、OceanBase Oracle（候选）、Oracle、PostgreSQL、SQL Server、SQLite、Redis、Kafka 和 Nacos 共用侧栏、页签、编辑器、列表和历史。
 - **AI 和你在同一份文档上。** 在 AI Query 里输入，或点「接管」，文本归你，AI 不能覆盖；点「归还 AI」再交回去。每个查询页签各存各的文本。
 - **写入按环境分级。** SIT 让 AI 读写；UAT 和 PVT 里 AI 只读。人工写入始终走数据库账号权限，真正的刹车是只读账号或 Redis ACL。
 - **连接互不阻塞。** 一条在连接、失败或恢复，不影响另一条。恢复从 0.5 秒退到 60 秒；未知写入绝不重放。
@@ -49,8 +51,11 @@
 
 ## 本次更新
 
-`1.0.1`：首个稳定版本。以下是相对 `0.1.0-alpha` 的近期变更。
+`1.0.27`：当前版本。以下是相对 `0.1.0-alpha` 的近期变更。
 
+- 表级维护补上新建、重命名、清空和删除入口；破坏性操作需要输入目标表名。
+- CSV 导入按表头映射可写字段，每批最多 100 行、单批单事务提交。
+- 网格多行删除每次最多选择 100 行。
 - 插件注册为工作集数据源，对话里可以固定连接和 Schema。
 - MySQL 的 `SYSTEM VIEW` 归到表列表；真正的视图仍在视图里。
 - Redis 和 Kafka 的查询列表和 SQL 查询页一致，两个命令台都能只保存、不执行。
@@ -63,6 +68,8 @@
 | 数据源 | 常用功能 |
 | --- | --- |
 | MySQL／Oracle | 库／Schema、表、列和结构；多查询与对象页签、SQL 批量、执行计划、网格维护、SQL 经验分析 |
+| OceanBase MySQL | MySQL 模式直连：目录、查询、分页、只读 EXPLAIN、普通 DML 和受控网格编辑；结构维护未开放；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-mysql.md) |
+| SQL Server | 库／Schema、表、列和结构；SQL 批量、执行计划、网格维护、结构维护；SQL 认证与 NTLM；实连验收 NOT_RUN，参见[接入说明](docs/datasource/sqlserver.md) |
 | OceanBase Oracle（候选） | OB 3.2.3 系列 Oracle 模式直连、目录、查询、EXPLAIN、普通 DML 和受控网格编辑；需要已有 Java；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-oracle.md) |
 | Redis | DB／Key 浏览、类型、TTL、值和单条命令台 |
 | Kafka | Topic／消费组、分区、水位与 Lag、消息预览、有界检索，以及 SIT 发布与修复 |

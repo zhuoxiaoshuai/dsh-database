@@ -4,14 +4,16 @@
 [![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
 [![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat-square&logo=mysql&logoColor=white)](#mysql)
 [![Oracle](https://img.shields.io/badge/Oracle-F80000?style=flat-square&logo=oracle&logoColor=white)](#oracle)
+[![SQL Server](https://img.shields.io/badge/SQL%20Server-CC2927?style=flat-square&logo=microsoftsqlserver&logoColor=white)](#features)
 [![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)](#redis)
 [![Kafka](https://img.shields.io/badge/Kafka-231F20?style=flat-square&logo=apachekafka&logoColor=white)](#kafka)
 [![Nacos](https://img.shields.io/badge/Nacos-2E7D32?style=flat-square)](#features)
 [![OceanBase Oracle](https://img.shields.io/badge/OceanBase%20Oracle-1B6FB5?style=flat-square)](#features)
+[![OceanBase MySQL](https://img.shields.io/badge/OceanBase%20MySQL-1B6FB5?style=flat-square)](#features)
 [![AI co-edit](https://img.shields.io/badge/AI%20co--edit-5B4CF0?style=flat-square)](#ai-collaboration-and-permissions)
 [![Graded writes](https://img.shields.io/badge/graded%20writes-0B7285?style=flat-square)](#ai-collaboration-and-permissions)
 
-Six data sources in one plugin, in the right sidebar of a DeepSeek Harness conversation: MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle (candidate). You and AI edit the same query document; write access depends on the environment you label.
+Ten data sources in one plugin, in the right sidebar of a DeepSeek Harness conversation: MySQL, OceanBase MySQL, OceanBase Oracle (candidate), Oracle, PostgreSQL, SQL Server, SQLite, Redis, Kafka and Nacos. You and AI edit the same query document; write access depends on the environment you label.
 
 The repository is written entirely with AI.
 
@@ -40,7 +42,7 @@ Names in the screenshots are test data.
 
 ## Why DSH Database
 
-- **Six sources, one workbench.** MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle (candidate) share the sidebar, tabs, editor, lists and history.
+- **Ten sources, one workbench.** MySQL, OceanBase MySQL, OceanBase Oracle (candidate), Oracle, PostgreSQL, SQL Server, SQLite, Redis, Kafka and Nacos share the sidebar, tabs, editor, lists and history.
 - **AI and you share one document.** Typing in AI Query, or clicking **接管** (take over), gives you the text; AI cannot overwrite it. **归还 AI** (return to AI) hands it back. Each query tab keeps its own text.
 - **Writes follow the environment.** SIT lets AI read and write. UAT and PVT keep AI read-only. Human writes always run under the database account, so a read-only account or Redis ACL is the real brake.
 - **Connections do not block each other.** A connecting, failing or recovering connection never blocks another. Recovery backs off from 0.5 to 60 seconds; unknown writes are never replayed.
@@ -49,8 +51,11 @@ Names in the screenshots are test data.
 
 ## What's new
 
-`1.0.1`: first stable release. The following are recent changes since `0.1.0-alpha`.
+`1.0.27`: current release. The following are recent changes since `0.1.0-alpha`.
 
+- Table-level maintenance adds create, rename, truncate and drop entries; destructive actions require typing the target table name.
+- CSV import maps headers to writable columns and commits in batches of at most 100 rows, one transaction per batch.
+- Grid multi-row delete is capped at 100 selected rows per request.
 - The plugin registers itself as a workset data source, so a conversation can pin a connection and schema.
 - MySQL `SYSTEM VIEW` objects now appear under tables; real views stay under views.
 - Redis and Kafka query lists match the SQL query list, and both consoles can save a command without running it.
@@ -63,6 +68,8 @@ Names in the screenshots are test data.
 | Source | Common tasks |
 | --- | --- |
 | MySQL / Oracle | Database/schema, table, column and structure browsing; query/object tabs, SQL batches, execution plans, grid maintenance and SQL knowledge analysis |
+| OceanBase MySQL | MySQL-mode direct connection: catalog, query, paging, read-only EXPLAIN, plain DML and controlled grid edits. Structure maintenance is closed and live acceptance is `NOT_RUN`; see the [guide](docs/datasource/oceanbase-mysql.md) |
+| SQL Server | Database/schema, table, column and structure browsing; SQL batches, execution plans, grid and structure maintenance; SQL authentication and NTLM. Live acceptance is `NOT_RUN`, see the [guide](docs/datasource/sqlserver.md) |
 | Redis | DB/key browsing, types, TTL, values and a single-command console |
 | Kafka | Topics/groups, partitions, watermarks, lag, message previews, bounded search and SIT publish/repair actions |
 | Nacos 2.4.3 | Namespace, Group/Data ID search, configuration publishing/deletion, history/Diff, listeners, service/instance reads and instance enable/disable |
@@ -76,6 +83,7 @@ Nacos 2.4.3 supports configuration editing, history/diff, listeners and service 
 
 - **Discover from Nacos**: while creating a connection, pick an existing Nacos connection and scan `spring.datasource` JDBC URLs. Placeholders are resolved before listing candidates; the form is only prefilled, the password stays empty, and nothing is saved or connected automatically.
 - **Export all rows**: paged results can be fetched page by page and exported as CSV/JSON, capped at 50,000 rows and cancellable; hitting the cap marks the file and UI as truncated.
+- **Import CSV**: writable SIT/UAT tables accept a UTF-8 CSV through column mapping and a 10-row preview. Rows are inserted in 100-row batches, one transaction and one confirmation per batch; a failure stops the run and reports how many rows were already committed. Oracle 19c does not support multi-row `VALUES`, so import is hidden there.
 - **Read-only ER diagram**: MySQL / Oracle object pages show foreign-key relationships. When no foreign keys exist, conservative naming-based edges are drawn as dashed lines; at most 120 tables per view.
 - **Charts and offline reports**: a chart tab (line/bar/pie, pure SVG) sits beside results and can export a single-file offline HTML report with no scripts or external links, showing at most 5,000 rows.
 

@@ -11,6 +11,13 @@
 | Redis | 未纳入本轮子集 | **FAIL（2026-12-06）** 脚本已对齐接口；共享 worker 握手资源收集已修，`plain/relay open` 等前序阶段通过，现失败于 relay 取消后的 `disconnect`（清空排队请求抛 `queue_drained`），证据 `docs/p2-1-findings.md` | 同上（容器 `redis:7.4-alpine`，摘要 `sha256:7f7d30b7…`） | NOT_RUN | NOT_RUN | NOT_RUN |
 | Kafka | 未纳入本轮子集 | **FAIL / BLOCKED（2026-12-06）** 主体探针与 inspection/readonly 通过；TLS 组 ACL 用例已确认真正进入 join，broker 返回 `Group authorization failed`，但 KafkaJS 3.x 把它折叠成 `KafkaJSGroupCoordinatorNotFound` 且不保留 cause，产品无法显式映射（上游限制），证据 `docs/p2-1-findings.md` | 同上（容器 `apache/kafka:latest`，摘要与脚本 pin 一致） | NOT_RUN | NOT_RUN | NOT_RUN |
 | Nacos | 未纳入本轮子集 | NOT_RUN（本地有 `nacos/nacos-server:v2.5.1` 镜像，但 `test:nacos-live` 需要外部实例与凭据） | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN |
+| PostgreSQL | 子集通过（2026-12-11，`test/postgres-sql-hooks` 11 项 + 注册契约 93 项） | NOT_RUN（无实例；`npm run test:postgres` 已验证缺环境变量时输出 `NOT_RUN` 并退出非 0） | NOT_RUN（需 `DSH_TEST_POSTGRES_HOST/PORT/USER/PASSWORD/DATABASE`，可选 `DSH_TEST_POSTGRES_SSLMODE`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| SQL Server | 子集通过（2026-12-11，provider/policy/DDL/目录契约） | NOT_RUN（本机无 SQL Server 实例） | NOT_RUN（需 `DSH_TEST_SQLSERVER_LIVE=1` 与 `DSH_TEST_SQLSERVER_HOST/PORT/USER/PASSWORD/DATABASE`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| MariaDB | NOT_RUN（待 Wave 3） | NOT_RUN | NOT_RUN（需 `DSH_TEST_MARIADB_HOST/PORT/USER/PASSWORD/DATABASE`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| OceanBase MySQL | 通过（2026-12-11，`test/oceanbase-mysql-*` 4 个文件 27 项 + 注册/契约回归 11 项） | NOT_RUN（本机无 OceanBase 实例；`npm run test:ob-mysql` 已验证缺 `DSH_TEST_OB_MYSQL_LIVE=1` 时输出 `NOT_RUN` 并退出非 0） | NOT_RUN（需 `DSH_TEST_OB_MYSQL_LIVE=1` 与 `DSH_TEST_OB_MYSQL_HOST/PORT/TENANT/USER/PASSWORD`，可选 `_CLUSTER/_SCHEMA/_TEST_WRITES`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| Snowflake | NOT_RUN（待 Wave 4，API 契约需先 mock） | NOT_RUN | NOT_RUN（需 `DSH_TEST_SNOWFLAKE_ACCOUNT/USER/PASSWORD/WAREHOUSE/ROLE/DATABASE/SCHEMA`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| MongoDB | NOT_RUN（待 Wave 5） | NOT_RUN | NOT_RUN（需 `DSH_TEST_MONGO_URI`） | NOT_RUN | NOT_RUN | NOT_RUN |
+| HBase | NOT_RUN（待 Wave 6） | NOT_RUN | NOT_RUN（需 `DSH_TEST_HBASE_REST_URL` 与可选 Basic 凭据） | NOT_RUN | NOT_RUN | NOT_RUN |
 
 ## 发布前门槛（建议写进 README 开发段）
 
@@ -24,3 +31,4 @@
 - Nacos 真实 2.4.3 实例的写操作与监听者。
 - Kafka SIT 发布/修复的真实 broker 行为。
 - AI 模型链路的端到端（工具调用 → 回执 → 结果归属）。
+- PostgreSQL / SQL Server / MariaDB / Snowflake / MongoDB / HBase：全部未开工，行内为 `NOT_RUN`，所需环境变量已列出；无实例的验收脚本必须非零退出，不得折算为通过。

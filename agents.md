@@ -4,6 +4,23 @@
 
 **任何代码评审、冗余审计、架构审查及评审后的修复，先读 [docs/code-review-charter.md](docs/code-review-charter.md)。** 评审默认只读，报告不自动授权重构、删除或提交；不得混淆缺陷修复、行为保持重构、冗余清理和架构改造。
 
+## 0. 连接弹窗硬规范（必读，改 UI 前先读）
+
+「新建/编辑连接」弹窗 = `src/client/workspace/connection/*` + `src/client/kafka/connection-fields.tsx` + `src/client/data-sources/oceanbase-*.tsx`。完整口径见 **[docs/connection-form-spec.md](docs/connection-form-spec.md)**，以下六条是用户裁决、不可回退：
+
+| # | 规范 | 落地 |
+| --- | --- | --- |
+| 1 | 导入命令置顶 | 卡片第一行、单行输入 + `解析填入`；标签固定叫「导入命令」（不叫连接串/连接命令），不进「高级设置」 |
+| 2 | 必填优先 | 字段区内 `· 必填` 全部排在 `· 可选` 之前；端点行第三列固定放定位字段（库/租户/命名空间等），**标可选也要和地址并排**，不许省掉这一列 |
+| 3 | 顶边固定 | 弹窗顶部对齐、`max-height: calc(100dvh - 24px)`，展开高级设置只向下延伸，正文内部滚动，**不许跳** |
+| 4 | 12 列 span 唯一列模型 | 只用 `span N`；**禁止 `calc` / 像素列宽 / 靠选择器特异性抢列**；认证字段必须包在 `.db-form-row.db-form-credentials` 里；端点行永远是 `6 / 2 / 4` 三列，禁止「两栏变体」；标签行固定 18px，保证同一行两个字段的控件顶边对齐 |
+| 5 | 只有改密码才重输 | 编辑态改任何非密码字段都复用已保存密码（`useSavedPassword`）；宿主不得因身份参数变化拒绝复用 |
+| 6 | 文案只留信息 | 成功提示固定 `连接成功 · <版本> · <ms> ms`；正文不写说明与实现过程，有歧义才加 `?` |
+
+文件型方言（SQLite）的路径行必须是「输入框 + `选择` + `新建`」同一行：选择/新建走宿主系统文件框（`sqlite-pick` 动作），选完只校验扩展名；`DSH_SQLITE_ROOTS` 仅在配置后作为可选目录收紧（不配置不限制位置，选定即授权）。新建只建 0 字节空库、不覆盖已有数据；输入框始终支持粘贴。细节见 spec §3.1。
+
+改完必须跑：`npm run typecheck && npm run style:build && npm run test:connection-form`（外加 `node --experimental-strip-types --test test/connection-text.test.mjs`）。验收脚本是硬门槛：失败就改实现，不许改断言。新增列模型或改 `style.css` 中 `.db-form-*` 规则时，同步更新 spec，否则按住 §0 视为未完成。
+
 ## 1. 路由 handler 统一签名：认证身份收 peer，不自己查
 
 - 所有 `ctx.webServer.register` 的 handler 一律 `(req, res, peer)`；`registerUpgrade` 一律 `(req, socket, head, peer)`。
