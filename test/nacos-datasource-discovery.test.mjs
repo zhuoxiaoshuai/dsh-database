@@ -70,14 +70,11 @@ test('should extract datasource entries from multi-document YAML when passwords 
 
   // Act
   const entries = extractDatasourceEntries(text)
-  const serialized = JSON.stringify(entries)
 
   // Assert
   assert.equal(entries.length, 2)
-  assert.deepEqual(entries[0], { key: 'spring.datasource.url', url: 'jdbc:mysql://${db.host}:3306/shop', username: 'app_user' })
+  assert.deepEqual(entries[0], { key: 'spring.datasource.url', url: 'jdbc:mysql://${db.host}:3306/shop', username: 'app_user', password: 'topsecret' })
   assert.deepEqual(entries[1], { key: 'custom.datasource.jdbc-url', url: 'jdbc:oracle:thin:@db.example.com:1521:ORCL', username: 'scott' })
-  assert.equal(serialized.includes('topsecret'), false)
-  assert.equal(serialized.includes('password'), false)
 })
 
 test('should extract datasource entries from properties and ignore unrelated url keys', () => {
@@ -98,7 +95,9 @@ test('should extract datasource entries from properties and ignore unrelated url
   assert.deepEqual(entries.map(item => item.key), ['spring.datasource.url', 'spring.datasource.hikari.jdbc-url'])
   assert.deepEqual(entries.map(item => item.url), ['jdbc:mysql://10.0.0.8:3306/shop', 'jdbc:mysql://10.0.0.9:3306/report'])
   assert.equal(entries[0].username, 'app')
-  assert.equal(JSON.stringify(entries).includes('pa55word'), false)
+  assert.equal(entries[0].password, 'pa55word')
+  // 不同前缀的密码不能错配给 hikari 条目。
+  assert.equal(entries[1].password, undefined)
 })
 
 test('should resolve placeholders when values and defaults are available', () => {
@@ -149,11 +148,11 @@ test('should infer alias from the last meaningful placeholder host segment', () 
   assert.equal(inferAlias(oracle), 'orders')
 })
 
-test('should discover datasources without leaking passwords when configs use placeholders', async () => {
+test('should discover datasources with resolved passwords when configs use placeholders', async () => {
   // Arrange
   const documents = new Map([
-    ['app.yaml', ['spring:', '  datasource:', '    url: jdbc:mysql://${db.host}:3306/shop', '    username: ${db.user}', '    password: topsecret'].join('\n')],
-    ['constants.properties', ['db.host=10.0.0.8', 'db.user=app'].join('\n')],
+    ['app.yaml', ['spring:', '  datasource:', '    url: jdbc:mysql://${db.host}:3306/shop', '    username: ${db.user}', '    password: ${db.pass}'].join('\n')],
+    ['constants.properties', ['db.host=10.0.0.8', 'db.user=app', 'db.pass=topsecret'].join('\n')],
     ['bad.properties', 'spring.datasource.url=jdbc:mysql://${missing.host}:3306/broken'],
     ['oracle.properties', ['spring.datasource.url=jdbc:oracle:thin:@//db.example.com:1521/ORCL', 'spring.datasource.password=s3cret'].join('\n')],
   ])
@@ -177,12 +176,52 @@ test('should discover datasources without leaking passwords when configs use pla
   assert.equal(mysql.port, 3306)
   assert.equal(mysql.database, 'shop')
   assert.equal(mysql.username, 'app')
+  assert.equal(mysql.password, 'topsecret')
   assert.equal(mysql.id.length, 14)
+  // 密码占位符的 key 不进证据，证据只描述连接目标来自哪里。
   assert.deepEqual(mysql.evidence, { dataId: 'app.yaml', key: 'spring.datasource.url', placeholders: ['db.host', 'db.user'] })
   assert.equal(oracle.host, 'db.example.com')
   assert.equal(oracle.database, 'ORCL')
-  assert.equal(JSON.stringify(result).includes('topsecret'), false)
-  assert.equal(JSON.stringify(result).includes('s3cret'), false)
+  assert.equal(oracle.password, 's3cret')
+})
+
+test('should keep the source without password when the password placeholder is missing', async () => {
+  // Arrange
+  const documents = new Map([
+    ['app.properties', ['spring.datasource.url=jdbc:mysql://10.0.0.8:3306/shop', 'spring.datasource.password=${vault.pass}'].join('\n')],
+  ])
+  const configs = {
+    list: async () => ({ items: [{ dataId: 'app.properties' }], total: 1, pageNo: 1 }),
+    read: async ({ dataId }) => ({ content: documents.get(dataId) }),
+  }
+
+  // Act
+  const result = await discoverDatasources({ configs, namespaceId: 'public', group: 'DEFAULT_GROUP' })
+
+  // Assert
+  assert.equal(result.sources.length, 1)
+  assert.equal(result.sources[0].host, '10.0.0.8')
+  assert.equal('password' in result.sources[0], false)
+})
+
+test('should fill the password from a later duplicate when the first hit has none', async () => {
+  // Arrange
+  const documents = new Map([
+    ['target.properties', 'spring.datasource.url=jdbc:mysql://10.0.0.8:3306/shop'],
+    ['creds.properties', ['spring.datasource.url=jdbc:mysql://10.0.0.8:3306/shop', 'spring.datasource.password=late'].join('\n')],
+  ])
+  const configs = {
+    list: async () => ({ items: [...documents.keys()].map(dataId => ({ dataId })), total: documents.size, pageNo: 1 }),
+    read: async ({ dataId }) => ({ content: documents.get(dataId) }),
+  }
+
+  // Act
+  const result = await discoverDatasources({ configs, namespaceId: 'public', group: 'DEFAULT_GROUP' })
+
+  // Assert
+  assert.equal(result.sources.length, 1)
+  assert.equal(result.sources[0].password, 'late')
+  assert.equal(result.sources[0].evidence.dataId, 'target.properties')
 })
 
 test('should stop at 200 data-ids and mark the result truncated when more configs exist', async () => {

@@ -84,6 +84,9 @@ function watchConnection(connection, listener) {
 
 export const sql = Object.freeze({
   id: 'mysql',
+  supportsBatchInsert: true,
+  batchParameterLimit: 65535,
+  identifierCase: 'preserve',
   quote: mysqlQuote,
   bindPlaceholder: () => '?',
   limitClause: (limit, offset = 0) => `LIMIT ${limit} OFFSET ${offset}`,
@@ -99,6 +102,9 @@ export const sql = Object.freeze({
   renameTable: (target, next) => `RENAME TABLE ${target} TO ${next}`,
   commentTable: (target, literal) => `ALTER TABLE ${target} COMMENT = ${literal}`,
   columnDefinition: definition => 'COLUMN ' + definition,
+  alterColumn: (target, columnDefinition, _column) => `ALTER TABLE ${target} MODIFY ${columnDefinition}`,
+  // MySQL 的字段注释只能内联在列定义里，独立语句入口必须明确拒绝。
+  commentColumn: () => { throw new Error('该方言不支持独立的字段注释语句，请通过修改字段保存完整定义。') },
   indexName: identifier => identifier,
   dropIndex: (target, identifier) => `DROP INDEX ${identifier} ON ${target}`,
   dropConstraint: (target, identifier, clause) => `ALTER TABLE ${target} DROP ${clause(identifier)}`,
@@ -174,6 +180,10 @@ export const mysqlDialect = Object.freeze({
   async ping(connection) {
     const promise = typeof connection.promise === 'function' ? connection.promise() : connection
     await promise.query({ sql: 'SELECT 1', timeout: DRIVER_TIMEOUTS.connectProbe })
+  },
+  /** 人工 SQL 的连接是回调式 mysql2 连接：commit() 返回 Query 而非 Promise，公共收尾必须走 promise 包装。 */
+  commit(connection) {
+    return (typeof connection.promise === 'function' ? connection.promise() : connection).commit()
   },
   async prepareReadonly(connection, schema) {
     const promise = connection.promise()

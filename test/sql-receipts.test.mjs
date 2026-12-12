@@ -23,6 +23,17 @@ test('a recovered failure with only a successful prefix retains an unknown remai
   assert.deepEqual(output.map(item => item.status), ['ok', 'unknown'])
 })
 
+test('a failure after every statement succeeded must not invent a second result', async () => {
+  // 复现 OceanBase MySQL：SELECT 已成功，收尾 commit 抛错；服务端声明所有语句都已有成功回执。
+  const output = await runSqlBatch({ steps: createSqlBatch(['SELECT * FROM demo']), signal: new AbortController().signal,
+    execute: async () => { throw Object.assign(new Error('commit failed'), { ...empty, effect: 'unknown', statementsComplete: true,
+      steps: [{ index: 0, sql: 'SELECT * FROM demo', status: 'succeeded' }], batch: [{ ...empty, columns: ['id'], rows: [['1']] }] }) } })
+  assert.deepEqual(output.map(item => item.status), ['ok'])
+  assert.deepEqual(output[0].result.rows, [['1']])
+  // 收尾失败仍要可见：挂在唯一回执上，而不是再造一条 unknown 结果。
+  assert.match(output[0].error, /commit failed/)
+})
+
 test('truncated result rows do not imply an unknown execution outcome', async () => {
   const output = await runSqlBatch({ steps: createSqlBatch(['SELECT * FROM t']), signal: new AbortController().signal,
     execute: async () => ({ ...empty, truncated: true, steps: [{ index: 0, sql: 'SELECT * FROM t', status: 'succeeded' }] }) })

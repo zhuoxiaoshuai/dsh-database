@@ -12,7 +12,7 @@ function bindValue(column,value,placeholder) {
   return temporal?{value:canonicalizeOracleTemporal(column,value),expression:oracleTemporalExpression(temporal,placeholder)}:{value,expression:placeholder}
 }
 export const sql=Object.freeze({
-  id:'oceanbase-oracle',quote:oracleQuote,bindPlaceholder:()=>'?',supportsLobWrite:false,columnCapabilities,
+  id:'oceanbase-oracle',supportsBatchInsert:false,identifierCase:'upper',quote:oracleQuote,bindPlaceholder:()=>'?',supportsLobWrite:false,columnCapabilities,
   limitClause: oracleLimitClause,
   equality:(left,placeholder)=>`${left}=${placeholder}`,
   writableObjectStatement: oracleWritableObjectStatement,

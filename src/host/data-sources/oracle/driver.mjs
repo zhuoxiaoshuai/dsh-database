@@ -34,6 +34,8 @@ async function applyCurrentSchema(connection, schema) {
 
 export const sql = Object.freeze({
   id: 'oracle',
+  supportsBatchInsert: false,
+  identifierCase: 'upper',
   quote: oracleQuote,
   bindPlaceholder: position => ':' + position,
   limitClause: oracleLimitClause,
@@ -52,6 +54,8 @@ export const sql = Object.freeze({
   renameTable: (target, nextIdentifier) => `ALTER TABLE ${target} RENAME TO ${nextIdentifier}`,
   commentTable: (target, literal) => `COMMENT ON TABLE ${target} IS ${literal}`,
   columnDefinition: definition => `(${definition})`,
+  alterColumn: (target, columnDefinition, _column) => `ALTER TABLE ${target} MODIFY ${columnDefinition}`,
+  commentColumn: (target, identifier, literal) => `COMMENT ON COLUMN ${target}.${identifier} IS ${literal}`,
   indexName: (_identifier, qualified) => qualified,
   dropIndex: (_target, _identifier, qualified) => `DROP INDEX ${qualified}`,
   dropConstraint: (target, identifier) => `ALTER TABLE ${target} DROP CONSTRAINT ${identifier}`,

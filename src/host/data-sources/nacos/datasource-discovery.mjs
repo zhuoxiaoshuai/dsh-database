@@ -134,7 +134,14 @@ function datasourceEntries(fields) {
     if (!value) continue
     const base = key.replace(DATASOURCE_URL_SUFFIX, '')
     const username = fields.get(`${base}.username`) ?? fields.get(`${base}.user`)
-    entries.push({ key, url: value, ...(typeof username === 'string' && username ? { username: username.trim() } : {}) })
+    // 密码按同一前缀取同级键；值可能是占位符，留给合并后的常量表还原。
+    const password = fields.get(`${base}.password`)
+    entries.push({
+      key,
+      url: value,
+      ...(typeof username === 'string' && username ? { username: username.trim() } : {}),
+      ...(typeof password === 'string' && password ? { password } : {}),
+    })
   }
   return entries
 }
@@ -270,7 +277,7 @@ export async function discoverDatasources({
     for (const entry of extracted.entries) candidates.push({ dataId, ...entry })
   }
 
-  const sources = [], ids = new Set()
+  const sources = [], byId = new Map()
   for (const candidate of candidates) {
     const resolved = resolvePlaceholders(candidate.url, fields)
     if (!resolved.ok) { bumpSkip(reasons, `placeholder-${resolved.reason}`); continue }
@@ -278,11 +285,16 @@ export async function discoverDatasources({
     if (!parsed) { bumpSkip(reasons, 'unsupported-url'); continue }
     const usernameResult = resolvePlaceholders(candidate.username || '', fields)
     const username = usernameResult.ok ? usernameResult.value.trim() : ''
+    // 密码与用户名同样还原占位符；取不到就留空，不影响候选项本身。
+    // 密码只回到发起发现的人工表单，不进证据字段，也不参与去重 id。
+    const passwordResult = candidate.password ? resolvePlaceholders(candidate.password, fields) : { ok: true, value: '' }
+    const password = passwordResult.ok ? passwordResult.value : ''
     const placeholderKeys = [...new Set([...resolved.keys, ...(usernameResult.ok ? usernameResult.keys : [])])]
     const source = {
       id: sourceId({ ...parsed, username }),
       ...parsed,
       username,
+      ...(password ? { password } : {}),
       alias: inferAlias(candidate.url),
       evidence: {
         dataId: candidate.dataId,
@@ -290,9 +302,13 @@ export async function discoverDatasources({
         ...(placeholderKeys.length ? { placeholders: placeholderKeys } : {}),
       },
     }
-    // 同一目标在多个配置里重复出现时只保留第一条证据，响应不膨胀。
-    if (ids.has(source.id)) continue
-    ids.add(source.id)
+    // 同一目标在多个配置里重复出现时只保留第一条证据；密码缺失时用后续命中补齐。
+    const existing = byId.get(source.id)
+    if (existing) {
+      if (!existing.password && source.password) existing.password = source.password
+      continue
+    }
+    byId.set(source.id, source)
     sources.push(source)
   }
   const skippedCount = Object.values(reasons).reduce((sum, count) => sum + count, 0)

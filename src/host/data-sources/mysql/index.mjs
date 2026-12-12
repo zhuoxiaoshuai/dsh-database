@@ -20,7 +20,7 @@ const isFatalCatalog = error => !error?.cancelled && isLost(error)
 export const mysqlProvider = Object.freeze({
   id: 'mysql', family: 'sql',
   runtime: mysqlRuntime,
-  capabilities: Object.freeze({ showIndex: true, showStatement: true, columnComment: false, dataMaintenance: true, structureMaintenance: true }),
+  capabilities: Object.freeze({ showIndex: true, showStatement: true, columnComment: false, dataMaintenance: true, structureMaintenance: true, batchInsert: true }),
   connection,
   driver: mysqlDialect,
   catalog,
