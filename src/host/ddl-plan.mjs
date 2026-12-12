@@ -47,12 +47,12 @@ export function createDdlPlan(dialect, schema, table, operations, metadata, sqlM
         sql = `CREATE TABLE ${target} (${fields.join(', ')})${sqlDialect.createTableSuffix}${operation.columns.map(nestedStorage).join('')}`; break
       }
       case 'renameTable': sql = sqlDialect.renameTable(target, identifier(operation.name), qualified(operation.name)); current = operation.name; break
-      case 'comment': sql = sqlDialect.commentTable(target, literal(operation.comment)); break
-      case 'columnComment': if (!existing.has(operation.name) || !sqlDialect.supportsColumnComment) throw new Error('MySQL 字段注释请通过修改字段保存完整定义。'); sql = `COMMENT ON COLUMN ${target}.${identifier(operation.name)} IS ${literal(operation.comment)}`; break
+      case 'comment': sql = sqlDialect.commentTable(target, literal(operation.comment), schema, current); break
+      case 'columnComment': if (!existing.has(operation.name) || !sqlDialect.supportsColumnComment) throw new Error('该方言不支持独立的字段注释语句，请通过修改字段保存完整定义。'); sql = sqlDialect.commentColumn(target, identifier(operation.name), literal(operation.comment), schema, current); break
       case 'addColumn': if (existing.has(operation.column?.name)) throw new Error('字段已存在。'); sql = `ALTER TABLE ${target} ADD ${sqlDialect.columnDefinition(definition(operation.column))}${nestedStorage(operation.column,existing.size)}`; existing.add(operation.column.name); break
-      case 'modifyColumn': if (!existing.has(operation.column?.name)) throw new Error('字段不存在。'); destructive = true; sql = `ALTER TABLE ${target} MODIFY ${sqlDialect.columnDefinition(definition(operation.column))}`; break
+      case 'modifyColumn': if (!existing.has(operation.column?.name)) throw new Error('字段不存在。'); destructive = true; sql = sqlDialect.alterColumn(target, sqlDialect.columnDefinition(definition(operation.column)), operation.column); break
       case 'dropColumn': if (!existing.has(operation.name) || existing.size === 1) throw new Error('字段不存在或为最后一个字段。'); destructive = true; sql = `ALTER TABLE ${target} DROP COLUMN ${identifier(operation.name)}`; existing.delete(operation.name); break
-      case 'addIndex': requireComplete(metadata?.indexes, '索引'); if (indexes.has(operation.name)) throw new Error('索引已存在。'); sql = `CREATE ${operation.unique ? 'UNIQUE ' : ''}INDEX ${sqlDialect.indexName(identifier(operation.name), qualified(operation.name))} ON ${target} (${columns(operation.columns)})`; indexes.add(operation.name); break
+      case 'addIndex': requireComplete(metadata?.indexes, '索引'); if (indexes.has(operation.name)) throw new Error('索引已存在。'); sql = `CREATE ${operation.unique ? 'UNIQUE ' : ''}INDEX ${sqlDialect.indexName(identifier(operation.name), qualified(operation.name))} ON ${typeof sqlDialect.indexOnTable === 'function' ? sqlDialect.indexOnTable(schema, current, target) : target} (${columns(operation.columns)})`; indexes.add(operation.name); break
       case 'dropIndex': requireComplete(metadata?.indexes, '索引'); if (!indexes.has(operation.name)) throw new Error('该索引不属于目标表。'); sql = sqlDialect.dropIndex(target, identifier(operation.name), qualified(operation.name)); indexes.delete(operation.name); break
       case 'addConstraint': {
         requireComplete(metadata?.constraints, '约束')
@@ -62,7 +62,9 @@ export function createDdlPlan(dialect, schema, table, operations, metadata, sqlM
         else if (operation.type === 'check') { const operators = { eq: '=', ne: '<>', gt: '>', lt: '<', gte: '>=', lte: '<=' }; if (!existing.has(operation.check?.column) || !Object.hasOwn(operators, operation.check?.operator)) throw new Error('检查约束无效。'); const v = operation.check.value; if (typeof v !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(v)) throw new Error('此检查约束仅支持精确数字比较。'); body = `CHECK (${identifier(operation.check.column)} ${operators[operation.check.operator]} ${v})` }
         else throw new Error('约束类型无效。')
         if (constraints.has(operation.name)) throw new Error('约束已存在。'); constraints.add(operation.name)
-        sql = `ALTER TABLE ${target} ADD CONSTRAINT ${identifier(operation.name)} ${body}`; break
+        sql = typeof sqlDialect.addConstraint === 'function'
+          ? sqlDialect.addConstraint(target, identifier(operation.name), body)
+          : `ALTER TABLE ${target} ADD CONSTRAINT ${identifier(operation.name)} ${body}`; break
       }
       case 'dropConstraint': {
         requireComplete(metadata?.constraints, '约束')
@@ -79,7 +81,7 @@ export function createDdlPlan(dialect, schema, table, operations, metadata, sqlM
         break
       }
       case 'dropTable': destructive = true; sql = `DROP TABLE ${target}`; break
-      case 'truncateTable': destructive = true; sql = `TRUNCATE TABLE ${target}`; break
+      case 'truncateTable': destructive = true; sql = typeof sqlDialect.truncateTable === 'function' ? sqlDialect.truncateTable(target) : `TRUNCATE TABLE ${target}`; break
       case 'analyzeTable':
         if (operation.name !== undefined && operation.name !== current) throw new Error('统计维护必须使用已检查的目标表。')
         sql = sqlDialect.analyzeTable(target, schema, current); break

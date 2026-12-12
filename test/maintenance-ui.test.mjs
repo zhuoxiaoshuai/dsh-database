@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 
 /** 查询页已按职责拆成容器 + 知识头部 + 结果动作；结构断言读合并后的源码。 */
 function querySource() {
-  return ['src/client/sql-workspace-tab.tsx', 'src/client/sql/sql-tab-knowledge-header.tsx', 'src/client/sql/sql-tab-result-actions.tsx']
+  return ['src/client/sql-workspace-tab.tsx', 'src/client/sql/sql-tab-knowledge-header.tsx', 'src/client/sql/sql-tab-result-actions.tsx', 'src/client/row-delete-button.tsx']
     .map(path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')).join('\n')
 }
 
@@ -46,12 +46,15 @@ test('result footer drops whole low-priority items before clipping', () => {
 test('maintenance action buttons share the compact button class', () => {
   const css = readFileSync(new URL('../src/client/style.css', import.meta.url), 'utf8')
   const objectPage = readFileSync(new URL('../src/client/object-workspace.tsx', import.meta.url), 'utf8')
+  const deleteButton = readFileSync(new URL('../src/client/row-delete-button.tsx', import.meta.url), 'utf8')
   const queryPage = querySource()
   assert.match(css, /\.db-workbench \.db-maintenance-small\{height:var\(--db-inline-height\)/)
   // 对象页维护动作必须平铺可见：页脚容器是收缩宽度，放进 ResourceActions 会被整体折叠进「…」
   assert.doesNotMatch(objectPage, /ResourceActions label="更多维护操作"/)
   assert.match(objectPage, /className="db-maintenance-small" title=\{capability\?\.insertReason\}[\s\S]{0,200}>新增<\/button>/)
-  assert.match(objectPage, /className="db-maintenance-small" title=\{capability\?\.deleteReason\}[\s\S]{0,200}>删除<\/button>/)
+  // 删除按钮抽成 ResultRowDeleteButton（单行/多行共用一条路径），紧凑样式与文案在组件内部收口。
+  assert.match(objectPage, /<ResultRowDeleteButton variant="text" extraDisabled=\{busy \|\| !capability\?\.canDelete\}/)
+  assert.match(deleteButton, /className="db-maintenance-small"/)
   assert.match(objectPage, /className="db-maintenance-small"[\s\S]{0,200}>保存<\/button>/)
   assert.match(objectPage, /className="db-maintenance-small"[^>]*>\{uncertainSave\.current \? '丢弃旧草稿并刷新' : '撤销修改'\}<\/button>/)
   assert.match(objectPage, /<ResultExportButtons result=\{result\}\/>/)
@@ -63,12 +66,17 @@ test('maintenance action buttons share the compact button class', () => {
     // 取完整标签：末尾的 `>` 不能是 `=>` 里的那个（onClick 里带箭头函数）。
     const iconTags = page.match(/<IconButton\b[\s\S]*?(?<!=)>/g) ?? []
     const actionTag = (action) => iconTags.find(tag => tag.includes(`data-db-action="${action}"`))
-    for (const [action, label] of [['row-add', '新增行'], ['row-delete', '删除行'], ['row-save', '保存修改']]) {
+    for (const [action, label] of [['row-add', '新增行'], ['row-save', '保存修改']]) {
       const tag = actionTag(action)
       assert.ok(tag, `缺少直出按钮 data-db-action="${action}"`)
       assert.match(tag, new RegExp(`label="${label}"`))
       assert.match(tag, /disabled=\{/)
     }
+    // row-delete 的 IconButton 在 ResultRowDeleteButton 内：文案随选区行数变化（单行/多行），锚点不变。
+    const deleteTag = actionTag('row-delete')
+    assert.ok(deleteTag, '缺少直出按钮 data-db-action="row-delete"')
+    assert.match(deleteTag, /label=\{label\}/)
+    assert.match(deleteTag, /disabled=\{disabled\}/)
     const discard = actionTag('row-discard')
     assert.ok(discard, '缺少直出按钮 data-db-action="row-discard"')
     assert.match(discard, /label=\{uncertainSave\.current \? '丢弃旧草稿并刷新' : '撤销修改'\}/)
@@ -106,8 +114,8 @@ test('query result and object page rebind maintenance lazily before writing', ()
   assert.match(hook, /const ensureMaintenance = async \(snapshot\?: SqlRunSnapshot\): Promise<MaintenanceGate>/)
   assert.match(hook, /if \(!snapshot \|\| !owns\(snapshot\) \|\| !owner \|\| owner\.snapshot !== snapshot \|\| owner\.sequence !== sequence\.current\) return \{ ok: false, reason: '原结果已失效，请在当前目标重新查询。' \}/)
   assert.match(hook, /if \(ensuring\.current\?\.snapshot === snapshot && ensuring\.current\.sequence === owner\.sequence\) return ensuring\.current\.promise/)
-  // 新增/删除/保存三条写入路径都必须传当前快照，而不是无参调用。
-  const gateCalls = queryPage.match(/const snapshot = snapshotRef\.current[\s\S]{0,400}?const gate = await ensureMaintenance\(snapshot\)/g) ?? []
+  // 新增/删除/保存三条写入路径都必须传当前快照，而不是无参调用。删除要先把选区拆成草稿行/数据行，距离较宽。
+  const gateCalls = queryPage.match(/const snapshot = snapshotRef\.current[\s\S]{0,900}?const gate = await ensureMaintenance\(snapshot\)/g) ?? []
   assert.ok(gateCalls.length >= 3, `三个写入口都应把当前结果快照交给维护门禁，实际 ${gateCalls.length} 处`)
   assert.doesNotMatch(queryPage, /await ensureMaintenance\(\)/, '查询页不得用空参数调用维护门禁')
   // 对象页同样在双击进编辑/新增/删除/保存前重绑，且不裸开启（必须带 capabilityId）。

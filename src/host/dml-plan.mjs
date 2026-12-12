@@ -48,7 +48,37 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
   if (!values || typeof values !== 'object' || Array.isArray(values) || Object.keys(values).some(k => !names.has(k))) throw new Error('写入字段不存在。')
   let sql
   const valueChecks=[]
-  if (operation.kind === 'insert') {
+  // CSV 批量导入：一次一条多行 INSERT，单批仍受 100 行与独立参数预算约束。
+  const rows = Array.isArray(operation?.rows) ? operation.rows : undefined
+  if (operation?.rows !== undefined && !rows) throw new Error('批量插入的 rows 必须是字段对象数组。')
+  if (rows) {
+    if (operation.kind !== 'insert') throw new Error('批量插入只支持新增记录。')
+    if (!sqlDialect.supportsBatchInsert) throw new Error('此数据源不支持批量插入。')
+    if (!rows.length) throw new Error('批量插入至少需要 1 行。')
+    if (rows.length > 100) throw new Error('单次批量插入最多 100 行。')
+    const keys = []
+    const seen = new Set()
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('批量插入的每一行必须是字段对象。')
+      for (const key of Object.keys(row)) {
+        if (!names.has(key)) throw new Error('写入字段不存在。')
+        if (!seen.has(key)) { seen.add(key); keys.push(key) }
+      }
+    }
+    if (!keys.length) throw new Error('请至少填写一个字段。')
+    for (const key of keys) {
+      const column = byName.get(key)
+      if (!column || !writable(column)) throw new Error('此表包含尚未验证的字段类型或生成列，暂不开放记录维护。')
+    }
+    for (let index = 0; index < rows.length; index += 1) {
+      // 只比长度会让同键数的不同集合漏过去，缺的键会被 bind(undefined) 静默写成 NULL。
+      if (Object.keys(rows[index]).length !== keys.length || !keys.every(key => Object.hasOwn(rows[index], key))) {
+        throw new Error(`第 ${index + 1} 行字段集合与其它行不一致。`)
+      }
+    }
+    const tuple = row => keys.map(key => bind(row[key], byName.get(key))).join(', ')
+    sql = `INSERT INTO ${target} (${keys.map(quote).join(', ')}) VALUES ${rows.map(row => `(${tuple(row)})`).join(', ')}`
+  } else if (operation.kind === 'insert') {
     const keys = Object.keys(values)
     if (!keys.length) throw new Error('请至少填写一个字段。')
     for (const key of keys) {
@@ -109,6 +139,15 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
     const where = whereCols.map(column => compare(column, original[column.name])).join(' AND ')
     sql = operation.kind === 'update' ? `UPDATE ${target} SET ${set} WHERE ${where}` : `DELETE FROM ${target} WHERE ${where}`
   }
-  if (Buffer.byteLength(JSON.stringify(params)) > 16384) throw new Error('变更内容超过 16 KiB，请减少本次修改。')
-  return { kind: 'dml', operation: operation.kind, schema, table, sql, params, maxRows: 100, expectedRows: 1, ...(valueChecks.length?{valueChecks}: {}) }
+  // 批量插入是单条多行 INSERT，参数总量按批放宽；单行写入继续沿用 16 KiB。
+  const budget = rows ? 256 * 1024 : 16384
+  if (Buffer.byteLength(JSON.stringify(params)) > budget) throw new Error(rows
+    ? '批量变更内容超过 256 KiB，请拆分文件后重试。'
+    : '变更内容超过 16 KiB，请减少本次修改。')
+  if (rows) {
+    // 一条语句的绑定参数上限由方言决定（SQL Server 2100），宽表必须由调用方缩小批次。
+    const limit = sqlDialect.batchParameterLimit ?? 65535
+    if (params.length > limit) throw new Error(`单批绑定参数超过 ${limit} 个，请减少列数或拆分文件后重试。`)
+  }
+  return { kind: 'dml', operation: operation.kind, schema, table, sql, params, maxRows: 100, expectedRows: rows ? rows.length : 1, ...(valueChecks.length?{valueChecks}: {}) }
 }

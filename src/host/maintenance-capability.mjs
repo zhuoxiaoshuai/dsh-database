@@ -6,6 +6,7 @@ import { getSqlDialect } from './dialects/registry.mjs'
 import { isBinaryColumnType } from './cell-value.mjs'
 import { isGeneratedColumn, isHiddenColumn, viewColumnAllows } from '../shared/column-write-policy.mjs'
 import { skipRegion } from '../shared/sql-lex.ts'
+import { foldIdentifier, unquoteIdentifier as unquote } from '../shared/identifier-case.mjs'
 import { comparableColumn } from './dml-plan.mjs'
 
 const systemSchemas = new Set(['mysql', 'information_schema', 'performance_schema', 'sys', 'sysaux', 'system', 'xdb', 'outln'])
@@ -78,11 +79,7 @@ function topLevelCall(sql, names) {
   return false
 }
 
-const ident = String.raw`(?:"(?:[^"]|"")*"|` + '`(?:[^`]|``)*`' + String.raw`|[A-Za-z_$#][\w$#]*)`
-const unquote = value => {
-  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith('`') && value.endsWith('`'))) return value.slice(1, -1).replaceAll(value[0] + value[0], value[0])
-  return value
-}
+const ident = String.raw`(?:"(?:[^"]|"")*"|` + '`(?:[^`]|``)*`' + String.raw`|\[(?:\]\]|[^\]])*\]|[A-Za-z_$#][\w$#]*)`
 
 export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], { resultOrigin = false } = {}) {
   const source = String(sql || '')
@@ -116,7 +113,8 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], 
   if (/^\(/.test(fromText) || /\bSELECT\b/i.test(fromText)) return unavailable('query', '派生表结果统一只读。')
   const tableMatch = fromText.match(new RegExp(`^(${ident})(?:\\s*\\.\\s*(${ident}))?(?:\\s+(?:AS\\s+)?(${ident}))?$`, 'i'))
   if (!tableMatch) return unavailable('query', '来源不是可确认的单一基础表。')
-  const identifier = value => resultOrigin && dialect !== 'mysql' && !value.startsWith('"') ? value.toUpperCase() : unquote(value)
+  const identifierCase = getSqlDialect(dialect).identifierCase
+  const identifier = value => resultOrigin && identifierCase !== 'preserve' ? foldIdentifier(identifierCase, value) : unquote(value)
   const schema = tableMatch[2] ? identifier(tableMatch[1]) : undefined
   const table = identifier(tableMatch[2] || tableMatch[1])
   const alias = tableMatch[3] ? unquote(tableMatch[3]) : undefined
@@ -145,7 +143,7 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], 
       continue
     }
     if (resultOrigin && (projections.length !== resultColumns.length
-      || (dialect !== 'mysql' && resultColumn !== identifier(direct[3] || direct[2])))) {
+      || (identifierCase !== 'preserve' && resultColumn !== identifier(direct[3] || direct[2])))) {
       return unavailable('query', '无法对应原始字段。')
     }
     columns.push({ resultColumn, sourceColumn: identifier(direct[2]), editable: true })

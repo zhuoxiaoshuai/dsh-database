@@ -133,6 +133,12 @@ export class Maintenance {
     if (input?.kind === 'preview' || input?.kind === 'ddl-preview') {
       if (pending.size >= 16) throw new MaintenanceError('待审批操作过多，请先处理已有请求。')
       const ddl = input.kind === 'ddl-preview', creating = ddl && input.operations?.[0]?.kind === 'createTable'
+      // 批量插入在读取元数据前先卡形状与行数：CSV 单批与 DML 共用 100 行上限。
+      if (!ddl && input.operation?.rows !== undefined) {
+        const rows = input.operation.rows
+        if (!Array.isArray(rows)) throw new MaintenanceError('批量插入的 rows 必须是字段对象数组。')
+        if (rows.length < 1 || rows.length > 100) throw new MaintenanceError('单次批量插入需为 1–100 行。')
+      }
       if (!ddl && enabled !== true) {
         const operation = input.operation?.kind
         if (enabled.schema !== input.schema || enabled.table !== input.table) throw new MaintenanceError('维护目标已经变化，请重新开启维护。')
@@ -140,7 +146,9 @@ export class Maintenance {
         if (operation === 'update' && !enabled.canUpdate) throw new MaintenanceError(enabled.updateReason || '当前结果不允许修改。')
         if (operation === 'delete' && !enabled.canDelete) throw new MaintenanceError(enabled.deleteReason || '当前结果不允许删除。')
         const allowed = new Set((operation==='insert'?enabled.insertColumns:enabled.updateColumns) || enabled.columns.filter(column=>operation==='insert' || column.editable).map(column=>column.sourceColumn).filter(Boolean))
-        if (Object.keys(input.operation?.values || {}).some(column => !allowed.has(column))) throw new MaintenanceError('写入字段不在当前维护能力范围内。')
+        const rows = Array.isArray(input.operation?.rows) ? input.operation.rows : []
+        const written = new Set([...Object.keys(input.operation?.values || {}), ...rows.flatMap(row => Object.keys(row || {}))])
+        if ([...written].some(column => !allowed.has(column))) throw new MaintenanceError('写入字段不在当前维护能力范围内。')
       }
       const metadata = await this.#inspect(this.connection, input.schema, input.table, creating)
       let plan
