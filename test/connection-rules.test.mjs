@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {kafkaTarget,authenticationRequired} from '../src/shared/connection-rules.mjs'
 import {kafkaFingerprint} from '../src/host/data-sources/kafka/connection.mjs'
 import {reusableLogin} from '../src/shared/connection-login.ts'
@@ -13,8 +14,16 @@ test('Kafka target normalization preserves Host fingerprints and credential boun
 })
 test('authentication requirements match all six source families',()=>{
  for(const dialect of ['mysql','oracle','oceanbase-oracle'])assert.deepEqual(authenticationRequired({dialect}),{username:true,password:true})
- for(const dialect of ['redis','nacos','kafka'])assert.deepEqual(authenticationRequired({dialect}),{username:false,password:false})
+ for(const dialect of ['sqlite','redis','nacos','kafka'])assert.deepEqual(authenticationRequired({dialect}),{username:false,password:false})
  assert.equal(authenticationRequired({dialect:'kafka',saslMechanism:'plain'}).password,true)
+})
+test('unknown dialects are not forced to carry credentials',()=>{
+ assert.deepEqual(authenticationRequired({dialect:'not-a-dialect'}),{username:false,password:false})
+})
+test('credential rules carry no hardcoded dialect list',()=>{
+ // 只允许出现 kafka：其余来源必须读自己的连接声明，避免每加一个库就回来改这张名单。
+ const code=readFileSync(new URL('../src/shared/connection-rules.mjs',import.meta.url),'utf8')
+ assert.doesNotMatch(code,/'(?:mysql|oracle|oceanbase-oracle|sqlite|redis|nacos)'/,/connection-rules.mjs 不得硬编码方言名单/)
 })
 test('legacy submission adapter preserves create, update and failures',async()=>{
  const input={dialect:'mysql'},calls=[],bridge={connect:async body=>{calls.push(body);return {id:'new'}},updateConnection:async(id,body)=>({id,body})}

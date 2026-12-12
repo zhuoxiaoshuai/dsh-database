@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mysqlText,oracleText,redisText,obText,applyConnectionText,formatConnectionText} from '../src/shared/connection-text.ts'
+import {mysqlText,oracleText,redisText,obText,sqlserverText,applyConnectionText,formatConnectionText} from '../src/shared/connection-text.ts'
 import {reusableLogin} from '../src/shared/connection-login.ts'
 import {connectionInput} from './helpers.mjs'
 test('source parsers preserve connection meaning',()=>{
@@ -21,6 +21,17 @@ test('parsers reject ambiguity, unsupported settings and wrong sources',()=>{
  for(const t of ['mysql -hdb --ssl','mysql -hdb -P1 -P2','mysql -hdb a b','mysql -hdb ; echo x','mysql -hdb | echo x','mysql://db/name?ssl=true','mysql://db/name#frag','redis-cli -hdb'])assert.throws(()=>mysqlText.parse(t))
  for(const t of ['redis-cli -c','redis-cli -u redis://db -h other','redis-cli --cacert file','redis://db/0?tls=true'])assert.throws(()=>redisText.parse(t))
  for(const t of ['sqlplus / as sysdba','sqlplus a@ALIAS','sqlplus a/b@//db/s @script','jdbc:oracle:thin:@(DESCRIPTION=...)'])assert.throws(()=>oracleText.parse(t))
+})
+test('sql server importers fill identity, instance and encryption without dropping settings',()=>{
+ const jdbc=sqlserverText.parse('jdbc:sqlserver://db:1433;databaseName=app;user=sa;password=p@ss;instanceName=SQLEXPRESS;encrypt=true;trustServerCertificate=false').fields
+ assert.equal(jdbc.host,'db');assert.equal(jdbc.port,1433);assert.equal(jdbc.database,'app');assert.equal(jdbc.username,'sa');assert.equal(jdbc.password,'p@ss')
+ assert.equal(jdbc.instanceName,'SQLEXPRESS');assert.equal(jdbc.encrypt,true);assert.equal(jdbc.trustServerCertificate,false)
+ const ado=sqlserverText.parse('Server=db,1444;Database=app;User Id=sa;Password=x;Encrypt=Mandatory;TrustServerCertificate=Yes').fields
+ assert.equal(ado.host,'db');assert.equal(ado.port,1444);assert.equal(ado.database,'app');assert.equal(ado.encrypt,true);assert.equal(ado.trustServerCertificate,true)
+ const cmd=sqlserverText.parse('sqlcmd -S db\\SQLEXPRESS,1445 -U sa -P -d app -N -C').fields
+ assert.equal(cmd.host,'db');assert.equal(cmd.port,1445);assert.equal(cmd.instanceName,'SQLEXPRESS');assert.equal(cmd.password,'');assert.equal(cmd.encrypt,true);assert.equal(cmd.trustServerCertificate,true)
+ assert.deepEqual(sqlserverText.parse('sqlcmd -S db -U sa -P x').missing,['数据库'])
+ for(const text of ['jdbc:sqlserver://db;integratedSecurity=true','Server=db;Authentication=ActiveDirectoryPassword','Server=db;User Id=sa;MultipleActiveResultSets=False;Connect Timeout=15;Unknown=1','sqlcmd -S a -S b','sqlcmd -S a;rm -rf /'])assert.throws(()=>sqlserverText.parse(text))
 })
 test('saved settings export commands that parse back to the same target',()=>{
  const cases=[
@@ -75,7 +86,7 @@ test('atomic apply resets old fields and preserves user preferences',()=>{
  assert.equal(next.host,'new');assert.equal(next.password,'');assert.equal(next.tls,false);assert.equal(next.sentinelMaster,'');assert.equal(next.name,'keep');assert.equal(next.environment,'uat');assert.equal(next.rememberPassword,false)
  assert.throws(()=>applyConnectionText(old,base,mysqlText.parse('mysql -hdb')))
 })
-test('saved credentials require unchanged identity and security fields',()=>{
+test('reusableLogin guards CA reuse, not password reuse',()=>{
  for(const dialect of ['mysql','oracle','oceanbase-oracle','redis']){
  const saved=connectionInput({dialect,tenant:'t',cluster:'c'})
  assert.equal(reusableLogin(saved,saved),true)
@@ -86,13 +97,19 @@ test('saved credentials require unchanged identity and security fields',()=>{
 import {SavedDatabaseConnections} from '../src/host/saved-connections.ts'
 import {ConnectionService} from '../src/host/connection-service.ts'
 import {temporaryDirectory} from './helpers.mjs'
-test('Host refuses saved password reuse before creating a worker for changed identity',async t=>{
+test('Host reuses saved password when only connection params changed',async t=>{
  for(const dialect of ['mysql','oracle','oceanbase-oracle','redis']){
   const {directory,cleanup}=temporaryDirectory('connection-text-host-');t.after(cleanup)
+  const protector={available:true,protect:async value=>`c:${value}`,unprotect:async value=>String(value).slice(2),unprotectBatch:async values=>values.map(value=>String(value).slice(2))}
   const settings=connectionInput({dialect,tenant:'test',cluster:'route',database:dialect==='oracle'?'service':'0'})
-  const store=new SavedDatabaseConnections(directory);store.save({connections:[{id:'saved',settings}],lastActiveId:'saved'})
-  let spawned=0;const service=new ConnectionService(()=>true,directory,undefined,undefined,undefined,undefined,()=>{spawned++;throw new Error('must not spawn')});t.after(()=>service.dispose())
-  await assert.rejects(service.open({...settings,host:'changed',password:'',useSavedPassword:true},true,'saved'),/登录身份已修改/)
-  assert.equal(spawned,0)
+  const store=new SavedDatabaseConnections(directory,protector)
+  const protectedPassword=await store.protectPassword('saved','secret')
+  store.save({connections:[{id:'saved',settings,protectedPassword}],lastActiveId:'saved'})
+  let spawned=0
+  const service=new ConnectionService(()=>true,directory,undefined,protector,undefined,undefined,()=>{spawned++;throw new Error('worker spawn attempted')})
+  t.after(()=>service.dispose())
+  // 身份参数变了但没重填密码：不再拦截为「登录身份已修改」，而是带已保存密码继续建连。
+  await assert.rejects(service.open({...settings,host:'changed',password:'',useSavedPassword:true},true,'saved'),/worker spawn attempted/)
+  assert.equal(spawned,1)
  }
 })

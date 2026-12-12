@@ -13,7 +13,7 @@ export const UNSCOPED_CONNECTION_ACTIONS = [
   'activate', 'workbench', 'workbench-tabs', 'connection-visible-schemas', 'connection-state', 'organize', 'connection-move',
   'import-connections', 'sync-navicat', 'import-queries', 'navicat-scan', 'disconnect', 'remove', 'update', 'test', 'connect',
   'connection-start', 'connection-cancel', 'connection-stop-recovery', 'connection-resume-recovery',
-  'execution-persistence-retry',
+  'execution-persistence-retry', 'sqlite-pick',
 ] as const
 
 const SOURCE = new Set<string>(CONNECTION_SOURCE_API_ACTIONS)

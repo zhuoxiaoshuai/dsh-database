@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { SchemaCache } from '../src/client/schema/schema-cache.ts'
 import { treeFocusKey } from '../src/client/tree-focus.ts'
+import { connectionTypeTag } from '../src/client/workspace/shell/connection-meta.ts'
 
 test('tables cache reuses catalog after the first load', async () => {
   let tableCalls = 0
@@ -40,13 +41,16 @@ test('sidebar drag scales continuously and collapses only at the far left', () =
   // 收起态拖右侧或点展开按钮都能恢复。
   assert.match(source, /width <= SIDEBAR_COLLAPSE/)
   assert.match(source, /PANE_RAIL \+ delta/)
-  assert.match(source, /onResize=\{beginResize\}/)
+  // 窄档是抽屉，不提供拖拽；其余档位一律可拖。
+  assert.match(source, /onResize=\{narrow \? undefined : beginResize\}/)
+  // ≤1024 只是默认宽度偏好：用户拖过之后以用户宽度为准，否则紧凑档会把拖拽结果吞掉。
+  assert.match(source, /sideWidth \?\? \(compactTier \? 176 : 236\)/)
 })
 
 test('connection more menu includes copy', () => {
   const source = readFileSync(new URL('../src/client/workspace/shell/connection-tree-branch.tsx', import.meta.url), 'utf8')
   const workbench = readFileSync(new URL('../src/client/workspace/shell/workbench-shell.tsx', import.meta.url), 'utf8')
-  assert.match(source, /复制连接/)
+  assert.match(source, /复制导入命令/)
   assert.match(source, /role="menuitem"[^\n]*onRefresh/ )
   assert.doesNotMatch(source.slice(source.indexOf('className="db-tree-conn-actions"'),source.indexOf('{overflow &&')), /onRefresh/)
   assert.match(workbench, /const \[connectionMenu, setConnectionMenu\]/)
@@ -141,4 +145,22 @@ test('every expandable tree row toggles on double-click, not just some levels', 
   assert.doesNotMatch(schemaNode, /setTablesOpen\(true\)/)
   assert.doesNotMatch(schemaNode, /setViewsOpen\(true\)/)
   assert.doesNotMatch(queryTree, /setOpen\(true\); setSelectedId/)
+})
+
+test('连接行第二行只给类型名：不再带 IP / 端口 / 库名', () => {
+  const base = { generation: 'g1', live: true, name: 'x', environment: 'sit', version: '1.0' }
+  const cases = [
+    ['mysql', 'MySQL'], ['postgresql', 'PostgreSQL'], ['sqlite', 'SQLite'], ['sqlserver', 'SQL Server'], ['oracle', 'Oracle'],
+    ['oceanbase-mysql', 'OceanBase'], ['oceanbase-oracle', 'OceanBase'], ['redis', 'Redis'], ['kafka', 'Kafka'], ['nacos', 'Nacos'],
+  ]
+  for (const [dialect, code] of cases) {
+    const tag = connectionTypeTag({ ...base, dialect })
+    assert.equal(tag.code, code)
+    // 用户 2026-12-12 裁决：行内类型名十个字以内，完整类型名只进 title / 无障碍。
+    assert.ok(tag.code.length <= 10, `${dialect} 行内类型名超长：${tag.code}`)
+    assert.ok(tag.label.length > 0)
+    assert.doesNotMatch(tag.code, /\d/)
+  }
+  // 地址与库名仍在连接设置里，行内不再拼接，避免和名称抢字。
+  assert.equal(connectionTypeTag({ ...base, dialect: 'sqlserver' }).code, 'SQL Server')
 })

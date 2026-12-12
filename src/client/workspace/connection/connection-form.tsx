@@ -1,12 +1,10 @@
 import {authenticationRequired} from '../../../shared/connection-rules.mjs'
 import {submitConnection} from './submit-connection.ts'
-import {reusableLogin} from '../../../shared/connection-login.ts'
 import {applyConnectionText} from '../../../shared/connection-text.ts'
 import {ConnectionTextInput} from './connection-text-input.tsx'
-import {FormField} from '../parts/controls/form-field.tsx'
 import {IconButton, Button} from '../parts/controls/button.tsx'
-import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, Database, FileInput, WandSparkles } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft, Database, FileInput, WandSparkles, X } from 'lucide-react'
 import { NacosDiscoveryDialog, type DiscoveredDatasource } from './connection-form-nacos-discovery.tsx'
 import { normalizeEnvironment, environmentLabel } from '../../../shared/connection-permission.ts'
 import { MAX_REDACTION_RULES, type RedactionAction, type RedactionRule } from '../../../shared/redaction.ts'
@@ -18,7 +16,6 @@ import type {} from './connection-form-types.ts'
 import {DialogFrame} from '../parts/overlay/dialog-frame.tsx'
 import {useWorkbenchConfirm} from '../parts/overlay/confirm.tsx'
 import { DialectLogo } from '../shell/dialect-logo.tsx'
-import { ResourceError } from '../parts/feedback/resource-error.tsx'
 import { ResourceHelp } from '../parts/overlay/action-menu.tsx'
 import { SearchField } from '../parts/controls/search-field.tsx'
 import { groupConnectionTypes, matchesConnectionType } from './connection-groups.ts'
@@ -30,6 +27,11 @@ import {
   tableNotesForSave,
   tableNotesFromSettings,
 } from './table-rule-form.ts'
+
+/** 标签文字 + 问号：字段说明只进浮层，正文不占行高（见 docs/connection-form-spec.md）。 */
+function FieldLabelText({text, label, help}: {text: ReactNode; label: string; help: ReactNode}) {
+  return <span className="db-form-label-text">{text}<ResourceHelp label={label}>{help}</ResourceHelp></span>
+}
 
 export function ConnectionForm({ bridge, editing, passwordStorage, recentDialects, onClose, onConnected, onStarted, onImport }: { bridge: WorkspaceBridge; editing?: Connection; passwordStorage?: boolean; recentDialects?: Dialect[]; onClose(): void; onConnected(connection: Connection): void; onStarted?(started: import('../../../shared/connection-lifecycle.ts').ConnectionStart & { connection?: Connection; failure?: string; revision?: number; structureRevision?: number }): void; onImport?(): void }) {
   const [step, setStep] = useState<'pick' | 'form'>(editing ? 'form' : 'pick')
@@ -73,7 +75,7 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
     } as SourceConnectionInput)
     setStep('form')
   }
-  // 发现结果只做预填：按引擎重建一份空白输入，密码保持为空，不触发保存/连接/测试。
+  // 发现结果只做预填：按引擎重建一份空白输入，主机/账号/密码取自配置，不触发保存/连接/测试。
   const applyDiscovered = (source: DiscoveredDatasource) => {
     const created = clientModules.get(source.engine).connection.createInput({ passwordStorage })
     setInput({
@@ -82,18 +84,24 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
       port: source.port,
       database: source.database,
       username: source.username,
-      password: '',
+      password: source.password ?? '',
       redactionRules: [],
       tableLocks: undefined,
       tableNotes: undefined,
     } as SourceConnectionInput)
     setStep('form'); setDirty(true); setMessage(''); setSuccess(false); setDiscovering(false)
   }
-  const payload = (): SourceConnectionInput => ({
-    ...input,
-    environment: normalizeEnvironment(input.environment),
-    useSavedPassword: !input.password && !!editing?.hasPassword && reusableLogin(editing.settings,input) && !(editing.hasCa && input.resetSavedCa),
-  } as SourceConnectionInput)
+  // 已保存密码只在用户没有重填密码时复用：连接参数变化不再要求重输（规范：只有改密码才重输）。
+  const reuseSavedPassword = !input.password && !!editing?.hasPassword
+  const payload = (): SourceConnectionInput => {
+    // 只读由 SIT/UAT/PVT 环境分级承担，连接级只读锁已停用：不再随表单保存。
+    const { readOnly: _retired, ...rest } = input
+    return {
+      ...rest,
+      environment: normalizeEnvironment(input.environment),
+      useSavedPassword: reuseSavedPassword,
+    } as SourceConnectionInput
+  }
   const run = async (testOnly: boolean) => {
     if (pending.current) return
     // 保存前统一校验：空列名、非法动作在本地拦下并给出第几条规则的字段错误。
@@ -115,7 +123,7 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
       } as SourceConnectionInput
       if (testOnly) {
         const result = await bridge.testConnection!(body, editing?.id, (testing.current = new AbortController()).signal)
-        if (alive.current) { setSuccess(true); setMessage(`连接测试成功 · ${clientModules.get(input.dialect).connection.displayName} ${result.version} · ${result.elapsedMs} ms。${editing ? '原连接尚未修改。' : '尚未添加到连接列表。'}`) }
+        if (alive.current) { setSuccess(true); setMessage(`连接成功 · ${result.version} · ${result.elapsedMs} ms`) }
       } else if (bridge.startConnection) {
         operationId.current ||= crypto.randomUUID()
         const started = await bridge.startConnection(body, operationId.current, editing?.id)
@@ -181,17 +189,23 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
     <span className="db-connection-pick-card-icon"><DialectLogo dialect={dialect} /></span>
     <strong>{clientModules.get(dialect).connection.displayName}</strong>
   </button>
+  // 折叠区标题只汇报已配置的条数：默认收起也必须让人知道里面动过什么。
+  const advancedBadge = [
+    redactionRules.length ? `敏感列 ${redactionRules.length}` : '',
+    sqlFamily && tableLocks.length ? `数据锁 ${tableLocks.length}` : '',
+    sqlFamily && tableNotes.length ? `表释义 ${tableNotes.length}` : '',
+  ].filter(Boolean).join(' · ')
   return <><DialogFrame title={title} ariaLabel={editing?'编辑数据库连接':'新建数据库连接'} close={()=>void requestClose()} closeLabel="关闭连接窗口" lead={step==='form'&&!editing?<IconButton label="返回选择连接类型" onClick={()=>setStep('pick')}><ChevronLeft size={16}/></IconButton>:undefined} badge={step==='form'?source.displayName:undefined} busy={!!busy} className={`db-connection-dialog${step==='pick'&&!editing?' is-picking':''}`} onInvalidCapture={event=>{const details=(event.target as HTMLElement).closest('details');if(details)details.open=true}} onSubmit={event=>{event.preventDefault();if(step==='form')void run(false)}} footer={step==='pick'?<Button onClick={requestClose}>取消</Button>:<div className="db-dialog-foot">
-      <div className="db-dialog-foot-main"><Button className="db-dialog-test" disabled={!!busy} onClick={event => { if (event.currentTarget.form?.reportValidity()) void run(true) }}>{busy === 'test' ? '测试中…' : '测试连接'}</Button></div>
+      <div className="db-dialog-foot-main"><Button className="db-dialog-test" disabled={!!busy} onClick={event => { if (event.currentTarget.form?.reportValidity()) void run(true) }}>{busy === 'test' ? '测试中…' : '测试连接'}</Button>
+        {message && (success
+          ? <p className="db-connection-success db-connection-result" role="status" title={message}>{message}</p>
+          : <p className="db-connection-result db-connection-error" role="alert" title={message}>{message}</p>)}
+      </div>
       <div className="db-dialog-foot-actions"><Button onClick={requestClose}>取消</Button><Button variant="primary" type="submit" disabled={!!busy}><Database size={14} />{busy === 'connect' ? (editing ? '保存中…' : '连接中…') : (editing ? '保存并重连' : '连接')}</Button></div>
     </div>}>
     {step === 'pick' && !editing && <div className="db-connection-pick">
       <div className="db-connection-pick-layout">
         <aside className="db-connection-pick-side" aria-label="连接类型">
-          {!pickQuery && recent.length > 0 && <div className="db-connection-pick-side-group">
-            <p className="db-connection-pick-group-title">最近使用</p>
-            {recent.map(pickItem)}
-          </div>}
           {pickGroups.map(group => <div key={group.id} className="db-connection-pick-side-group">
             <p className="db-connection-pick-group-title">{group.title}</p>
             {group.dialects.map(pickItem)}
@@ -229,87 +243,92 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
     {step === 'form' && <>
       <div className="db-connection-fields-scroll"><fieldset disabled={!!busy || acceptancePending} className="db-connection-fields">
         <section className="db-form-card">
-          <h3 className="db-form-section-title">基本信息</h3>
-          <FormField label="连接名称 · 可选"><input value={input.name} maxLength={80} onChange={event => patch({ name: event.target.value })} placeholder="留空自动生成" /></FormField>
-          {source.importText && <ConnectionTextInput key={input.dialect} importer={source.importText} apply={r=>{const next=applyConnectionText(input,source.createInput({passwordStorage}),r);setInput({...next, ...(input.readOnly === true ? { readOnly: true } : {}), redactionRules: input.redactionRules ?? []});setDirty(true);setMessage('');setSuccess(false)}}/>}
-          {source.fields(input, patch, editing)}
-        </section>
-        {source.showCredentials(input) && <section className="db-form-card">
-          <h3 className="db-form-section-title">认证</h3>
-          <div className="db-form-row"><label className="db-form-label">用户名{!auth.username && ' · 可选'}<input required={!!auth.username} value={input.username} maxLength={128} onChange={event => patch({ username: event.target.value })} autoComplete="off" /></label><label className="db-form-label">密码{!auth.password && ' · 可选'}<input type="password" value={input.password} maxLength={4096} required={!!auth.password && !(editing?.hasPassword && reusableLogin(editing.settings,input) && !(editing.hasCa && input.resetSavedCa))} onChange={event => patch({ password: event.target.value })} autoComplete="new-password" placeholder={editing?.hasPassword && reusableLogin(editing.settings,input) && !(editing.hasCa && input.resetSavedCa) ? '留空使用已保存密码' : '输入密码'} /></label></div>
-        </section>}
-        <section className="db-form-card">
-          <h3 className="db-form-section-title">环境与权限</h3>
-          <label className="db-form-label">权限<select value={normalizeEnvironment(input.environment)} onChange={event => patch({ environment: event.target.value as SourceConnectionInput['environment'] })}><option value="unset">{environmentLabel.unset}（请显式选择可写环境）</option><option value="sit">{environmentLabel.sit}</option><option value="uat">{environmentLabel.uat}</option><option value="pvt">{environmentLabel.pvt}</option></select></label>
-          <p className="db-muted db-connection-permission-note">{source.permissionNote}</p>
-          <label className="db-remember"><input type="checkbox" checked={input.readOnly === true} onChange={event => patch({ readOnly: event.target.checked })} />只读连接</label>
-          <p className="db-muted db-connection-permission-note">只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝；读操作不受影响。</p>
-          <div className="db-remember-row"><label className="db-remember"><input type="checkbox" checked={!!input.rememberPassword} disabled={passwordStorage === false} onChange={event => patch({ rememberPassword: event.target.checked })} />记住密码{passwordStorage === false && <small>当前环境无法加密保存密码</small>}</label><ResourceHelp label="密码保存说明">用当前 Windows 账户加密保存，仅本机当前用户可解密。{editing?.hasPassword && '已保存密码，留空则继续使用。'}</ResourceHelp></div>
-        </section>
-        <section className="db-form-card">
-          <h3 className="db-form-section-title">敏感列</h3>
-          <p className="db-muted db-connection-permission-note">AI 读取结果时按规则处理列：掩码替换为固定标记，省略直接删列，允许按原样返回。密码、Token 等内置敏感列始终掩码，不受本配置影响。</p>
-          {redactionRules.length === 0 && <p className="db-muted db-connection-permission-note">未配置规则，AI 结果按原样返回。</p>}
-          {redactionRules.map((rule, index) => <div key={index}>
-            <div className="db-form-row">
-              <label className="db-form-label">列名 · 必填<input value={rule.column} maxLength={128} onChange={event => changeRedactionRule(index, { column: event.target.value })} placeholder="例如 amount" /></label>
-              <label className="db-form-label">表 · 可选<input value={rule.table ?? ''} maxLength={128} onChange={event => changeRedactionRule(index, { table: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有表" /></label>
-            </div>
-            <div className="db-form-row">
-              <label className="db-form-label">Schema · 可选<input value={rule.schema ?? ''} maxLength={128} onChange={event => changeRedactionRule(index, { schema: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有 Schema" /></label>
-              <label className="db-form-label">动作<select value={rule.action} onChange={event => changeRedactionRule(index, { action: event.target.value as RedactionAction })}>
-                {REDACTION_ACTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select></label>
-            </div>
-            <div className="db-remember-row"><Button variant="text" onClick={() => removeRedactionRule(index)}>移除这条规则</Button></div>
-          </div>)}
-          <div className="db-remember-row">
-            <Button disabled={redactionRules.length >= MAX_REDACTION_RULES} onClick={addRedactionRule}>添加敏感列</Button>
-            {redactionRules.length > 0 && <small className="db-muted">{redactionRules.length} / {MAX_REDACTION_RULES} 条</small>}
+          <h3 className="db-form-section-title">连接信息{source.help && <ResourceHelp label={source.help.label}>{source.help.text}</ResourceHelp>}</h3>
+          {source.importText && <ConnectionTextInput key={input.dialect} importer={source.importText} apply={r=>{const next=applyConnectionText(input,source.createInput({passwordStorage}),r);setInput({...next, redactionRules: input.redactionRules ?? []});setDirty(true);setMessage('');setSuccess(false)}}/>}
+          <div className="db-form-grid">
+            <label className="db-form-label">连接名称 · 可选<input value={input.name} maxLength={80} onChange={event => patch({ name: event.target.value })} placeholder="留空自动生成" /></label>
+            <label className="db-form-label"><FieldLabelText text="权限" label="权限说明" help={source.permissionNote} /><select aria-label="权限" value={normalizeEnvironment(input.environment)} onChange={event => patch({ environment: event.target.value as SourceConnectionInput['environment'] })}><option value="unset">{environmentLabel.unset}（请显式选择）</option><option value="sit">{environmentLabel.sit}</option><option value="uat">{environmentLabel.uat}</option><option value="pvt">{environmentLabel.pvt}</option></select></label>
+            {source.endpoint?.(input, patch, editing)}
+            {source.fields?.(input, patch, editing, bridge)}
+            {source.showCredentials(input) && <div className="db-form-row db-form-credentials">
+              <label className="db-form-label">用户名{!auth.username && ' · 可选'}<input required={!!auth.username} value={input.username} maxLength={128} onChange={event => patch({ username: event.target.value })} autoComplete="off" /></label>
+              <label className="db-form-label">密码{!auth.password && ' · 可选'}<input type="password" value={input.password} maxLength={4096} required={!!auth.password && !reuseSavedPassword} onChange={event => patch({ password: event.target.value })} autoComplete="new-password" placeholder={reuseSavedPassword ? '留空使用已保存密码' : '输入密码'} /></label>
+            </div>}
+            {(source.flags || source.showCredentials(input)) && <div className="db-form-checks">
+              {source.flags?.(input, patch, editing)}
+              <span className="db-form-checks-pair">
+                {source.showCredentials(input) && <label className="db-form-check"><input type="checkbox" checked={!!input.rememberPassword} disabled={passwordStorage === false} onChange={event => patch({ rememberPassword: event.target.checked })} />记住密码</label>}
+                {source.showCredentials(input) && passwordStorage !== false && <ResourceHelp label="密码保存说明">密码仅保存在本机，只对当前用户可用。修改其它连接参数仍沿用已保存密码，只有重填密码才会更新。</ResourceHelp>}
+              </span>
+            </div>}
+            {source.afterFlags?.(input, patch, editing)}
           </div>
         </section>
-        {sqlFamily && <>
-          <section className="db-form-card">
-            <h3 className="db-form-section-title">数据锁</h3>
-            <p className="db-muted db-connection-permission-note">AI 对该表的访问限制；只读=AI 可读不可写，禁止访问=AI 读写都拒绝；仅约束 AI，人工 SQL 与网格维护不受影响。</p>
-            {tableLocks.length === 0 && <p className="db-muted db-connection-permission-note">未配置数据锁，AI 按环境分级访问。</p>}
-            {tableLocks.map((lock, index) => <div key={index}>
-              <div className="db-form-row">
-                <label className="db-form-label">表名 · 必填<input value={lock.table} maxLength={128} onChange={event => changeTableLock(index, { table: event.target.value })} placeholder="例如 orders" /></label>
-                <label className="db-form-label">Schema · 可选<input value={lock.schema ?? ''} maxLength={128} onChange={event => changeTableLock(index, { schema: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有 Schema" /></label>
+        <details className="db-form-details">
+          <summary className="db-form-details-summary"><span>高级设置</span>{advancedBadge && <span className="db-form-details-badge">{advancedBadge}</span>}</summary>
+          <div className="db-form-details-body">
+            {source.advanced && <section className="db-form-detail-block">
+              <h4 className="db-form-section-title">连接选项</h4>
+              <div className="db-form-grid">{source.advanced(input, patch, editing)}</div>
+            </section>}
+            <section className="db-form-detail-block">
+              <h4 className="db-form-section-title">敏感列<ResourceHelp label="敏感列说明">AI 读取结果时按规则处理列：掩码替换为固定标记，省略直接删列，允许按原样返回。密码、Token 等内置敏感列始终掩码。</ResourceHelp></h4>
+              {redactionRules.length === 0 && <p className="db-form-empty">未配置规则，AI 结果按原样返回。</p>}
+              {redactionRules.map((rule, index) => <div className="db-form-rule" key={index}>
+                <div className="db-form-grid db-form-grid-rule">
+                  <label className="db-form-label">列名 · 必填<input value={rule.column} maxLength={128} onChange={event => changeRedactionRule(index, { column: event.target.value })} placeholder="例如 amount" /></label>
+                  <label className="db-form-label">表 · 可选<input value={rule.table ?? ''} maxLength={128} onChange={event => changeRedactionRule(index, { table: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有表" /></label>
+                  <label className="db-form-label">Schema · 可选<input value={rule.schema ?? ''} maxLength={128} onChange={event => changeRedactionRule(index, { schema: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有" /></label>
+                  <label className="db-form-label">动作<select value={rule.action} onChange={event => changeRedactionRule(index, { action: event.target.value as RedactionAction })}>
+                    {REDACTION_ACTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select></label>
+                </div>
+                <IconButton label={`移除第 ${index + 1} 条敏感列`} onClick={() => removeRedactionRule(index)}><X size={14} /></IconButton>
+              </div>)}
+              <div className="db-form-detail-actions">
+                <Button disabled={redactionRules.length >= MAX_REDACTION_RULES} onClick={addRedactionRule}>添加敏感列</Button>
+                {redactionRules.length > 0 && <small className="db-muted">{redactionRules.length} / {MAX_REDACTION_RULES} 条</small>}
               </div>
-              <div className="db-form-row">
-                <label className="db-form-label">动作<select value={lock.action} onChange={event => changeTableLock(index, { action: event.target.value as TableLockAction })}>
-                  {TABLE_LOCK_ACTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select></label>
-              </div>
-              <div className="db-remember-row"><Button variant="text" onClick={() => removeTableLock(index)}>移除这条规则</Button></div>
-            </div>)}
-            <div className="db-remember-row">
-              <Button disabled={tableLocks.length >= MAX_TABLE_LOCKS} onClick={addTableLock}>添加数据锁</Button>
-              <small className="db-muted">{tableLocks.length} / {MAX_TABLE_LOCKS}</small>
-            </div>
-          </section>
-          <section className="db-form-card">
-            <h3 className="db-form-section-title">表释义</h3>
-            <p className="db-muted db-connection-permission-note">给 AI 的表级业务含义；仅在 database_catalog 回执里返回，不参与权限判定。</p>
-            {tableNotes.length === 0 && <p className="db-muted db-connection-permission-note">未配置表释义，AI 按表名与列名推断。</p>}
-            {tableNotes.map((note, index) => <div key={index}>
-              <div className="db-form-row">
-                <label className="db-form-label">表名 · 必填<input value={note.table} maxLength={128} onChange={event => changeTableNote(index, { table: event.target.value })} placeholder="例如 orders" /></label>
-                <label className="db-form-label">Schema · 可选<input value={note.schema ?? ''} maxLength={128} onChange={event => changeTableNote(index, { schema: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有 Schema" /></label>
-              </div>
-              <label className="db-form-label">释义 · 必填<input value={note.summary} maxLength={TABLE_NOTE_MAX_CHARS} onChange={event => changeTableNote(index, { summary: event.target.value })} placeholder="例如 订单主表，一行一个订单" /><small className="db-muted">{note.summary.length} / {TABLE_NOTE_MAX_CHARS}</small></label>
-              <div className="db-remember-row"><Button variant="text" onClick={() => removeTableNote(index)}>移除这条规则</Button></div>
-            </div>)}
-            <div className="db-remember-row">
-              <Button disabled={tableNotes.length >= MAX_TABLE_NOTES} onClick={addTableNote}>添加表释义</Button>
-              <small className="db-muted">{tableNotes.length} / {MAX_TABLE_NOTES}</small>
-            </div>
-          </section>
-        </>}
+            </section>
+            {sqlFamily && <>
+              <section className="db-form-detail-block">
+                <h4 className="db-form-section-title">数据锁<ResourceHelp label="数据锁说明">AI 对该表的访问限制；只读=AI 可读不可写，禁止访问=AI 读写都拒绝；仅约束 AI，人工 SQL 与网格维护不受影响。</ResourceHelp></h4>
+                {tableLocks.length === 0 && <p className="db-form-empty">未配置数据锁，AI 按环境分级访问。</p>}
+                {tableLocks.map((lock, index) => <div className="db-form-rule" key={index}>
+                  <div className="db-form-grid db-form-grid-rule is-3">
+                    <label className="db-form-label">表名 · 必填<input value={lock.table} maxLength={128} onChange={event => changeTableLock(index, { table: event.target.value })} placeholder="例如 orders" /></label>
+                    <label className="db-form-label">Schema · 可选<input value={lock.schema ?? ''} maxLength={128} onChange={event => changeTableLock(index, { schema: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有" /></label>
+                    <label className="db-form-label">动作<select value={lock.action} onChange={event => changeTableLock(index, { action: event.target.value as TableLockAction })}>
+                      {TABLE_LOCK_ACTION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select></label>
+                  </div>
+                  <IconButton label={`移除第 ${index + 1} 条数据锁`} onClick={() => removeTableLock(index)}><X size={14} /></IconButton>
+                </div>)}
+                <div className="db-form-detail-actions">
+                  <Button disabled={tableLocks.length >= MAX_TABLE_LOCKS} onClick={addTableLock}>添加数据锁</Button>
+                  <small className="db-muted">{tableLocks.length} / {MAX_TABLE_LOCKS}</small>
+                </div>
+              </section>
+              <section className="db-form-detail-block">
+                <h4 className="db-form-section-title">表释义<ResourceHelp label="表释义说明">给 AI 的表级业务含义；仅在 database_catalog 回执里返回，不参与权限判定。</ResourceHelp></h4>
+                {tableNotes.length === 0 && <p className="db-form-empty">未配置表释义，AI 按表名与列名推断。</p>}
+                {tableNotes.map((note, index) => <div className="db-form-rule" key={index}>
+                  <div className="db-form-grid db-form-grid-rule is-note">
+                    <label className="db-form-label">表名 · 必填<input value={note.table} maxLength={128} onChange={event => changeTableNote(index, { table: event.target.value })} placeholder="例如 orders" /></label>
+                    <label className="db-form-label">Schema · 可选<input value={note.schema ?? ''} maxLength={128} onChange={event => changeTableNote(index, { schema: event.target.value.trim() ? event.target.value : undefined })} placeholder="留空匹配所有" /></label>
+                    <label className="db-form-label"><span className="db-form-label-text">释义 · 必填<span className="db-form-count">{note.summary.length} / {TABLE_NOTE_MAX_CHARS}</span></span><input value={note.summary} maxLength={TABLE_NOTE_MAX_CHARS} onChange={event => changeTableNote(index, { summary: event.target.value })} placeholder="例如 订单主表，一行一个订单" /></label>
+                  </div>
+                  <IconButton label={`移除第 ${index + 1} 条表释义`} onClick={() => removeTableNote(index)}><X size={14} /></IconButton>
+                </div>)}
+                <div className="db-form-detail-actions">
+                  <Button disabled={tableNotes.length >= MAX_TABLE_NOTES} onClick={addTableNote}>添加表释义</Button>
+                  <small className="db-muted">{tableNotes.length} / {MAX_TABLE_NOTES}</small>
+                </div>
+              </section>
+            </>}
+          </div>
+        </details>
       </fieldset></div>
-      {message && (success ? <p className="db-connection-success" role="status">{message}</p> : <ResourceError message={message}/>)}
 
     </>}
   </DialogFrame>{confirmation}{discovering && <NacosDiscoveryDialog bridge={bridge} onPick={applyDiscovered} onClose={() => setDiscovering(false)} />}</>

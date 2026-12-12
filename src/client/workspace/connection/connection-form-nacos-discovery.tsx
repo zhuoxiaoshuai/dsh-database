@@ -13,6 +13,8 @@ export type DiscoveredDatasource = {
   port: number
   database: string
   username: string
+  /** Nacos 配置里取到的密码（占位符已还原）；没有或还原失败时不返回。 */
+  password?: string
   alias?: string
   evidence: { dataId: string; key: string; placeholders?: string[] }
 }
@@ -40,7 +42,10 @@ function parseResult(value: unknown): DiscoveryResult {
   const skipped = record.skipped && typeof record.skipped === 'object' ? record.skipped as Record<string, unknown> : {}
   const reasons = skipped.reasons && typeof skipped.reasons === 'object' ? skipped.reasons as Record<string, number> : {}
   return {
-    sources: record.sources as DiscoveredDatasource[],
+    sources: (record.sources as DiscoveredDatasource[]).map(source => ({
+      ...source,
+      password: typeof source?.password === 'string' && source.password ? source.password : undefined,
+    })),
     skipped: { count: Number(skipped.count) || 0, reasons },
     truncated: record.truncated === true,
     scanned: Number(record.scanned) || 0,
@@ -126,7 +131,7 @@ export function NacosDiscoveryDialog({ bridge, onPick, onClose }: {
 
   const rows = result ? result.sources.slice(0, MAX_SHOWN) : []
   return <DialogFrame title="从 Nacos 发现数据源" ariaLabel="从 Nacos 发现数据源" close={onClose} busy={scanning} size="wide"
-    footer={<><span className="db-muted">点选一行只预填表单，不会自动保存、连接或测试。</span><Button onClick={onClose}>取消</Button></>}>
+    footer={<><span className="db-muted">点选一行只预填表单（含配置里的用户名、密码），不会自动保存、连接或测试。</span><Button onClick={onClose}>取消</Button></>}>
     <div className="db-form-row">
       <FormField label="Nacos 连接">
         <select value={selectedId} disabled={!connections?.length || scanning} onChange={event => setSelectedId(event.target.value)}>
@@ -158,6 +163,7 @@ export function NacosDiscoveryDialog({ bridge, onPick, onClose }: {
         { key: 'address', title: '主机', render: row => `${row.host}:${row.port}` },
         { key: 'database', title: '库 / 服务名', render: row => row.database || '—' },
         { key: 'username', title: '用户名', render: row => row.username || '—' },
+        { key: 'password', title: '密码', width: 64, render: row => row.password ? '已带入' : '—' },
         { key: 'alias', title: '别名', render: row => row.alias || '—' },
         { key: 'evidence', title: '证据', render: row => <span title={row.evidence.placeholders?.join('、')}>{row.evidence.dataId} · {row.evidence.key}</span> },
       ]} />

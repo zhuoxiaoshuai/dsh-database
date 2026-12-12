@@ -51,7 +51,6 @@ export const kafkaConnectionForm: ConnectionFormSource = {
         tls: settings?.tls === true, saslMechanism: settings && 'saslMechanism' in settings ? settings.saslMechanism : 'none',
         username: settings?.username || '', password: '', environment: normalizeEnvironment(editing.environment),
         rememberPassword: !!editing.hasPassword,
-        readOnly: settings?.readOnly === true,
       }
     }
     return {
@@ -65,14 +64,19 @@ export const kafkaConnectionForm: ConnectionFormSource = {
   fields(input, patch) {
     if (input.dialect !== 'kafka') return null
     return <>
-      <label className="db-form-label">Broker 地址 · 每行一个<KafkaBrokersField brokers={input.brokers} onChange={brokers => patch({ brokers })} /></label>
-      <details className="db-form-advanced"><summary>高级连接设置</summary><label className="db-remember"><input type="checkbox" checked={input.tls} onChange={event => patch({ tls: event.target.checked, ...(!event.target.checked ? { caPem: '' } : {}) })} />启用 TLS 并验证证书</label>
-      {input.tls && <label className="db-form-label">自定义 CA 证书 · 可选<textarea rows={4} value={input.caPem || ''} onChange={event => patch({ caPem: event.target.value })} placeholder="-----BEGIN CERTIFICATE-----" /></label>}
-      </details>
+      <label className="db-form-label db-form-span">Broker 地址 · 每行一个<KafkaBrokersField brokers={input.brokers} onChange={brokers => patch({ brokers })} /></label>
       <label className="db-form-label">认证机制<select value={input.saslMechanism} onChange={event => patch({ saslMechanism: event.target.value as KafkaConnectionInput['saslMechanism'], ...(event.target.value === 'none' ? { username: '', password: '' } : {}) })}>
         <option value="none">无认证</option><option value="plain">SASL PLAIN</option><option value="scram-sha-256">SCRAM-SHA-256</option><option value="scram-sha-512">SCRAM-SHA-512</option>
       </select></label>
-      {input.saslMechanism === 'plain' && !input.tls && <p className="db-muted">凭据通过未加密连接传输，请用于可信网络。</p>}
+      {input.saslMechanism === 'plain' && !input.tls && <p className="db-form-warn db-form-span" role="status">凭据会通过未加密连接传输，仅用于可信网络。</p>}
     </>
+  },
+  flags(input, patch) {
+    if (input.dialect !== 'kafka') return null
+    return <label className="db-form-check"><input type="checkbox" checked={input.tls} onChange={event => patch({ tls: event.target.checked, ...(!event.target.checked ? { caPem: '' } : {}) })} />使用 TLS（验证服务器证书）</label>
+  },
+  afterFlags(input, patch) {
+    if (input.dialect !== 'kafka' || !input.tls) return null
+    return <label className="db-form-label db-form-span">自定义 CA 证书 · 可选<textarea rows={4} value={input.caPem || ''} onChange={event => patch({ caPem: event.target.value })} placeholder="-----BEGIN CERTIFICATE-----" /></label>
   },
 }

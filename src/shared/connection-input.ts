@@ -13,11 +13,17 @@ export function validateConnection(value: unknown, options?: { passwordOptional?
   if (!isDataSourceId(dialect)) throw new Error('请选择 MySQL、Oracle、Redis 或 Nacos。')
   const source = clientWorkspaceDescriptor(dialect)
   if (source.family === 'kafka') throw new Error('请选择 MySQL、Oracle、Redis 或 Nacos。')
-  const host = str('host', 253).trim(), database = str('database', 128).trim(), username = str('username', 128).trim()
+  // 文件型连接（SQLite）没有主机/端口/用户名：只校验文件路径，其余用固定占位。
+  const fileBased = source.connection.kind === 'file'
+  const host = fileBased ? '' : str('host', 253).trim()
+  const database = fileBased ? 'main' : str('database', 128).trim()
+  const username = fileBased ? '' : str('username', 128).trim()
   const validHost = /^[a-zA-Z0-9._:\-]+$/.test(host) || /^\[(?=[^\]]*:)[0-9a-fA-F:.]+\]$/.test(host)
-  if (!validHost || (source.connection.requiresUsername && !username) || !Number.isInteger(v.port) || Number(v.port) < 1 || Number(v.port) > 65535) throw new Error('请填写有效的主机、端口和用户名。')
+  if (!fileBased && (!validHost || (source.connection.requiresUsername && !username) || !Number.isInteger(v.port) || Number(v.port) < 1 || Number(v.port) > 65535)) throw new Error('请填写有效的主机、端口和用户名。')
   const environment = normalizeEnvironment(v.environment)
   source.connection.validateConnectionTarget(database, v)
+  const filePath = typeof v.filePath === 'string' ? v.filePath.trim() : ''
+  const defaultName = fileBased ? `${source.displayName} · ${filePath.split(/[\\/]/).pop() || filePath}` : `${source.displayName} · ${host}:${v.port}`
   if (v.rememberPassword !== undefined && typeof v.rememberPassword !== 'boolean') throw new Error('记住密码选项不正确。')
   if (v.useSavedPassword !== undefined && typeof v.useSavedPassword !== 'boolean') throw new Error('已保存密码选项不正确。')
   const password = typeof v.password === 'string' && v.password.length <= 4096 ? v.password : ''
@@ -27,8 +33,8 @@ export function validateConnection(value: unknown, options?: { passwordOptional?
   const tableLocks = requireTableLocks(v.tableLocks)
   const tableNotes = requireTableNotes(v.tableNotes)
   return {
-    name: str('name', 80).trim() || `${source.displayName} · ${host}:${v.port}`,
-    dialect: source.id, host, port: Number(v.port), database, username, password,
+    name: str('name', 80).trim() || defaultName,
+    dialect: source.id, host, port: fileBased ? 0 : Number(v.port), database, username, password,
     oracleMode: v.oracleMode === 'sid' ? 'sid' : 'service',
     ...source.connection.connectionExtras(v),
     environment,
@@ -64,12 +70,18 @@ export function connectionFingerprint(input: {
   oracleMode?: string
   oracleDriverMode?: string
   oracleClientPath?: string
+  filePath?: string
   tls?: boolean
   caPem?: string
   redisMode?: 'standalone' | 'sentinel' | 'cluster'
   sentinelMaster?: string
   protocol?: string
   contextPath?: string
+  instanceName?: string
+  authentication?: 'sql' | 'ntlm'
+  domain?: string
+  encrypt?: boolean
+  trustServerCertificate?: boolean
 }): string {
   const host = String(input.host || '').trim().toLowerCase()
   const username = String(input.username || '').trim()

@@ -1,6 +1,6 @@
 # 快速填写数据库连接
 
-选择 MySQL、Oracle、OceanBase Oracle 或 Redis 后，在“连接命令或连接串”粘贴内容并点击“解析填入”。检查结果并补齐提示字段后，再测试连接。Kafka、Nacos 本轮不提供此入口。
+选择 MySQL、Oracle、OceanBase Oracle 或 Redis 后，在「导入命令」粘贴内容并点击「解析填入」。检查结果并补齐提示字段后，再测试连接。Kafka、Nacos 本轮不提供此入口。
 
 | 来源 | 示例 |
 | --- | --- |
