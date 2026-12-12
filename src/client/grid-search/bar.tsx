@@ -1,5 +1,5 @@
 import React from 'react'
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, ListFilter, Search, X } from 'lucide-react'
 import { compensateSuppressedDelete } from '../text-input-delete.ts'
 import type { SearchScope } from './match.ts'
 
@@ -120,8 +120,6 @@ export function GridSearchBar({
       onClose()
     }
   }}>
-    {/* 用户 2026-11-16：关闭钮前移到条首（对齐 navicat 查找条左端的 ×）；清空查询、收起浮层并回焦网格。 */}
-    <button type="button" className="db-grid-search-btn db-grid-search-close" aria-label="关闭查找" title="关闭查找" onClick={onClose}><X size={12} aria-hidden="true" /></button>
     {/* 设计要求 .fb-field 内置搜索图标与命中计数（main-v2 #L406-414 / #L826），计数在输入框边框内。 */}
     <span className="db-grid-search-field" ref={fieldRef}>
       <Search size={11} aria-hidden="true" />
@@ -180,7 +178,7 @@ export function GridSearchBar({
           }
         }}
       />
-      <span className="db-grid-search-count" aria-live="polite">{shown}</span>
+      <span className="db-grid-search-count" aria-live="polite">{total ? shown : '0/0'}</span>
       {fieldOpen && scope === 'field' && <div className="db-grid-search-fields" role="listbox" aria-label="字段候选">
         {fieldList.length === 0 && <div className="db-grid-search-fields-empty">无匹配字段</div>}
         {fieldList.map((name, position) => (
@@ -197,6 +195,8 @@ export function GridSearchBar({
     </span>
     <button type="button" className="db-grid-search-btn" aria-label="上一条" title="上一条" disabled={!total} onClick={onPrev}><ChevronUp size={12} aria-hidden="true" /></button>
     <button type="button" className="db-grid-search-btn" aria-label="下一条" title="下一条" disabled={!total} onClick={onNext}><ChevronDown size={12} aria-hidden="true" /></button>
+    {/* 关闭移到条尾（浮层右上角语义）：清空查询、收起浮层并回焦网格。 */}
+    <button type="button" className="db-grid-search-btn db-grid-search-close" aria-label="关闭查找" title="关闭查找" onClick={onClose}><X size={12} aria-hidden="true" /></button>
     {/* 查找条件：五项文案与 navicat 结果查找行「查找数据」下拉一致（main-v2 #L921-931 / #L1751）。 */}
     <span className="db-grid-search-scope" ref={scopeRef}>
       <button
@@ -208,7 +208,8 @@ export function GridSearchBar({
         title="查找条件"
         onClick={() => setMenuOpen(open => !open)}
       >
-        {scope === 'field' ? '查找字段' : '查找数据'}
+        <ListFilter size={12} aria-hidden="true" />
+        <span className="db-grid-search-scope-label">{scope === 'field' ? '查找字段' : '查找数据'}</span>
         <ChevronDown size={11} aria-hidden="true" />
       </button>
       {menuOpen && <div className="db-grid-search-menu" role="group" aria-label="查找条件">

@@ -48,9 +48,11 @@ test('stealing editor pixels stops at three editor lines', () => {
 test('detail head keeps a compact search field on the same row', () => {
   const css = readFileSync(new URL('../src/client/style.css', import.meta.url), 'utf8')
   const viewer = readFileSync(new URL('../src/client/cell-detail-viewer.tsx', import.meta.url), 'utf8')
-  assert.match(viewer, /db-cell-detail-head[\s\S]*db-cell-detail-search[\s\S]*db-cell-detail-actions/)
+  // 搜索框与视图/动作同组，靠右收在 actions 里；不再独占行首、也不再落到 header 之后。
+  assert.match(viewer, /db-cell-detail-head[\s\S]*db-cell-detail-actions[\s\S]*db-cell-detail-search/)
   assert.doesNotMatch(viewer, /<\/header>\s*<input className="db-cell-detail-search"/)
-  const search = css.match(/\.db-workbench \.db-cell-detail-search\{[^}]+\}/)?.[0] || ''
-  assert.match(search, /width:11em/)
-  assert.match(search, /flex:none/)
+  const search = css.match(/\.db-workbench input\.db-cell-detail-search\{[^}]+\}/)?.[0] || ''
+  // 宽度上限是硬约束：正文再窄也不能让搜索框涨开挤走视图/动作。
+  assert.match(search, /width:10em/)
+  assert.match(search, /max-width:10em/)
 })

@@ -1,6 +1,6 @@
 import {copyText} from './workspace/parts/feedback/clipboard.ts'
 import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, ChevronDown, ChevronUp, Download } from 'lucide-react'
+import { ArrowDownToLine, Check, ChevronDown, ChevronUp, Download, WrapText } from 'lucide-react'
 import { formatPreview, isBinaryPlaceholder } from '../shared/cell-value.ts'
 import { useDragResize } from './workspace/parts/hooks/use-drag-resize.ts'
 import { formatValue } from './workspace/parts/formatted-cell-value.ts'
@@ -24,7 +24,7 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
   /** 单元格所属结果与坐标的变化标识；用于阻止草稿跨单元格复用。 */
   resetKey?: string
   value: string | null | undefined
-  /** 续读后的全文：存在时正文直接显示它，不再做格式化。 */
+  /** 续读后的全文：存在时以它为正文与格式化的输入。 */
   text?: string
   /** 滚动加载：正文滚到底自动续读，底部只留一行轻量状态；「到底部」是额外的整段加载入口。 */
   scrollLoad?: {
@@ -53,13 +53,17 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
 }, ref) {
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const bodyRef = useRef<HTMLPreElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  /** 编辑态查找到第几处：正文里没有可用的高亮层，用 textarea 选区逐处跳转。 */
+  const hitCursor = useRef(0)
   const [draft, setDraft] = useState(value ?? '')
   // 默认「原文」：JSON/XML 是显式切换项，首屏不再先做一次格式化。
   const [kind, setKind] = useState('raw')
   // 结构化视图与原文视图互斥；切到另一个单元格时回到原文。
   const [structure, setStructure] = useState(false)
   const [search, setSearch] = useState('')
-  const [wrap, setWrap] = useState(true)
+  // 默认不折行：单元格里看到的是一行，详情里先给同样的「一行 + 横向滚动」，需要时再点换行。
+  const [wrap, setWrap] = useState(false)
   const [copyFeedback,setCopyFeedback]=useState('')
   // 「到底部」点击后置位：等连续加载收尾再滚到正文末尾，加载过程不抢滚动位置。
   const [jumpBottom,setJumpBottom]=useState(false)
@@ -72,6 +76,7 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     setDraft(value ?? '')
     setSearch('')
     setStructure(false)
+    hitCursor.current = 0
   }
   useImperativeHandle(ref, () => ({
     focusEditor() { editorRef.current?.focus() },
@@ -101,25 +106,37 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     onHeightChange(Math.round(dragOrigin.current + start.clientY - current.clientY))
   })
   const raw = isNull ? 'NULL' : value === '' ? '""' : (value ?? '')
-  const displayed = useMemo(() => binary || isNull ? raw : formatValue(raw, kind), [binary, isNull, raw, kind])
+  // 全文（续读）优先作为格式化输入：切换 JSON/XML 必须对正文生效，不能因为续读内容存在就退回原文。
+  const source = text ?? raw
+  const displayed = useMemo(() => binary || isNull ? raw : formatValue(source, kind), [binary, isNull, raw, source, kind])
   // 结构化只对只读的 JSON 对象/数组开放；续读全文可用时以全文为准，避免拿截断预览去解析。
   const structureValue = useMemo(
     () => canEdit || binary || isNull ? undefined : parseJsonStructure(text ?? value ?? ''),
     [canEdit, binary, isNull, text, value],
   )
   const structured = structure && structureValue !== undefined
-  const bodyText = text ?? displayed
-  // 搜索以「已加载正文」为准：命中数随续读增长，未命中且还有后续内容时继续加载。
+  const bodyText = displayed
+  // 搜索以「当前正文」为准：只读看格式化后的正文，编辑态直接看草稿（不再禁用查找）。
+  const searchText = canEdit ? draft : bodyText
   const matches = useMemo(() => {
     if (!search) return [] as number[]
     const positions: number[] = []
-    for (let at = bodyText.indexOf(search); at >= 0 && positions.length < SEARCH_HIGHLIGHT_LIMIT; at = bodyText.indexOf(search, at + search.length)) positions.push(at)
+    for (let at = searchText.indexOf(search); at >= 0 && positions.length < SEARCH_HIGHLIGHT_LIMIT; at = searchText.indexOf(search, at + search.length)) positions.push(at)
     return positions
-  }, [bodyText, search])
-  const searchLoading = !!search && matches.length === 0 && !!scrollLoad && !scrollLoad.done && scrollLoad.canLoad
+  }, [searchText, search])
+  const searchLoading = !!search && !canEdit && matches.length === 0 && !!scrollLoad && !scrollLoad.done && scrollLoad.canLoad
   const searchStatus = matches.length
     ? `找到 ${matches.length}${matches.length >= SEARCH_HIGHLIGHT_LIMIT ? '+' : ''} 处`
     : searchLoading || scrollLoad?.loading ? '正在加载全文以搜索…' : '未找到'
+  /** 编辑态跳转：搜索框里回车定位下一处命中（textarea 里没有可高亮的 DOM，只能用选区）。 */
+  const jumpToMatch = (): void => {
+    const editor = editorRef.current
+    if (!editor || !matches.length) return
+    const index = hitCursor.current % matches.length
+    hitCursor.current = index + 1
+    editor.focus()
+    editor.setSelectionRange(matches[index], matches[index] + search.length)
+  }
   // 搜索未命中：逐批续读直到命中或全部取完；到达预览上限后 done 生效，不会死循环。
   useLayoutEffect(() => {
     if (!searchLoading || scrollLoad?.loading) return
@@ -181,16 +198,46 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     <header className="db-cell-detail-head">
       <button type="button" className="db-cell-detail-toggle" aria-label="收起字段详情" onClick={() => onExpandedChange(false)}><ChevronDown size={14} /></button>
       <strong>{column || '单元格'}</strong>
-      <input className="db-cell-detail-search" aria-label="字段详情内搜索" value={search} disabled={structured} placeholder={structured ? '结构化视图不支持查找' : '搜索内容'} onChange={event => setSearch(event.target.value)} />
-      {search && !structured && <span className="db-cell-detail-search-status" role="status" aria-live="polite">{searchStatus}</span>}
       <div className="db-cell-detail-actions">
+        {/* 搜索框与视图/动作同组靠右：左侧只留「列名」，行首不再被一个输入框切断。 */}
+        <input
+          ref={searchRef}
+          className="db-cell-detail-search"
+          aria-label="字段详情内搜索"
+          value={search}
+          disabled={structured}
+          placeholder={structured ? '结构化视图不支持查找' : '搜索内容'}
+          title={canEdit ? '回车定位到下一处命中' : undefined}
+          onChange={event => { hitCursor.current = 0; setSearch(event.target.value) }}
+          onKeyDown={event => { if (event.key === 'Enter' && canEdit) { event.preventDefault(); jumpToMatch() } }}
+        />
+        {search && !structured && <span className="db-cell-detail-search-status" role="status" aria-live="polite">{searchStatus}</span>}
         {structureValue !== undefined && <button type="button" aria-pressed={structured} title={structured ? '回到原文视图' : '以可折叠结构查看 JSON'} onClick={() => { setSearch(''); setStructure(current => !current) }}>{structured ? '还原' : '结构化'}</button>}
-        <select aria-label="字段详情格式" value={kind} disabled={structured} onChange={event => setKind(event.target.value)}>
+        <select
+          aria-label="字段详情格式"
+          title={canEdit ? '编辑态：把草稿格式化成所选视图，正文仍可编辑' : undefined}
+          value={kind}
+          disabled={structured}
+          onChange={event => {
+            const next = event.target.value
+            // 编辑态选择 JSON/XML 是一次显式的「格式化草稿」：正文继续留在 textarea 里可编辑；
+            // 只读态只切换展示，不改动单元格值。
+            if (canEdit && next !== 'raw') setDraft(current => formatValue(current, next))
+            setKind(next)
+          }}
+        >
           <option value="raw">原文</option>
           <option value="json">JSON</option>
           <option value="xml">XML</option>
         </select>
-        {!structured && <label><input type="checkbox" checked={wrap} onChange={event => setWrap(event.target.checked)} />换行</label>}
+        {!structured && <button
+          type="button"
+          className="db-cell-detail-icon"
+          aria-pressed={wrap}
+          aria-label={wrap ? '自动换行：已开启' : '自动换行：已关闭'}
+          title={wrap ? '自动换行：长文本折行显示，点击关闭' : '自动换行：长文本单行显示、可横向滚动，点击开启'}
+          onClick={() => setWrap(value => !value)}
+        ><WrapText size={14} aria-hidden="true" /></button>}
         <button type="button" onClick={() => void copy()}>{incomplete?'复制预览':'复制'}</button>
         {onDownload && <button type="button" className="db-cell-detail-icon" aria-label="下载完整值" title="下载完整值" disabled={downloadDisabled} onClick={onDownload}><Download size={14} /></button>}
         {scrollLoad && <button
@@ -204,7 +251,14 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
           {scrollLoad.loading ? <span className="db-spinner" aria-hidden="true" /> : <ArrowDownToLine size={13} aria-hidden="true" />}
           <span>到底部</span>
         </button>}
-        {canEdit && <button type="button" className="db-primary" onClick={apply}>应用到单元格</button>}
+        {/* 提交入口与其它动作同档图标：文字按钮在 9 个控件的行里太抢，功能不变。 */}
+        {canEdit && <button
+          type="button"
+          className="db-cell-detail-icon db-cell-detail-apply"
+          aria-label="应用到单元格"
+          title="应用到单元格：把这里的修改写回当前格"
+          onClick={apply}
+        ><Check size={14} aria-hidden="true" /></button>}
       </div>
     </header>
     {canEdit ? <textarea ref={editorRef} className="db-cell-detail-editor" aria-label={`编辑 ${column || '单元格'}`} value={draft} onChange={e => setDraft(e.target.value)} spellCheck={false} />

@@ -9,6 +9,22 @@ export type ResultCopyApi = {
 /** 头部「复制」按钮与网格选区的注册通道（设计：复制结果（Ctrl+C））。 */
 export const ResultCopyContext = createContext<ResultCopyApi | null>(null)
 
+/** 网格上报的「可删除选区」：只用于底栏按钮的禁用态与行数文案，不参与写入判定。 */
+export type ResultRowDeleteState = { count: number; enabled: boolean }
+
+export type ResultRowDeleteApi = {
+  /** 网格注册“删除当前选区行”的处理器，返回注销函数。 */
+  register(handler: () => void): () => void
+  /** 底栏按钮调用网格已经注册的删除处理器；无选区时为空操作。 */
+  run(): void
+  /** 网格上报选区状态。 */
+  report(state: ResultRowDeleteState): void
+  state: ResultRowDeleteState
+}
+
+/** 底栏唯一「删除」按钮与网格选区的注册通道：单行与多行共用一条路径。 */
+export const ResultRowDeleteContext = createContext<ResultRowDeleteApi | null>(null)
+
 const TAB_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End'])
 
 /**

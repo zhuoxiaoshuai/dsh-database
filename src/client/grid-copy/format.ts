@@ -7,7 +7,7 @@ import { copyText } from '../workspace/parts/feedback/clipboard.ts'
 export type CopyShape = 'fields' | 'values' | 'both'
 export type CopyGrid = { columns: string[]; rows: (string | null)[][]; types: string[] }
 
-const NUMERIC_TYPE = /^(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|number|float|double|real|bit|bool|boolean)\b/i
+const NUMERIC_TYPE = /^(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|number|money|smallmoney|float|double|real|bit|bool|boolean)\b/i
 const BOOL_TYPE = /^(?:bool|boolean|bit)\b/i
 const PLAIN_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 
@@ -19,14 +19,17 @@ export function cellsInSelection(
   selection: GridSelection,
   columnTypes: string[] = [],
   mode: 'range' | 'rows' = 'range',
+  /** 列置顶后的显示顺序：只影响复制出来的列序，不传则沿用下标顺序。 */
+  order?: readonly number[],
 ): CopyGrid {
   const columns = result.columns
-  const indices = mode === 'rows' ? columns.map((_, index) => index) : selectionColumns(selection, columns.length)
-  const picked = indices.map(index => ({ name: columns[index], index, type: columnTypes[index] || '' }))
+  const picked = mode === 'rows' ? columns.map((_, index) => index) : selectionColumns(selection, columns.length)
+  const indices = order && mode === 'range' ? [...picked].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
+  const pickedColumns = indices.map(index => ({ name: columns[index], index, type: columnTypes[index] || '' }))
   const rows = selectionRows(selection, drafts.length, result.rows.length)
     .filter(row => row < 0 ? drafts[-row - 1] : result.rows[row])
-    .map(row => picked.map(column => cellValue(result, drafts, changed, primaryKeys, row, column.index)))
-  return { columns: picked.map(column => column.name), rows, types: picked.map(column => column.type) }
+    .map(row => pickedColumns.map(column => cellValue(result, drafts, changed, primaryKeys, row, column.index)))
+  return { columns: pickedColumns.map(column => column.name), rows, types: pickedColumns.map(column => column.type) }
 }
 
 export function formatTsv(columns: string[], rows: (string | null)[][], shape: CopyShape): string {
@@ -96,11 +99,23 @@ function qualified(dialect: Dialect, schema: string, table: string): string {
 
 function gridSqlLiteral(value: string | null, type: string | undefined, dialect: Dialect | undefined): string {
   if ((dialect === 'oracle' || dialect === 'oceanbase-oracle') && type) return oracleLiteral(value, type)
+  if (dialect === 'sqlserver') return sqlServerLiteral(value, type)
   if (dialect === 'mysql' && value !== null && /[\\\u0000\u001a]/.test(value)) {
     const hex = Array.from(new TextEncoder().encode(value), byte => byte.toString(16).padStart(2, '0')).join('')
     return `CONVERT(X'${hex}' USING utf8mb4)`
   }
   return sqlLiteral(value, type)
+}
+
+/** SQL Server 复制字面量：Unicode 字符串带 N 前缀，bit 用 1/0，二进制保持 0x 原样。 */
+function sqlServerLiteral(value: string | null, type = ''): string {
+  if (value === null) return 'NULL'
+  const normalized = type.trim()
+  if (/^(?:varbinary|binary|image)\b/i.test(normalized) && /^0x[0-9a-f]*$/i.test(value)) return value
+  if (/^bit\b/i.test(normalized) && /^(?:true|false)$/i.test(value)) return value.toLowerCase() === 'true' ? '1' : '0'
+  if (NUMERIC_TYPE.test(normalized) && PLAIN_NUMBER.test(value)) return value
+  if (!normalized && PLAIN_NUMBER.test(value)) return value
+  return `N'${value.replaceAll("'", "''")}'`
 }
 
 export async function writeClipboard(text: string): Promise<void> {

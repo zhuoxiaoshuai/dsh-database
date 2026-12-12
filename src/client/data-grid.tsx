@@ -2,6 +2,7 @@ import { rowKey as gridRowKey, editingSeedValue } from './editable-grid-state.ts
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
 import { useColumnResize, COLUMN_RESIZE_MAX_WIDTH } from './workspace/parts/hooks/use-column-resize.ts'
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Pin } from 'lucide-react'
 import type { Result } from '../shared/workbench.ts'
 import { formatGridCell, formatGridCellDetail, isBinaryCell, isLongCell } from '../shared/cell-value.ts'
 import { selectionContains, type CellPos, type GridSelection } from './grid-copy/selection.ts'
@@ -30,6 +31,9 @@ const GRID_CELL_PADDING_X = 16 // th/td 左右各 8px（设计 main-v2 L235/L238
 const GRID_COL_SORT_WIDTH = 24
 const GRID_COL_HEAD_GAP = 4
 const GRID_COL_WIDTH_SLACK = 2
+/** 置顶列在列头多出一个 16px 图标键（+4px 间隙）：测宽时按列预留，字段名不会被挤成省略号。 */
+const GRID_COL_PIN_WIDTH = 16
+const GRID_COL_PIN_GAP = 4
 /**
  * 大结果只渲染视口附近的行：500×20 的全表在页签切换时要做一次整表样式重算与布局（实测约 100ms），
  * 窗口化后只排可视区，切页签不再卡顿。阈值以下保持全量渲染，避免小结果引入额外状态。
@@ -66,6 +70,8 @@ export type DataGridProps = {
   onEditBlocked?(pos: CellPos, reason?: string): void
   onEditCommit(pos: CellPos, value: string | null): void
   onEditCancel(): void
+  /** 编辑框内是否已有改动：让页脚的保存/撤销在输入过程中就能点，不必先点出单元格再点按钮。 */
+  onEditDirty?(dirty: boolean): void
   onRowSelect(row: number): void
   onContext?(event: React.MouseEvent, pos: CellPos): void
   onSort?(column: string): void
@@ -78,6 +84,11 @@ export type DataGridProps = {
   currentMatch?: CellPos
   /** 「查找字段」命中的列下标：只给这些列头加独立高亮类，与单元格命中区分；不传则列头渲染不变。 */
   headerMatchColumns?: readonly number[]
+  /** 显示顺序（显示位 → 原始列下标）：只换渲染顺序，`data-col` 与全部数据坐标仍是原始下标。 */
+  columnOrder?: readonly number[]
+  /** 已置顶列的原始下标：只用于列头标记与表头宽度预留。 */
+  pinnedColumns?: readonly number[]
+  onColumnUnpin?(col: number): void
   /** 0 行空态的“重新执行”入口：由结果区传入，复用调用方既有的重跑能力。 */
   emptyRetry?(): void
 }
@@ -87,17 +98,26 @@ export const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataG
 })
 
 const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function GridContents({
-  result, columnComments, readOnly, allowInsert, primaryKeys, changed, draftRows, selected, editing, sortField, sortOrder, autoIncrement, editableColumns, insertableColumns, onSelect, onEditStart, onEditBlocked = () => {}, onEditCommit, onEditCancel, onRowSelect, onContext = () => {}, onSort, onDraftChange, onDetailEdit, selection, onColumnSelect, onColumnContext, matches, currentMatch, headerMatchColumns, emptyRetry,
+  result, columnComments, readOnly, allowInsert, primaryKeys, changed, draftRows, selected, editing, sortField, sortOrder, autoIncrement, editableColumns, insertableColumns, onSelect, onEditStart, onEditBlocked = () => {}, onEditCommit, onEditCancel, onEditDirty = () => {}, onRowSelect, onContext = () => {}, onSort, onDraftChange, onDetailEdit, selection, onColumnSelect, onColumnContext, matches, currentMatch, headerMatchColumns, columnOrder, pinnedColumns, onColumnUnpin, emptyRetry,
 }, ref) {
   const inputRef = useRef<HTMLInputElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const dirtyRef = useRef(false)
+  // 上报函数在渲染期换新引用也无妨：这里只存 ref，避免把它写进 effect 依赖。
+  const notifyDirty = useRef(onEditDirty)
+  notifyDirty.current = onEditDirty
   const [draft, setDraft] = useState('')
   const identity = new Set(autoIncrement || [])
   const editable = editableColumns ? new Set(editableColumns) : undefined
   const insertable = insertableColumns ? new Set(insertableColumns) : editable
   const canEditExisting = !readOnly
   const canEditDraft = allowInsert ?? !readOnly
+  // 列置顶：只换渲染顺序；`data-col`、选中、编辑、查找、详情仍全部用原始列下标，因此没有第二套坐标。
+  const order = useMemo(
+    () => columnOrder && columnOrder.length === result.columns.length ? columnOrder : result.columns.map((_, index) => index),
+    [columnOrder, result.columns],
+  )
+  const pinnedSet = useMemo(() => new Set(pinnedColumns ?? []), [pinnedColumns])
   useImperativeHandle(ref, () => ({
     getScroll: () => ({ top: rootRef.current?.scrollTop ?? 0, left: rootRef.current?.scrollLeft ?? 0 }),
     setScroll: pos => {
@@ -168,13 +188,13 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   }, [virtual, focusRow])
   // 列宽只按内容测一次：同一批结果内保留用户拖拽后的宽度，换结果时才重新自适应。
   useLayoutEffect(() => {
-    const columnKey = JSON.stringify([result.columns, columnComments, Boolean(onSort)])
+    const columnKey = JSON.stringify([result.columns, columnComments, Boolean(onSort), [...pinnedSet]])
     if (measuredResult.current === result && measuredColumns.current === columnKey) return
     measuredResult.current = result
     measuredColumns.current = columnKey
-    setMeasuredWidths(measureGridWidths(tableRef.current, result, columnComments, Boolean(onSort)))
+    setMeasuredWidths(measureGridWidths(tableRef.current, result, columnComments, Boolean(onSort), pinnedSet))
     setColumnWidths(null)
-  }, [result, columnComments, onSort])
+  }, [result, columnComments, onSort, pinnedSet])
   // 初始列宽 = 内容实测宽（已夹在 [GRID_COL_MIN_WIDTH, GRID_COL_MAX_WIDTH]）；
   // 字段多到一屏放不下时保持自适应宽度、由网格横向滚动承接，不再把所有列压成不可读的窄条。
   const defaultWidths = useMemo(
@@ -202,6 +222,7 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
     // 再次双击同一单元格时，输入框必须回填「未保存的改值」，否则会显示数据库原值，让用户误以为上次修改丢了。
     setDraft(editingSeedValue({ result, keys: primaryKeys, changed, drafts: draftRows, pos: editing }))
     dirtyRef.current = false
+    notifyDirty.current(false)
     // 进入编辑即全选（设计 ui-redesign-spec-v2 L785「输入框获焦并全选」）：直接覆盖原值，不必先删。
     queueMicrotask(() => {
       const input = inputRef.current
@@ -250,12 +271,22 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
     if (pos.row >= result.rows.length) return
     startEdit(pos, canEditExisting, display(pos.row, pos.col, result.rows[pos.row]?.[pos.col] ?? null))
   }
+  /** 结束编辑并清掉「编辑中有改动」的上报：保存/撤销按钮不能靠用户先点出单元格才亮。 */
+  const endEdit = () => {
+    dirtyRef.current = false
+    notifyDirty.current(false)
+    onEditCancel()
+  }
   const commitExisting = (pos: CellPos) => {
-    if (!dirtyRef.current) { onEditCancel(); return }
+    if (!dirtyRef.current) { endEdit(); return }
+    dirtyRef.current = false
+    notifyDirty.current(false)
     onEditCommit(pos, draft)
   }
   const commitDraft = (id: string, column: string) => {
-    if (!dirtyRef.current) { onEditCancel(); return }
+    if (!dirtyRef.current) { endEdit(); return }
+    dirtyRef.current = false
+    notifyDirty.current(false)
     onDraftChange?.(id, column, draft)
     onEditCancel()
   }
@@ -311,17 +342,20 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
     <table className={`db-grid db-data-grid${resize.resizingIndex === null ? '' : ' is-column-resizing'}`} ref={tableRef} style={{ width: tableWidth, minWidth: 0 }}>
       <colgroup>
         <col style={{ width: GRID_ROW_NUMBER_WIDTH }} />
-        {result.columns.map((_, col) => <col key={col} ref={node => { colRefs.current[col] = node }} style={{ width: effectiveWidths[col] }} />)}
+        {order.map(col => <col key={col} ref={node => { colRefs.current[col] = node }} style={{ width: effectiveWidths[col] }} />)}
       </colgroup>
       <thead><tr>
       {/* 序号列表头：右键等同「选中整表」——整行级复制一律从这个入口发起。 */}
       <th className="db-row-number" onContextMenu={event => { event.preventDefault(); onContext(event, { row: 0, col: -2 }) }}>#</th>
-      {result.columns.map((column, col) => {
+      {order.map(col => {
+        const column = result.columns[col]
         const picked = selection?.kind === 'columns' && selection.columns.includes(col)
-        return <th key={col} data-col={col} data-has-comment={columnComments?.[col] ? 'true' : undefined} className={[picked ? 'is-column-selected' : '', headerMatchSet?.has(col) ? 'is-column-header-match' : ''].filter(Boolean).join(' ')}
+        return <th key={col} data-col={col} data-has-comment={columnComments?.[col] ? 'true' : undefined} className={[picked ? 'is-column-selected' : '', headerMatchSet?.has(col) ? 'is-column-header-match' : '', pinnedSet.has(col) ? 'is-column-pinned' : ''].filter(Boolean).join(' ')}
           aria-sort={sortField === column && sortOrder ? (sortOrder === 'ASC' ? 'ascending' : 'descending') : undefined}
           onContextMenu={event => { event.preventDefault(); onColumnContext?.(event, col) }}>
           <div className="db-grid-column-head">
+            {/* 置顶标记：位置在字段名左侧，点一下即取消置顶；按下不冒泡，避免顺手起一个列选区拖拽。 */}
+            {pinnedSet.has(col) && onColumnUnpin && <button type="button" className="db-grid-column-pin" aria-label={`取消置顶 ${column}`} title={`已置顶，点击取消置顶 ${column}`} onClick={event => { event.stopPropagation(); onColumnUnpin(col) }} onPointerDown={event => event.stopPropagation()}><Pin size={12} strokeWidth={1.8} aria-hidden="true" /></button>}
             <button type="button" className="db-grid-column-select" aria-label={`选中列 ${column}`} aria-pressed={picked} onClick={event => onColumnSelect?.(event, col)}><span className="db-grid-column-label" title={column}>{column}</span>
               {columnComments?.[col] && <small className="db-grid-column-comment" title={columnComments[col]}>{columnComments[col]}</small>}
             </button>
@@ -339,7 +373,8 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
         const r = -(i + 1)
         return <tr key={row.id} className="db-draft-row">
           <td className="db-row-number" data-row={r} onContextMenu={event => { event.preventDefault(); onContext(event, { row: r, col: -1 }) }}>NEW</td>
-          {result.columns.map((column, c) => {
+          {order.map(c => {
+            const column = result.columns[c]
             const cellValue = row.values[column] ?? null
             const cellShown = cellValue == null ? undefined : formatGridCellDetail(cellValue)
             const isEdit = editing?.row === r && editing?.col === c
@@ -347,9 +382,9 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
               onClick={() => onSelect({ row: r, col: c })}
               onDoubleClick={() => startEdit({ row: r, col: c }, canEditDraft, cellValue)}
               onContextMenu={event => { event.preventDefault(); onSelect({ row: r, col: c }); onContext(event, { row: r, col: c }) }}>
-              {isEdit ? <input ref={inputRef} className="db-cell-editor" aria-label={`编辑 ${column}`} value={draft} onChange={e => { dirtyRef.current = true; setDraft(e.target.value) }}
+              {isEdit ? <input ref={inputRef} className="db-cell-editor" aria-label={`编辑 ${column}`} value={draft} onChange={e => { if (!dirtyRef.current) { dirtyRef.current = true; notifyDirty.current(true) } setDraft(e.target.value) }}
                 onBlur={() => commitDraft(row.id, column)}
-                onKeyDown={e => { if (e.key === 'Enter') commitDraft(row.id, column); if (e.key === 'Escape') onEditCancel() }} />
+                onKeyDown={e => { if (e.key === 'Enter') commitDraft(row.id, column); if (e.key === 'Escape') endEdit() }} />
                 : Object.hasOwn(row.values, column) ? renderText(cellValue, cellShown?.text) : <span className="db-muted">默认值</span>}
             </td>
           })}
@@ -361,7 +396,8 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
         const r = visibleRange.start + offset
         return <tr key={r} className={selected?.row === r ? 'is-active' : ''}>
         <td className="db-row-number" data-row={r} onContextMenu={event => { event.preventDefault(); onContext(event, { row: r, col: -1 }) }}><button aria-label={`选中第 ${r + 1} 行`} onClick={() => onRowSelect(r)}>{r + 1}</button></td>
-        {row.map((value, c) => {
+        {order.map(c => {
+          const value = row[c] ?? null
           const displayed = display(r, c, value)
           const dirty = displayed !== value
           const isEdit = editing?.row === r && editing?.col === c
@@ -373,9 +409,9 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
             onClick={() => onSelect({ row: r, col: c })}
             onDoubleClick={() => startEdit({ row: r, col: c }, canEditExisting, displayed)}
             onContextMenu={event => { event.preventDefault(); onSelect({ row: r, col: c }); onContext(event, { row: r, col: c }) }}>
-            {isEdit && !locked ? <input ref={inputRef} className="db-cell-editor" aria-label={`编辑 ${result.columns[c]}`} value={draft} onChange={e => { dirtyRef.current = true; setDraft(e.target.value) }}
+            {isEdit && !locked ? <input ref={inputRef} className="db-cell-editor" aria-label={`编辑 ${result.columns[c]}`} value={draft} onChange={e => { if (!dirtyRef.current) { dirtyRef.current = true; notifyDirty.current(true) } setDraft(e.target.value) }}
               onBlur={() => commitExisting({ row: r, col: c })}
-              onKeyDown={e => { if (e.key === 'Enter') commitExisting({ row: r, col: c }); if (e.key === 'Escape') onEditCancel() }} />
+              onKeyDown={e => { if (e.key === 'Enter') commitExisting({ row: r, col: c }); if (e.key === 'Escape') endEdit() }} />
               : renderText(displayed, shownCell?.text)}
           </td>
         })}
@@ -406,6 +442,7 @@ function measureGridWidths(
   result: Result,
   comments: readonly (string | undefined)[] | undefined,
   sortable: boolean,
+  pinned?: ReadonlySet<number>,
 ): number[] {
   const fallback = result.columns.map(() => GRID_COL_DEFAULT_WIDTH)
   if (!table || !result.columns.length) return fallback
@@ -415,9 +452,10 @@ function measureGridWidths(
   context.font = `${style.fontSize} ${style.fontFamily}`
   const measure = (text: string) => text ? context.measureText(text).width : 0
   const headExtra = GRID_CELL_PADDING_X + (sortable ? GRID_COL_SORT_WIDTH + GRID_COL_HEAD_GAP : 0)
+  const pinExtra = GRID_COL_PIN_WIDTH + GRID_COL_PIN_GAP
   const rows = result.rows.slice(0, GRID_COL_SAMPLE_ROWS)
   return result.columns.map((column, index) => {
-    const head = Math.max(measure(column), measure(comments?.[index] ?? '')) + headExtra
+    const head = Math.max(measure(column), measure(comments?.[index] ?? '')) + headExtra + (pinned?.has(index) ? pinExtra : 0)
     let body = 0
     for (const row of rows) {
       const value = row[index]

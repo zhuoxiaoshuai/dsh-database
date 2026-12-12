@@ -2,7 +2,7 @@ import {EmptyState} from '../feedback/empty-state.tsx'
 import {ChevronRight, Copy, X} from 'lucide-react'
 import React from 'react'
 import {useDockSplit} from '../../../dock-split-context.ts'
-import {ResultCopyContext, moveResultTabFocus, type ResultCopyApi} from '../../../result-head-context.ts'
+import {ResultCopyContext, ResultRowDeleteContext, moveResultTabFocus, type ResultCopyApi, type ResultRowDeleteApi, type ResultRowDeleteState} from '../../../result-head-context.ts'
 
 export type QueryResultPane = 'result' | 'message' | 'summary' | 'chart'
 export type QueryResultTab = { key: string; label: string }
@@ -45,6 +45,8 @@ export type QueryResultFrameProps = {
   keepFoot?: boolean
   /** 固定底栏高度：摘要/导出按钮出现前后同一高度，避免底栏轨道伸缩。 */
   footHeight?: number
+  /** 切换消息/摘要/图表时不卸载结果主体：保留网格滚动位置、查找条件与列宽，避免切换时滚动条跳动。 */
+  keepBody?: boolean
 }
 
 /** Owns all vertical tracks inside a SQL result pane. */
@@ -74,6 +76,7 @@ export function QueryResultFrame({
   empty = <EmptyState>运行查询后在此显示结果。</EmptyState>,
   keepFoot = false,
   footHeight,
+  keepBody = false,
 }: QueryResultFrameProps): React.ReactElement {
   const body = pane === 'message' ? message : pane === 'summary' ? summaryView : pane === 'chart' ? chartView : children
   const tabs = resultTabs && resultTabs.length > 1 ? resultTabs : undefined
@@ -91,6 +94,20 @@ export function QueryResultFrame({
     },
   }), [])
   const dock = useDockSplit()
+  // 行删除：网格注册处理器并上报选区，底栏按钮只负责触发——单行与多行共用一条路径，不新增第二个按钮。
+  const deleteHandler = React.useRef<(() => void) | null>(null)
+  const [deleteState, setDeleteState] = React.useState<ResultRowDeleteState>({ count: 0, enabled: false })
+  const deleteApi = React.useMemo<ResultRowDeleteApi>(() => ({
+    register(handler) {
+      deleteHandler.current = handler
+      return () => { if (deleteHandler.current === handler) deleteHandler.current = null }
+    },
+    run() { deleteHandler.current?.() },
+    report(state) {
+      setDeleteState(current => current.count === state.count && current.enabled === state.enabled ? current : state)
+    },
+    state: deleteState,
+  }), [deleteState])
   // 结果页签关闭位（设计 main-v2#L231-235）：只挂在一级结果集的第 2 枚起（多结果批次），
   // 单个「结果」页签不渲染 ×（用户 2026-11-15 裁决：一级「结果」页签不需要删除入口）；
   // 二级「归档结果集」的关闭位由 ResultSetTabs 自己维护，保留。
@@ -106,6 +123,7 @@ export function QueryResultFrame({
       </button>
   }
   return <ResultCopyContext.Provider value={copyApi}>
+    <ResultRowDeleteContext.Provider value={deleteApi}>
     <section className="db-query-result-frame" aria-label="查询结果">
     <header className="db-query-result-head">
       {/* 动作组视觉在右端，DOM 放在页签之前：页签内 Tab 顺序不被动作组打断。 */}
@@ -145,7 +163,13 @@ export function QueryResultFrame({
     </header>
     {secondaryHeader && <div className="db-query-result-secondary">{secondaryHeader}</div>}
     <div className="db-query-result-body">
-      {body ?? empty}
+      {keepBody ? <>
+        {pane === 'message' && (message ?? empty)}
+        {pane === 'summary' && summaryView}
+        {pane === 'chart' && chartView}
+        {/* 结果主体常驻由本层承载：切走时只隐藏不卸载，回来时滚动位置与查找状态还在。 */}
+        <div className="db-query-result-keep" hidden={pane !== 'result'}>{children ?? empty}</div>
+      </> : body ?? empty}
     </div>
     {/* 固定底栏高度（含空态占位）：摘要/导出按钮出现前后底栏不伸缩，结果网格不被挤动。 */}
     {showFoot && <footer className={`db-query-result-foot${footClassName ? ' ' + footClassName : ''}`}
@@ -156,5 +180,6 @@ export function QueryResultFrame({
       {actions && <div className="db-query-result-actions">{actions}</div>}
     </footer>}
     </section>
+    </ResultRowDeleteContext.Provider>
     </ResultCopyContext.Provider>
 }

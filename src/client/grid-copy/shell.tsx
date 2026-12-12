@@ -3,11 +3,13 @@ import type { CellPos, DataGridProps } from '../data-grid.tsx'
 import type { Dialect } from '../../shared/workbench.ts'
 import { cellsInSelection, formatCommaList, formatInsert, formatTsv, formatUpdate, plainCell, writeClipboard, type CopyShape } from './format.ts'
 import { cellSelection, selectColumn, selectionColumns, selectionContains, selectionRows, type GridSelection } from './selection.ts'
+import { canPinColumns, columnsBetween } from '../grid-column-order.ts'
 import { GridCopyMenu, type CopyAction } from './menu.tsx'
-import { ResultCopyContext } from '../result-head-context.ts'
+import { ResultCopyContext, ResultRowDeleteContext } from '../result-head-context.ts'
 
 export function GridCopyShell({
-  children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, extraMenu, onCopyError,
+  children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, extraMenu, onCopyError, onDeleteRows, canDeleteRows, deleteHint,
+  columnOrder, pinnedColumns, onPinColumns,
 }: {
   children: React.ReactElement
   /** 从 DataGrid 调用方传入的网格状态包；GridCopyShell 从此解构 result/draftRows/changed/primaryKeys/selected/editing，
@@ -21,6 +23,18 @@ export function GridCopyShell({
   columnTypes?: string[]
   extraMenu?: React.ReactNode | ((pos: CellPos) => React.ReactNode)
   onCopyError?(message: string): void
+  /** 删除当前选区行（含草稿行负下标）：右键菜单与底栏唯一按钮共用。 */
+  onDeleteRows?(rows: number[]): void
+  /** 是否具备行删除能力（权限/维护态/批量结果）：只控制入口可用性，不改变选区。 */
+  canDeleteRows?: boolean
+  /** 不可删除的可见原因：只挂 title，不阻止其它菜单项。 */
+  deleteHint?: string
+  /** 列置顶后的显示顺序（显示位 → 原始下标）：用于拖选与列头选区按视觉相邻取列。 */
+  columnOrder?: readonly number[]
+  /** 已置顶列的原始下标。 */
+  pinnedColumns?: readonly number[]
+  /** 置顶/取消置顶：names 为列名，next=false 表示取消。不传则菜单不出现列操作。 */
+  onPinColumns?(names: string[], next: boolean): void
 }): React.ReactElement {
   const { result, draftRows, changed, primaryKeys, selected, editing } = grid
   const root = useRef<HTMLDivElement>(null)
@@ -32,7 +46,7 @@ export function GridCopyShell({
   const [dragging, setDragging] = useState(false)
   const [selection, setSelection] = useState<GridSelection | null>()
   const previous = useRef({ result, selected })
-  const [menu, setMenu] = useState<{ x: number; y: number; row: number; col: number; header?: boolean; rowMode?: boolean }>()
+  const [menu, setMenu] = useState<{ x: number; y: number; row: number; col: number; header?: boolean; rowMode?: boolean; allRows?: boolean }>()
   useEffect(() => {
     if (previous.current.result !== result) {
       setSelection(null); setMenu(undefined)
@@ -103,7 +117,7 @@ export function GridCopyShell({
         primaryKeys.map(key => result.columns.indexOf(key)).filter(index => index >= 0), schema))
       return
     }
-    const grid = cellsInSelection(result, draftRows, changed, primaryKeys, current, columnTypes)
+    const grid = cellsInSelection(result, draftRows, changed, primaryKeys, current, columnTypes, 'range', columnOrder)
     const shape: CopyShape = action === 'field' || action.endsWith('fields') ? 'fields' : action.endsWith('both') ? 'both' : 'values'
     void copyText(action.startsWith('comma') ? formatCommaList(grid.columns, grid.rows, shape, grid.types, dialect) : formatTsv(grid.columns, grid.rows, shape))
   }
@@ -111,7 +125,7 @@ export function GridCopyShell({
   const onPick=(action:CopyAction)=>{try{performPick(action)}catch(error){onCopyError?.(error instanceof Error?error.message:'无法生成复制内容。')}}
 
   const copyGrid = (current: GridSelection) => {
-    const grid = cellsInSelection(result, draftRows, changed, primaryKeys, current, columnTypes)
+    const grid = cellsInSelection(result, draftRows, changed, primaryKeys, current, columnTypes, 'range', columnOrder)
     if (!grid.columns.length) return
     const single = grid.rows.length === 1 && grid.columns.length === 1
     void copyText(single ? plainCell(grid.rows[0][0]) : formatTsv(grid.columns, grid.rows, 'values'))
@@ -124,6 +138,22 @@ export function GridCopyShell({
     copyGrid(current ?? wholeGrid())
   }
   useEffect(() => copyApi?.register(() => copyHandler.current()), [copyApi])
+
+  // 行删除：选区只认 range（含行号区的整行选区）；列选区与 `#` 表头整表全选不参与，避免把整表当成待删行。
+  const deletionRows = (current: GridSelection | null | undefined): number[] => {
+    if (!current || current.kind !== 'range') return []
+    return selectionRows(current, draftRows.length, result.rows.length)
+  }
+  const targetRows = deletionRows(span())
+  const deleteEnabled = !!onDeleteRows && !!canDeleteRows && !editing && targetRows.length > 0
+  const deleteHandler = useRef<() => void>(() => {})
+  deleteHandler.current = () => { if (deleteEnabled) onDeleteRows!(targetRows) }
+  // 底栏唯一「删除」按钮与右键删除共用同一个处理器：按钮只经 context 触发，不复制选区判断。
+  const rowDeleteApi = useContext(ResultRowDeleteContext)
+  useEffect(() => rowDeleteApi?.register(() => deleteHandler.current()), [rowDeleteApi])
+  useEffect(() => {
+    rowDeleteApi?.report({ count: targetRows.length, enabled: !!onDeleteRows && !!canDeleteRows && targetRows.length > 0 })
+  }, [rowDeleteApi, onDeleteRows, canDeleteRows, targetRows.length])
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'c') return
@@ -184,9 +214,11 @@ export function GridCopyShell({
       }
       window.getSelection()?.removeAllRanges()
       if (ev.cancelable) ev.preventDefault()
+      // 列重排后「视觉相邻 ≠ 原始下标相邻」：跨列拖选按显示位取列集，恒等排列仍走原区间。
+      const span = columnsBetween(columnOrder, start.col, next.col)
       setSelection(start.header
-        ? selectColumn(undefined, next.col, start.col, true, false)
-        : { kind: 'range', r1: start.row, c1: start.col, r2: next.row, c2: next.col })
+        ? selectColumn(undefined, next.col, start.col, true, false, columnOrder)
+        : { kind: 'range', r1: start.row, c1: Math.min(start.col, next.col), r2: next.row, c2: Math.max(start.col, next.col), ...(span ? { columns: span } : {}) })
     }
     const up = (ev?: PointerEvent) => {
       if (start.moved) {
@@ -228,7 +260,8 @@ export function GridCopyShell({
     }
     if (event.shiftKey && anchor.current) {
       window.getSelection()?.removeAllRanges()
-      setSelection({ kind: 'range', r1: anchor.current.row, c1: anchor.current.col, r2: cell.row, c2: cell.col })
+      const span = columnsBetween(columnOrder, anchor.current.col, cell.col)
+      setSelection({ kind: 'range', r1: anchor.current.row, c1: Math.min(anchor.current.col, cell.col), r2: cell.row, c2: Math.max(anchor.current.col, cell.col), ...(span ? { columns: span } : {}) })
       return
     }
     anchor.current = cell
@@ -256,7 +289,7 @@ export function GridCopyShell({
     // 行号区右键：col -1 = 某一行的序号格，col -2 = 序号列表头（整表全选）。
     const rowMode = pos.col < 0
     const allRows = pos.col === -2
-    setMenu({ x: event.clientX, y: event.clientY, row: pos.row, col: Math.max(0, pos.col), rowMode })
+    setMenu({ x: event.clientX, y: event.clientY, row: pos.row, col: Math.max(0, pos.col), rowMode, allRows })
     setSelection(current => {
       if (rowMode) {
         if (allRows) return wholeGrid()
@@ -278,7 +311,7 @@ export function GridCopyShell({
     window.getSelection()?.removeAllRanges()
     focusGrid()
     const start = columnAnchor.current
-    setSelection(current => selectColumn(current ?? undefined, col, start, event.shiftKey, event.ctrlKey || event.metaKey))
+    setSelection(current => selectColumn(current ?? undefined, col, start, event.shiftKey, event.ctrlKey || event.metaKey, columnOrder))
     if (!event.shiftKey || columnAnchor.current === null) columnAnchor.current = col
     anchor.current = null
   }
@@ -291,10 +324,44 @@ export function GridCopyShell({
     setMenu({ x: event.clientX, y: event.clientY, row: 0, col, header: true })
   }
 
+  /**
+   * 列头右键的置顶入口：目标是当前列选区（没有列选区就只针对点中的列）。
+   * 列名重复时整体禁用——按名还原列序会取错列，宁可不给入口也不给错顺序。
+   */
+  const headerPinActions = (col: number) => {
+    if (!onPinColumns) return undefined
+    const picked = selection?.kind === 'columns' && selection.columns.length ? selection.columns : [col]
+    const ordered = columnOrder ? [...picked].sort((a, b) => columnOrder.indexOf(a) - columnOrder.indexOf(b)) : [...picked].sort((a, b) => a - b)
+    const names = ordered.map(index => result.columns[index]).filter((name): name is string => !!name)
+    if (!canPinColumns(result.columns) || !names.length) {
+      return { pin: { label: '置顶列', hint: canPinColumns(result.columns) ? '没有可置顶的列' : '列名重复，无法置顶', disabled: true, run: () => {} } }
+    }
+    const pinned = new Set((pinnedColumns ?? []).map(index => result.columns[index]).filter(Boolean))
+    const allPinned = names.every(name => pinned.has(name))
+    const label = names.length > 1
+      ? `${allPinned ? '取消置顶' : '置顶'} ${names.length} 列`
+      : allPinned ? '取消置顶' : '置顶列'
+    return {
+      pin: { label, run: () => onPinColumns(names, !allPinned) },
+      reset: pinned.size ? { label: '恢复默认列顺序', run: () => onPinColumns([...pinned], false) } : undefined,
+    }
+  }
+
   return <div className={`db-grid-copy${dragging ? ' is-drag-selecting' : ''}`} ref={root} onKeyDown={onKeyDown} onPointerDown={onPointerDown}
     onClickCapture={event => { if (suppressClick.current) { suppressClick.current = false; event.stopPropagation() } }} onClick={onClick} onDoubleClick={onDoubleClick}>
     {cloneElement(children as React.ReactElement<Pick<DataGridProps, 'selection' | 'onContext' | 'onColumnSelect' | 'onColumnContext'>>, { selection: selection ?? undefined, onContext: openMenu, onColumnSelect, onColumnContext })}
-    {menu && <GridCopyMenu x={menu.x} y={menu.y} anchor={root.current} header={menu.header} rowMode={menu.rowMode} insertHint={insertHint} updateHint={updateHint} extra={menu.header || menu.rowMode ? undefined : typeof extraMenu === 'function' ? extraMenu(menu) : extraMenu} onPick={onPick} onClose={() => { setMenu(undefined); focusGrid() }} />}
+    {menu && (() => {
+      // 列头与 `#` 表头右键不出现删除：前者是整列，后者会把整表当成一次删除目标。
+      const rows = menu.header || menu.allRows ? [] : deletionRows(menu.rowMode ? (selection ?? { kind: 'range', r1: menu.row, c1: 0, r2: menu.row, c2: Math.max(0, result.columns.length - 1) }) : span())
+      const canDelete = !!onDeleteRows && !!canDeleteRows && rows.length > 0
+      return <GridCopyMenu x={menu.x} y={menu.y} anchor={root.current} header={menu.header} rowMode={menu.rowMode} insertHint={insertHint} updateHint={updateHint}
+        onDelete={canDelete ? () => onDeleteRows!(rows) : undefined}
+        deleteLabel={rows.length > 1 ? `删除选中 ${rows.length} 行` : '删除行'}
+        deleteHint={deleteHint}
+        columnActions={menu.header ? headerPinActions(menu.col) : undefined}
+        extra={menu.header || menu.rowMode ? undefined : typeof extraMenu === 'function' ? extraMenu(menu) : extraMenu}
+        onPick={onPick} onClose={() => { setMenu(undefined); focusGrid() }} />
+    })()}
   </div>
 }
 
