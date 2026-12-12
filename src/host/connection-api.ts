@@ -7,6 +7,7 @@ import { parseBrowserQueryInitiator } from './sql-browser-request.ts'
 import { httpStatusForConnectionError, inferConnectionErrorCode, CONNECTION_ERROR_CODES } from '../shared/connection-errors.ts'
 import { acceptsManualSqlPayload, CONNECTION_API_ACTIONS, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES, type ConnectionApiAction, type ServiceRequestAction } from '../shared/database-actions.ts'
 import { knowledgeExecutionApi } from './knowledge-execution-api.ts'
+import { pickSqliteFile } from './sqlite-picker.ts'
 
 const CONNECTION_API_ACTION_SET = new Set<string>(CONNECTION_API_ACTIONS)
 
@@ -265,6 +266,13 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'navicat-scan': async () => {
         send(200, await service.navicatScan())
       },
+      'sqlite-pick': async input => {
+        // 系统文件框由宿主弹：浏览器侧拿不到本机绝对路径，只能回传用户选中的结果。
+        send(200, await pickSqliteFile({
+          mode: input.mode === 'new' ? 'new' : 'open',
+          defaultPath: typeof input.defaultPath === 'string' ? input.defaultPath : undefined,
+        }))
+      },
       'sync-navicat': async input => {
         send(200, await service.syncNavicat(input.connections))
       },
@@ -333,7 +341,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
     // 一条无意义的「Bad Request」。请求方已经取消，没有需要读取的响应。
     if (code === CONNECTION_ERROR_CODES.cancelled) { if (!res.writableEnded) res.destroy(); return }
     const outcome = error as { stage?:string; queueMs?:number; operation?:string; errno?:unknown; vendorCode?:number; sqlState?:string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; steps?: unknown; batch?: unknown; sourceResult?: unknown; executionId?: string; executionStatus?: string;
-      kind?: 'query' | 'write' | 'explain'; identity?: unknown; connectionId?: string; generation?: string; schema?: string; context?: Record<string, string>; documentText?: string; executedSql?: string; queryRevision?: number; initiator?: 'user' | 'ai' }
+      kind?: 'query' | 'write' | 'explain'; identity?: unknown; connectionId?: string; generation?: string; schema?: string; context?: Record<string, string>; documentText?: string; executedSql?: string; queryRevision?: number; initiator?: 'user' | 'ai'; statementsComplete?: boolean }
     send(httpStatusForConnectionError(code), { error: message, stage:outcome.stage, queueMs:outcome.queueMs,
       ...(outcome.queueMs !== undefined || outcome.stage === 'execution' ? {connectionId:outcome.connectionId,generation:outcome.generation} : {}), operation:outcome.operation, vendorCode:outcome.vendorCode, sqlState:outcome.sqlState, ...(code ? { code } : {}),
       ...(outcome.effect ? { effect: outcome.effect } : {}), ...(outcome.phase ? { phase: outcome.phase } : {}),
@@ -342,7 +350,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       ...(outcome.executionId ? { executionId: outcome.executionId, status: outcome.executionStatus, connectionId: outcome.connectionId,
         generation: outcome.generation, schema: outcome.schema, context: outcome.context, documentText: outcome.documentText,
         executedSql: outcome.executedSql, queryRevision: outcome.queryRevision, initiator: outcome.initiator,
-        ...(outcome.identity ? { identity: outcome.identity } : {}), ...(outcome.kind ? { kind: outcome.kind } : {}) } : {}), ...(outcome.steps ? { steps: outcome.steps } : {}), ...(outcome.batch ? { batch: outcome.batch } : {}) })
+        ...(outcome.identity ? { identity: outcome.identity } : {}), ...(outcome.kind ? { kind: outcome.kind } : {}) } : {}), ...(outcome.steps ? { steps: outcome.steps } : {}), ...(outcome.batch ? { batch: outcome.batch } : {}), ...(outcome.statementsComplete ? { statementsComplete: outcome.statementsComplete } : {}) })
   }
   finally { if (body?.input && typeof body.input === 'object') { (body.input as Record<string, unknown>).password = ''; (body.input as Record<string, unknown>).caPem = '' } }
 }

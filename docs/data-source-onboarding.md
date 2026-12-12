@@ -165,3 +165,28 @@ DialogFrame 处理可访问性、关闭与遮罩；ConfirmWriteDialog/连接确�
 workerExchange 负责 requestId 匹配、超时、监听清理与单次结束；ConnectionService 保留来源派发、缓存、进度、事务、取消/回执策略。生产 SQL/Redis family registry 分层保留，旧合并 registry 已移除；测试聚合真实 registry。可信 AI owner 统一由 ai-tool-context 获取，Redis/Kafka 知识操作复用 knowledge-dispatch，不创建新工具编排。
 
 Nacos UI/AI → Host NacosService → 既有 Worker 通信 → ConfigurationService/NamingService → NacosHttpClient。写入预览签名无状态；写回执使用现有 operation-runtime/ExecutionStore。完整边界见 [Nacos 指南](datasource/nacos.md)。
+
+## SQL 方言扩展点（2026-12-11 起）
+
+新增一个 SQL 方言时，以下能力已经声明化；不允许为新 id 在公共流程加分支。
+
+| 扩展点 | 位置 | 约定 |
+| --- | --- | --- |
+| `identifierQuote` | `shared/data-sources/types.ts` | 取值 `` '`' \| '"' \| '[]' ``；`quoteWith` 对 `[]` 只把 `]` 加倍为 `]]` |
+| `formatterLanguage` | 同上 + `shared/sql-format.ts` | 六档 `mysql/plsql/postgresql/transactsql/mariadb/snowflake`；`FORMATTERS` 映射未登记语言直接抛错 |
+| `pageClauseNeedsOrder` | `shared/workbench.ts` | 为真时 `composeTableSelect`/`draftSelects`/`selectTable` 在无 `ORDER BY` 时补 `ORDER BY (SELECT NULL)` |
+| `ownerFromSchema` | 同上 | 为真时对象选择语句用 schema 作 owner，否则沿用 `connection.database` |
+| `alterColumn` | `host/data-sources/<id>/…` | `structureMaintenance !== false` 时必填；`ddl-plan.mjs` 不再写死 `MODIFY` |
+| `commentColumn` | 同上 | 同上；不支持独立语句的方言在 hook 内抛出明确错误 |
+| `supportsDollarQuote` | `shared/sql-lex.ts` | 为真才识别 `$$…$$` / `$tag$…$tag$`，`$1` 绑定不受影响 |
+| 目录展示语句 | `host/sql-catalog-operation.ts` | 必须在该文件登记；**不得**改走 `getSqlDataSource`，否则 `driver.mjs` 会进入 Host 主包并触发边界校验 |
+
+新增方言的检查点：
+
+1. `test/sql-provider-contract.test.mjs` 会在注册期校验 hook 齐备、`sql-rules` 覆盖、目录语句登记。
+2. `test/sql-statement-split.test.mjs` 用合成 `LexProfile` 覆盖 `[]` 与 dollar-quote；真实方言行为由既有用例锁定。
+3. 客户端仍只需一个 descriptor + `useSqlWorkspaceBindings`，不新增页面。
+
+新 family（MongoDB / HBase）目前只有调研结论，`DataSourceId` 联合仍为 7 个；实现时需同时补 Host 模块、客户端模块与 worker，不允许先加 id 再补空实现。
+
+

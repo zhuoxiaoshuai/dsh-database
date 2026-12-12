@@ -24,7 +24,7 @@ export const oracleSource: SqlClientDescriptor = Object.freeze({
     },
     connectionFingerprintSuffix: (input: { oracleMode?: string;oracleDriverMode?: string;oracleClientPath?:string }) => [input.oracleMode === 'sid' ? 'sid' : 'service',input.oracleDriverMode || 'thin',input.oracleDriverMode==='thick'?input.oracleClientPath || '':''],
   },
-  namespaceLabel: 'Schema', namespaceCaseInsensitive: true,
+  namespaceLabel: 'Schema', namespaceCaseInsensitive: true, identifierCase: 'upper',
   supportsShowIndex: false, supportsColumnComment: true, inlineColumnComment: false,
   defaultColumnType: 'VARCHAR2(255)', defaultPrimaryKeyType: 'NUMBER(19)', identifierQuote: '"',
   pageClause: (limit: number, offset: number) => `OFFSET ${offset} ROWS FETCH FIRST ${limit} ROWS ONLY`,

@@ -34,12 +34,13 @@ test('refresh keeps the previous snapshot until replacement succeeds', async () 
   assert.equal(cache.schemasSnapshot(connection)?.[0]?.name, 'fresh')
 })
 
-test('layered refresh does not invalidate sibling connections or deeper layers', async () => {
+test('connection refresh also reloads loaded schemas but not siblings or table details', async () => {
   const calls = []
+  let externalDdl = false
   const catalog = async (_connection, input) => {
     calls.push(`${_connection.id}:${input.kind}:${input.schema || ''}:${input.table || ''}`)
     if (input.kind === 'schemas') return { items: [{ name: 'app' }], more: false, collectedAt: '', source: 'test' }
-    if (input.kind === 'tables') return { items: [{ name: 'orders', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'test' }
+    if (input.kind === 'tables') return { items: externalDdl ? [{ name: 'orders', kind: 'BASE TABLE' }, { name: 'invoices', kind: 'BASE TABLE' }] : [{ name: 'orders', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'test' }
     return { columns: [{ name: 'id' }], collectedAt: '', source: 'test', primaryKeys: ['id'] }
   }
   const cache = new SchemaCache(catalog)
@@ -49,12 +50,15 @@ test('layered refresh does not invalidate sibling connections or deeper layers',
   await cache.loadTables(first, 'app')
   await cache.loadTable(first, 'app', 'orders')
   await cache.loadTables(second, 'app')
+  // 外部 DDL 新加了表：连接层刷新必须带上已加载的库，否则左树永远停在旧表列表。
+  externalDdl = true
   calls.length = 0
   await refreshCatalogLayer(cache, first, { layer: 'connection' })
-  assert.deepEqual(calls, ['c1:schemas::'])
-  assert.equal(cache.tablesSnapshot(first, 'app')?.[0]?.name, 'orders')
+  assert.deepEqual(calls, ['c1:schemas::', 'c1:tables:app:'])
+  assert.deepEqual(cache.tablesSnapshot(first, 'app')?.map(row => row.name), ['orders', 'invoices'])
+  // 同级连接与表详情不被顺带刷新：刷新只沿本连接已加载的层次往下走。
+  assert.deepEqual(cache.tablesSnapshot(second, 'app')?.map(row => row.name), ['orders'])
   assert.equal(cache.detailSnapshot(first, 'app', 'orders')?.columns?.[0]?.name, 'id')
-  assert.equal(cache.tablesSnapshot(second, 'app')?.[0]?.name, 'orders')
   calls.length = 0
   await refreshCatalogLayer(cache, first, { layer: 'database', schema: 'app' })
   assert.deepEqual(calls, ['c1:tables:app:'])

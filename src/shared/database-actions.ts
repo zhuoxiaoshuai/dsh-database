@@ -70,6 +70,7 @@ export const CONNECTION_API_ACTIONS = [
   'sync-navicat',
   'import-queries',
   'navicat-scan',
+  'sqlite-pick',
   'disconnect',
   'remove',
   'update',

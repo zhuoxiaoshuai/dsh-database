@@ -27,3 +27,27 @@ test('workspace catalog transport survives pane remounts and keeps loaded data a
  owner.sync([]);assert.equal(invalidations,1)
  owner.dispose()
 })
+
+test('改库后旧目录被丢弃，新代次按新库重新读取',async()=>{
+ const owner=new CatalogOwner()
+ const before={id:'c1',generation:'g1',dialect:'sqlserver',live:true,database:'master',settings:{dialect:'sqlserver',host:'127.0.0.1',port:1433,username:'text',database:'master'}}
+ const calls=[]
+ const host={catalog:async connection=>{calls.push(connection.settings.database);return {items:[{name:connection.settings.database}]}}}
+ const cache=owner.get(host,[before],()=>{})
+ await cache.loadSchemas(before)
+ assert.deepEqual(cache.schemasSnapshot(before)?.map(item=>item.name),['master'])
+ let invalidations=0,adoptions=0
+ const invalidate=cache.invalidateConnection.bind(cache)
+ cache.invalidateConnection=connection=>{invalidations++;invalidate(connection)}
+ const adopt=cache.adoptGeneration.bind(cache)
+ cache.adoptGeneration=(from,to)=>{adoptions++;adopt(from,to)}
+ // 同一连接改了 database 再重连：目标变了，不能把旧库目录搬到新代次。
+ const after={...before,generation:'g2',database:'text',settings:{...before.settings,database:'text'}}
+ owner.sync([after])
+ assert.equal(invalidations,1);assert.equal(adoptions,0)
+ assert.equal(cache.schemasSnapshot(after),undefined)
+ await cache.loadSchemas(after)
+ assert.deepEqual(cache.schemasSnapshot(after)?.map(item=>item.name),['text'])
+ assert.deepEqual(calls,['master','text'])
+ owner.dispose()
+})

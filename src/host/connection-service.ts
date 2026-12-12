@@ -1,4 +1,3 @@
-import {reusableLogin} from '../shared/connection-login.ts'
 import {OracleResourceBudget} from './oracle-resource-budget.ts'
 import {createOracleProcess} from './oracle-process.ts'
 import { RESOURCE_CLEANUP_GRACE_MS } from './source-runtime.mjs'
@@ -779,7 +778,7 @@ export class ConnectionService {
     // 握手回执会清空 input.password，先记下凭据来源，供后面判断是否复用原密文。
     const enteredPassword = !!input.password
     const enteredCa = !!input.caPem
-    if(!input.password && input.useSavedPassword && originalSaved && (!sameLogin(originalSaved.settings,input)||!reusableLogin(originalSaved.settings,input)||(input.resetSavedCa&&!!originalSaved.protectedCa)))throw new Error('登录身份已修改，请重新输入密码。')
+    // 已保存密码只在用户没有重填密码时复用：改主机/库/账号都不再要求重输（规范：只有改密码才重输）。
     if (!secret && input.useSavedPassword && originalSaved?.protectedPassword) {
       await this.store.primeSecrets(this.ensure().values())
       secret = await this.store.resolvePassword(originalSaved)
@@ -798,7 +797,9 @@ export class ConnectionService {
     // 轻源共享：同方言连接复用一个 worker 线程（当前接入 Redis）。
     // 只有确认支持归属标（runtimeProtocol 2）的载体才登记共享，旧协议 worker 仍按独占处理。
     const sharedWorkerKey = !processTransport && LIGHTWEIGHT_WORKER_ENTRIES.has(runtime.workerEntry) ? workerUrl.href : undefined
-    const shared = sharedWorkerKey ? this.#sharedWorkers.get(sharedWorkerKey) : undefined
+    let shared = sharedWorkerKey ? this.#sharedWorkers.get(sharedWorkerKey) : undefined
+    // 空闲保活期间线程可能已自行退出：threadId 为 -1 的载体不能接手，否则新桶的消息会静默丢失。
+    if (shared && shared.worker.threadId === -1) { this.#sharedWorkers.delete(sharedWorkerKey!); shared = undefined }
     const worker = processTransport ? createOracleProcess(workerUrl) : shared?.worker ?? this.#warmWorkers.acquire(workerUrl)
     if (sharedWorkerKey && !shared) { this.#sharedWorkers.set(sharedWorkerKey, { worker, refs: 1 }); worker.setMaxListeners(0) }
     // 加入既有共享载体时，回程归属标必须匹配：未打标的消息无法判定属于哪个连接。
@@ -811,6 +812,8 @@ export class ConnectionService {
       worker.setMaxListeners(0)
       const active = this.#sharedWorkers.get(sharedWorkerKey!)
       if (active?.worker === worker) active.refs += 1
+      // 复用空闲保活中的共享载体：撤销保活计时，线程重新计入进程存活。
+      this.recovery.clearSharedIdle(worker)
     }
     const controller = attempt?.controller || new AbortController()
     if (testOnly) this.#tests.set(worker, { controller, token: connectionToken })
@@ -920,7 +923,7 @@ export class ConnectionService {
       const shareable = !!sharedWorkerKey && result.runtimeProtocol === 2
       if (!joinShared && !shareable && this.#sharedWorkers.get(sharedWorkerKey!)?.worker === worker) this.#sharedWorkers.delete(sharedWorkerKey!)
       if (!joinShared) this.recovery.carriers.set(worker,result.runtimeProtocol===2)
-      this.#record(id).entry = { worker, connection, touched: Date.now(), busy: 0, cooperative:result.runtimeProtocol===2 }; retained = true
+      this.#record(id).entry = { worker, connection, touched: Date.now(), busy: 0, cooperative:result.runtimeProtocol===2, ...(runtime.terminateOnCancel ? { terminateOnCancel: true } : {}) }; retained = true
       // 连接已稳定建立：后台补一个干净 worker，让下一次连接省掉启动与驱动加载成本；共享载体常驻，无需预热。
       if (!processTransport && !joinShared && !shareable) this.#warmWorkers.warm(workerUrl)
       if(resourceListener)worker.off('message',resourceListener)

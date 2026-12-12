@@ -200,9 +200,21 @@ export interface ConnectionInput {
   contextPath?: string
   tenant?: string
   cluster?: string
+  /** SQL Server 命名实例；缺省走 host:port 直连。 */
+  instanceName?: string
+  /** SQL Server 认证方式：SQL 认证或 NTLM（需要 domain）。 */
+  authentication?: 'sql' | 'ntlm'
+  domain?: string
+  /** 传输加密与服务器证书校验；缺省加密开启、信任自签证书。 */
+  encrypt?: boolean
+  trustServerCertificate?: boolean
+  /** PostgreSQL SSL 语义（libpq）：disable / require / verify-ca / verify-full。 */
+  sslmode?: 'disable' | 'require' | 'verify-ca' | 'verify-full'
   oracleMode: 'service' | 'sid'
   oracleDriverMode?: 'thin' | 'thick'
   oracleClientPath?: string
+  /** 文件型连接（SQLite）的唯一端点；host/port/username 对它只是占位值。 */
+  filePath?: string
   redisMode?: 'standalone' | 'sentinel' | 'cluster'
   sentinelMaster?: string
   tls?: boolean
@@ -326,6 +338,10 @@ export type NavicatSyncResult = {
   skipped: ImportConnectionSkip[]
 }
 
+export type SqlitePickMode = 'open' | 'new'
+/** open = 选已有文件；new = 选目录并给出文件名；unsupported = 当前环境弹不出系统文件框。 */
+export type SqlitePickResult = { path: string } | { cancelled: true } | { unsupported: true; message: string }
+
 export interface WorkspaceBridge {
   conversationId?: string
   mode: 'preview' | 'host'
@@ -345,6 +361,8 @@ export interface WorkspaceBridge {
   /** 整理文件夹与连接顺序；成功后返回最新快照 */
   organizeWorkspace?(input: WorkspaceOrganizeInput): Promise<DatabaseWorkspaceSnapshot>
   moveConnection?(input: ConnectionMoveInput): Promise<ConnectionStateReceipt>
+  /** 弹出宿主系统文件框选择/新建 SQLite 文件；浏览器拿不到本机绝对路径，必须走宿主。 */
+  pickSqliteFile?(input: { mode: SqlitePickMode; defaultPath?: string }): Promise<SqlitePickResult>
   /** 只读扫描本机 Navicat 连接配置，返回可导入候选；不读取密码。 */
   navicatScan?(): Promise<NavicatScanResult>
   /** 批量登记连接；不接收密码，去重与数量上限由 Host 负责。 */
@@ -428,9 +446,13 @@ export interface CatalogIndex extends Record<string, unknown> { name: string; un
 export interface CatalogConstraint extends Record<string, unknown> { name: string; type: 'primary' | 'unique' | 'foreign' | 'check'; columns: string[]; status?: string; referencedOwner?: unknown; referencedConstraint?: unknown; referencedTable?: string; referencedColumn?: string; deleteRule?: unknown; expression?: unknown }
 
 /** Quote only. Host-side identifier validation and driver quoting live in host/query-policy.mjs. */
-export function quoteIdentifier(dialect: Dialect, name: string): string {
-  const quote = dialectCapabilities(dialect).identifierQuote
+/** 纯引号规则：方括号是成对定界符，只有右括号需要加倍；其余引号成对加倍。 */
+export function quoteWith(quote: string, name: string): string {
+  if (quote === '[]') return '[' + name.replaceAll(']', ']]') + ']'
   return quote + name.replaceAll(quote, quote + quote) + quote
+}
+export function quoteIdentifier(dialect: Dialect, name: string): string {
+  return quoteWith(dialectCapabilities(dialect).identifierQuote, name)
 }
 export function isCatalogView(kind: unknown): boolean {
   return /VIEW/i.test(String(kind || ''))
@@ -501,26 +523,37 @@ export function pickDefaultSchema(input: {
   const source = clientWorkspaceDescriptor(input.dialect)
   return source.family === 'sql' ? source.pickDefaultSchema(names, input.savedSchema, input.database, input.username) : ''
 }
+/** OFFSET/FETCH 类方言必须带 ORDER BY；没有显式排序时补稳定占位，保证逐页结果一致。 */
+export function pageOrderTail(caps: { pageClauseNeedsOrder?: boolean }, hasOrder: boolean): string {
+  return caps.pageClauseNeedsOrder === true && !hasOrder ? '\nORDER BY (SELECT NULL)' : ''
+}
+/** MySQL 系用 database 当 owner；PostgreSQL/Snowflake/SQL Server 需要 schema 作 owner。 */
+export function selectOwner(caps: { ownerFromSchema?: boolean }, schema: string | undefined, database: string): string {
+  return caps.ownerFromSchema === true ? (schema || database) : database
+}
 export function composeTableSelect(dialect: Dialect, schema: string, table: string, input: { filter?: string; sortField?: string; sortOrder?: 'ASC' | 'DESC' | null; page?: number } = {}): string {
+  const caps = dialectCapabilities(dialect)
   const q = (name: string) => quoteIdentifier(dialect, name)
   const page = Math.max(1, Number(input.page) || 1)
   const offset = (page - 1) * DEFAULT_QUERY_PAGE_SIZE
   const filter = input.filter?.trim()
   const order = input.sortField && (input.sortOrder === 'ASC' || input.sortOrder === 'DESC') ? `\nORDER BY ${q(input.sortField)} ${input.sortOrder}` : ''
   const where = filter ? `\nWHERE ${filter}` : ''
-  const limit = `\n${dialectCapabilities(dialect).pageClause(DEFAULT_QUERY_PAGE_SIZE, offset)}`
-  return `SELECT * FROM ${q(schema)}.${q(table)}${where}${order}${limit}`
+  const limit = `\n${caps.pageClause(DEFAULT_QUERY_PAGE_SIZE, offset)}`
+  return `SELECT * FROM ${q(schema)}.${q(table)}${where}${order}${pageOrderTail(caps, !!order)}${limit}`
 }
 export function draftSelects(dialect: Dialect, schema: string, tables: string[]): string {
+  const caps = dialectCapabilities(dialect)
   const q = (name: string) => quoteIdentifier(dialect, name)
-  const limit = dialectCapabilities(dialect).pageClause(DEFAULT_QUERY_PAGE_SIZE, 0).replace(/^OFFSET 0 ROWS /, '')
-  return tables.slice(0, 12).map(name => `-- ${name}\nSELECT * FROM ${q(schema)}.${q(name)}\n${limit};`).join('\n\n')
+  const limit = caps.pageClause(DEFAULT_QUERY_PAGE_SIZE, 0).replace(/^OFFSET 0 ROWS /, '')
+  return tables.slice(0, 12).map(name => `-- ${name}\nSELECT * FROM ${q(schema)}.${q(name)}${pageOrderTail(caps, false)}\n${limit};`).join('\n\n')
 }
-export function selectTable(connection: Connection, table: Table): string {
+export function selectTable(connection: Connection, table: Table, schema?: string): string {
+  const caps = dialectCapabilities(connection.dialect)
   const q = (name: string) => quoteIdentifier(connection.dialect, name)
-  const owner = connection.database
-  const limit = dialectCapabilities(connection.dialect).pageClause(DEFAULT_QUERY_PAGE_SIZE, 0).replace(/^OFFSET 0 ROWS /, '')
-  return `SELECT ${table.columns.map(c => q(c.name)).join(', ')}\nFROM ${q(owner)}.${q(table.name)}\n${limit};`
+  const owner = selectOwner(caps, schema, connection.database)
+  const limit = caps.pageClause(DEFAULT_QUERY_PAGE_SIZE, 0).replace(/^OFFSET 0 ROWS /, '')
+  return `SELECT ${table.columns.map(c => q(c.name)).join(', ')}\nFROM ${q(owner)}.${q(table.name)}${pageOrderTail(caps, false)}\n${limit};`
 }
 /** Exports contain only already displayed values; never a fresh database query. */
 export function exportResult(result: Result, format: 'csv' | 'json' | 'markdown'): string {

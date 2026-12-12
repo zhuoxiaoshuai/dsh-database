@@ -18,8 +18,12 @@ export interface SourceAiModule {
 
 const entries: readonly SourceAiModule[] = [
   { sourceId: 'mysql', ...sqlAi },
+  { sourceId: 'oceanbase-mysql', ...sqlAi },
   { sourceId: 'oracle', ...sqlAi },
   { sourceId: 'oceanbase-oracle', ...sqlAi },
+  { sourceId: 'sqlite', ...sqlAi },
+  { sourceId: 'sqlserver', ...sqlAi },
+  { sourceId: 'postgresql', ...sqlAi },
   { sourceId: 'redis', key: 'redis', register: registerRedisAiTools },
   { sourceId: 'kafka', key: 'kafka', register: registerKafkaAiTools },
   { sourceId: 'nacos', key: 'nacos', register: registerNacosAiTools },

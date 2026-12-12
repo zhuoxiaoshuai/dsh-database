@@ -3,7 +3,18 @@ import { visibleCatalogSql } from './data-sources/catalog-common.mjs'
 import { statement as mysqlStatement } from './data-sources/mysql/catalog-statement.mjs'
 import { statement as oracleStatement } from './data-sources/oracle/catalog-statement.mjs'
 import { statement as obStatement } from './data-sources/oceanbase-oracle/catalog-statement.mjs'
-const catalogStatement = (dialect: SqlDialect, input: CatalogRequest) => ({mysql:mysqlStatement,oracle:oracleStatement,'oceanbase-oracle':obStatement})[dialect](input)
+import { statement as sqliteStatement } from './data-sources/sqlite/catalog-statement.mjs'
+import { statement as sqlserverStatement } from './data-sources/sqlserver/catalog-statement.mjs'
+import { statement as postgresqlStatement } from './data-sources/postgresql/catalog-statement.mjs'
+/**
+ * 方言 → 目录展示语句。这里必须保持"只 import catalog-statement 与纯函数"：
+ * 走 getSqlDataSource 会把 driver.mjs 拉进 Host 主包，触发 runtime-output-map 的边界校验。
+ * 覆盖完整性由 test/sql-provider-contract.test.mjs 断言，新增方言漏登记会在测试期变红。
+ */
+export const catalogStatementFor = (dialect: SqlDialect, input: CatalogRequest) => ({mysql:mysqlStatement,
+  // OceanBase MySQL 的目录语句与 MySQL 完全同源，直接复用，不为纯再导出单建文件。
+  'oceanbase-mysql':mysqlStatement,
+  oracle:oracleStatement,'oceanbase-oracle':obStatement,sqlite:sqliteStatement,sqlserver:sqlserverStatement,postgresql:postgresqlStatement})[dialect](input)
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../shared/limits.ts'
 import { classifyOperationFailure } from '../shared/execution.ts'
@@ -85,7 +96,7 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
   const metadata: OperationMetadata = { operation: 'database_catalog', type: 'catalog', historyVisible: false, initiator: 'ai', title, reason,
     schema: kind === 'schemas' ? undefined : args.schema, tables: kind === 'table' ? [args.table!] : undefined }
   const dialect = connection.dialect
-  const statement = catalogStatement(dialect, input)
+  const statement = catalogStatementFor(dialect, input)
   const sql = visibleCatalogSql(statement)
   const draftFor = (result?: CatalogResult) => {
     if (kind === 'table') return queryDraft(draftSelects(dialect, args.schema || '', [args.table || '']))

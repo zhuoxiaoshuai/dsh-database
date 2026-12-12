@@ -7,9 +7,11 @@ const listed = (names: string[], value?: string) => value && names.includes(valu
 
 export const mysqlSource: SqlClientDescriptor = Object.freeze({
   supportsStructureMaintenance: true,
+  supportsBatchInsert: true,
+  batchParameterLimit: 65535,
   id: 'mysql', family: 'sql', showsSchemaTree: true, displayName: 'MySQL', badge: 'M', defaultPort: 3306,
   connection: { requiresUsername: true, requiresPassword: true, validateConnectionTarget() {}, connectionExtras: () => ({}), connectionFingerprintSuffix: () => [] },
-  namespaceLabel: '数据库', namespaceCaseInsensitive: false,
+  namespaceLabel: '数据库', namespaceCaseInsensitive: false, identifierCase: 'preserve',
   supportsShowIndex: true, supportsColumnComment: false, inlineColumnComment: true,
   defaultColumnType: 'VARCHAR(255)', defaultPrimaryKeyType: 'BIGINT', identifierQuote: '`',
   pageClause: (limit: number, offset: number) => `LIMIT ${limit} OFFSET ${offset}`,

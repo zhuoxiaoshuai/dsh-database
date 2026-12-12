@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { mapNavicatGroups, mapNavicatQueries, mapNavicatRows, NAVICAT_QUERY_SQL_LIMIT, type NavicatGroupItem, type NavicatImportItem, type NavicatQueryRow, type NavicatScanResult, type NavicatSkipped } from '../shared/navicat.ts'
+import { powershellPath } from './shell-path.mjs'
 
 /** 只读取这些注册表值；密码、SSH、HTTP 隧道等凭据字段一律不登记。 */
 const SCAN_SCRIPT = `
@@ -110,10 +111,6 @@ const PRODUCT_LABELS: Record<string, string> = {
   NavicatMSSQL: 'SQL Server',
   NavicatMongo: 'MongoDB',
   NavicatRedis: 'Redis',
-}
-
-function powershellPath(): string {
-  return join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 }
 
 function runScan(): Promise<string> {

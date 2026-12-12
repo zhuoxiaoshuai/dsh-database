@@ -7,7 +7,7 @@ export function createClientModuleRegistry(entries: readonly ClientSourceModule[
   if (ids.size !== expected.length) throw new Error('数据源模块声明重复。')
   for (const module of entries) {
     if (!module || !ids.has(module.id) || byId.has(module.id) || module.descriptor?.id !== module.id
-      || module.connection?.id !== module.id || ['createInput','showCredentials','fields'].some(key=>typeof (module.connection as any)?.[key]!=='function') || !module.workspace
+      || module.connection?.id !== module.id || ['createInput','showCredentials'].some(key=>typeof (module.connection as any)?.[key]!=='function') || !module.workspace
       || (module.tree !== undefined && ((!module.tree.render && !module.tree.nodes && !module.tree.roots)
         || (module.tree.render !== undefined && typeof module.tree.render !== 'function')
         || (module.tree.nodes !== undefined && typeof module.tree.nodes !== 'function')

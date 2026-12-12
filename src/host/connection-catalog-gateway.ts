@@ -60,6 +60,11 @@ export interface CatalogGatewayHost {
   oracleResourceBudget: OracleResourceBudget
 }
 
+/** 同步驱动（SQLite）无法从线程内打断：只有显式声明的数据源才在取消/超时时终止载体，其余保持协作取消。 */
+export function shouldTerminateCarrier(entry: Pick<Entry, 'terminateOnCancel'>): boolean {
+  return entry.terminateOnCancel === true
+}
+
 export class ConnectionCatalogGateway {
   private readonly host: CatalogGatewayHost
   constructor(host: CatalogGatewayHost) { this.host = host }
@@ -174,6 +179,8 @@ export class ConnectionCatalogGateway {
   rememberSchemas(entry: Entry, input: ServiceRequest, result: CatalogResult): void {
     if (input.kind !== 'schemas' || !Array.isArray(result.items)) return
     const names = result.items.map(catalogSchemaName).filter(Boolean)
+    // 只做并集：catalog 是分页/搜索的局部视图，缓存命中时还会重放单页；
+    // 用某一页覆盖会让“已知库”在翻页/重放之间来回缩水（例如把已授权的库从归属表里删掉）。
     entry.connection = { ...entry.connection, databases: [...new Set([...(entry.connection.databases || []), ...names])] }
   }
   catalogCacheKey(id:string, generation:unknown, {background: _background, refresh: _refresh, ...input}:ServiceRequest): string {
@@ -309,7 +316,18 @@ export class ConnectionCatalogGateway {
         }
         let cleanup: Promise<void> | undefined
         const quarantineCancellation = () => cleanup ||= this.host.quarantineRequest(entry, requestId)
+        // 进程被杀后连接已不可用：先摘除再终止，避免新请求继续打到正在退出的载体。
+        const terminateCarrier = () => {
+          if (this.host.entry(id) === entry) this.host.dropEntry(id, entry, 'closed', 'cancel-terminated')
+          try { void Promise.resolve(entry.worker.terminate()).catch(() => {}) } catch { /* 载体已退出 */ }
+        }
         const cancel = () => {
+          // 同步驱动没有协作取消：终止载体是唯一能证明停止的方式，只读请求无副作用。
+          if (shouldTerminateCarrier(entry)) {
+            terminateCarrier()
+            finish(Object.assign(fail('读取已取消。', CONNECTION_ERROR_CODES.cancelled), { effect: 'none', phase: 'check' }))
+            return
+          }
           // 只读且请求级资源不预隔离：若 worker 侧判定需要清理回执会带 cleanupPending 回来补隔离。
           const pending = sharedRedisRead || isRequestScopedReadOnly(action, input, readOnly) ? undefined : quarantineCancellation()
           try { entry.worker.postMessage({ cancel: true, requestId, connectionId: id }) } catch { /* worker already gone */ }
@@ -321,7 +339,7 @@ export class ConnectionCatalogGateway {
           if (action === 'maintenance') terminateWorker('连接已关闭；已开始的维护步骤结果可能未知，请重新连接并核验。')
           else finish(redisUnknownOnInterrupt ? new Error('Redis 连接已关闭，执行结果未知，请核验。') : fail('连接已关闭。', CONNECTION_ERROR_CODES.closed))
         }
-        const message = (reply: { requestId?: string; error?: string; code?: string; errno?: unknown; sqlState?: unknown; vendorCode?: unknown; stage?: string; result?: CatalogResult; progress?: Record<string, unknown>; sqlProgress?: Record<string, unknown>; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; steps?: unknown; batch?: unknown; cancelled?: boolean; resources?:import('../shared/worker-protocol.ts').ResourceRef[]; cleanupPending?:boolean; cleanup?:import('../shared/worker-protocol.ts').CleanupResult }) => {
+        const message = (reply: { requestId?: string; error?: string; code?: string; errno?: unknown; sqlState?: unknown; vendorCode?: unknown; stage?: string; result?: CatalogResult; progress?: Record<string, unknown>; sqlProgress?: Record<string, unknown>; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; steps?: unknown; batch?: unknown; statementsComplete?: boolean; cancelled?: boolean; resources?:import('../shared/worker-protocol.ts').ResourceRef[]; cleanupPending?:boolean; cleanup?:import('../shared/worker-protocol.ts').CleanupResult }) => {
           if(reply.cleanup)return
           if(reply.cleanupPending)quarantineCancellation()
           if (this.host.entry(id) !== entry || entry.connection.generation !== generation || (session !== undefined && !this.host.sessionValid(session))) finish(fail('连接已变化，已丢弃迟到结果。', CONNECTION_ERROR_CODES.stale))
@@ -329,14 +347,21 @@ export class ConnectionCatalogGateway {
           else if ('resourceId' in reply && typeof reply.resourceId === 'string' && 'resourceEpoch' in reply && typeof reply.resourceEpoch === 'number' && (entry.resourceEpochs?.get(reply.resourceId) || entry.connection.resources?.find(item => item.id === reply.resourceId)?.epoch || 0) > reply.resourceEpoch) finish(fail('资源已变化，已丢弃迟到结果。', CONNECTION_ERROR_CODES.resourceEpoch))
           else if (reply.progress || reply.sqlProgress) { progress = reply.progress || reply.sqlProgress; return }
           else if (!reply.error && (reply.cancelled || signal?.aborted)) finish(redisUnknownOnInterrupt ? new Error('Redis 操作已取消，执行结果未知，请核验。') : fail('读取已取消。', CONNECTION_ERROR_CODES.cancelled))
-          else if (reply.error) finish(Object.assign(workerError(reply.error, reply.code), { stage: reply.stage, ...(reply.stage === 'execution' ? {connectionId:id,generation} : {}), effect: reply.effect, phase: reply.phase, category: reply.category || reply.connectionCategory, connectionCategory: reply.connectionCategory, databaseCode: reply.databaseCode, errno: reply.errno, sqlState: reply.sqlState, vendorCode: reply.vendorCode, steps: reply.steps, batch: reply.batch }))
+          else if (reply.error) finish(Object.assign(workerError(reply.error, reply.code), { stage: reply.stage, ...(reply.stage === 'execution' ? {connectionId:id,generation} : {}), effect: reply.effect, phase: reply.phase, category: reply.category || reply.connectionCategory, connectionCategory: reply.connectionCategory, databaseCode: reply.databaseCode, errno: reply.errno, sqlState: reply.sqlState, vendorCode: reply.vendorCode, steps: reply.steps, batch: reply.batch, statementsComplete: reply.statementsComplete }))
           else if (reply.result === undefined) finish(Object.assign(new Error('缺少有效执行回执，结果未知。'), { effect: 'unknown', phase: 'receipt' }))
           else finish(undefined, reply.result)
         }
         const timeout = () => {
+          const deadline = hostDeadlineFor(action)
+          // 同步驱动无法线程内打断：超时即终止载体，只读请求没有副作用，按 none/check 上报。
+          if (shouldTerminateCarrier(entry)) {
+            terminateCarrier()
+            finish(Object.assign(new Error(authorized?.kind === 'write' ? `写入超过 ${Math.round(deadline / 1000)} 秒，结果未知，请核验，勿重复提交。` : hostTimeoutMessage(action, deadline)),
+              { stage:'execution', connectionId:id, generation, effect:'none', phase:'check' }))
+            return
+          }
           // 同 cancel：只读且请求级资源不预隔离，等 worker 回执决定是否补隔离。
           const pending = sharedRedisRead || isRequestScopedReadOnly(action, input, readOnly) ? undefined : quarantineCancellation()
-          const deadline = hostDeadlineFor(action)
           // 只读请求超时没有副作用：按 none/check 上报，避免后台统计被当成「结果未知」事故。
           const safeEffect = readOnly || sharedRedisRead
           finish(Object.assign(new Error(authorized?.kind === 'write' ? `写入超过 ${Math.round(deadline / 1000)} 秒，结果未知，请核验，勿重复提交。` : hostTimeoutMessage(action, deadline)),

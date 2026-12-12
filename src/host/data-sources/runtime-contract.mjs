@@ -10,6 +10,8 @@ export function isValidSourceRuntime(runtime, { requireDocumentKind = false } = 
   if (runtime.transport !== undefined && typeof runtime.transport !== 'function') return false
   if(runtime.requiredResources!==undefined && (!Array.isArray(runtime.requiredResources)||!runtime.requiredResources.length||runtime.requiredResources.some(id=>typeof id!=='string'||!id)))return false
   if (runtime.readOnly !== undefined && typeof runtime.readOnly !== 'function') return false
+  // 同步驱动（SQLite）无法从线程内打断查询，只能由宿主终止载体；该声明必须显式为布尔。
+  if (runtime.terminateOnCancel !== undefined && typeof runtime.terminateOnCancel !== 'boolean') return false
   if (typeof runtime.requiresPassword !== 'boolean' || typeof runtime.usesCustomCa !== 'function') return false
   if (!Array.isArray(runtime.actions) || !runtime.actions.length
     || runtime.actions.some(action => typeof action !== 'string' || !action)

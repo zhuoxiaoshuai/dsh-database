@@ -5,6 +5,48 @@ const requiredDriverMethods = [
   'prepareReadonly', 'reset', 'runSelect', 'prepareWrite', 'executeWrite',
 ]
 
+// 公共 SQL 主链路直接消费的 hook；缺项必须在注册时暴露，不能等到第一次改单元格/排序/翻页。
+const SQL_RUNTIME_HOOKS = ['quote', 'bindPlaceholder', 'limitClause', 'filterBind']
+const SQL_DATA_HOOKS = ['equality', 'bindValue', 'writableObjectStatement']
+const SQL_STRUCTURE_HOOKS = {
+  maxIdentifierBytes: value => Number.isSafeInteger(value) && value > 0,
+  escapeLiteral: value => typeof value === 'function',
+  columnTypePattern: value => !!value && typeof value.test === 'function',
+  identityClause: value => typeof value === 'string',
+  inlineColumnComment: value => typeof value === 'boolean',
+  supportsColumnComment: value => typeof value === 'boolean',
+  createTableSuffix: value => typeof value === 'string',
+  renameTable: value => typeof value === 'function',
+  commentTable: value => typeof value === 'function',
+  columnDefinition: value => typeof value === 'function',
+  alterColumn: value => typeof value === 'function',
+  commentColumn: value => typeof value === 'function',
+  indexName: value => typeof value === 'function',
+  dropIndex: value => typeof value === 'function',
+  dropConstraint: value => typeof value === 'function',
+  analyzeTable: value => typeof value === 'function',
+}
+const SQL_OPTIONAL_FUNCTIONS = ['columnCapabilities', 'projectColumn', 'validateColumnType']
+const SQL_IDENTIFIER_CASES = new Set(['upper', 'lower', 'preserve'])
+
+function assertSqlDriverContract(provider) {
+  const sql = provider.driver?.sql
+  if (!sql || typeof sql !== 'object') throw new Error(`SQL 驱动能力不完整：${provider.id}`)
+  if (sql.id !== provider.id) throw new Error(`SQL 驱动标识不一致：${provider.id}`)
+  const invalid = SQL_RUNTIME_HOOKS.filter(hook => typeof sql[hook] !== 'function')
+  if (!SQL_IDENTIFIER_CASES.has(sql.identifierCase)) invalid.push('identifierCase')
+  if (provider.capabilities.dataMaintenance !== false) {
+    invalid.push(...SQL_DATA_HOOKS.filter(hook => typeof sql[hook] !== 'function'))
+  }
+  if (provider.capabilities.structureMaintenance !== false) {
+    invalid.push(...Object.entries(SQL_STRUCTURE_HOOKS).filter(([hook, check]) => !check(sql[hook])).map(([hook]) => hook))
+  }
+  invalid.push(...SQL_OPTIONAL_FUNCTIONS.filter(hook => sql[hook] !== undefined && typeof sql[hook] !== 'function'))
+  if (sql.supportsLobWrite !== undefined && typeof sql.supportsLobWrite !== 'boolean') invalid.push('supportsLobWrite')
+  if (sql.supportsBatchInsert !== undefined && typeof sql.supportsBatchInsert !== 'boolean') invalid.push('supportsBatchInsert')
+  if (invalid.length) throw new Error(`SQL 驱动能力不完整：${provider.id}（${invalid.join('、')}）`)
+}
+
 export function createDataSourceRegistry(providers) {
   const registered = new Map()
   for (const provider of providers) {
@@ -29,6 +71,7 @@ export function createDataSourceRegistry(providers) {
     if (provider.capabilities.structureMaintenance !== false) maintenanceMethods.push('dependencies', 'sqlMode', 'prepareDdl', 'readDdl', 'executeDdl', 'peekDdl', 'isUncertainDdlError')
     if (!provider.maintenance || maintenanceMethods.some(method => typeof provider.maintenance[method] !== 'function')) throw new Error(`数据源维护能力不完整：${provider.id}`)
     if (!provider.recovery || ['discardOnTimeout', 'isFatalCatalog', 'isFatalQuery'].some(method => typeof provider.recovery[method] !== 'function')) throw new Error(`数据源恢复能力不完整：${provider.id}`)
+    assertSqlDriverContract(provider)
     registered.set(provider.id, provider)
   }
   return Object.freeze({

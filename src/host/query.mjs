@@ -2,7 +2,7 @@ import {trackSourceOperation} from './source-runtime.mjs'
 import { authorizeSelect, authorizeStatement, splitStatements } from './query-policy.mjs'
 import { canAiWrite, isConnectionReadOnly } from './shared/connection-permission.mjs'
 import { QUERY_RESULT_BUDGET_BYTES } from './shared/limits.mjs'
-import { sqlTextWrites } from '../shared/sql-text.ts'
+import { classifyManualSql, sqlTextWrites } from '../shared/sql-text.ts'
 import { cancelledError } from './query-pool.mjs'
 import { SESSION_QUOTA, createQueryPool } from './session-manager.mjs'
 import { DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT } from './shared/limits.mjs'
@@ -309,6 +309,11 @@ export function manualPageStatement(sql, page, dialect) {
 }
 
 // Human SQL is sent to the driver verbatim. The database owns syntax and permissions.
+/** 人工脚本里只要有一条非只读语句，收尾就必须提交；纯只读批次的收尾失败不能改写执行结果。 */
+export function batchNeedsCommit(statements) {
+  return statements.some(sql => !['select', 'show', 'explain'].includes(classifyManualSql(sql)))
+}
+
 export async function executeManualSql(input, credentials, signal, progress) {
   if (typeof input.sql !== 'string' || !input.sql.trim()) throw new Error('请输入 SQL。')
   if (signal?.aborted) throw cancelledError('执行已取消。')
@@ -326,7 +331,10 @@ export async function executeManualSql(input, credentials, signal, progress) {
     if (signal?.aborted) throw cancelledError('执行已取消。')
     await driver.prepareManual(db, input.schema)
     if (signal?.aborted) throw cancelledError('执行已取消。')
-    const statements = credentials.dialect === 'mysql' ? [input.sql] : await oracleManualStatements(input.sql)
+    // 方言可声明自己的脚本拆分：SQLite 的触发器体不能被体内的 `;` 切开。
+    const statements = typeof driver.sql?.splitScript === 'function'
+      ? await driver.sql.splitScript(input.sql)
+      : credentials.dialect === 'mysql' ? [input.sql] : await oracleManualStatements(input.sql)
     steps = statements.map((sql, index) => ({ index, sql, status: 'not-run' }))
     const page = Number.isInteger(input.page) && input.page >= 0 && input.page <= 10_000 ? input.page : 0
     if (credentials.dialect === 'oracle' && statements.length === 1 && /^EXPLAIN\s+PLAN\s+FOR\b/i.test(stripLeadingComments(statements[0]))) {
@@ -352,7 +360,16 @@ export async function executeManualSql(input, credentials, signal, progress) {
     }
     if (signal?.aborted) throw cancelledError('执行已取消。')
     // Keep the normal save-on-success behavior while allowing SQL transaction control within the script.
-    if (completed.length && credentials.dialect !== 'mysql') await db.commit()
+    // 提交方式交给方言：pg 的 Client 没有 commit()，回调式 mysql2 的 commit() 返回 Query 而非 Promise。
+    // 只读批次的收尾失败不影响已返回的数据，不能把它改写成「结果未知」（否则一条 SQL 会变成两个结果）。
+    if (completed.length && credentials.dialect !== 'mysql') {
+      try {
+        if (driver.commit) await driver.commit(db)
+        else if (typeof db.commit === 'function') await db.commit()
+      } catch (error) {
+        if (batchNeedsCommit(statements)) throw error
+      }
+    }
     const resources = completed.filter(result => result.retainSession)
     let remaining = resources.length
     for (const resource of resources) resource.retainSession({ discard: async () => { if (--remaining === 0) await driver.destroy(db) } })
@@ -377,8 +394,12 @@ export async function executeManualSql(input, credentials, signal, progress) {
       publishProgress()
     }
     // A later rejection says nothing about earlier statements, which may already have committed.
+    // statementsComplete：请求里的语句全部成功且都是只读（无 affectedRows），失败只发生在收尾阶段，
+    // 客户端不应再补「剩余结果」；写语句的提交失败仍要保留未知语义。
+    const readOnlyBatch = completed.every(result => result.affectedRows === undefined)
     throw Object.assign(error, { effect: completed.length ? 'unknown' : error.effect || (dispatched ? 'unknown' : 'none'), phase: dispatched ? 'execute' : 'check', cancelled: !!signal?.aborted,
-      ...(steps ? { steps } : {}), ...(completed.length ? { batch: completed } : {}) })
+      ...(steps ? { steps } : {}), ...(steps && readOnlyBatch && steps.every(step => step.status === 'succeeded') ? { statementsComplete: true } : {}),
+      ...(completed.length ? { batch: completed } : {}) })
   } finally {
     signal?.removeEventListener('abort', abort)
     if (!retained) await driver.destroy(db)

@@ -69,7 +69,7 @@ test('combined modules reject incomplete capabilities and unknown IDs', () => {
 })
 
 test('AI tool registration is separate from standalone source execution', () => {
-  assert.deepEqual(sourceAiModules.ids(), ['mysql', 'oracle', 'oceanbase-oracle', 'redis', 'kafka', 'nacos'])
+  assert.deepEqual(sourceAiModules.ids(), ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis', 'kafka', 'nacos'])
   assert.equal(sourceAiModules.get('mysql').register, sourceAiModules.get('oracle').register)
   assert.equal(sourceAiModules.get('mysql').key, 'sql')
   assert.throws(() => createSourceAiRegistry([]), /不完整/)

@@ -1,8 +1,12 @@
 import { supportedAllDataSources } from '../../shared/data-sources/registry.ts'
 import type { DataSourceId } from '../../shared/data-sources/types.ts'
 import { mysqlModule } from './mysql/module.ts'
+import { oceanbaseMysqlModule } from './oceanbase-mysql/module.ts'
 import { oceanbaseOracleModule } from './oceanbase-oracle/module.ts'
 import { oracleModule } from './oracle/module.ts'
+import { sqliteModule } from './sqlite/module.ts'
+import { sqlserverModule } from './sqlserver/module.ts'
+import { postgresqlModule } from './postgresql/module.ts'
 import { redisModule } from './redis/module.ts'
 import { kafkaModule } from './kafka/module.ts'
 import { nacosModule } from './nacos/module.ts'
@@ -33,7 +37,7 @@ export function createHostModuleRegistry(entries: readonly HostSourceModule[], e
   } })
 }
 
-export const hostModules = createHostModuleRegistry([mysqlModule, oracleModule, oceanbaseOracleModule, redisModule, kafkaModule, nacosModule], supportedAllDataSources)
+export const hostModules = createHostModuleRegistry([mysqlModule, oceanbaseMysqlModule, oracleModule, oceanbaseOracleModule, sqliteModule, sqlserverModule, postgresqlModule, redisModule, kafkaModule, nacosModule], supportedAllDataSources)
 
 
 export const getSourceRuntime = (id:DataSourceId) => hostModules.get(id).runtime

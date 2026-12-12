@@ -1,6 +1,10 @@
 import { mysqlSource } from './mysql.ts'
+import { oceanbaseMysqlSource } from './oceanbase-mysql.ts'
 import { oracleSource } from './oracle.ts'
 import { oceanbaseOracleSource } from './oceanbase-oracle.ts'
+import { sqliteSource } from './sqlite.ts'
+import { sqlserverSource } from './sqlserver.ts'
+import { postgresqlSource } from './postgresql.ts'
 import { redisSource } from './redis.ts'
 import { kafkaSource } from './kafka.ts'
 import { nacosSource } from './nacos.ts'
@@ -29,8 +33,8 @@ export function createClientSourceRegistry<Id extends string, Source extends { i
 }
 
 const workspaceSources = createClientSourceRegistry<DataSourceId, SqlClientDescriptor | RedisClientDescriptor | KafkaClientDescriptor | NacosClientDescriptor>([
-  mysqlSource, oracleSource, oceanbaseOracleSource, redisSource, kafkaSource, nacosSource,
-], ['mysql', 'oracle', 'oceanbase-oracle', 'redis', 'kafka', 'nacos'])
+  mysqlSource, oceanbaseMysqlSource, oracleSource, oceanbaseOracleSource, sqliteSource, sqlserverSource, postgresqlSource, redisSource, kafkaSource, nacosSource,
+], ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis', 'kafka', 'nacos'])
 
 const sqlSourceIds = new Set<string>(workspaceSources.ids().filter(id => workspaceSources.get(id).family === 'sql'))
 export const supportedAllDataSources = Object.freeze(workspaceSources.ids())

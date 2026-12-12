@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { executeDml, executeSelect, executeSql } from '../src/host/query.mjs'
+import { batchNeedsCommit, executeDml, executeSelect, executeSql } from '../src/host/query.mjs'
 
 function fakeOracleSelectPool(total) {
   const values = Array.from({ length: total }, (_, index) => ['v' + index])
@@ -18,6 +18,14 @@ function fakeOracleSelectPool(total) {
   }
   return { acquire: async () => ({ connection: db, release: async () => {}, discard: async () => {} }) }
 }
+
+test('should only require a commit when the manual batch contains a write statement', () => {
+  // 只读批次的收尾提交失败不能改写结果状态；写入批次仍必须提交。
+  assert.equal(batchNeedsCommit(['SELECT 1']), false)
+  assert.equal(batchNeedsCommit(['SHOW TABLES', 'EXPLAIN SELECT 1']), false)
+  assert.equal(batchNeedsCommit(['SELECT 1', 'UPDATE t SET x = 1']), true)
+  assert.equal(batchNeedsCommit(['CREATE TABLE t (id INT)']), true)
+})
 
 test('should cap the default query at 500 rows and truncate oversized limits when rows exceed the cap', async () => {
   const input = { sql: 'SELECT V FROM T', schema: 'HR' }
@@ -98,6 +106,12 @@ test('sqlTextWrites treats multi-statement scripts and EXPLAIN ANALYZE writes as
     ['EXPLAIN PLAN FOR UPDATE t SET x = 1', 'oracle', true],
     ['/*!50000 UPDATE t SET x = 1 */ SELECT 1', 'mysql', true],
     ['SELECT 1; /*!50000 UPDATE t SET x = 1 */', 'mysql', true],
+    // SQLite：只读 PRAGMA 不写盘；带赋值或会写统计/页的 PRAGMA 按写入处理。
+    ['PRAGMA table_info(books)', 'sqlite', false],
+    ['PRAGMA main.table_info("books")', 'sqlite', false],
+    ['PRAGMA journal_mode = WAL', 'sqlite', true],
+    ['PRAGMA user_version=7', 'sqlite', true],
+    ['PRAGMA wal_checkpoint', 'sqlite', true],
   ]
   for (const [sql, dialect, expected] of cases) {
     assert.equal(sqlTextWrites(sql, dialect), expected, `${sql} (${dialect})`)

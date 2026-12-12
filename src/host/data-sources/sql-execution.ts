@@ -11,12 +11,13 @@ import type { Result } from '../../shared/workbench.ts'
 import type { WriteIntent } from '../write-approval.ts'
 import { defaultExecutionSchema, executionTargetSchema } from '../../shared/workbench.ts'
 import type { StandardTextExecution } from './module-types.ts'
+import type { SqlDataSourceId } from '../../shared/data-sources/types.ts'
 
 /** SQL-only entry adaptation and Worker proof; other source operations cannot carry them. */
 export type SqlTextEntryOptions = { sourceKind: 'sql'; entry?: 'default' | 'query' | 'manual-query' | 'shared-query' | 'explain' | 'knowledge'; input?: Record<string, unknown>; confirmWrite?: (intent: WriteIntent) => Promise<void> }
 export type SqlWorkerAuthorization = { kind: string; sql: string; tables: string[]; targets?: { schema: string; name: string }[] }
 
-type SqlDialect = 'mysql' | 'oracle' | 'oceanbase-oracle'
+type SqlDialect = SqlDataSourceId
 
 /** 去掉注释与字符串后判断是否出现顶层 WHERE，避免把字面量里的 where 当成条件。 */
 function hasWhereClause(sql: string, dialect: SqlDialect): boolean {
@@ -59,7 +60,7 @@ export function describeSqlWriteRisk(sql: string, dialect: SqlDialect): string[]
 }
 
 /** Shared SQL coordination; parsing and execution stay in the dialect Providers and Worker. */
-export function createSqlTextExecution(dialect: 'mysql' | 'oracle' | 'oceanbase-oracle'): StandardTextExecution {
+export function createSqlTextExecution(dialect: SqlDataSourceId): StandardTextExecution {
   return {
     mode: 'standard-text',
     normalizeContext(raw, binding) {

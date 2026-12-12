@@ -6,7 +6,7 @@ import type { ConnectionLifecycle } from '../shared/connection-lifecycle.ts'
 
 /** 轻源共享 worker 常活：连接挂到 worker 上的监听器登记在此，摘除连接时必须逐个 off，防止累积泄漏。 */
 export type WorkerEventListener = [EventEmitter, string, (payload: unknown) => void]
-export type ConnectionEntry = { worker: Worker; connection: Connection; touched: number; busy: number; cancelling?: number; cooperative?: boolean; resourceEpochs?:Map<string,number>; unexpectedlyClosed?: boolean; listeners?: WorkerEventListener[] }
+export type ConnectionEntry = { worker: Worker; connection: Connection; touched: number; busy: number; cancelling?: number; cooperative?: boolean; /** 同步驱动无法线程内打断：取消/超时由宿主终止载体（SQLite）。 */ terminateOnCancel?: boolean; resourceEpochs?:Map<string,number>; unexpectedlyClosed?: boolean; listeners?: WorkerEventListener[] }
 export type ConnectionAttempt = { projection: ConnectionLifecycle; controller: AbortController; worker?: Worker; promise: Promise<Connection>; signature: string; reconnectOffline?: boolean }
 export type ConnectionRuntimeState = { recoveryPaused?: boolean; closing?: boolean; recentFault?: ConnectionFault; entry?: ConnectionEntry; attempt?: ConnectionAttempt; timer?: NodeJS.Timeout; stableTimer?: NodeJS.Timeout; retryAttempts: number; everReady: boolean; recoveryBlocked: boolean; epoch: number; resourceRetries:Map<string,{epoch:number;attempts:number;next:number}>; resourceBackoff:Map<string,number>; recoveryResources?:string[]; /** 载体断开后保留的上一条逻辑连接投影：代次/配置版本不因崩溃或空闲回收而跳变。 */ lastConnection?: Connection }
 

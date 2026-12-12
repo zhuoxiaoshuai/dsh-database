@@ -1,11 +1,22 @@
-import { format, mysql, plsql } from 'sql-formatter'
+import { format, mariadb, mysql, plsql, postgresql, snowflake, transactsql } from 'sql-formatter'
 import type { Dialect } from './workbench.ts'
 import { dialectCapabilities } from './dialect-capabilities.ts'
+import type { SqlClientDescriptor } from './data-sources/types.ts'
 import { SQL_FIELD_MAX_LENGTH } from './limits.ts'
 import { skipRegion } from './sql-lex.ts'
 
 export type SqlFormatRange = { from: number; to: number }
 export type SqlFormatResult = SqlFormatRange & { insert: string; text: string; kind: 'sql' | 'values' }
+
+/** 每个格式化语言对应一份 sql-formatter 词法配置；新增语言必须在这里登记，否则直接抛错。 */
+const FORMATTERS: Record<SqlClientDescriptor['formatterLanguage'], typeof mysql> = {
+  mysql, plsql, postgresql, transactsql, mariadb, snowflake,
+}
+function formatterOf(language: SqlClientDescriptor['formatterLanguage']) {
+  const options = FORMATTERS[language]
+  if (!options) throw new Error(`未登记的 SQL 格式化语言：${String(language)}`)
+  return options
+}
 
 const bareValue = /^[\p{L}\p{N}_]+$/u
 const tokenChar = /[\p{L}\p{N}\p{M}_$#]/u
@@ -15,7 +26,7 @@ function reservedWords(dialect: Dialect): Set<string> {
   const language = dialectCapabilities(dialect).formatterLanguage
   let words = reserved.get(language)
   if (!words) {
-    const options = (language === 'mysql' ? mysql : plsql).tokenizerOptions
+    const options = formatterOf(language).tokenizerOptions
     words = new Set(Object.entries(options).filter(([key]) => key.startsWith('reserved'))
       .flatMap(([, phrases]) => (phrases as string[]).flatMap(phrase => phrase.toUpperCase().split(/\s+/))))
     reserved.set(language, words)

@@ -220,6 +220,7 @@ parentPort.once('message', async ({ input, testOnly }) => {
           ...(error?.vendorCode !== undefined ? { vendorCode: error?.vendorCode } : {}),
           steps: error?.steps,
           batch: error?.batch,
+          ...(error?.statementsComplete ? { statementsComplete: true } : {}),
           ...(published.code ? { code: published.code } : {}),
           stage: message.action,
           retryable: false,

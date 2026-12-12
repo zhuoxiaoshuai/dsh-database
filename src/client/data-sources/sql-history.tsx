@@ -6,6 +6,7 @@ import type { Result } from '../../shared/workbench.ts'
 import { SqlReceipts } from '../sql/sql-receipts.tsx'
 import { ReadonlyResultGrid } from '../results.tsx'
 import type { HistoryDetailSource } from './types.ts'
+import type { SqlDataSourceId } from '../../shared/data-sources/types.ts'
 import { previewJson } from '../workspace/parts/preview-json.tsx'
 
 const renderText = (record: ExecutionRecord, onUse?: (text: string, schema?: string) => void) => {
@@ -17,7 +18,7 @@ const renderText = (record: ExecutionRecord, onUse?: (text: string, schema?: str
   </section>
 }
 const resultEnvelope = (record: ExecutionRecord, payload: unknown): ExecutionResultEnvelope => ({
-  sourceId: record.dialect as 'mysql' | 'oracle' | 'oceanbase-oracle', kind: 'grid', status: record.status,
+  sourceId: record.dialect as SqlDataSourceId, kind: 'grid', status: record.status,
   elapsedMs: (payload as Partial<Result> | undefined)?.elapsedMs, truncated: (payload as Partial<Result> | undefined)?.truncated === true, payload,
 })
 const renderResult = (envelope: ExecutionResultEnvelope, catalog?: ResultCatalog) => {
@@ -28,4 +29,4 @@ const renderResult = (envelope: ExecutionResultEnvelope, catalog?: ResultCatalog
     : previewJson(envelope.payload)
 }
 
-export const sqlHistory = (id: 'mysql' | 'oracle' | 'oceanbase-oracle'): HistoryDetailSource => ({ id, renderText, resultEnvelope, renderResult })
+export const sqlHistory = (id: SqlDataSourceId): HistoryDetailSource => ({ id, renderText, resultEnvelope, renderResult })

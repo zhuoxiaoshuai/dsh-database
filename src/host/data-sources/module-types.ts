@@ -19,6 +19,8 @@ export interface HostSourceModule {
     actions: readonly string[]
     /** 可选：声明动作是否只读；未声明时由公共层按遗留名单兜底。 */
     readOnly?(action: string, input: unknown): boolean
+    /** 同步驱动无法线程内打断：取消/超时由宿主终止载体（SQLite）。 */
+    terminateOnCancel?: boolean
     documentKind?: 'sql' | 'command'
   }
   connection: {

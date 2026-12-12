@@ -1,7 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AiToolContext } from './ai-tool-registration.ts'
 import { clipName, queryDraft } from './ai-tool-display.ts'
-import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
+import { isSqlDataSourceId, clientWorkspaceDescriptor, supportedAllDataSources } from '../shared/data-sources/registry.ts'
 import {toolOwner, type ToolExecution} from './ai-tool-context.ts'
 import { redactQueryResult, type RedactionRule } from './ai-redaction.ts'
 import type { SqlAiPort } from './ai-service-ports.ts'
@@ -239,6 +239,12 @@ const MAX_STATUS_CONNECTIONS = 20
 const MAX_STATUS_NEXT = 6
 
 type ImportSkip = { name: string; host: string; port?: number; username: string; database: string; reason: string; message?: string }
+/** AI 导入只登记 host/port 形态的来源：文件型（SQLite）与 Nacos 资源发现不在名单内。 */
+const AI_IMPORT_DIALECTS: readonly DataSourceId[] = supportedAllDataSources.filter(id => {
+  if (id === 'nacos') return false
+  const source = clientWorkspaceDescriptor(id)
+  return !('connection' in source) || source.connection.kind !== 'file'
+})
 const SKIP_FIELDS: [RegExp, string, string][] = [
   [/密码|凭据|password|caPem/i, 'password', '不要传 password、caPem、rememberPassword、useSavedPassword'],
   [/已存在|duplicate/i, 'connection', '方言+主机+端口+用户名唯一，有库名再比库名'],
@@ -252,14 +258,14 @@ const SKIP_FIELDS: [RegExp, string, string][] = [
   [/broker/i, 'brokers', 'Kafka broker 数组'],
   [/sentinel/i, 'sentinelMaster', '哨兵主节点名'],
   [/environment|环境/i, 'environment', 'sit|uat|pvt'],
-  [/方言|dialect/i, 'dialect', 'mysql|oracle|oceanbase-oracle|redis|kafka'],
+  [/方言|dialect/i, 'dialect', AI_IMPORT_DIALECTS.join('|')],
 ]
 
 export type AiImportConnectionError = { index: number; field: string; code: 'invalid' | 'missing'; message: string }
 type AiImportValidation = { ok: true; connections: Record<string, unknown>[] } | { ok: false; errors: AiImportConnectionError[] }
 
 const AI_IMPORT_FIELDS = new Set(['name', 'dialect', 'host', 'port', 'database', 'tenant', 'cluster', 'oracleMode', 'redisMode', 'brokers', 'tls', 'saslMechanism', 'sentinelMaster', 'username', 'environment'])
-const AI_IMPORT_DIALECTS = new Set(['mysql', 'oracle', 'oceanbase-oracle', 'redis', 'kafka'])
+const AI_IMPORT_DIALECT_SET = new Set<string>(AI_IMPORT_DIALECTS)
 const AI_IMPORT_CREDENTIAL_FIELDS = ['password', 'caPem', 'rememberPassword', 'useSavedPassword']
 const AI_IMPORT_BLOCKED_HOSTS = new Set(['0.0.0.0', '::', 'metadata', 'metadata.google.internal', 'instance-data', '169.254.169.254', '169.254.170.2', '100.100.100.200'])
 
@@ -297,7 +303,7 @@ export function validateAiImportConnections(value: unknown): AiImportValidation 
     for (const field of AI_IMPORT_CREDENTIAL_FIELDS) if (raw[field] !== undefined && raw[field] !== '' && raw[field] !== false) invalid(index, field, 'invalid', '导入不接收密码或凭据，请在连接时输入。')
     for (const field of Object.keys(raw)) if (!AI_IMPORT_FIELDS.has(field) && !AI_IMPORT_CREDENTIAL_FIELDS.includes(field)) invalid(index, field, 'invalid', '包含不支持的导入字段。')
     const dialect = raw.dialect
-    if (typeof dialect !== 'string' || !AI_IMPORT_DIALECTS.has(dialect)) { invalid(index, 'dialect', 'invalid', '不支持的数据库方言。'); continue }
+    if (typeof dialect !== 'string' || !AI_IMPORT_DIALECT_SET.has(dialect)) { invalid(index, 'dialect', 'invalid', '不支持的数据库方言。'); continue }
     if (raw.environment !== undefined && raw.environment !== '' && !['sit', 'uat', 'pvt'].includes(String(raw.environment))) invalid(index, 'environment', 'invalid', '环境必须是 sit、uat 或 pvt。')
     if (dialect === 'kafka') {
       if (!Array.isArray(raw.brokers) || raw.brokers.length < 1 || raw.brokers.length > 16) invalid(index, 'brokers', 'missing', '请填写 1 到 16 个 Broker 地址。')
@@ -414,7 +420,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
   }), {kind:'local'})
   ctx.tools.register(defineTool({
     name: 'database_import_connections',
-    description: '登记 MySQL/Oracle/OceanBase-Oracle/Redis/Kafka 主机，不校验连通性、不登录、不收密码；Nacos 不在导入范围。',
+    // 描述不随方言数量增长：具体取值在 parameters.connections[].dialect 的枚举里。
+    description: '按 dialect 枚举登记连接主机，不校验连通性、不登录、不收密码；Nacos 不在导入范围。',
     parameters: {
       connections: {
         type: 'array',
@@ -424,7 +431,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
           additionalProperties: false,
           properties: {
             name: { type: 'string' },
-            dialect: { type: 'string', enum: ['mysql', 'oracle', 'oceanbase-oracle', 'redis', 'kafka'] },
+            dialect: { type: 'string', enum: [...AI_IMPORT_DIALECTS] },
             host: { type: 'string' },
             port: { type: 'integer' },
             database: { type: 'string' },

@@ -31,7 +31,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     let parsed: unknown
     try { parsed = await response.json() } catch { throw transportRequestError('响应体不完整或不是有效 JSON，请求结果未知。', connectionId, 'response') }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw transportRequestError('响应结构无效，请求结果未知。', connectionId, 'response')
-    const value = parsed as { error?: string; code?: string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; executionId?: string; status?: string; steps?: unknown; batch?: unknown;
+    const value = parsed as { error?: string; code?: string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; executionId?: string; status?: string; steps?: unknown; batch?: unknown; statementsComplete?: boolean;
       generation?: string; schema?: string; context?: Record<string, string>; documentText?: string; executedSql?: string; queryRevision?: number; initiator?: 'user' | 'ai' }
     if (!response.ok) {
       const trustedReceipt = typeof value.error === 'string' && ['none', 'unknown', 'committed'].includes(value.effect || '')
@@ -51,7 +51,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
         || (response.status === 404 ? '当前对话已失效，请刷新工作台。' : '')
         || `连接服务不可用（${response.status}），请刷新工作台。`
       const code = value.code || inferConnectionErrorCode(message)
-      throw Object.assign(new ConnectionRequestError(message, code, connectionId), { ...value, trustedReceipt, requestPhase: 'response', effect: value.effect, phase: value.phase, category: value.category, databaseCode: value.databaseCode, executionId: value.executionId, executionStatus: value.status, steps: value.steps, batch: value.batch,
+      throw Object.assign(new ConnectionRequestError(message, code, connectionId), { ...value, trustedReceipt, requestPhase: 'response', effect: value.effect, phase: value.phase, category: value.category, databaseCode: value.databaseCode, executionId: value.executionId, executionStatus: value.status, steps: value.steps, batch: value.batch, statementsComplete: value.statementsComplete,
         generation: value.generation, schema: value.schema, context: value.context, documentText: value.documentText, executedSql: value.executedSql, queryRevision: value.queryRevision, initiator: value.initiator })
     }
     const nacosReceipt=((nacosWrite && (value as any).saved===true) || (nacosInstanceWrite && typeof (value as any).ip==='string')) && (value as any).executionStatus==='succeeded'
@@ -108,6 +108,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     organizeWorkspace: async input => await request({ action: 'organize', input }) as DatabaseWorkspaceSnapshot,
     moveConnection: async input => await request({ action: 'connection-move', input }) as ConnectionStateReceipt,
     navicatScan: async () => await request({ action: 'navicat-scan' }) as NavicatScanResult,
+    pickSqliteFile: async input => await request({ action: 'sqlite-pick', ...input }) as import('../shared/workbench.ts').SqlitePickResult,
     importConnections: async items => await request({ action: 'import-connections', connections: items }) as { created: Connection[]; skipped: ImportConnectionSkip[] },
     syncNavicat: async items => await request({ action: 'sync-navicat', connections: items }) as NavicatSyncResult,
     importQueries: async items => await request({ action: 'import-queries', queries: items }) as ImportQueryResult,

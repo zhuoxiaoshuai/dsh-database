@@ -6,9 +6,10 @@ import { classify, riskOf, unique, type TemplateRisk } from './data-sources/temp
 import { parseTemplate as parseMysql } from './data-sources/mysql/template-parser.ts'
 import { collectOracleTemplateAst } from './data-sources/oracle/template-ast.ts'
 import { splitStatements } from './query-policy.mjs'
+import type { SqlDataSourceId } from '../shared/data-sources/types.ts'
 export type { TemplateRisk } from './data-sources/template-common.ts'
 
-export type DialectKind = 'mysql' | 'oracle' | 'oceanbase-oracle'
+export type DialectKind = SqlDataSourceId
 
 export type TemplateFeatures = {
   operation: string
@@ -109,7 +110,7 @@ export function canonicalSqlExperience(sql: string, dialect: DialectKind): strin
       while (end < sql.length && /[\p{L}\p{N}_$]/u.test(sql[end])) end += 1
       const word = sql.slice(index, end)
       const lower = word.toLowerCase()
-      push(KEYWORDS.has(lower) ? word.toUpperCase() : (dialect === 'mysql' ? word : word.toUpperCase()))
+      push(KEYWORDS.has(lower) ? word.toUpperCase() : (dialect === 'mysql' || dialect === 'sqlite' ? word : word.toUpperCase()))
       index = end
       continue
     }
@@ -167,8 +168,15 @@ function fingerprintOf(features: TemplateFeatures, normalizedSql: string): strin
 
 const templateParsers: Record<DialectKind, (sql: string) => Promise<TemplateParseResult>> = {
   mysql: parseMysql,
+  'oceanbase-mysql': parseMysql,
   oracle: collectOracleTemplateAst,
   'oceanbase-oracle': collectOracleTemplateAst,
+  // SQLite 兼容 MySQL 语法子集，模板特征只用于检索与归类，不参与授权。
+  sqlite: parseMysql,
+  // SQL Server 的 SELECT/JOIN/WHERE 特征与 MySQL 解析器兼容；方言特有语法解析失败时按未分析呈现。
+  sqlserver: parseMysql,
+  // PostgreSQL 同样只借通用 SELECT/JOIN/WHERE 特征做检索归类，不参与授权。
+  postgresql: parseMysql,
 }
 
 function finishDraft(originalSql: string, dialect: DialectKind, parsed: TemplateFeatures | undefined, attempted: boolean, unparsed: string[] = []): NormalizedTemplate {

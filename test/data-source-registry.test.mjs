@@ -10,7 +10,7 @@ import { getRedisDataSource as getRedisRuntimeProvider } from '../src/host/data-
 import { clientWorkspaceDescriptor, supportedAllDataSources, isSqlDataSourceId } from '../src/shared/data-sources/registry.ts'
 
 test('host and client register the same isolated SQL sources and capabilities', () => {
-  assert.deepEqual(registeredDataSources(), ['mysql', 'oracle', 'oceanbase-oracle'])
+  assert.deepEqual(registeredDataSources(), ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql'])
   assert.deepEqual(registeredSqlRuntimeProviders(), registeredDataSources())
   for (const id of registeredDataSources()) assert.equal(getSqlRuntimeProvider(id), getDataSource(id))
   assert.equal(getRedisRuntimeProvider('redis'), getRedisDataSource('redis'))
@@ -22,6 +22,8 @@ test('host and client register the same isolated SQL sources and capabilities', 
     assert.equal(client.family, 'sql')
     assert.equal(host.capabilities.showIndex, client.supportsShowIndex)
     assert.equal(host.capabilities.columnComment, client.supportsColumnComment)
+    assert.ok(['upper', 'lower', 'preserve'].includes(client.identifierCase), `${id}.identifierCase`)
+    assert.equal(host.driver.sql.identifierCase, client.identifierCase)
     for (const [target, mode] of [['', 'service'], ['ORCLPDB1', 'service'], ['ORCL', 'sid'], ['bad)(SID=x', 'sid']]) {
       const rejected = fn => { try { fn(target, mode); return false } catch { return true } }
       assert.equal(rejected(host.connection.validateTarget), rejected((database,oracleMode)=>client.connection.validateConnectionTarget(database,{oracleMode,tenant:'tenant',username:'user'})))
@@ -106,6 +108,9 @@ test('each provider owns catalog failure, readonly retry, and uncertain DDL clas
   assert.equal(oracle.maintenance.isUncertainDdlError({ code: 'ORA-02293' }), false)
 })
 
+// 派生方言允许复用其父方言的实现；其余跨源引用一律禁止。
+const DERIVED_FROM = new Map([['oceanbase-oracle', 'oracle'], ['oceanbase-mysql', 'mysql']])
+
 test('provider source trees do not import one another or leak driver code to client descriptors', () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
   for (const id of registeredDataSources()) {
@@ -113,8 +118,12 @@ test('provider source trees do not import one another or leak driver code to cli
     for (const entry of readdirSync(dir)) {
       if (!/\.(?:mjs|ts)$/.test(entry)) continue
       const source = readFileSync(resolve(dir, entry), 'utf8')
-      const other = id === 'mysql' ? 'oracle' : 'mysql'
-      assert.doesNotMatch(source, new RegExp(`(?:from|import\\()\\s*['\"](?:\\.\\./)+${other}/`))
+      for (const other of registeredDataSources()) {
+        if (other === id || DERIVED_FROM.get(id) === other) continue
+        const escaped = other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        // 同时覆盖 `from '...'`、`import('...')` 与无绑定的 `import '...'` 三种写法。
+        assert.doesNotMatch(source, new RegExp(`(?:from|import)\\s*\\(?\\s*['\"](?:\\.\\./)+${escaped}/`), `${id} 不得引用 ${other} 的实现`)
+      }
     }
     const client = readFileSync(resolve(root, 'shared/data-sources', `${id}.ts`), 'utf8')
     assert.doesNotMatch(client, /mysql2|oracledb|node:|src\/host/)

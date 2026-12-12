@@ -40,13 +40,33 @@ export interface ConnectionRecoveryHost {
   assertAttempt(id: string, attempt: ConnectionAttempt, epoch: number): void
 }
 
+/** 共享载体末位释放后的空闲保活时长：重连不必重付驱动加载（Redis 约 1.1 秒）。 */
+const DEFAULT_SHARED_IDLE_MS = 5 * 60_000
+
 export class ConnectionRecovery {
   readonly carriers = new Map<Worker, boolean>()
   readonly shutdowns = new WeakMap<Worker, Promise<void>>()
   readonly workerReleases = new WeakMap<Worker, Map<string, Promise<void>>>()
 
   private readonly host: ConnectionRecoveryHost
-  constructor(host: ConnectionRecoveryHost) { this.host = host }
+  private readonly sharedIdleMs: number
+  /** 共享载体空闲保活：只销毁桶、保留线程；超时或线程退出后整体回收。 */
+  private readonly idleShared = new Map<Worker, { timer: ReturnType<typeof setTimeout>; forget: () => void }>()
+  constructor(host: ConnectionRecoveryHost, options: { sharedIdleMs?: number } = {}) {
+    this.host = host
+    this.sharedIdleMs = Math.max(0, options.sharedIdleMs ?? DEFAULT_SHARED_IDLE_MS)
+  }
+
+  /** 有新桶加入空闲载体：撤销保活计时并把线程重新计入进程存活。 */
+  clearSharedIdle(worker: Worker): void {
+    const held = this.idleShared.get(worker)
+    if (!held) return
+    this.idleShared.delete(worker)
+    clearTimeout(held.timer)
+    worker.off('exit', held.forget)
+    worker.off('error', held.forget)
+    worker.ref?.()
+  }
 
   applyResource(entry: Entry, resource: import('../shared/worker-protocol.ts').ResourceState): void {
     const previous = entry.connection.resources || []
@@ -224,12 +244,50 @@ export class ConnectionRecovery {
         worker.postMessage({ requestId: `release-${connectionId}`, action: 'shutdown', connectionId })
         return
       }
-      this.host.sharedWorkers.delete(sharedKey)
-      await this.shutdown(worker, cooperative ?? this.carriers.get(worker))
+      // 末位释放：只销毁本连接桶，线程进入空闲保活，下一次连接直接复用。
+      this.#holdSharedIdle(sharedKey, worker, connectionId, cooperative ?? this.carriers.get(worker))
     })()
     releases.set(connectionId, task)
     task.catch(() => { if (releases!.get(connectionId) === task) releases!.delete(connectionId) })
     return task
+  }
+  /**
+   * 末位连接释放后的共享载体处理：先关本连接的桶（凭据与物理连接必须释放），线程留作空闲复用。
+   * 超过保活时长或线程自行退出即整体回收；保活期间线程 unref，不阻塞宿主退出。
+   */
+  #holdSharedIdle(sharedKey: string, worker: Worker, connectionId: string, cooperative?: boolean): void {
+    if (this.host.closed) {
+      this.host.sharedWorkers.delete(sharedKey)
+      void this.shutdown(worker, cooperative)
+      return
+    }
+    this.clearSharedIdle(worker)
+    let forget: () => void
+    const timer = setTimeout(() => { this.#forgetIdleShared(sharedKey, worker); void this.shutdown(worker, cooperative) }, this.sharedIdleMs)
+    timer.unref?.()
+    forget = () => this.#forgetIdleShared(sharedKey, worker)
+    this.idleShared.set(worker, { timer, forget })
+    worker.once('exit', forget)
+    worker.once('error', forget)
+    worker.unref?.()
+    try {
+      worker.postMessage({ requestId: `release-${connectionId}`, action: 'shutdown', connectionId })
+    } catch {
+      // 载体已不可用：不留死条目，避免下一次连接接手一个已退出的线程。
+      this.#forgetIdleShared(sharedKey, worker)
+      void this.shutdown(worker, cooperative)
+    }
+  }
+  #forgetIdleShared(sharedKey: string, worker: Worker): void {
+    const held = this.idleShared.get(worker)
+    if (held) {
+      this.idleShared.delete(worker)
+      clearTimeout(held.timer)
+      worker.off('exit', held.forget)
+      worker.off('error', held.forget)
+    }
+    const shared = this.host.sharedWorkers.get(sharedKey)
+    if (shared?.worker === worker) this.host.sharedWorkers.delete(sharedKey)
   }
   shutdown(worker:Worker, cooperative = this.carriers.get(worker)):Promise<void> {
     const existing=this.shutdowns.get(worker)

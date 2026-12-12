@@ -39,9 +39,10 @@ export function stripLeadingComments(text: string): string {
   }
 }
 
-const READ_ONLY_HEAD = /^\s*(?:\(\s*)?(select|show|describe|desc|explain|help|values|table)\b/i
+const READ_ONLY_HEAD = /^\s*(?:\(\s*)?(select|show|describe|desc|explain|help|values|table|pragma)\b/i
 // select 家族里真正会写盘/加锁的形态：INTO OUTFILE/DUMPFILE、FOR UPDATE/SHARE。
-const READ_ONLY_ESCAPES = /\binto\s+(?:out|dump)file\b|\bfor\s+(?:update|share)\b/i
+// SQLite 的 PRAGMA 读也是只读；带赋值或会写统计/页的形态按写入处理。
+const READ_ONLY_ESCAPES = /\binto\s+(?:out|dump)file\b|\bfor\s+(?:update|share)\b|\bpragma\s+[\w."`[\]]+\s*=|\bpragma\s+(?:optimize|incremental_vacuum|wal_checkpoint)\b/i
 
 /**
  * 只读锁专用的前导注释剥离：`/*!` / `/*M!` 是会被数据库执行的版本注释，

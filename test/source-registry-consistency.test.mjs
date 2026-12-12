@@ -13,8 +13,12 @@ const RUNTIME_FIELDS = ['id', 'workerEntry', 'requiresPassword', 'actions', 'doc
 
 const sources = [
   ['mysql', () => getSqlDataSource('mysql')],
+  ['oceanbase-mysql', () => getSqlDataSource('oceanbase-mysql')],
   ['oracle', () => getSqlDataSource('oracle')],
   ['oceanbase-oracle', () => getSqlDataSource('oceanbase-oracle')],
+  ['sqlite', () => getSqlDataSource('sqlite')],
+  ['sqlserver', () => getSqlDataSource('sqlserver')],
+  ['postgresql', () => getSqlDataSource('postgresql')],
   ['redis', () => getRedisDataSource('redis')],
 ]
 
@@ -35,7 +39,7 @@ test('两套注册层的注册 id 集合一致', () => {
   const providerIds = [...registeredSqlDataSources(), 'redis']
   const moduleProviderIds = hostModules.ids().filter(id => ['sql', 'redis'].includes(hostModules.get(id).family))
   assert.deepEqual(new Set(providerIds), new Set(moduleProviderIds), 'Provider 注册表与 hostModules 的 SQL/Redis 注册集合不一致')
-  assert.deepEqual([...registeredSqlDataSources()], ['mysql', 'oracle', 'oceanbase-oracle'], 'SQL Provider 注册表应包含三个 SQL 来源')
+  assert.deepEqual([...registeredSqlDataSources()], ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql'], 'SQL Provider 注册表应包含七个 SQL 来源')
   assert.deepEqual(hostModules.ids().filter(id => !providerIds.includes(id)), ['kafka', 'nacos'], '没有 .mjs Provider 的来源应恰好是 kafka/nacos')
   for (const id of ['kafka', 'nacos']) assert.throws(() => getSqlDataSource(id), /不是 SQL 数据源/, `${id} 不应进入 SQL 注册表`)
 })
@@ -53,11 +57,11 @@ test('两套注册层共享同一份 runtime 声明（对象引用一致）', ()
 
 test('每个来源的 runtime 只在 runtime.mjs 声明一次', () => {
   const read = file => readFileSync(new URL(`../src/host/data-sources/${file}`, import.meta.url), 'utf8')
-  for (const id of ['mysql', 'oracle', 'redis', 'kafka', 'nacos']) {
+  for (const id of ['mysql', 'oceanbase-mysql', 'oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis', 'kafka', 'nacos']) {
     assert.match(read(`${id}/module.ts`), /from ['"]\.\/runtime\.mjs['"]/, `${id}/module.ts 必须复用 ./runtime.mjs 的 runtime 声明`)
     assert.doesNotMatch(read(`${id}/module.ts`), /workerEntry:\s*['"]/, `${id}/module.ts 不得自带 runtime 字面量`)
   }
-  for (const id of ['mysql', 'oracle', 'redis']) {
+  for (const id of ['mysql', 'oceanbase-mysql', 'oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis']) {
     assert.match(read(`${id}/index.mjs`), /from ['"]\.\/runtime\.mjs['"]/, `${id}/index.mjs 必须复用 ./runtime.mjs 的 runtime 声明`)
     assert.doesNotMatch(read(`${id}/index.mjs`), /workerEntry:\s*['"]/, `${id}/index.mjs 不得自带 runtime 字面量`)
   }
