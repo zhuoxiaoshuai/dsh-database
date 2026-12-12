@@ -7,37 +7,37 @@
 <style>
   /* ===== token：中性蓝灰语义色（与程序 theme-tokens.ts 同步）；刻度按参考图实测值 ===== */
   :root{
-    --db-bg:#F6F8FA; --db-panel:#FFFFFF; --db-surface:#FFFFFF; --db-nav:#E8EEF4;
-    --db-hover:#EDF2F7; --db-tree-sel:#EAF1FD; --db-row-sel:#EAF1FD;
-    --db-text:#283546; --db-muted:#5F6B78; --db-placeholder:#7C8896;
+    --db-bg:#F5F7FA; --db-panel:#FFFFFF; --db-surface:#FBFCFE; --db-nav:#EEF2F7;
+    --db-hover:#F1F5FA; --db-tree-sel:#E1EBFB; --db-row-sel:#E1EBFB;
+    --db-text:#1B242E; --db-muted:#55616E; --db-placeholder:#66727F;
     /* 网格线独立 token（F1）：比 --db-line 深一档、比 --db-line-strong 浅一档。
        浅 #CFD8E3 vs 白 = 1.44:1（--db-line 1.36:1）；只给结果网格四向单元格线用，不用于面板分隔。 */
-    --db-line:#D7DEE7; --db-line-strong:#B9C4D2; --db-grid-line:#CFD8E3;
-    --db-accent:#2563EB; --db-accent-hover:#1D4ED8; --db-on-accent:#FFFFFF; --db-tint:#E6EEFC;
+    --db-line:#E2E8EF; --db-line-strong:#C9D4DF; --db-grid-line:#E7EDF3;
+    --db-accent:#2563EB; --db-accent-hover:#1D4ED8; --db-on-accent:#FFFFFF; --db-tint:#E7EFFC;
     --db-ok:#1F7A45; --db-ok-tint:#E6F2EA;
     --db-warn:#9A4A08; --db-warn-tint:#F7EDE1;
     --db-error:#B42318; --db-error-tint:#FBE9E7;
     --db-info:#1A5FA8; --db-info-tint:#E7F0FA;
     --db-sql-keyword:#1D4ED8; --db-sql-string:#1F7A45; --db-sql-number:#B45309;
-    --db-shadow:0 6px 22px #10182814; --db-shadow-soft:0 1px 3px #1018280A;
+    --db-shadow:0 10px 28px #0F172A14; --db-shadow-soft:0 1px 2px #0F172A10;
     /* 刻度：与参考图实测对齐 */
     /* 页签条与页签本体统一 26 满高（Navicat 实测页签带本体 26，底 1px 线含在 26 内）。 */
-    --h-app:36px; --h-strip:26px; --h-status:21px;
-    --h-tab:26px; --h-rsub:25px; --h-rhead:27px; --h-ctl:25px;
-    --row-grid:23px; --row-tree:20px;
+    --h-app:36px; --h-strip:38px; --h-status:24px;
+    --h-tab:38px; --h-rsub:35px; --h-rhead:30px; --h-ctl:26px;
+    --row-grid:27px; --row-tree:28px;
     --indent:14px; --twist:14px;
     --r:3px; --r-float:2px; --r-board:6px;
     --f-ui:"Inter","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
     --f-mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,"Liberation Mono",monospace;
   }
   html[data-theme="dark"]{
-    --db-bg:#171C24; --db-panel:#22272F; --db-surface:#272D36; --db-nav:#2C323B;
-    --db-hover:#343B46; --db-tree-sel:#2F3E56; --db-row-sel:#2F3E56;
-    --db-text:#FFFFFF; --db-muted:#D7DEE8; --db-placeholder:#C4CEDB;
+    --db-bg:#14181E; --db-panel:#1D222A; --db-surface:#232A33; --db-nav:#222831;
+    --db-hover:#2A313B; --db-tree-sel:#2F4160; --db-row-sel:#2F4160;
+    --db-text:#F3F6FA; --db-muted:#B7C1CD; --db-placeholder:#8A96A3;
     /* 深色配对值： #4B545F vs 面板 #22272F = 1.95:1（--db-line #414954 为 1.65:1），
        可辨识度高于现有深色档 --db-line，满足 F1「不低于 --db-line 深色档」要求。 */
-    --db-line:#414954; --db-line-strong:#616B79; --db-grid-line:#4B545F;
-    --db-accent:#6BAAFF; --db-accent-hover:#8CBEFF; --db-on-accent:#131820; --db-tint:#2A3A50;
+    --db-line:#333B45; --db-line-strong:#4A5460; --db-grid-line:#2C333C;
+    --db-accent:#6BAAFF; --db-accent-hover:#8CBEFF; --db-on-accent:#131820; --db-tint:#25344A;
     --db-ok:#7BDD8A; --db-ok-tint:#1F3A28;
     --db-warn:#F0B75E; --db-warn-tint:#453821;
     --db-error:#FFB4A9; --db-error-tint:#452828;

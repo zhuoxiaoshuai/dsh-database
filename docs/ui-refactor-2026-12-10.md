@@ -116,3 +116,202 @@ L1 的验收标准建议写成硬条件：**同尺寸截图 sha256 一致**（�
 - `artifacts/ui-audit-2026-12-10/css-stats.mjs` — 本文件所有样式层数字的来源
 - `design/final/` — 未落地的 Inkline 设计系统（10 页 + tokens + 规则）
 - 相关既有文档：`docs/workbench-theme.md`、`docs/frontend-ui-components.md`、`design/impl-map.md`
+
+## 八、v3 落地记录（2026-12-11）
+
+按 `design/mockup-2026-12-10/workbench.html` 实施，分 6 批完成，视觉与契约同步迁移。
+
+**改了哪些视觉**
+
+| 项 | 改前 | 改后 |
+| --- | --- | --- |
+| 控件 / 行内 / 条控件 | 25 / 24 / 26 | 26 / 26 / 28 |
+| 表格行 / 表头 | 23 / 27 | 27 / 30 |
+| 页签条 / 结果页签 | 26 / 24 | 38 / 35（结果头 36） |
+| 状态栏 | 21 / 12px | 24 / 11px，右侧读数右对齐 |
+| 字阶 | 12 单档 | 13（界面）/ 12（数据）/ 11（元信息） |
+| 圆角 | 3 / 6 / 2 | 6 / 8 / 10 |
+| 侧栏默认宽 | 180（外框 201） | 236（外框 257） |
+| 连接树行 / 连接行 | 20 / 38 | 28 / 46（名称 13 + 方言库 11） |
+| SQL 默认分栏 | 50:50 | 38:62 |
+| 浅色中性色 | #F6F8FA / #E8EEF4 / #D7DEE7 / #283546 | #F5F7FA / #EEF2F7 / #E2E8EF / #1B242E |
+| 深色底 / 面板 | #171C24 / #22272F | #14181E / #1D222A |
+
+行号色取 `#66727F`（不是设计稿的 `#7C8896`）：后者白底 3.61:1 低于 AA，前者 4.93:1。
+
+**契约跟着改了哪些**
+
+- 新增 `scripts/lib/ui-contract.mjs`：尺寸与语义色的唯一真源，`m06/m09/m14`、`ui-region-acceptance`、`plugin-ui-acceptance`、`region-ga03/ga04/ga12-13` 改为 import，不再各自内联 26/21/180/38 与 `rgb(...)`。
+- `style-gate-metrics.mjs`：表头上限 27 → 30；删两条已失效的高度豁免（17px 命令条、20px 树节点）；新增 11px 具名豁免两处（`.db-tree-conn-meta`、`.db-shell-status`）；页签项与表头排序按钮列为行类控件（满高不吃 28 上限）。
+- `.trae/documents/ui-redesign-main-v2.html` 的 token 与刻度块同步到新值（本机验收运行时读它，`.trae` 不入库，交付真源仍是入库文件）。
+
+**顺手修掉的三处真缺陷**（行 23 → 27 后暴露）
+
+1. `.db-resource-badge` 继承单元格行高，边框把行顶到 29–30 → 徽章自定 18px。
+2. 表格单元格内的 28 高主按钮把行顶到 29 → 行内动作按钮按 26 收口。
+3. 知识库版本角标是 inline + 边框，把行盒撑到 29 → 改 inline-flex 定高 14。
+
+**验证**
+
+- `npm run test:style-gate` PASS，0 项不达标（2080 容器 / 1045 控件 / 3295 文本 / 336 行 / 368 表头 / 776 对比度）。
+- `npm run style:build:check` PASS；`npm run typecheck` PASS。
+- 真实组件夹具 5 屏重渲染：`artifacts/ui-audit-2026-12-10/shots/`。
+- 环境性红（与本次改动无关，改动前即存在）：`test:region` 的 GA-02 夹具报 `[aria-label="SQL 编辑器"]` 匹配到 2 个元素；`test:theme-ui` 等 kafka 行超时。两处都在断言之前失败，不涉及数值口径。
+
+## 九、与设计稿的差异清单（v3 收尾）
+
+设计稿 `design/mockup-2026-12-10/workbench.html` 里有、产品**不落地**的元素，逐条给出原因与替代：
+
+| 设计元素 | 不落地原因 | 替代 |
+| --- | --- | --- |
+| 状态 pill（Ok/Warn/Error 圆点+文案） | 产品无「单元格类型渲染器」，行数据不携带语义；硬渲染会误导 | 保留 `--db-ok/warn/error` 徽标体系 |
+| 表头类型后缀（varchar(120) 这类） | 快照未下发列类型 | 列宽提示交给列头 tooltip |
+| 连接首字母色块 | 连接名首位不构成稳定标识，且引入第二套配色 | 连接行用「已连接点 + 名称 13px + 方言/库 11px」 |
+| kbd 徽章（⌘⏎） | 产品是 Ctrl/Cmd+Enter，且宿主平台判定要运行时拿；写死会错 | 保留 tooltip 中的快捷键说明 |
+| 命令条「执行计划」 | 源码无该动作，只有「解释」 | 保留「解释」，「运行全部」用图标 |
+| 命令条「收藏」 | 产品对应能力是「保存到查询」，另有 `收藏` 语义缺口 | 保存按钮 |
+| 状态栏左侧「默认库」 | `pages.status` 已经是 `库 · 连接 · 表 · 成功数 · 影响行数 · 耗时` 的整串，拆分会牵动 12 个页面的 status 拼装 | 整串右对齐 + `tabular-nums` |
+| 760px 断点 | 现有容器档位是 1024 / 640，再插一档会与容器查询打架 | 复用 1024 / 640 |
+
+**已知与设计稿的 1px 级偏差**
+
+- 表格行高 27（设计 28）：知识库「查询」表在 28 时行盒 29 越闸门上限，取 27 后该行 28，闸门留 1px 余量。
+- 结果集页签字号 13（设计 12.5）：v3 字阶只保留 13/12/11 三档，12.5 归到 13。
+- 行号色 `#66727F`（设计 `#7C8896`）：后者白底 3.61:1 未达 AA。
+- 命令条窄档左内距 8（设计 `padding-inline:8px`，已一致）；主按钮 28（设计 44 高条内主按钮同高）。
+
+**验收口径已跟着改的地方**
+
+- `m06` 结果头期望改为 `UI.resultHead`（36），不再从 `.trae` 读 `--h-rsub`。
+- `m09` 页签内边距/间距改为 `UI.tabs.padX / gap`（10 / 2）。
+- `GA-04` 命令条内边距 10/8、控件间距 6/6，来源改指新设计稿。
+- `m14` 刻度全部来自 `UI`；`style-gate` 删掉四条 20px 图标豁免与一条 10px 标题豁免（已无命中对象）。
+
+**窄档的形态差异（设计稿 vs 产品）**
+
+设计稿 `v2-03-narrow.png` 是「编辑区 + 结果区上下堆叠」。产品在 ≤640 走紧凑视图：`编辑 | 结果` 互斥显示，结果区可收起（收起后只留 24px 的「展开结果」条）。这是既有交互，v3 没有改动它，只统一了条高与字号；截图 `05-narrow-light.png` 拍的就是收起态。
+
+**顺手修掉的一个真实漏画缺陷**
+
+关闭状态下的侧栏抽屉用 `visibility:hidden` 藏，但 `@media(hover:none)` 给 `.db-tree-pick` 强制 `visibility:visible`（后代可以反超祖先），于是 16px 原生复选框漏画到命令条左上角，压住「运行」按钮。触屏/无 hover 的窄档必现。三处同型抽屉（连接栏、知识模板栏、详情栏）统一补 `clip-path` 关闭态裁剪：`inset(0 100% 0 0)` / 右侧 `inset(0 0 0 100%)`。
+
+## 十、v3.1 反馈修正（2026-12-11）
+
+**1. 侧栏连接行过大、与正文不协调**
+
+连接栏原本沿用旧版密度，在 236px 宽度下每行 46px、名称 14/20、元信息 12/18，搜索框 30px，观感上比右侧命令条（28px）和表行（27px）都"粗"，左右两侧不在一个刻度上。本次按正文刻度重排：
+
+| 元素 | 改前 | 改后 |
+| --- | --- | --- |
+| 连接行高 | 46 | 40 |
+| 连接名 | 14/20 | 13/16 |
+| 元信息 | 12/18 | 11/14 |
+| 抽屉搜索框 | 30 | 26 |
+
+同步写进契约 `UI.sidebar.connRow = 40`、`UI.sidebar.search = 26`，`region-ga03` 的 `GA02-L3` 期望值随之改为 40，不再手写数字。改后 `test:style-gate` 全量 PASS（39 个页面 / 3 档宽度 / 0 项不达标）。
+
+**2. 中文"乱码"结论：截图链路伪影，非产品缺陷**
+
+用户看到的中文发虚、重影，经逐项排除为**截图渲染链问题**，产品代码与编码均正常：
+
+- 编码：`style.css` / `style-css.ts` / `theme.css` / `theme-tokens.ts` / `docs/*.md` / `ui-contract.mjs` 全部 U+FFFD 计数为 0，CJK 计数正常，严格 UTF-8 解码通过，无 BOM 差异。
+- 样式：曾怀疑激活页签的 `text-shadow: 0 0 .35px currentColor` 在 DPR2 下被放大成 0.7px 灰影，已删除该声明；删除后重影未消失，排除。
+- 过渡/动画：截图前冻结 `transition`/`animation` 并等双 rAF + 250ms；同状态连拍两张逐像素 `diff = 0`，排除残影。
+- DOM：导出 `.db-task-strip` 与 `.db-task-label` 的位置，页签条唯一、标签唯一（`对象 / AI / MySQL · local` 各一处），排除重复渲染与伪元素叠加。
+
+真正原因是 1x 截图（`deviceScaleFactor: 1`）配合 LCD 次像素抗锯齿，中文字形在 12–13px 上被压成一像素宽的竖笔，放大查看即成"重影 / 空心双线"。截图夹具改为 `deviceScaleFactor: 2` + `--disable-lcd-text --force-color-profile=srgb --font-render-hinting=none`，并等 `document.fonts.ready`。重拍后中文笔画清晰，`05-narrow-light.png` 与 `03-result-light.png` 均为 2x 原图。
+
+**回归**
+
+`npm run style:build:check` 通过；`test:style-gate` PASS；`verify:m14` 无新红；`verify:m09` 仅剩改动前既有的 F3 / F13。
+
+### v3.2 二轮修正（2026-12-11）
+
+1. **中文「乱码」的真正根因：伪粗体合成。** 微软雅黑在 Windows 上只有 400 / 700 两档真字重，界面里大量 `font-weight:500 / 560 / 650` 会让 DirectWrite 做合成加粗（fake bold），笔画互相叠加，13px 中文就呈"重影、空心双线"，肉眼即"乱码"。此前的排查（编码、text-shadow、残影、DOM 重复）之所以都排除不掉，是因为 headless Skia 截图的合成路径与 Electron 的 DirectWrite 不同——截图里看不出来。修法：`.db-workbench` 加 `font-synthesis:none`，中间字重自动回落到最近的真字重；字体栈里 `"Microsoft YaHei UI"` 提到 `"Microsoft YaHei"` 之前。
+
+2. **侧栏继续收**：连接行 40 → 34（相对最初的 46 少 26%），名称 13px/15、元信息 11px/13、行内 padding 3/8、两行之间 gap 归零；抽屉搜索 26 → 24；侧栏工具栏与分组标题内边距 6 → 4；树内多选复选框 16 → 13px（全局 16px 规则在 34px 行里视觉过重）。连接名改为单行：`flex:0 1 auto` + `min-width:0` + `nowrap` + `ellipsis`，过长即省略，永不换行。契约同步 `UI.sidebar.connRow = 34`、`search = 24`。
+
+3. **出图改为 1:1 裁剪**：整页 2x 图（2880×1800）在聊天窗里会被等比缩到几百像素宽，13px 中文缩成 4px 必然糊成一片。新增 `crop-sidebar / crop-tabs / crop-result` 三张按 2x 像素 1:1 裁出的局部图，不做缩放。
+
+4. **验证**：`style:build:check`、`test:style-gate` PASS（0 项不达标）；`verify:m14` failed=0。产物 `dsh-db-suite-1.0.5.tgz`（版本号 1.0.4 → 1.0.5，避免 pnpm 按旧版本命中缓存）。
+
+## 十一、v3.3 结果区底带重构（2026-12-12）
+
+用户原始反馈：「这部分也重构一下太乱了，并且大小不和谐美观」，随后追加「点击详情这还有个莫名的蓝线」「行页那些都重复了，不用那么多字，能看懂就行」。三处一起改。
+
+**1. 三块底带统一刻度**
+
+改前三块各自为政：查找条按钮 19×19、条件文字 10px；字段详情头 25px 高却塞 26px 控件（控件比容器高 1px，整行顶边）；结果页脚 25px 高但分页按钮 14px 字。这是「大小不和谐」的来源。
+
+| 区域 | 条高 | 控件高 | 字号 | 间距 |
+| --- | --- | --- | --- | --- |
+| 查找条 | 32 | 24 | 12（原 10–19） | 6 |
+| 字段详情头 | 34 | 24 | 12（只读注脚 11） | 6 + 分组竖线 |
+| 结果页脚 | 28 | 24 | 12（原 14） | 6 / 8 |
+
+字段详情头用局部变量 `--db-inline-height:24px` 收口本区控件，不影响工作台其它区域；右侧动作组前加 1px 竖线，把「视图/选项」与「应用到单元格」分开。查找条的上一条/下一条收成一组（两枚 24 格之间 −4），不再与关闭钮同间距。
+
+**2. 「莫名的蓝线」根因：全局 focus-visible 描边**
+
+详情正文 `<pre tabIndex={0}>` 与编辑 `<textarea>` 会命中全局规则 `:where(.db-workbench) :where([tabindex="0"]):focus-visible{outline:2px solid accent;outline-offset:2px}`。容器 `overflow:hidden` 把四周描边裁掉，只剩正文上沿那一条 2px 蓝线，看起来就是「详情头下面多出一条横贯全宽的蓝线」。修法：详情内正文/编辑框的焦点提示改为内侧 1px `--db-line-strong`，不外扩、不与边框叠成双线。
+
+**3. 文案去重**
+
+页脚原来同一件事说三遍：摘要 `本页 1 行 · 第 1 页 · 8 ms`、分页器 `第 1 页 · 每页 500 行`、状态栏 `… 8 ms`。改为：
+
+- 摘要只报行数：分页 `本页 N 行`，非分页 `共 N 行`
+- 页号交给分页器（`第 X 页 · 每页 500 行` 保留）
+- 耗时只留状态栏
+
+`scripts/sql-workspace-ui-acceptance.mjs` 的 `paged summary reports…` 断言相应从 `/本页 1 行 · 第 1 页/` 放宽为 `/本页 1 行/`（页号仍由下一条 `pager states the page size` 断言覆盖，未降低标准）。
+
+**4. 验证**
+
+- `style:build:check` 通过；`test:style-gate` PASS（32 页 / 3 档 / 0 项不达标）。
+- 夹具新增 `06-detail-light.png` 场景（选中单元格 → 展开详情 → Ctrl+F 开查找条），实测：`searchSlot 32 / searchBar 32 / searchBtn 24 / searchInput 24 / detailHead 34 / detailToggle 24 / detailSearch 24 / detailPrimary 24 / foot 28`。
+- **未出包**：`npm run build` 仍被 `src/host/data-sources/sqlite/`（未跟踪目录）的 Host 边界校验拦截，`lib/` 为空，本轮改动只存在于源码，等 sqlite 接入收尾后一并出包。
+
+## 十二、v3.4 查找条默认收起 + 详情动作图标化（2026-12-12）
+
+**1. 查找条不再常驻**
+
+原来 `searchOpen` 初始为 `true`，结果区下方恒占 32px。改为默认 `false`，两个入口：页脚新增「查找」图标按钮（`aria-label="查找"`）、以及原有 `Ctrl+F`（窗口捕获阶段接管，仍在结果区内才生效）。开关状态提升到 `sql-workspace-tab`（`resultSearchOpen`），经新的可选 props `searchOpen` / `onSearchOpenChange` 传给 `QueryResultGrid`，按钮与快捷键共用同一份状态；未传时网格自管，其它调用点行为不变。
+
+`query-result-grid` 的打开聚焦 effect 从「只在 `pendingSearchFocus` 时聚焦」改为「任何方式打开都聚焦输入框」，避免按钮打开后还要再点一次。
+
+**2. 「应用到单元格」降为图标**
+
+文字按钮在 9 个控件的行里视觉过重。改为与其它动作同档的 24×24 图标（Check，accent 描边），`title` / `aria-label` 保留「应用到单元格」。功能未变——它仍是 `onDetailApply` 的唯一入口（已存在行走 `commitCell`，新增行写入 `draftRows` 后由页脚 ✓ 保存）；页脚的对勾是「保存整行草稿」，两者语义不同，不能互相替代。
+
+**3. 「换行」从复选框改图标开关**
+
+`<label><input type="checkbox">换行</label>` 换成 `aria-pressed` 的图标按钮（`WrapText`），默认**不选中**（`wrap` 初值 `true → false`，与单元格里"单行 + 横向滚动"的观感一致），选中态走 `--db-tint` 底 + accent 字。`title` 写明用途：「自动换行：长文本折行显示 / 单行显示、可横向滚动」。
+
+**4. 验证**
+
+`npm run typecheck` 通过；`npm run style:build:check` 通过；`test:style-gate` PASS（0 项不达标）。夹具改从页脚按钮打开查找条，新增 `crop-default-foot.png` 证明默认态不再占查找条高度。
+
+## 十三、v3.5 查找改右上浮层（2026-12-12）
+
+**1. 从横带改为浮层**
+
+上一版把查找条压在网格与页脚之间，仍占 32px 高度、常驻一条边框，和「默认不显示」的诉求相反。本轮改为：
+
+- `searchOpen` 初值 `false`；结果头右侧「查找」按钮开合（`setResultSearchOpen(open => !open)`，带 `data-db-action="grid-search"`），`Ctrl+F` 同样可开。
+- `query-result-grid.tsx` 删掉 `createPortal` + 槽位（`searchSlotRef` / `slot`），改为在 `.db-query-result-grid` 内直接渲染 `<div className="db-grid-search-popover" role="dialog" aria-label="结果内查找">`；容器加 `position:relative`。
+- 新增「点面板外部收起」：`pointerdown` 监听，豁免浮层自身与 `[data-db-action="grid-search"]`；Esc 仍走条内 `onClose()`。
+
+**2. 浮层内的排布**
+
+宽 `min(340px, 100% - 16px)`、贴网格右上（`top:3px; right:8px`）、`padding:3px 6px`、`--db-radius-overlay` + `--db-shadow`，总高 34——只压住表头右段，不占布局高度。
+
+行内顺序按设计稿合并为：**输入框（左内嵌放大镜、右内嵌命中数 `0/0`）→ 上一条 → 下一条 → 关闭 → 竖线 → 查找条件**。命中计数从独立列移进输入框（绝对定位 `right:8px`、`pointer-events:none`），条件项由文字按钮压成 29×24 图标钮（`ListFilter` + `ChevronDown`，文案转视觉隐藏类 + `title`），用 1px 竖线与主操作分组，和结果头 / 详情头动作组同一套语言。
+
+**3. 同轮修复**
+
+- **「莫名蓝线」**：详情正文 `<pre tabindex="0">` 与 `<textarea>` 命中全局 `:where(.db-workbench) :where([tabindex="0"]):focus-visible{outline:2px solid accent}`，容器 `overflow:hidden` 裁掉四周、只剩上沿一条 2px 蓝线。改为内侧 1px `--db-line-strong`（`inset` 描边，不再被裁），`detailOutline` 实测为 `null`。
+- **页脚文案去重**：`sql-result-foot.tsx` 的 summary 只报行数（`本页 N 行` / `共 N 行[ · 已截断]`），页号归分页器、耗时归状态栏；`scripts/sql-workspace-ui-acceptance.mjs:978` 断言同步放宽为 `/本页 1 行/`。
+
+**4. 验证**
+
+`npm run typecheck` 通过；`npm run style:build` 已重建（`style-css.ts` 290373 bytes）；`test:style-gate` PASS（32 页 × 720/560/400，0 项不达标）；夹具实测 `searchSlot 0 / searchBar 28 / searchBtn 24 / searchInput 24 / detailHead 34 / foot 28`，`crop-search-popover.png` 与 `06-detail-light.png` 已重出。

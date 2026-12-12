@@ -28,6 +28,8 @@
 
 `npm run test:public-ui` 使用真实客户端组件检查保存经验、结构维护、资源筛选、连接表单、Redis / Nacos 新增窗口及公共菜单。覆盖浅深色、420 / 768 / 1200px、嵌套关闭、焦点返回、禁用说明、完整临时配色与重复确认。
 
+连接表单的字段排布、文案与折叠规则见 [connection-form-spec.md](connection-form-spec.md)，几何与结构断言由 `npm run test:connection-form` 固定。**改这个弹窗的列模型、导入位置、必填顺序、弹窗高度或密码复用前，先读根 [AGENTS.md](../AGENTS.md) §0 的六条硬规范**——它们是用户裁决，回退会被验收脚本判失败。
+
 结合 `test:plugin-ui`、`test:theme-ui`、`test:sql-workspace`、`test:grid-copy` 和来源验收检查具体页面。执行边界与工作区竞态仍需独立回归。受控桥接证据不能代替真实服务或已安装 Desktop，未执行项目标记 `NOT_RUN`。
 
 本轮日志、结果与截图位于 `artifacts/ui/public-components/`。历史门禁结果带日期保留，当前门禁以本轮报告为准。
