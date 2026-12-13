@@ -236,6 +236,10 @@ export function useSqlTabKnowledge(state: KnowledgeState) {
     if (!active) return
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        // Ctrl+S 是宿主也在用的键：焦点不在本工作台时不能吞掉（宿主的保存/浏览器行为归宿主）。
+        const focus = document.activeElement
+        const inWorkbench = !focus || focus === document.body || (focus instanceof Element && !!focus.closest('.db-workbench'))
+        if (!inWorkbench) return
         event.preventDefault()
         if (!sql.trim()) { onStatus({ failed: true, message: '没有可保存的 SQL' }); return }
         if (saveBusy || unavailable) return

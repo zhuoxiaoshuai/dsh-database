@@ -70,7 +70,7 @@ export function SqlToolbarSchemaTable({
       ariaLabel="切换数据库"
       className="db-schema-picker"
       menuWidth={186}
-      keysHint={`${schemaOptions.length} 个库 · 输入可过滤`}
+      openOnHover
       leadingIcon={widePickerIcons ? <Database className="db-picker-icon" size={11} aria-hidden="true" /> : undefined}
       trailingIcon={pickerCaret}
     />
@@ -82,7 +82,7 @@ export function SqlToolbarSchemaTable({
       ariaLabel="选择表结构"
       className="db-table-picker"
       menuWidth={186}
-      keysHint="随库加载 · 可搜索"
+      openOnHover
       emptyLabel="不显示表结构"
       loading={tablesLoading}
       onOpen={() => loadTables(tableNames.length === 0)}

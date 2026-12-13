@@ -551,6 +551,28 @@ test('SQL 源侧页签条: should 不重复渲染对象列表页签 when 工作�
 
 // 内层页签条已整体移除（改用工作台级唯一页签条），原「内层条无条件排除对象列表」用例随之作废。
 
+test('SQL 对象页签: should 各按自己连接渲染 when 两个连接存在同名表', async () => {
+  const runtime = hookRuntime()
+  const probes = { ObjectHome: function ObjectHome() {}, QueriesPage: function QueriesPage() {}, ObjectWorkspace: function ObjectWorkspace() {} }
+  const { useSqlWorkspaceBindings } = await loadSqlBindings(runtime, probes)
+  const a = { id: 'A', name: '订单库', dialect: 'mysql', generation: 'g1', live: true, environment: 'sit', workbench: { schema: 'app' } }
+  const b = { id: 'B', name: '报表库', dialect: 'postgresql', generation: 'g2', live: true, environment: 'sit', workbench: { schema: 'app' } }
+  const objectTab = (connectionId, name) => ({ id: `object:${connectionId}:app:table:${name}`, kind: 'object', schema: 'app', name, objectKind: 'table', sub: 'data', ownerConnectionId: connectionId })
+  const navigation = fakeNavigation([objectTab('A', 'orders'), objectTab('B', 'orders')])
+  const context = { ...sqlBindingsContext(navigation, fakeSqlCatalog()), connections: [a, b], hostFor: id => ({ id }) }
+  const bindings = runtime.render(useSqlWorkspaceBindings, context)
+  // 同名表在两个连接下必须是两个页签，且正文各自绑定打开时的连接，不能跟着当前浏览连接走。
+  assert.deepEqual(navigation.state.tabs.map(tab => tab.id), ['object:A:app:table:orders', 'object:B:app:table:orders'])
+  for (const tab of navigation.state.tabs) {
+    const workspace = findElement(bindings.pages.content(tab, true), node => node.type === probes.ObjectWorkspace)
+    assert.ok(workspace, '对象页签应渲染对象页')
+    assert.equal(workspace.props.connection.id, tab.ownerConnectionId, '正文必须用页签自己的连接')
+    assert.equal(workspace.props.table, 'orders')
+    assert.equal(workspace.props.navigationId, tab.id, '每个页签独立导航身份，不共用实例')
+  }
+  runtime.unmount()
+})
+
 test('SQL 对象列表: should 只更新列表选中/分类且不新建页签、不改 active when 点表行与类型筛选', async () => {
   const runtime = hookRuntime()
   const probes = { ObjectHome: function ObjectHome() {}, QueriesPage: function QueriesPage() {}, ObjectWorkspace: function ObjectWorkspace() {} }

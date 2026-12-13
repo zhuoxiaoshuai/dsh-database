@@ -111,8 +111,8 @@ export function AiCollabRoot({ children, ...props }: AiCollabProps & { children:
 
 export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.ReactElement {
   const {
-    bridge, connection, schema, schemas, cache, query, controller, busy, message, messageError, result, display, templateReloadKey,
-    execute, explain, returnAi, takeOver, onChange, formatCurrentQuery, setSelection, abortRun, changeSchema, insertSql, retrySave, documentController, stale,
+    bridge, connection, schema, schemas, cache, query, controller, busy, message, messageError, result, display,
+    execute, explain, returnAi, takeOver, onChange, formatCurrentQuery, setSelection, abortRun, changeSchema, retrySave, documentController, stale,
   } = useAiCollabContext()
   const activeSchema = query.schema || schema
   const [resultOpen, setResultOpen] = useState(true)
@@ -151,9 +151,8 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       run: true, cancel: true, save: !!onSave, format: true, clear: true, explain: true,
       applyToQuery: false, ai: true,
     }}
-    // 与查询页签共用同一对 picker（SqlPickersSlot），不再就地内联第二套组合逻辑。
+    // 与查询页签共用同一套作用域胶囊（SqlPickersSlot），不再就地内联第二套组合逻辑。
     toolbarExtra={connection.live && activeSchema ? <SqlPickersSlot
-      bridge={bridge}
       connection={connection}
       schema={activeSchema}
       schemas={schemas && schemas.length ? schemas : [activeSchema]}
@@ -161,8 +160,6 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       onSchemaChange={changeSchema}
       picked={picked}
       onPickTable={name => { setPicked(name); setShowStructure(!!name) }}
-      templateReloadKey={templateReloadKey}
-      onInsert={insertSql}
     /> : undefined}
     editorExtra={showStructure && picked ? <TableStructurePane onClose={() => setShowStructure(false)} cache={cache} connection={connection} schema={activeSchema} table={picked} /> : undefined}
     ai={{

@@ -1,5 +1,4 @@
 import { memo } from 'react'
-import { Search } from 'lucide-react'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
 import {useWorkspaceVisible,useWorkspaceUsage} from './workspace/parts/retained-workspace.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -39,7 +38,7 @@ import type { SqlWorkspaceTabProps } from './sql/sql-workspace-tab-props.ts'
 import { useSqlTabKnowledge } from './sql/use-sql-tab-knowledge.ts'
 
 function SqlWorkspaceTabContents({
-  bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, binding, contentEpoch, templateReloadKey, active = true, onStatus, onSql, onSavedExperience, onBound, onTitle, onDirty, onSaveHandle, onCloseTab, onCompareMerge, onOpenSimilar, onSimilar, onSchemaChange, connections, onConnectionChange,
+  bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, binding, contentEpoch, templateReloadKey, active = true, onStatus, onSql, onSavedExperience, onBound, onTitle, onDirty, onSaveHandle, onCloseTab, onCompareMerge, onOpenSimilar, onSimilar, onSchemaChange,
 }: SqlWorkspaceTabProps) {
   const [sql, setSql] = useState(initialSql)
   useEffect(() => { setSql(initialSql) }, [tabId])
@@ -123,11 +122,6 @@ function SqlWorkspaceTabContents({
     setPicked(name)
     setShowStructure(!!name)
   }
-  const insertTemplateSql = (text: string) => {
-    const chunk = text.trim()
-    if (!chunk) return
-    setSql(prev => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${chunk}` : chunk))
-  }
   const detectEditable = (text: string, result: Result, target = schema, snapshot = snapshotRef.current) => checkEditable(text, result, target, snapshot)
   const runSql = async (text: string, signal: AbortSignal, target = schema, page?: number) => {
     // 目标只解析一次。Oracle 的 connection.database 是 Service Name，不能承载「当前 Schema」：
@@ -162,6 +156,7 @@ function SqlWorkspaceTabContents({
     setViewing(undefined)
     snapshotRef.current = snapshot; setResultSnapshot(snapshot); invalidateCapability()
     setBusy(true)
+    setRunWindow({ startedAt: Date.now() })
     setSteps(nextSteps)
     setActiveStep(opts?.only ?? opts?.from ?? 0)
     setPane('result')
@@ -195,10 +190,12 @@ function SqlWorkspaceTabContents({
       }
       if (!ownsSnapshot(snapshot)) return
       setPane(outcome.pane)
-      setMessage(outcome.message)
+      // 逐条结果已由消息页的 SqlReceipts 呈现，「1 · SELECT · 成功」这类汇总不再另占一条提示行。
+      setMessage('')
     } finally {
       if (running.current === controller) running.current = null
       if (seq === runSeq.current) setBusy(false)
+      setRunWindow(current => current ? { ...current, finishedAt: Date.now() } : current)
     }
   }
   const execute = async (runSelection?: string, mode: 'current' | 'all' = 'all') => {
@@ -256,6 +253,8 @@ function SqlWorkspaceTabContents({
   const [cell, setCell] = useState<{ row: number; col: number }>()
   // 结果内查找条默认收起：页脚「查找」按钮与 Ctrl+F 都走这一个开关，条在网格下方展开。
   const [resultSearchOpen, setResultSearchOpen] = useState(false)
+  // 本批次的时间窗：摘要页报开始/结束/运行时间，不在每条语句上编造时间戳。
+  const [runWindow, setRunWindow] = useState<{ startedAt: number; finishedAt?: number }>()
   const discardEdits = () => {
     const verification = verificationRead.current
     if (uncertainSave.current && verification?.schema !== schema) {
@@ -579,7 +578,7 @@ function SqlWorkspaceTabContents({
       readOnly={unavailable}
       canSave={!unavailable}
       toolbarEnd={!dirty ? <span className="db-muted db-toolbar-status">{binding ? `已保存到《${binding.title}》` : savedExperience ? '已保存到查询' : undefined}</span> : undefined}
-      toolbarExtra={<SqlTabToolbarExtras bridge={bridge} connection={connection} connections={connections} onConnectionChange={onConnectionChange} schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange} picked={picked} onPickTable={pickTable} templateReloadKey={templateReloadKey} onInsert={insertTemplateSql} keepResults={keepResults} setKeepResults={setKeepResults} />}
+      toolbarExtra={<SqlTabToolbarExtras connection={connection} schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange} picked={picked} onPickTable={pickTable} keepResults={keepResults} setKeepResults={setKeepResults} />}
       editorExtra={showStructure && picked ? <TableStructurePane onClose={() => setShowStructure(false)} cache={cache} connection={connection} schema={schema} table={picked} /> : undefined}
       resultFrame={viewingSet ? <ArchivedResultView key={viewingSet.id} set={viewingSet} connection={connection} valueContext={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? oracleContext : undefined} catalog={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? { connection, cache } : undefined} secondaryHeader={resultSetTabs} pane={pane} onPaneChange={setPane} /> : <QueryResultFrame
         keepFoot={RESULT_FOOT_KEEP}
@@ -589,7 +588,7 @@ function SqlWorkspaceTabContents({
         onPaneChange={setPane}
         secondaryHeader={resultSetTabs}
         status={foot.status}
-        summaryView={<SqlResultSummary result={result} />}
+        summaryView={<SqlResultSummary steps={steps} window={runWindow} />}
         chartView={chartable
           ? result && result.columns.length
             ? <ChartView result={result} />
@@ -608,18 +607,14 @@ function SqlWorkspaceTabContents({
         canCloseResultTab={steps.length > 1 && !busy}
         summary={foot.summary}
         exportActions={result?.columns.length ? <>
-          {/* 查找入口跟在「复制/导出」同一行：位置在结果列表右上角，和列表一一对应。 */}
-          <button type="button" className="db-icon-button" data-db-action="grid-search" aria-label="查找" title="在结果中查找（Ctrl+F）" onClick={() => setResultSearchOpen(open => !open)}>
-            <Search size={12} strokeWidth={1.7} aria-hidden="true" />
-            <span className="db-result-action-label">查找</span>
-          </button>
+          {/* 查找入口已移到结果网格左下角（2026-12-13 裁决）：与编辑器左下角的查找入口同形，头部动作组只留导出。 */}
           <ResultExportButtons result={result} />
         </> : null}
         actions={<SqlTabResultActions pagedResult={pagedResult} busy={busy} saving={saving} pageIndex={pageIndex} turnManualPage={turnManualPage} exporting={exportRows} exportAll={exportAll} cancelExport={cancelExport} singleSelect={singleSelect} capabilityBusy={capabilityBusy} maintenanceReason={maintenanceReason} editLocked={editLocked} capability={capability} hasEdits={hasEdits} addRow={addRow} save={save} discardEdits={discardEdits} uncertainSave={uncertainSave} gridHint={gridHint} />}
         message={steps.length ? <>
-          {/* 操作回执（如「结果已删除」）要盖在回执列表之上，否则多结果删一条后回执会被剩余步骤回执挤掉。 */}
-          {message && <pre className="db-cell-detail">{message}</pre>}
-          <SqlReceipts localSteps={steps} catalog={!staleResult ? { connection, cache } : undefined} actions={(step, index) => step.status === 'failed' && !busy ? <div className="db-sql-step-actions">
+          {/* 操作回执（如「结果已删除」「请先选择原执行目标」）压成一行提示：完整逐条信息已在下方回执行里。 */}
+          {message && <p className="db-sql-step-notice" role="status">{message}</p>}
+          <SqlReceipts localSteps={steps} actions={(step, index) => step.status === 'failed' && !busy ? <div className="db-sql-step-actions">
             <button type="button" onClick={() => retryOne(index)}>仅重试此条</button>
             {index < steps.length - 1 && <button type="button" onClick={() => continueFrom(index)}>从此条继续</button>}
           </div> : undefined} />

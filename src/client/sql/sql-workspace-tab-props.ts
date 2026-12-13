@@ -5,9 +5,6 @@ import type { SimilarHit } from './knowledge-dialogs.tsx'
 export type SqlWorkspaceTabProps = {
   bridge: WorkspaceBridge
   connection: Connection
-  /** 页签可切换的连接；切换即改页签自己的目标，不动左侧树。 */
-  connections?: readonly Connection[]
-  onConnectionChange?(connectionId: string): void
   schema: string
   schemas: string[]
   cache: SchemaCache
