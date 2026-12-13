@@ -13,6 +13,8 @@ import { splitStatements } from './query-policy.mjs'
 import { sharedQuerySurface } from '../shared/workbench.ts'
 import type { CatalogToolInput } from './sql-catalog-operation.ts'
 import type { RedisReadTool } from './data-sources/redis/read-operation.ts'
+import { redisRequestDatabase } from './redis-request.ts'
+import { clientWorkspaceDescriptor } from '../shared/data-sources/registry.ts'
 import type { TextExecutionRequest } from './text-operation-runner.ts'
 import type { WriteIntent } from './write-approval.ts'
 
@@ -62,6 +64,7 @@ import { unwrapExplainSql } from '../shared/sql-text.ts'
 import { parseBrowserQueryUpdate, validateBrowserFormat } from './sql-browser-request.ts'
 import { hostModules, getSourceRuntime } from './data-sources/modules.ts'
 import type { SourceNativePort, SourceNativeTargetRequest } from './data-sources/module-types.ts'
+import type { DataSourceId } from '../shared/data-sources/types.ts'
 import { LaneMetrics, resultBytes, workerChannel } from './worker-lane.ts'
 export { connectionFingerprint, validateConnection } from '../shared/connection-input.ts'
 
@@ -372,7 +375,12 @@ export class ConnectionService {
     const connection = this.#entry(id)?.connection
     if (!connection?.live || getSourceRuntime(document.sourceId).documentKind !== 'sql') throw new Error('请先连接数据库。')
     assertDocumentRevision(document, input.revision, 'AI Query 已变化，请重新读取后再试。')
-    if (document.controller !== input.initiator) throw new Error(input.initiator === 'ai' ? '用户已接管 AI Query。' : '请先接管 AI Query。')
+    if (document.controller !== input.initiator) {
+      // AI 被接管发生在派发前：结构化标记 effect=none，回执不能报「已发送」。
+      throw input.initiator === 'ai'
+        ? Object.assign(new Error('用户已接管 AI Query。'), { code: 'DOCUMENT_TAKEOVER', effect: 'none', phase: 'check' })
+        : new Error('请先接管 AI Query。')
+    }
     const sql = input.sql || document.text, schema = input.schema || document.context.schema || defaultExecutionSchema(connection)
     if (input.initiator === 'user' && !document.text.includes(unwrapExplainSql(sql))) throw new Error('执行文本不属于当前文档。')
     if (input.initiator === 'ai' && splitStatements(sql, connection.dialect).length > MAX_AI_STATEMENTS) throw new Error(`一次最多执行 ${MAX_AI_STATEMENTS} 条 SQL。`)
@@ -424,9 +432,12 @@ export class ConnectionService {
   private readonly nativePorts = new Map<string, SourceNativePort>()
   /** 结构化专属请求的统一入口：按连接方言找到源端口，公共层只做准入与记录。 */
   sourceNative(request: SourceNativeTargetRequest) {
-    const { owner, connectionId: id, generation, action, input, actor, signal, callId, rootCallId } = request
+    const { owner, sourceId, connectionId: id, generation, action, input, actor, signal, callId, rootCallId } = request
     const validate = () => { this.explorerTarget(id, generation) }
-    validate()
+    if (sourceId === undefined) validate()
+    else if (this.#entry(id)?.connection.dialect !== sourceId) {
+      throw fail(`请选择有效的 ${clientWorkspaceDescriptor(sourceId).displayName} 连接。`, CONNECTION_ERROR_CODES.offline)
+    }
     const connection = this.#entry(id)!.connection
     const module = hostModules.get(connection.dialect)
     if (!module?.native) throw new Error('当前连接不支持该操作。')
@@ -434,8 +445,11 @@ export class ConnectionService {
     if (!port) { port = module.native({ executions: this.#executions }); this.nativePorts.set(module.id, port) }
     return port.request({
       owner, connection, generation, action, input, actor, signal, callId, rootCallId, validate,
+      readDocument: () => this.getExecutionDocument(id, generation),
       dispatch: (operation, body, workSignal, hooks) => this.#withReadonly(id,
-        () => this.catalogGateway.dispatch(owner, id, generation, operation, body as ServiceRequest, workSignal, undefined, { beforeDispatch: validate, onDispatched: hooks?.onDispatched }),
+        () => this.catalogGateway.dispatch(owner, id, generation, operation, body as ServiceRequest, workSignal, undefined, {
+          beforeDispatch: () => { validate(); hooks?.beforeDispatch?.() }, onDispatched: hooks?.onDispatched,
+        }),
         actor === 'ai' ? 'ai' : 'manual', workSignal) as Promise<Record<string, unknown>>,
     })
   }
@@ -445,20 +459,21 @@ export class ConnectionService {
     if (!entry || entry.connection.generation !== generation) throw new Error('连接已变化，请刷新。')
     return entry.connection.dialect
   }
-  private explorerTransport(id: string, generation: unknown) {
+  private explorerTransport(sourceId: DataSourceId, id: string, generation: unknown) {
+    const nativeActions = hostModules.get(sourceId).explorer?.nativeActions
     return { request: (action: string, request: Record<string, unknown>, requestSignal?: AbortSignal) => {
       if (action === 'catalog') return this.catalog(id, generation, request as unknown as CatalogRequest, requestSignal) as Promise<Record<string, any>>
-      if (action === 'redis-scan' || action === 'redis-key') return this.redisRequest(id, generation, action, request, requestSignal)
+      if (nativeActions?.includes(action)) return this.sourceNative({ sourceId, connectionId: id, generation, action, input: request, actor: 'user', signal: requestSignal })
       return this.sourceRead(id, generation, action, request, requestSignal)
     } }
   }
   explorerList(id: string, generation: unknown, input: ExplorerListInput, signal?: AbortSignal) {
     const sourceId = this.explorerTarget(id, generation)
-    return this.explorer.list(sourceId, this.explorerTransport(id, generation), input, signal)
+    return this.explorer.list(sourceId, this.explorerTransport(sourceId, id, generation), input, signal)
   }
   explorerRead(id: string, generation: unknown, input: ExplorerReadInput, signal?: AbortSignal) {
     const sourceId = this.explorerTarget(id, generation)
-    return this.explorer.read(sourceId, this.explorerTransport(id, generation), input, signal)
+    return this.explorer.read(sourceId, this.explorerTransport(sourceId, id, generation), input, signal)
   }
   private sourceRead(id: string, generation: unknown, action: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const entry = this.#entry(id)
@@ -1002,9 +1017,24 @@ export class ConnectionService {
     this.#executions?.releaseConversation(session)
   }
   async catalog(id: string, generation: unknown, input: CatalogRequest, signal?: AbortSignal, hooks?: { onDispatched?(): void }): Promise<CatalogResult> { return this.catalogGateway.catalog(id, generation, input, signal, hooks) }
-  async redisRequest(id: string, generation: unknown, action: 'redis-command' | 'redis-scan' | 'redis-key-suggest' | 'redis-key' | 'redis-metadata', raw: unknown, signal?: AbortSignal, initiator: 'user' | 'ai' = 'user', options?: { queryRevision?: number; record?: boolean; context?: Record<string, string>; owner?: string }): Promise<Record<string, unknown>> { return this.catalogGateway.redisRequest(id, generation, action, raw, signal, initiator, options) }
+  /** 原 Redis 命令 HTTP 动作仍把文本交给标准执行器。 */
+  async executeRedisCommand(id: string, generation: unknown, raw: unknown, signal?: AbortSignal, initiator: 'user' | 'ai' = 'user', options?: { queryRevision?: number; owner?: string }): Promise<Record<string, unknown>> {
+    const connection = this.#entry(id)?.connection
+    if (connection?.dialect !== 'redis') throw fail('请选择有效的 Redis 连接。', CONNECTION_ERROR_CODES.offline)
+    const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+    const settings = connection.settings
+    const database = redisRequestDatabase(input.database, settings && 'redisMode' in settings ? settings.redisMode : undefined)
+    return this.executeText({ owner: options?.owner, connectionId: id, generation, text: input.command, signal, initiator,
+      queryRevision: options?.queryRevision, context: { database: database ?? connection.database } })
+  }
   async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> { return this.catalogGateway.executeCatalogTool(owner, id, generation, input, signal, callId, rootCallId) }
-  async executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> { return this.catalogGateway.executeRedisReadTool(owner, id, generation, operation, input, signal, callId, rootCallId) }
+  async executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> {
+    if (this.#entry(id)?.connection.dialect !== 'redis') {
+      this.getExecutionDocument(id, generation)
+      throw new Error('Redis 连接或控制权已变化。')
+    }
+    return this.sourceNative({ owner, sourceId: 'redis', connectionId: id, generation, action: operation, input, actor: 'ai', signal, callId, rootCallId })
+  }
   async executeText(request: TextExecutionRequest): Promise<Record<string, unknown>> { return this.catalogGateway.executeText(request) }
   async request(id: string, generation: unknown, action: ServiceRequestAction, input: ServiceRequest, signal?: AbortSignal, authorized?: TrustedAuthorization, hooks?: { beforeDispatch?(): void; onDispatched?(): void }): Promise<CatalogResult> { return this.catalogGateway.request(id, generation, action, input, signal, authorized, hooks) }
   laneMetrics() { return this.catalogGateway.laneMetrics() }

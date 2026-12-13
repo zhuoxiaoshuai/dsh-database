@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { SchemaCache } from '../src/client/schema/schema-cache.ts'
 import { treeFocusKey } from '../src/client/tree-focus.ts'
-import { connectionTypeTag } from '../src/client/workspace/shell/connection-meta.ts'
+import { connectionEnvironmentTag, connectionTypeTag } from '../src/client/workspace/shell/connection-meta.ts'
 
 test('tables cache reuses catalog after the first load', async () => {
   let tableCalls = 0
@@ -56,6 +56,18 @@ test('connection more menu includes copy', () => {
   assert.match(workbench, /const \[connectionMenu, setConnectionMenu\]/)
   assert.match(source, /onOpenOverflow/)
   assert.doesNotMatch(source, /useState<\{ x: number; y: number \}>/)
+})
+
+test('连接名称后标注环境：不同环境不同短码，未知值归未设置', () => {
+  const codes = [['sit', 'SIT'], ['uat', 'UAT'], ['pvt', 'PVT'], ['unset', '未设置'], ['dev', 'SIT'], ['staging', 'UAT'], ['', '未设置']]
+  for (const [environment, code] of codes) {
+    const tag = connectionEnvironmentTag({ environment })
+    assert.equal(tag.code, code, `环境 ${environment} 短码异常`)
+    assert.ok(tag.label.length > 0)
+  }
+  // 环境与方言互不影响：同一行同时给出类型名和环境角标。
+  assert.equal(connectionEnvironmentTag({ environment: 'pvt' }).kind, 'pvt')
+  assert.equal(connectionTypeTag({ dialect: 'mysql' }).code, 'MySQL')
 })
 
 test('Kafka catalog roots sit on the connection tree, not in the overview switcher', () => {

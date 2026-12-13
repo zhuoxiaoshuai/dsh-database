@@ -1,5 +1,6 @@
 import { clientWorkspaceDescriptor } from '../../../shared/data-sources/registry.ts'
-import type { Connection, Dialect } from '../../../shared/workbench.ts'
+import { environmentLabel, normalizeEnvironment } from '../../../shared/workbench.ts'
+import type { Connection, Dialect, Environment } from '../../../shared/workbench.ts'
 
 /**
  * 连接行第二行的类型标签：类型名的短写法（≤10 字）+ 品牌色，不再带 IP / 端口 / 库名。
@@ -30,4 +31,18 @@ export interface ConnectionTypeTag {
 export function connectionTypeTag(item: Pick<Connection, 'dialect'>): ConnectionTypeTag {
   const label = clientWorkspaceDescriptor(item.dialect).displayName
   return { code: TYPE_LABELS[item.dialect] || label.slice(0, TYPE_LABEL_MAX), label }
+}
+
+/** 名称后的环境角标：短码进徽标，完整权限说明进 title（沿用共享的 environmentLabel）。 */
+const ENVIRONMENT_CODES: Record<Environment, string> = { sit: 'SIT', uat: 'UAT', pvt: 'PVT', unset: '未设置' }
+
+export interface ConnectionEnvironmentTag {
+  kind: Environment
+  code: string
+  label: string
+}
+
+export function connectionEnvironmentTag(item: Pick<Connection, 'environment'>): ConnectionEnvironmentTag {
+  const kind = normalizeEnvironment(item.environment)
+  return { kind, code: ENVIRONMENT_CODES[kind], label: environmentLabel[kind] }
 }

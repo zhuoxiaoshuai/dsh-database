@@ -1,7 +1,8 @@
 import { CONNECTION_REQUEST_MAX_BYTES } from '../shared/limits.ts'
 import { validExecutionReply, validSteps } from './execution-reply.ts'
 import { executeKnowledgeRequest } from './knowledge-sql-request.ts'
-import type { CatalogResult, Connection, ConnectionStateReceipt, ConnectionTest, ConnectionWorkbench, DatabaseWorkspaceSnapshot, ImportConnectionSkip, ImportQueryResult, MaintenanceResult, NavicatSyncResult, Result, TableStatsResult, VisibleSchemasReceipt, WorkspaceBridge } from '../shared/workbench.ts'
+import type { MaintenanceRequest, MaintenanceReceipt } from '../shared/maintenance-contract.ts'
+import type { CatalogResult, Connection, ConnectionStateReceipt, ConnectionTest, ConnectionWorkbench, DatabaseWorkspaceSnapshot, ImportConnectionSkip, ImportQueryResult, NavicatSyncResult, Result, TableStatsResult, VisibleSchemasReceipt, WorkspaceBridge } from '../shared/workbench.ts'
 import { executionTargetSchema } from '../shared/workbench.ts'
 import type { NavicatScanResult } from '../shared/navicat.ts'
 import { ConnectionRequestError, inferConnectionErrorCode, transportRequestError } from '../shared/connection-errors.ts'
@@ -71,7 +72,8 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     catalog: (connection, input, signal) => sourceRequest(connection, 'catalog', input, signal) as Promise<CatalogResult>,
     tableStats: (connection, input, signal) => sourceRequest(connection, 'table-stats', input, signal) as Promise<TableStatsResult>,
     browse: (connection, input, signal) => sourceRequest(connection, 'browse', input, signal) as Promise<Result & { generatedSql: string; warning: string }>,
-    maintenance: (connection, input) => sourceRequest(connection, 'maintenance', input) as Promise<MaintenanceResult>,
+    maintenance: <R extends MaintenanceRequest>(connection: Connection, input: R) =>
+      sourceRequest(connection, 'maintenance', input) as Promise<MaintenanceReceipt<R>>,
     redis: (connection, action, input, signal) => sourceRequest(connection, action, input, signal) as Promise<RedisResponse>,
     tables: connection => connection.live ? [] : base.tables(connection),
     execute: (connection, sql, signal) => connection.live ? sourceRequest(connection, 'query', { sql, schema: executionTargetSchema(connection) }, signal) as Promise<Result> : base.execute(connection, sql, signal),

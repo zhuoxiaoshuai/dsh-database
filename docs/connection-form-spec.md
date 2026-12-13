@@ -106,7 +106,16 @@
 - 形态：**一行**，`导入命令` 内联标签 + 单行输入 + `解析填入` 按钮；结果用一行小字（`请补充：…` / `已填入连接信息。`）。
 - 文案统一为「导入命令」：不清说「连接串」「连接命令」，右键菜单同名叫「复制导入命令」。
 - 不许用 textarea、不许带说明段落、不许占两行高度（标签不得占整行）。
-- 解析实现留在 `src/shared/connection-text.ts`（`mysqlText` / `oracleText` / `redisText` / `obText` / `sqlserverText`），每个有导入命令来源的方言都要接。
+- 解析实现留在 `src/shared/connection-text.ts`（`mysqlText` / `oracleText` / `redisText` / `obText` / `obMysqlText` / `postgresText` / `sqlserverText` / `kafkaText` / `nacosText`），每个有导入命令来源的方言都要接。Kafka / Nacos 没有通用命令行，用自签单条 URI（`kafka://…` / `nacos://…`），格式见 [datasource/connection-text.md](datasource/connection-text.md)；SQLite 无命令形态，不提供入口。
+
+### 4.1 测试连接结果：三段一行，不吃驱动原文
+
+- 成功固定 `连接成功 · <版本> · <ms> ms`。版本一律经 `shortVersion()`（`src/shared/connection-test-text.ts`）归一，**禁止**把驱动 `version` 直接拼进界面。
+- 归一规则：优先带标记的版本（`v4.2.1.4`、`Release 19.0.0.0.0`），否则取首个 `x.y[.z[.w]]`；没有版本号保留短名（Kafka）；整段 ≤ 24 字符。
+- 现状对照（驱动原文 → 展示）：MySQL `8.0.36-0ubuntu0.22.04.1` → `8.0.36`；OB MySQL `5.7.25-OceanBase_CE-v4.2.1.4` → `4.2.1.4`；TiDB `5.7.25-TiDB-v7.5.0` → `7.5.0`；PostgreSQL `PostgreSQL 16.2 on x86_64…` → `16.2`；Oracle `Oracle Database 19c … Release 19.0.0.0.0` → `19.0.0.0.0`；SQL Server 四行 `@@VERSION` → `16.0.4085.2`；SQLite `3.45.1`；Redis `Redis 7.2.4` → `7.2.4`；Kafka `Kafka`；Nacos `2.4.3 API` → `2.4.3`。
+- 失败只留首行：`connectionFailureText()` 去换行、压缩连续空白、超过 120 字符截断加 `…`；完整堆栈不进弹窗，也不进连接树。
+- 连接树的「连接失败：…」「等待恢复：…」同样走 `singleLineText()`，不得回退成多行原文。
+- 验收：`test/connection-test-text.test.mjs` 覆盖上述 11 种真实原文；UI 验收在 SQL Server 上断言文案严格等于 `连接成功 · 16.0.4085.2 · 12 ms` 且总长 ≤ 40 字符。
 
 ## 5. 弹窗高度：顶边固定，正文滚动
 

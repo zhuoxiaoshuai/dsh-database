@@ -1,8 +1,10 @@
 import type { ConnectionFormSource } from './connection-form-types.ts'
 import { endpointRow, hostPortConnectionInput } from './connection-form-endpoint.tsx'
 import { nacosSource } from '../../../shared/data-sources/nacos.ts'
+import { nacosText } from '../../../shared/connection-text.ts'
 
 export const nacosConnectionForm: ConnectionFormSource = {
+  importText: nacosText,
   id: 'nacos', displayName: nacosSource.displayName,
 
   permissionNote: '人工配置写入需预览确认；AI 仅在 SIT 写入。未填密码时使用匿名访问。',

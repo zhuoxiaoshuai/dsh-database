@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mysqlText,oracleText,redisText,obText,sqlserverText,applyConnectionText,formatConnectionText} from '../src/shared/connection-text.ts'
+import {mysqlText,oracleText,redisText,obText,postgresText,sqlserverText,kafkaText,nacosText,applyConnectionText,formatConnectionText} from '../src/shared/connection-text.ts'
 import {reusableLogin} from '../src/shared/connection-login.ts'
 import {connectionInput} from './helpers.mjs'
 test('source parsers preserve connection meaning',()=>{
@@ -38,7 +38,16 @@ test('saved settings export commands that parse back to the same target',()=>{
   [{dialect:'mysql',host:'db.test',port:3306,username:'reader',database:'app'},'mysql -h db.test -P3306 -u reader -p -D app',mysqlText],
   [{dialect:'redis',host:'cache.test',port:6379,username:'',database:'2',redisMode:'standalone',tls:false},'redis-cli -h cache.test -p 6379 -n 2',redisText],
   [{dialect:'oracle',host:'ora.test',port:1521,username:'app',database:'ORCLPDB1',oracleMode:'service'},'sqlplus app@//ora.test:1521/ORCLPDB1',oracleText],
+  [{dialect:'postgresql',host:'pg.test',port:5432,username:'app',database:'appdb'},'psql -h pg.test -p 5432 -U app -d appdb',postgresText],
+  [{dialect:'sqlserver',host:'ms.test',port:1433,username:'sa',database:'app',authentication:'sql',encrypt:true,trustServerCertificate:true},'sqlcmd -S ms.test,1433 -U sa -P -d app -N -C',sqlserverText],
+  // 命名实例走 host\instance,port；关闭信任证书时只留 -N，不补 -C。
+  [{dialect:'sqlserver',host:'ms.test',port:1444,username:'sa',database:'app',instanceName:'SQLEXPRESS',encrypt:true,trustServerCertificate:false},'sqlcmd -S ms.test\\SQLEXPRESS,1444 -U sa -P -d app -N',sqlserverText],
   [{dialect:'oceanbase-oracle',host:'ob.test',port:2883,username:'app',tenant:'t1',cluster:'c1',database:'APP'},'obclient -h ob.test -P2883 -u app@t1#c1 -p -D APP',obText],
+  // Kafka / Nacos 没有通用命令行，自签 URI 既是导出格式也是导入格式。
+  [{dialect:'kafka',brokers:['b1.test:9092','b2.test:9094'],tls:true,saslMechanism:'scram-sha-256',username:'app',environment:'sit'},'kafka://app@b1.test:9092,b2.test:9094?tls=true&sasl=scram-sha-256',kafkaText],
+  [{dialect:'kafka',brokers:['b1.test:9092'],tls:false,saslMechanism:'none',username:'',environment:'sit'},'kafka://b1.test:9092',kafkaText],
+  [{dialect:'nacos',host:'nc.test',port:8848,database:'public',protocol:'https',contextPath:'/nacos',username:'app'},'nacos://app@nc.test:8848/public?protocol=https',nacosText],
+  [{dialect:'nacos',host:'nc.test',port:8848,database:'',protocol:'http',contextPath:'/nacos',username:''},'nacos://nc.test:8848',nacosText],
  ]
  for(const [overrides,expected,importer] of cases){
   const text=formatConnectionText(connectionInput(overrides))
@@ -57,6 +66,7 @@ test('saved settings shell-quote arguments without changing connection meaning',
   [{dialect:'mysql',username:'a b"$;&|<>`\\c',database:"d'rop;$(x)"},mysqlText],
   [{dialect:'redis',database:'0',redisMode:'standalone'},redisText],
   [{dialect:'oracle',username:"o'reilly",oracleMode:'service'},oracleText],
+  [{dialect:'postgresql',port:5432,username:"o'reilly",sslmode:'disable'},postgresText],
   [{dialect:'oceanbase-oracle',username:"o'reilly",tenant:"t'1",database:'APP'},obText],
  ]){
   const settings=connectionInput({...overrides,host:'db.test'})
@@ -72,12 +82,48 @@ test('saved settings shell-quote arguments without changing connection meaning',
   if('tenant' in settings)assert.equal(parsed.tenant,settings.tenant)
  }
 })
+test('kafka and nacos import commands round-trip the same endpoint',()=>{
+ const kafka=kafkaText.parse('kafka://app@B1.Example:9092,b2.example:9094?tls=true&sasl=scram-sha-256').fields
+ assert.deepEqual(kafka.brokers,['b1.example:9092','b2.example:9094'])
+ assert.equal(kafka.tls,true);assert.equal(kafka.saslMechanism,'scram-sha-256');assert.equal(kafka.username,'app')
+ // Broker 省略端口按 9092 归一；无认证时不允许夹带账号。
+ assert.deepEqual(kafkaText.parse('kafka://b1.example').fields.brokers,['b1.example:9092'])
+ assert.deepEqual(kafkaText.parse('kafka://[::1]:9092').fields.brokers,['[::1]:9092'])
+ assert.equal(kafkaText.parse('kafka://app@b1:9092?sasl=plain&tls=1').fields.tls,true)
+ assert.ok(kafkaText.parse('kafka://b1:9092').fields.username==='')
+ const nacos=nacosText.parse('nacos://app@nc.example:8848/ns-1?protocol=https&path=/nacos2').fields
+ assert.equal(nacos.host,'nc.example');assert.equal(nacos.port,8848);assert.equal(nacos.database,'ns-1')
+ assert.equal(nacos.protocol,'https');assert.equal(nacos.contextPath,'/nacos2');assert.equal(nacos.username,'app')
+ const bare=nacosText.parse('nacos://nc.example').fields
+ assert.equal(bare.port,8848);assert.equal(bare.protocol,'http');assert.equal(bare.contextPath,'/nacos');assert.equal(bare.database,'')
+ for(const text of ['kafka://app:pw@b1:9092','kafka://b1:9092?bogus=1','kafka://b1:9092?tls=maybe','kafka://b1;rm -rf /','nacos://h1,h2','nacos://h:1?protocol=ftp','nacos://h/a/b','nacos://h?path=bad','mysql -h db'])assert.throws(()=>text.startsWith('kafka')?kafkaText.parse(text):nacosText.parse(text))
+})
 test('settings that a command cannot express are not copied',()=>{
  assert.equal(formatConnectionText(connectionInput({dialect:'redis',redisMode:'sentinel',sentinelMaster:'m'})),undefined)
  assert.equal(formatConnectionText(connectionInput({dialect:'redis',redisMode:'cluster'})),undefined)
  assert.equal(formatConnectionText(connectionInput({dialect:'mysql',tls:true})),undefined)
  assert.equal(formatConnectionText(connectionInput({dialect:'oceanbase-oracle',tenant:''})),undefined)
- assert.equal(formatConnectionText({dialect:'kafka',name:'k',brokers:['b:9092'],tls:false,saslMechanism:'none',username:'',environment:'sit'}),undefined)
+ // 非默认 SSL 档位无法写进 psql 单条命令；NTLM 域身份在 sqlcmd 里没有等价参数。
+ assert.equal(formatConnectionText(connectionInput({dialect:'postgresql',port:5432,sslmode:'require'})),undefined)
+ assert.equal(formatConnectionText(connectionInput({dialect:'sqlserver',port:1433,authentication:'ntlm',domain:'CORP'})),undefined)
+ // 自定义 CA 是多行 PEM，单条 URI 装不下；SASL 缺账号的连接不留半截身份。
+ assert.equal(formatConnectionText({dialect:'kafka',name:'k',brokers:['b:9092'],tls:true,saslMechanism:'plain',username:'app',caPem:'-----BEGIN CERTIFICATE-----',environment:'sit'}),undefined)
+ assert.equal(formatConnectionText({dialect:'kafka',name:'k',brokers:['b:9092'],tls:true,saslMechanism:'plain',username:'',environment:'sit'}),undefined)
+ // 命名空间只能占单段路径，含斜杠时无法写回 URI。
+ assert.equal(formatConnectionText(connectionInput({dialect:'nacos',port:8848,database:'a/b'})),undefined)
+ assert.equal(formatConnectionText(connectionInput({dialect:'nacos',port:8848,contextPath:'bad'})),undefined)
+ // 文件型来源没有命令形态，始终不出现复制项。
+ assert.equal(formatConnectionText(connectionInput({dialect:'sqlite',port:0,filePath:'/tmp/app.db'})),undefined)
+})
+test('kafka and nacos import fills the fields their forms render',()=>{
+ const kafkaBase={name:'k',dialect:'kafka',brokers:[],tls:false,saslMechanism:'none',username:'',password:'',environment:'sit',rememberPassword:true}
+ const kafka=applyConnectionText(kafkaBase,kafkaBase,kafkaText.parse('kafka://app@b1:9092,b2:9092?tls=true&sasl=scram-sha-256'))
+ assert.deepEqual(kafka.brokers,['b1:9092','b2:9092']);assert.equal(kafka.tls,true)
+ assert.equal(kafka.saslMechanism,'scram-sha-256');assert.equal(kafka.username,'app');assert.equal(kafka.name,'k')
+ const nacosBase=connectionInput({dialect:'nacos',port:8848,database:'',protocol:'http',contextPath:'/nacos',username:'',password:''})
+ const nacos=applyConnectionText(nacosBase,nacosBase,nacosText.parse('nacos://app@nc.test:8850/ns?protocol=https&path=/nacos2'))
+ assert.equal(nacos.host,'nc.test');assert.equal(nacos.port,8850);assert.equal(nacos.database,'ns')
+ assert.equal(nacos.protocol,'https');assert.equal(nacos.contextPath,'/nacos2');assert.equal(nacos.username,'app')
 })
 test('atomic apply resets old fields and preserves user preferences',()=>{
  const old=connectionInput({dialect:'redis',name:'keep',environment:'uat',redisMode:'sentinel',sentinelMaster:'old',tls:true,caPem:'old',password:'old',rememberPassword:false})

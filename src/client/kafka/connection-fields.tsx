@@ -3,6 +3,7 @@ import { normalizeEnvironment } from '../../shared/connection-permission.ts'
 import type { KafkaConnectionInput } from '../../shared/workbench.ts'
 import type { ConnectionFormSource } from '../workspace/connection/connection-form-types.ts'
 import { kafkaSource } from '../../shared/data-sources/kafka.ts'
+import { kafkaText } from '../../shared/connection-text.ts'
 
 /** Broker 地址分隔符：换行、空白与逗号都视为地址边界。 */
 function splitBrokers(text: string): string[] {
@@ -41,6 +42,7 @@ function KafkaBrokersField({ brokers, onChange }: { brokers: string[]; onChange(
 }
 
 export const kafkaConnectionForm: ConnectionFormSource = {
+  importText: kafkaText,
   id: 'kafka', displayName: kafkaSource.displayName,
   permissionNote: '读取使用临时消费组，不提交业务消费位置；发布消息、创建/删除 Topic、扩容分区、创建 ACL 与位点修复仅在 SIT 开放，并保留二次确认。',
   createInput({ passwordStorage, editing }): KafkaConnectionInput {

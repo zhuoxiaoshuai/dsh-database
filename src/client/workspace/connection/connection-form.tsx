@@ -1,6 +1,7 @@
 import {authenticationRequired} from '../../../shared/connection-rules.mjs'
 import {submitConnection} from './submit-connection.ts'
 import {applyConnectionText} from '../../../shared/connection-text.ts'
+import {connectionFailureText, connectionTestSuccess} from '../../../shared/connection-test-text.ts'
 import {ConnectionTextInput} from './connection-text-input.tsx'
 import {IconButton, Button} from '../parts/controls/button.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -123,7 +124,7 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
       } as SourceConnectionInput
       if (testOnly) {
         const result = await bridge.testConnection!(body, editing?.id, (testing.current = new AbortController()).signal)
-        if (alive.current) { setSuccess(true); setMessage(`连接成功 · ${result.version} · ${result.elapsedMs} ms`) }
+        if (alive.current) { setSuccess(true); setMessage(connectionTestSuccess(result.version, result.elapsedMs)) }
       } else if (bridge.startConnection) {
         operationId.current ||= crypto.randomUUID()
         const started = await bridge.startConnection(body, operationId.current, editing?.id)
@@ -138,7 +139,7 @@ export function ConnectionForm({ bridge, editing, passwordStorage, recentDialect
     } catch (error) {
       const unknown = !!(error as {acceptanceUnknown?: boolean})?.acceptanceUnknown
       if (!unknown) operationId.current = undefined
-      if (alive.current) {setAcceptancePending(unknown); setMessage(unknown ? '未能确认连接请求是否已接受；再次提交将核对同一个操作，请勿另建重复连接。' : error instanceof Error ? error.message : '连接失败，请检查连接信息。')}
+      if (alive.current) {setAcceptancePending(unknown); setMessage(unknown ? '未能确认连接请求是否已接受；再次提交将核对同一个操作，请勿另建重复连接。' : connectionFailureText(error))}
     }
     finally { pending.current = false; testing.current = undefined; if (alive.current) setBusy(undefined) }
   }

@@ -6,6 +6,7 @@ import type { CatalogRequest } from '../shared/workbench.ts'
 import { parseBrowserQueryInitiator } from './sql-browser-request.ts'
 import { httpStatusForConnectionError, inferConnectionErrorCode, CONNECTION_ERROR_CODES } from '../shared/connection-errors.ts'
 import { acceptsManualSqlPayload, CONNECTION_API_ACTIONS, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES, type ConnectionApiAction, type ServiceRequestAction } from '../shared/database-actions.ts'
+import type { MaintenanceRequest } from '../shared/maintenance-contract.ts'
 import { knowledgeExecutionApi } from './knowledge-execution-api.ts'
 import { pickSqliteFile } from './sqlite-picker.ts'
 
@@ -79,6 +80,13 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       send(200, await withResponseAbort(res, signal =>
         service.request(id, input.generation, action, input.input as CatalogRequest, signal)))
     }
+    const redisNative = (action: string): ActionHandler => async input => {
+      const id = requireId(input)
+      if (id === undefined) return
+      const request = input.input && typeof input.input === 'object' ? input.input as Record<string, unknown> : {}
+      send(200, await withResponseAbort(res, signal => service.sourceNative({ sourceId: 'redis', connectionId: id,
+        generation: input.generation, action, input: request, actor: 'user', signal })))
+    }
     const openConnection = (test: boolean): ActionHandler => async input => {
       const result = test
         ? await withResponseAbort(res, signal => service.open(input.input, true, typeof input.id === 'string' ? input.id : undefined, signal))
@@ -130,6 +138,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         if (id === undefined) return
         const request = input.input as Record<string, unknown>
         if (!request || typeof request.operation !== 'string' || request.actor !== undefined || request.initiator !== undefined) throw new Error('Nacos 请求无效。')
+        if (!request.operation.startsWith('nacos-')) throw new Error('不支持此 Nacos 操作。')
         send(200, await withResponseAbort(res, signal => service.sourceNative({ connectionId: id, generation: input.generation, action: request.operation as string, input: request, actor: 'user', signal })))
       },
       catalog: serviceRequest('catalog'),
@@ -138,13 +147,18 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'manual-query': serviceRequest('manual-query'),
       'sql-knowledge-run': async input => { await knowledgeExecutionApi(service, executions, input, res) },
       browse: serviceRequest('browse'),
-      maintenance: serviceRequest('maintenance'),
+      maintenance: async input => {
+        const id = requireId(input)
+        if (id === undefined) return
+        send(200, await withResponseAbort(res, signal =>
+          service.request(id, input.generation, 'maintenance', input.input as MaintenanceRequest, signal)))
+      },
       'oracle-value': serviceRequest('oracle-value'),
-      'redis-command': async input => { const id = requireId(input); if (id !== undefined) send(200, await withResponseAbort(res, signal => service.redisRequest(id, input.generation, 'redis-command', input.input, signal))) },
-      'redis-scan': async input => { const id = requireId(input); if (id !== undefined) send(200, await withResponseAbort(res, signal => service.redisRequest(id, input.generation, 'redis-scan', input.input, signal))) },
-      'redis-key-suggest': async input => { const id = requireId(input); if (id !== undefined) send(200, await withResponseAbort(res, signal => service.redisRequest(id, input.generation, 'redis-key-suggest', input.input, signal))) },
-      'redis-key': async input => { const id = requireId(input); if (id !== undefined) send(200, await withResponseAbort(res, signal => service.redisRequest(id, input.generation, 'redis-key', input.input, signal))) },
-      'redis-metadata': async input => { const id = requireId(input); if (id !== undefined) send(200, await withResponseAbort(res, signal => service.redisRequest(id, input.generation, 'redis-metadata', input.input, signal))) },
+      'redis-command': async input => { const id = requireId(input); if (id !== undefined) send(200, await withResponseAbort(res, signal => service.executeRedisCommand(id, input.generation, input.input, signal))) },
+      'redis-scan': redisNative('redis-scan'),
+      'redis-key-suggest': redisNative('redis-key-suggest'),
+      'redis-key': redisNative('redis-key'),
+      'redis-metadata': redisNative('redis-metadata'),
       'source-execute': async input => {
         const id = requireId(input)
         if (id === undefined) return

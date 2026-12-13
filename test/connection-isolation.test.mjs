@@ -487,3 +487,32 @@ test('a carrier exit keeps the logical connection identity instead of looking li
   assert.equal(row.generation, connection.generation)
   assert.equal(row.configRevision, connection.configRevision)
 })
+
+test('a cloned catalog result holds the permit through cleanup, drops cancelled waiters and rechecks the cache', async t => {
+  const { service, workers } = setup(t)
+  const { id, generation } = await service.open(connectionInput(), false)
+  const worker = workers[0], initial = worker.listenerCount('message')
+  const read = (table, signal) => service.catalog(id, generation, { kind: 'table', schema: 'app', table }, signal)
+  const controller = new AbortController()
+  const first = read('a'), cancelled = read('b', controller.signal), duplicate = read('a'), next = read('c')
+  await tick()
+  controller.abort()
+  await assert.rejects(cancelled, /取消/)
+  assert.equal(worker.requests.length, 1)
+  const { requestId } = worker.requests[0]
+  worker.emit('message', { requestId, result: { items: [{name:'original'}] }, cleanupPending: true })
+  const result = await first
+  result.items[0].name = 'modified'
+  assert.ok(result.cleanup instanceof Promise)
+  assert.deepEqual(Object.keys(result), ['items'])
+  worker.emit('message', { requestId, cleanup: {status:'isolated'} })
+  await tick()
+  assert.equal(worker.requests.length, 1)
+  worker.emit('message', { requestId, cleanup: {status:'released'} })
+  await tick()
+  assert.deepEqual(await duplicate, {items:[{name:'original'}]})
+  assert.deepEqual(worker.requests.map(row => row.input.table), ['a', 'c'])
+  worker.reply()
+  await next
+  assert.equal(worker.listenerCount('message'), initial)
+})
