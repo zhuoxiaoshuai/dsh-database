@@ -11,6 +11,7 @@ import { connectionBridge } from '../../connection-bridge.ts'
 import { mergeSnapshotConnections, blendLiveConnection } from '../../schema/refresh.ts'
 import { coerceVisibleSchemas, unavailableBridge, type Connection, type ConnectionFolder, type ConnectionStateReceipt, type ConnectionWorkbench, type WorkspaceBridge } from '../../../shared/workbench.ts'
 import { canReuseSavedLogin } from '../../../shared/connection-input.ts'
+import { shortVersion } from '../../../shared/connection-test-text.ts'
 import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
 import { createWorkspaceSync, type WorkspaceSync } from './workspace-sync.ts'
 import { ensureDatabaseStyle } from '../../style-runtime.ts'
@@ -408,7 +409,10 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     setConnections(rows => rows.some(row => row.id === placed.id) ? rows.map(row => row.id === placed.id ? blendLiveConnection(row, placed) : row) : [...rows, placed])
     setForm(undefined)
     if (connection.passwordWarning) showToast(connection.passwordWarning, 'info')
-    else showToast(editing ? `已更新连接 ${connection.name} · ${connection.version}` : `已加入连接列表 · 已连接 ${connection.name} · ${connection.version}`, 'ok')
+    else {
+      const version = shortVersion(connection.version)
+      showToast(editing ? `已更新连接 ${connection.name}${version ? ` · ${version}` : ''}` : `已加入连接列表 · 已连接 ${connection.name}${version ? ` · ${version}` : ''}`, 'ok')
+    }
     markDialectUsed(connection.dialect)
     await placeInFolder(connection.id, folderId)
   }

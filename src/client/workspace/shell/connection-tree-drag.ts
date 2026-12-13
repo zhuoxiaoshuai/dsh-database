@@ -17,17 +17,37 @@ function sameSource(left: DragSource | undefined, right: DragSource): boolean {
   return !!left && left.kind === right.kind && left.id === right.id
 }
 
+/**
+ * 拖动期间禁选，但 body 上的内联样式属于宿主：结束时要还原成拖动前的值，
+ * 不能直接 `removeProperty` 把宿主自己写的 user-select 一起删掉。
+ */
+let savedBodySelect: { userSelect: string; userSelectPriority: string; webkit: string; webkitPriority: string } | null = null
+
 function setBodyDragging(on: boolean): void {
   const b = document.body
   if (on) {
+    if (!savedBodySelect) {
+      savedBodySelect = {
+        userSelect: b.style.getPropertyValue('user-select'),
+        userSelectPriority: b.style.getPropertyPriority('user-select'),
+        webkit: b.style.getPropertyValue('-webkit-user-select'),
+        webkitPriority: b.style.getPropertyPriority('-webkit-user-select'),
+      }
+    }
     b.classList.add('db-tree-dragging')
-    b.style.userSelect = 'none'
+    b.style.setProperty('user-select', 'none')
     b.style.setProperty('-webkit-user-select', 'none')
-  } else {
-    b.classList.remove('db-tree-dragging')
-    b.style.removeProperty('user-select')
-    b.style.removeProperty('-webkit-user-select')
+    return
   }
+  b.classList.remove('db-tree-dragging')
+  if (!savedBodySelect) return
+  const restore = (name: string, value: string, priority: string) => {
+    if (value) b.style.setProperty(name, value, priority)
+    else b.style.removeProperty(name)
+  }
+  restore('user-select', savedBodySelect.userSelect, savedBodySelect.userSelectPriority)
+  restore('-webkit-user-select', savedBodySelect.webkit, savedBodySelect.webkitPriority)
+  savedBodySelect = null
 }
 
 export type DragCard = { name: string; x: number; y: number; count?: number }

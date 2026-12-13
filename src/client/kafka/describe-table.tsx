@@ -1,5 +1,6 @@
 import {ResourceHeading} from '../workspace/parts/layout/resource-list.tsx'
 import {ResourceMetrics} from '../workspace/parts/layout/resource-metrics.tsx'
+import {RefreshCw, Search} from 'lucide-react'
 import React, { useEffect, useState } from 'react'
 import { DbTable } from '../workspace/parts/layout/db-table.tsx'
 import { compareDbIntegers } from '../workspace/parts/layout/db-table.ts'
@@ -106,17 +107,20 @@ export function KafkaDescribeTable({ topic, partitions, onUse, lag, heading = tr
     {heading && <ResourceHeading title={topic} summary={kafkaTopicSummary(topic,partitions,Boolean(onUse))}/>}
     {showMetrics && <KafkaTopicMetrics partitions={partitions} lag={lag} consumption={consumption} consumptionState={consumptionState}/>}
     <div className="db-resource-section">
-      <KafkaTableToolbar>
+      <KafkaTableToolbar title="分区">
       <div className="db-kafka-filter-bar">
-        <input aria-label="按分区或消费 IP 筛选" placeholder="按分区或消费 IP 筛选" value={query} onChange={event => setQuery(event.target.value)}/>
+        <label className="db-kafka-search">
+          <Search size={13} strokeWidth={1.8} aria-hidden="true"/>
+          <input aria-label="按分区或消费 IP 筛选" placeholder="按分区或消费 IP 筛选" value={query} onChange={event => setQuery(event.target.value)}/>
+        </label>
         {/* 没有消费数据这一概念（如一个关联组都没有）时不摆死开关，避免勾了却永远筛不出东西 */}
         {hasConsumption && <>
           <label className="db-kafka-filter-check"><input type="checkbox" aria-label="有积压分区" checked={onlyLag} disabled={!ready} onChange={event => setOnlyLag(event.target.checked)}/>有积压</label>
           <label className="db-kafka-filter-check"><input type="checkbox" aria-label="有消费者分区" checked={onlyConsumed} disabled={!ready} onChange={event => setOnlyConsumed(event.target.checked)}/>有消费者</label>
         </>}
-        <span className="db-muted" style={{ marginLeft: 'auto' }}>{ready ? rows.length : '-'}/{partitions.length} 个分区</span>
-        {collectedAt && <span className="db-kafka-collected" title={`采集时间：${formatDate(collectedAt)}`}>{formatDate(collectedAt)}</span>}
-        {onRefresh && <button type="button" className="db-text-button" disabled={refreshBusy} onClick={onRefresh}>{refreshBusy ? '刷新中…' : '刷新'}</button>}
+        {onRefresh && <button type="button" className="db-kafka-refresh" title="刷新分区与消费数据" aria-label="刷新" disabled={refreshBusy} onClick={onRefresh}>
+          <RefreshCw size={13} strokeWidth={1.7} className={refreshBusy ? 'db-spin' : undefined} aria-hidden="true"/>
+        </button>}
       </div>
       </KafkaTableToolbar>
       {consumptionNote && <p className="db-warning-note">{consumptionNote}</p>}
@@ -153,6 +157,10 @@ export function KafkaDescribeTable({ topic, partitions, onUse, lag, heading = tr
           { key: 'offlineReplicas', title: '离线副本', width: 90, render: item => item.offlineReplicas?.join(', ') || '-' },
         ]} rows={ready ? rows : []} rowKey={item => item.partition}
           empty={!ready && hasConsumption ? '正在读取消费数据…' : (keyword || (filtering && partitions.length > 0) ? '没有符合筛选条件的分区。' : '没有分区。')} />
+      </div>
+      <div className="db-kafka-card-foot">
+        <span>{ready ? rows.length : '-'}/{partitions.length} 个分区</span>
+        {collectedAt && <span title={`采集时间：${formatDate(collectedAt)}`}>{formatDate(collectedAt)}</span>}
       </div>
     </div>
   </div>

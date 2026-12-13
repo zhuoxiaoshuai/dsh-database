@@ -39,7 +39,9 @@ function confirmPublish(text: string,confirm:(options:ConfirmOptions)=>Promise<b
   return confirm({title:`确认 ${match[1].toUpperCase()}`,body:`在 SIT 执行 ${match[1].toUpperCase()}：${detail}？\n写入结果未知时请先核对，勿直接重试。`,confirmLabel:`执行 ${match[1].toUpperCase()}`,danger:true})
 }
 
-function useKafkaBindings({ host, connection, navigation, refreshToken, onHomeList, onCatalogRoot }: WorkspaceSourceContext): StandardSourceBindings {
+function useKafkaBindings({ host, connection, navigation, refreshToken, onHomeList, onCatalogRoot, connections, hostFor }: WorkspaceSourceContext): StandardSourceBindings {
+  // 工作台页签条跨连接共用：页签正文必须回到它打开时的那个连接。
+  const ownerOf = (id?: string) => (id && connections?.find(row => row.id === id)) || connection
   const {confirm,confirmation}=useWorkbenchConfirm()
   const identity = `${connection.id}\0${connection.generation || ''}`
   const homeList = readHomeList(navigation?.tabs ?? [], connection.id)
@@ -112,18 +114,22 @@ function useKafkaBindings({ host, connection, navigation, refreshToken, onHomeLi
       selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={openTopic}
       onOpenGroup={openGroup}/>,
     extraTabs: {
+      // 页签按打开时的连接解析：不同 Kafka 连接存在同名 Topic/消费组时，详情各读各的。
       describe: item => {
         if (item.kind !== 'object') return undefined
-        const tab = item as { id: string; schema?: string; name?: string; objectKind?: string }
+        const tab = item as { id: string; schema?: string; name?: string; objectKind?: string; ownerConnectionId?: string }
         const group = tab.objectKind === 'group'
-        return { id: tab.id, label: group ? `消费组 · ${tab.name || ''}` : `${tab.schema || 'topics'}.${tab.name || ''}`, title: `${connection.name} · ${tab.name || ''}`, closable: true, kind: 'object' }
+        const owner = ownerOf(tab.ownerConnectionId)
+        return { id: tab.id, label: group ? `消费组 · ${tab.name || ''}` : `${tab.schema || 'topics'}.${tab.name || ''}`, title: `${owner.name} · ${tab.name || ''}`, closable: true, kind: 'object' }
       },
       content: (item, active, onUse) => {
         if (item.kind !== 'object') return undefined
-        const tab = item as { id: string; name?: string; objectKind?: string }
+        const tab = item as { id: string; name?: string; objectKind?: string; ownerConnectionId?: string }
         if (!tab.name) return undefined
-        if (tab.objectKind === 'group') return <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="groups" group={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
-        return <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="topics" topic={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
+        const owner = ownerOf(tab.ownerConnectionId)
+        const ownerHost = (tab.ownerConnectionId && hostFor?.(tab.ownerConnectionId)) || host
+        if (tab.objectKind === 'group') return <KafkaOverview key={tab.id} bridge={ownerHost} connection={owner} catalog="groups" group={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
+        return <KafkaOverview key={tab.id} bridge={ownerHost} connection={owner} catalog="topics" topic={tab.name} refreshToken={refreshToken} onUse={onUse} active={active}/>
       },
     },
     Editor: KafkaCommandEditor, ManualQuery: KafkaQueryWorkspace, Result, hint: kafkaParameterHint, confirmDocumentRun:text=>confirmPublish(text,confirm), extra:confirmation,

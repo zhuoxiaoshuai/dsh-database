@@ -18,6 +18,7 @@ import { useDocumentResultBus } from '../../ai-query-bus.ts'
 import { CommandQueriesPage } from '../knowledge/command-queries-page.tsx'
 import { useCommandQuerySave } from '../knowledge/command-query-save.tsx'
 import { useWorkbenchTheme } from '../parts/theme/use-workbench-theme.ts'
+import { ConnectionPreview } from '../parts/controls/connection-preview.tsx'
 import { ResourceError } from '../parts/feedback/resource-error.tsx'
 import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, newQueryTabId } from './object-list.ts'
 import { nextQueryTabName } from '../../../shared/workbench-tabs.ts'
@@ -182,13 +183,13 @@ function WorkspaceFrame({ connection, sourceName, pages, navigation }: { connect
     </div>
     {/* 状态行（设计 main-v2 L913）：[点] 已连接 · <连接名> / 环境 + 当前活动页签的结果信息 + 耗时。 */}
     {!pages.hideStatus && workspaceVisible && <footer className="db-shell-status">
-      <span className="db-shell-status-conn">
+      <ConnectionPreview connection={connection}><span className="db-shell-status-conn">
         <span className={`db-shell-status-dot${connection.live ? ' is-live' : ''}`} aria-hidden="true"/>
         <span className="db-shell-status-state">{connection.live ? '已连接' : '未连接'}</span>
         <span className="db-shell-status-sep" aria-hidden="true">·</span>
-        <b className="db-shell-status-name" title={connection.name}>{connection.name}</b>
+        <b className="db-shell-status-name" aria-label={`当前连接 ${connection.name}`}>{connection.name}</b>
         <span className="db-shell-status-env">/ {connection.environment.toUpperCase()}</span>
-      </span>
+      </span></ConnectionPreview>
       {pages.status && <><span className="db-shell-status-vsep" aria-hidden="true"/><span className="db-shell-status-detail">{pages.status}</span></>}
     </footer>}
     {pages.extra}

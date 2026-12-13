@@ -1,5 +1,6 @@
 import {ResourceReadState} from '../workspace/parts/feedback/resource-read-state.tsx'
 import {ResourceMetrics} from '../workspace/parts/layout/resource-metrics.tsx'
+import {RefreshCw, Search} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { formatDate } from '../object-detail-pane.tsx'
@@ -197,14 +198,17 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
       { id: 'instances', label: '实例数', value: ownersReady ? ownerRows.length : '-' },
     ]}/>
     <div className="db-resource-section">
-      <KafkaTableToolbar>
+      <KafkaTableToolbar title="关联消费组">
       <div className="db-kafka-filter-bar">
-        <input aria-label="按消费组或消费 IP 筛选" placeholder="按消费组或消费 IP 筛选" value={consumerFilter} onChange={event => setConsumerFilter(event.target.value)}/>
+        <label className="db-kafka-search">
+          <Search size={13} strokeWidth={1.8} aria-hidden="true"/>
+          <input aria-label="按消费组或消费 IP 筛选" placeholder="按消费组或消费 IP 筛选" value={consumerFilter} onChange={event => setConsumerFilter(event.target.value)}/>
+        </label>
         <label className="db-kafka-filter-check"><input type="checkbox" aria-label="有积压消费组" checked={onlyLag} onChange={event => setOnlyLag(event.target.checked)}/>有积压</label>
         <label className="db-kafka-filter-check"><input type="checkbox" aria-label="有消费者消费组" checked={onlyConsumed} onChange={event => setOnlyConsumed(event.target.checked)}/>有消费者</label>
-        <span className="db-muted" style={{ marginLeft: 'auto' }}>{visibleGroups.length}/{groups.length} 个组</span>
-        {collectedAt && <span className="db-kafka-collected" title={`采集时间：${collectedAt}`}>{collectedAt}</span>}
-        <button type="button" className="db-text-button" disabled={busy} title="刷新消费概览" onClick={() => { setLagVersion(value => value + 1); ownersState.refresh() }}>{busy ? '刷新中…' : '刷新'}</button>
+        <button type="button" className="db-kafka-refresh" title="刷新消费概览" aria-label="刷新" disabled={busy} onClick={() => { setLagVersion(value => value + 1); ownersState.refresh() }}>
+          <RefreshCw size={13} strokeWidth={1.7} className={busy ? 'db-spin' : undefined} aria-hidden="true"/>
+        </button>
       </div>
       </KafkaTableToolbar>
       <div className="db-kafka-table-scroll">
@@ -219,7 +223,7 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
         onRowDoubleClick={item => onNavigate(item.groupId, topic)}
         empty={busy ? '正在查找…' : complete ? (query || onlyLag || onlyConsumed ? '没有符合筛选条件的消费组。' : '未发现关联组。') : '尚未找到关联组，结果不完整。'}
         columns={[
-          { key: 'groupId', title: '消费组', width: '34%', render: item => <button className="db-text-button" title="单击展开消费方 IP，双击打开完整消费组" aria-label={`查看消费组 ${item.groupId} 的消费明细`} onClick={() => openGroup(item.groupId)}>{item.groupId}</button> },
+          { key: 'groupId', title: '消费组', width: '38%', render: item => <button className="db-text-button" title="单击展开消费方 IP，双击打开完整消费组" aria-label={`查看消费组 ${item.groupId} 的消费明细`} onClick={() => openGroup(item.groupId)}>{item.groupId}</button> },
           { key: 'lag', title: '积压量', width: '12%', render: item => {
             const value = lag[item.groupId]
             if (!value) return <span className="db-muted">{lagBusy ? '读取中…' : '-'}</span>
@@ -232,19 +236,27 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
               ? <span className="db-kafka-lag-zero">0</span>
               : <span className="db-kafka-lag-chip" title={hint}>{text}</span>
           } },
-          { key: 'owners', title: <span title="分区当前持有者所在主机；Kafka 只提供 clientHost / clientId，不含业务服务名。">消费方 IP</span>, width: '38%', render: item => {
+          { key: 'owners', title: <span title="分区当前持有者所在主机；Kafka 只提供 clientHost / clientId，不含业务服务名。">消费方 IP</span>, width: '36%', render: item => {
             const hosts = [...(ownerHosts.get(item.groupId) || [])]
             if (hosts.length) return hosts.join(', ')
             return <span className="db-muted">{ownersState.busy ? '识别中…' : '无当前消费 IP'}</span>
           } },
-          { key: 'instances', title: <span title="按 IP + clientId 聚合的当前持有分区实例数；组内无在线成员时显示 -。">实例数</span>, width: '16%', render: item => {
+          { key: 'instances', title: <span title="按 IP + clientId 聚合的当前持有分区实例数；组内无在线成员时显示 -。">实例数</span>, width: '14%', render: item => {
             const count = ownerCounts.get(item.groupId)
             return count ? count : <span className="db-muted">-</span>
           } },
         ]}/>}
       </div>
+      <div className="db-kafka-card-foot">
+        <span>{visibleGroups.length}/{groups.length} 个组</span>
+        {collectedAt && <span title={`采集时间：${collectedAt}`}>{collectedAt}</span>}
+        <span className="db-kafka-card-foot-end">
+          {lagBusy ? '积压读取中…' : last?.nextCursor !== undefined
+            ? <button type="button" className="db-text-button" disabled={busy} onClick={() => void load(last.nextCursor)}>继续查找关联消费组</button>
+            : null}
+        </span>
+      </div>
     </div>
-    {last?.nextCursor !== undefined && <button className="db-text-button" disabled={busy} onClick={() => void load(last.nextCursor)}>继续查找关联消费组</button>}
   </div>
 }
 
@@ -298,11 +310,16 @@ export function KafkaGroupTopics({ bridge, connection, groupId, onTopic, refresh
     <ResourceReadState error={state.error} hasContent={!!summary}/>
     <KafkaGroupSummaryMetrics summary={summary} loading={loading && state.busy}/>
     <div className="db-resource-section">
-      <KafkaTableToolbar title="Topic 消费汇总" tail={<>
-        {summary?.collectedAt && <span className="db-kafka-collected" title={`采集时间：${formatDate(summary.collectedAt)}`}>{formatDate(summary.collectedAt)}</span>}
-        {summary && <button type="button" className="db-text-button" aria-label="刷新 Topic 消费汇总" disabled={state.busy} onClick={state.refresh}>刷新</button>}
-      </>}/>
+      <KafkaTableToolbar title="Topic 消费汇总" tail={summary
+        ? <button type="button" className="db-kafka-refresh" title="刷新 Topic 消费汇总" aria-label="刷新" disabled={state.busy} onClick={state.refresh}>
+            <RefreshCw size={13} strokeWidth={1.7} className={state.busy ? 'db-spin' : undefined} aria-hidden="true"/>
+          </button>
+        : undefined}/>
       <div className="db-kafka-table-scroll"><DbTable rows={summary?.topics || []} rowKey={item => item.topic} empty={loading ? '' : undefined} columns={columns}/></div>
+      <div className="db-kafka-card-foot">
+        <span>{summary?.topics.length ?? 0} 个 Topic</span>
+        {summary?.collectedAt && <span title={`采集时间：${formatDate(summary.collectedAt)}`}>{formatDate(summary.collectedAt)}</span>}
+      </div>
     </div>
   </div>
 }

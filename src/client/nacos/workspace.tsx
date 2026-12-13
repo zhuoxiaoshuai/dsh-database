@@ -339,8 +339,11 @@ function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {
     {page.kind==='listeners' && <DetailPage bridge={bridge} connection={connection} page={{...page,kind:'listeners'}}/>}
   </div>
 }
-export function useNacosBindings({host:bridge,connection,navigation,catalogRoot}:WorkspaceSourceContext):StandardSourceBindings {
+export function useNacosBindings({host:bridge,connection,navigation,catalogRoot,connections,hostFor}:WorkspaceSourceContext):StandardSourceBindings {
   const {confirm,confirmation}=useWorkbenchConfirm()
+  // 工作台页签条跨连接共用：配置/服务页签按打开时的连接渲染，不能跟着当前浏览连接走。
+  const ownerOf=(id?:string)=>(id&&connections?.find(row=>row.id===id))||connection
+  const hostOf=(id?:string)=>(id&&hostFor?.(id))||bridge
   const [dirty,setDirty]=useState<Record<string,boolean>>({})
   const dirtyRef=useRef(dirty);dirtyRef.current=dirty
   const updateDirty=useCallback((id:string,value:boolean)=>setDirty(old=>old[id]===value?old:{...old,[id]:value}),[])
@@ -365,10 +368,12 @@ export function useNacosBindings({host:bridge,connection,navigation,catalogRoot}
     onClose:item=>setDirty(old=>{const next={...old};delete next[item.id];return next}),
     describe:item=>{const page=item as Page;const label=page.kind==='objects'?'对象':page.kind==='activity'?'操作记录':page.kind==='service'?`${page.serviceName} · ${pageLabels.service}`:page.dataId||page.serviceName;return {id:page.id,label,closable:page.kind!=='objects',dirty:!!dirty[page.id]}},
     content:item=>{const page=item as Page
-      if(page.kind==='objects')return <Overview bridge={bridge} connection={connection} root={catalogRoot} open={open} openConfig={openConfig}/>
-      if(page.kind==='activity')return <AiQueryFrame bridge={bridge} connection={connection}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
-      if(page.kind==='service')return <DetailPage bridge={bridge} connection={connection} page={page}/>
-      return <ConfigResourcePage bridge={bridge} connection={connection} page={page} onDirty={value=>updateDirty(page.id,value)} onDeleted={()=>{dirtyRef.current={...dirtyRef.current,[page.id]:false};updateDirty(page.id,false);void navigation!.close(page.id)}} onKind={kind=>showConfigView(page.id,kind)}/>}
+      const pageOwner=(page as Page&{ownerConnectionId?:string}).ownerConnectionId
+      const owner=ownerOf(pageOwner), ownerBridge=hostOf(pageOwner)
+      if(page.kind==='objects')return <Overview bridge={ownerBridge} connection={owner} root={catalogRoot} open={open} openConfig={openConfig}/>
+      if(page.kind==='activity')return <AiQueryFrame bridge={ownerBridge} connection={owner}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
+      if(page.kind==='service')return <DetailPage bridge={ownerBridge} connection={owner} page={page}/>
+      return <ConfigResourcePage bridge={ownerBridge} connection={owner} page={page} onDirty={value=>updateDirty(page.id,value)} onDeleted={()=>{dirtyRef.current={...dirtyRef.current,[page.id]:false};updateDirty(page.id,false);void navigation!.close(page.id)}} onKind={kind=>showConfigView(page.id,kind)}/>}
   }}
 }
 

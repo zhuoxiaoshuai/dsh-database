@@ -10,12 +10,14 @@ import type {MenuAnchor} from '../parts/overlay/floating-surface.tsx'
 import { DialectLogo } from './dialect-logo.tsx'
 import { clientWorkspaceDescriptor } from '../../../shared/data-sources/registry.ts'
 import { clientModules } from '../../data-sources/registry.ts'
+import { singleLineText } from '../../../shared/connection-test-text.ts'
 import { CatalogRootNode } from './catalog-root-node.tsx'
 import { catalogFilterCopy, sqlCatalogFilterCopy } from './catalog-filter-copy.ts'
 import { HighlightText } from '../tree/highlight-text.tsx'
 import { ResourceStatus } from '../parts/feedback/resource-status.tsx'
 import { formatConnectionText } from '../../../shared/connection-text.ts'
-import { connectionTypeTag } from './connection-meta.ts'
+import { connectionTypeTag, connectionEnvironmentTag } from './connection-meta.ts'
+import { ConnectionPreview } from '../parts/controls/connection-preview.tsx'
 
 /* 状态点改为贴在方言图标右下角（对齐 exec）：几何与配色统一由样式分片给，组件不再写内联定位。 */
 
@@ -64,6 +66,8 @@ export function ConnectionTreeBranch({
   const settings = item.settings
   // 连接行第二行：只放类型简写（品牌色），地址不再进树——重复显示会抢掉名称。
   const typeTag = connectionTypeTag(item)
+  // 名称后的环境角标：SIT / UAT / PVT / 未设置，各自配色。
+  const envTag = connectionEnvironmentTag(item)
   const showsSchemaTree = descriptor.showsSchemaTree
   const tree = clientModules.get(item.dialect).tree
   const catalogRoots = tree?.nodes?.(item) ?? tree?.roots ?? []
@@ -77,7 +81,7 @@ export function ConnectionTreeBranch({
   const visibleRoots = visibleCatalogChildren(catalogRoots, item.workbench?.visibleSchemas, { currentId: catalogRoot, search })
   const blocked = !!actionBlocked || !!item.closing
   const blockedReason = item.closing ? '连接正在关闭' : actionBlocked
-  // 仅当设置能还原成可解析命令时才提供复制；Kafka/Nacos 或哨兵等无法表达的情况不出现该菜单项。
+  // 仅当设置能还原成可解析命令时才提供复制；哨兵/集群、TLS、自定义 CA 等无法完整表达的情况不出现该菜单项。
   const copyCommand = overflow && capabilities.menu && item.settings ? formatConnectionText(item.settings) : undefined
   // 行内只留一条信息线：状态文字全部收进角标 tooltip，不再占据行宽。
   const damaged = item.resources?.filter(resource => resource.state !== 'ready') || []
@@ -100,17 +104,18 @@ export function ConnectionTreeBranch({
   const loadingLabel = recovering ? recoveryLabel
     : connecting ? (item.lifecycle?.status === 'queued' ? '等待连接' : item.lifecycle?.kind === 'recover' ? '恢复中' : '连接中')
       : '正在读取数据库列表'
+  const lifecycleText = item.lifecycle?.message ? singleLineText(item.lifecycle.message) : ''
   const statusLabel = item.closing ? '正在关闭' : item.recoveryPaused ? '自动恢复已暂停' : recovering ? recoveryLabel : connecting
     ? (item.lifecycle?.status === 'queued' ? '等待连接' : item.lifecycle?.kind === 'recover' ? '恢复中' : '连接中')
     : item.lifecycle?.nextRetryAt
-      ? `等待恢复${item.lifecycle.message ? `：${item.lifecycle.message}` : ''}`
+      ? `等待恢复${lifecycleText ? `：${lifecycleText}` : ''}`
       : item.health === 'degraded'
         ? '部分功能不可用'
         : item.lifecycle?.status === 'failed'
-          ? `连接失败${item.lifecycle.message ? `：${item.lifecycle.message}` : ''}`
+          ? `连接失败${lifecycleText ? `：${lifecycleText}` : ''}`
           : item.live ? '已连接' : '未连接'
 
-  return <div
+  return <ConnectionPreview connection={item}><div
     className={`db-tree-conn-row db-tree-conn-${item.dialect}${item.live ? ' is-live' : ' is-off'}${picked ? ' is-picked' : ''}${drag?.dragging ? ' is-drag-source' : ''}`}
     data-connection-id={item.id}
     data-tree-kind="connection"
@@ -147,7 +152,10 @@ export function ConnectionTreeBranch({
             : showStatusDot && <span className={`db-tree-status ${statusKind}`} role="img" title={statusLabel} aria-label={statusLabel}/>}
         </span>
         <span className="db-tree-conn-main">
-          <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
+          <span className="db-tree-conn-head">
+            <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
+            <span className="db-tree-env" data-env={envTag.kind} title={envTag.label} aria-label={`环境 ${envTag.label}`}>{envTag.code}</span>
+          </span>
           <span className="db-tree-conn-type" data-dialect={item.dialect} title={typeTag.label} aria-label={typeTag.label}>{typeTag.code}</span>
         </span>
         {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
@@ -176,5 +184,5 @@ export function ConnectionTreeBranch({
       {(item.live || item.desiredState === 'online') && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDisconnect?.() }}><Power size={14} />断开</button>}
       <button type="button" role="menuitem" className="db-stop" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDelete?.() }}><Trash2 size={14} />删除</button>
     </TreeMenu>}
-  </div>
+  </div></ConnectionPreview>
 }
