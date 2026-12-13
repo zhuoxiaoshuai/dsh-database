@@ -37,6 +37,8 @@ export type CatalogToolInput = {
   detailScope?: string
   /** 默认 true：kind=table 只回写 SQL 需要的列字段，其余给出省略清单。 */
   brief?: boolean
+  /** 显式刷新：跳过内存/落盘快照，让 stale 结果可以按需重读。 */
+  refresh?: boolean
 }
 export type CatalogToolOutcome = { value: Record<string, unknown>; status: 'succeeded' | 'failed'; message?: string; conclusion: string }
 const SYSTEM_SCHEMA = /^(information_schema|mysql|performance_schema|sys|sysaux|system)$/i
@@ -84,9 +86,9 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     : undefined
   // detailScope:'full' 与 brief:false 都表示要完整结构；旧实现把前者排除后落到 brief 默认值，静默返回精简列。
   const wantsFull = args.detailScope === 'full' || args.brief === false
-  const input: CatalogRequest = kind === 'schemas' ? { kind, offset: args.offset || 0 }
-    : kind === 'tables' ? { kind, schema: args.schema || '', search: args.search, offset: args.offset || 0 }
-    : { kind, schema: args.schema || '', table: args.table || '', ...(scoped ? { detailScope: scoped } : wantsFull ? { detailScope: 'full' } : {}) }
+  const input: CatalogRequest = kind === 'schemas' ? { kind, offset: args.offset || 0, ...(args.refresh ? { refresh: true } : {}) }
+    : kind === 'tables' ? { kind, schema: args.schema || '', search: args.search, offset: args.offset || 0, ...(args.refresh ? { refresh: true } : {}) }
+    : { kind, schema: args.schema || '', table: args.table || '', ...(scoped ? { detailScope: scoped } : wantsFull ? { detailScope: 'full' } : {}), ...(args.refresh ? { refresh: true } : {}) }
   const title = kind === 'schemas' ? `列出 ${clipName(connection.name)} 的数据库，确认可见库和表数量`
     : kind === 'tables' ? (args.search ? `查找 ${clipName(args.schema)} 中匹配“${clipName(args.search, 24)}”的表，定位业务表` : `查找 ${clipName(args.schema)} 中的表，确认有哪些业务表`)
     : `查看 ${clipName(args.schema)}.${clipName(args.table)} 的结构，确认字段后再写查询`
@@ -117,6 +119,27 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
   return { metadata, input, async read(catalog: (input: CatalogRequest) => Promise<CatalogResult>, annotate: (patch: { sql: string; params: unknown; draft?: Record<string, unknown>; tables?: string[] }) => void): Promise<CatalogToolOutcome> {
     annotate({ sql, params: statement.params, draft: draftFor() })
     const result = await catalog(input)
+    // stale=本地持久快照：内容可用但可能过期，必须让模型看见，否则会被当成实时结果。
+    // 表详情、列表两条出口都要带，不能只在其中一个分支里补。
+    const staleness = result.stale === true ? { stale: true } : {}
+    // stale 只是「可用但可能过期」：必须给一条可执行的显式刷新，否则模型没有手段重读。
+    const refreshNext = (scope: 'schemas' | 'tables' | 'table') => result.stale === true
+      ? [{
+          tool: 'database_catalog',
+          args: {
+            connectionId: connection.id,
+            generation: connection.generation,
+            kind: scope,
+            ...(scope === 'schemas' ? {} : { schema: args.schema }),
+            ...(scope === 'tables' && args.search ? { search: args.search } : {}),
+            ...(scope === 'table' ? { table: args.table } : {}),
+            // 刷新要保留当前分页位置，否则第二页会退回第一页。
+            ...(scope === 'table' ? {} : { offset: args.offset || 0 }),
+            refresh: true,
+          },
+          note: '回执来自本地快照：需要实时结构时按 refresh 重读。',
+        }]
+      : undefined
     if (kind === 'table') {
       let indexes = result.indexes
       if (dialectCapabilities(dialect).supportsShowIndex) indexes = (await catalog({ kind: 'indexes', schema: args.schema || '', table: args.table || '' })).indexes
@@ -126,39 +149,53 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
       const conclusion = `${Array.isArray(columns) ? `读取到 ${columns.length} 个字段。` : '已读取表结构。'}${warning}`
       // 表释义按 schema + 表名命中后注入回执顶层；未命中时整个 note 键都不出现。
       const note = findTableNote(availableNotes, args.schema, args.table || '')
+      // 主键：部分方言（SQLite/PG/SQLServer）不给逐列 columnKey，只在上层给 primaryKeys；
+      // 两处都透传，模型才能判断能不能用 id 定位行。
+      const primaryKeys = Array.isArray(result.primaryKeys) && result.primaryKeys.length ? { primaryKeys: result.primaryKeys } : {}
       // 默认精简：写 SQL 只需要列名/类型/可空/键/注释，精度与 DDL 按需再取。
       const brief = !wantsFull && !scoped
       if (!brief) {
+        const refresh = refreshNext('table')
         return { status: 'succeeded', conclusion, value: {
           columns, indexes, constraints: result.constraints, storage: result.storage, definition: result.definition,
-          source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql,
-          ...(note !== undefined ? { note } : {}) } }
+          ...primaryKeys, source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, ...staleness, sql,
+          ...(note !== undefined ? { note } : {}), ...(refresh ? { next: refresh } : {}) } }
       }
       const rows = Array.isArray(columns) ? columns as unknown as Record<string, unknown>[] : []
       const omitted = [
         ...(result.definition !== undefined ? ['definition'] : []),
         ...(result.storage !== undefined ? ['storage'] : []),
-        ...['precision', 'scale', 'length', 'collation', 'extra'].filter(key => rows.some(column => column[key] !== undefined)),
+        ...['collation', 'extra'].filter(key => rows.some(column => column[key] !== undefined)),
       ]
       return { status: 'succeeded', conclusion, value: {
         columns: rows.map(column => ({
           name: column.name,
           type: column.type,
           nullable: column.nullable,
-          columnKey: column.columnKey,
+          // SQLite 等方言把主键标记放在 key 上；只读 columnKey 会让主键在精简回执里静默消失。
+          columnKey: column.columnKey ?? column.key,
           comment: column.comment,
           defaultValue: column.defaultValue,
+          // 精度/标度/长度是类型的一部分：Oracle 等方言不把它们拼进 type，精简摘要丢掉就无法判断取值范围。
+          ...(column.precision !== undefined ? { precision: column.precision } : {}),
+          ...(column.scale !== undefined ? { scale: column.scale } : {}),
+          ...(column.length !== undefined ? { length: column.length } : {}),
         })),
         indexes: summarizeCatalogSection(indexes),
         constraints: summarizeCatalogSection(result.constraints),
+        ...primaryKeys,
         ...(omitted.length ? { omitted } : {}),
         ...(note !== undefined ? { note } : {}),
-        source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, sql,
-        next: [{
-          tool: 'database_catalog',
-          args: { kind: 'table', schema: args.schema, table: args.table, detailScope: 'definition' },
-          note: '需要建表语句或 DDL 细节时再取；要完整列字段传 brief=false。',
-        }],
+        source: result.source, collectedAt: result.collectedAt, truncated: result.truncated, ...staleness, sql,
+        next: [
+          ...(refreshNext('table') ?? []),
+          {
+            tool: 'database_catalog',
+            // 钉住本次已解析的目标：否则照抄建议会按「最近活跃」重新选连接。
+            args: { connectionId: connection.id, generation: connection.generation, kind: 'table', schema: args.schema, table: args.table, detailScope: 'definition' },
+            note: '需要建表语句或 DDL 细节时再取；要完整列字段传 detail=full。',
+          },
+        ],
       } }
     }
     const names = (result.items || []).map(item => String(item.name || '')).filter(Boolean)
@@ -178,16 +215,34 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
         unavailable: true,
         reason: unavailable,
         sql,
-        next: [{ tool: 'database_catalog', args: { kind: 'schemas' }, note: '目录探测不可用：先确认连接在线，再重试。' }],
+        next: [{ tool: 'database_catalog', args: { connectionId: connection.id, generation: connection.generation, kind: 'schemas' }, note: '目录探测不可用：先确认连接在线，再重试。' }],
       },
     }
     const count = (result.items || []).length
     // 表列表只注入命中的释义，键沿用回执里的表名；一条都没命中时整个 notes 键不出现。
     const tableNoteMap = kind === 'tables' ? collectTableNotes(availableNotes, args.schema, names) : undefined
+    const listScope = kind === 'schemas' ? 'schemas' as const : 'tables' as const
+    const refresh = refreshNext(listScope)
+    // 续页与刷新是两件事：stale 时两条建议都要给，不能让刷新建议挤掉正常翻页。
+    const follow = result.more
+      ? [{
+          tool: 'database_catalog',
+          args: {
+            connectionId: connection.id,
+            generation: connection.generation,
+            kind: listScope,
+            ...(kind === 'tables' ? { schema: args.schema } : {}),
+            ...(kind === 'tables' && args.search ? { search: args.search } : {}),
+            offset: (args.offset || 0) + count,
+          },
+          note: '继续下一页；offset 为本次实际返回条数累加。',
+        }]
+      : undefined
     return { status: 'succeeded', conclusion: kind === 'schemas' ? (count ? `列出 ${count} 个数据库。` : '没有可见数据库。')
       : (names.length ? `查询成功，返回 ${names.length} 张表，可继续查下一个库。` : '查询成功，未找到匹配的表。'),
     value: { items: result.items || [], more: !!result.more, ...(kind === 'tables' ? { estimated: true } : {}),
       ...(tableNoteMap && Object.keys(tableNoteMap).length ? { notes: tableNoteMap } : {}),
-      source: result.source, collectedAt: result.collectedAt, sql } }
+      source: result.source, collectedAt: result.collectedAt, ...staleness, sql,
+      ...(refresh || follow ? { next: [...(refresh ?? []), ...(follow ?? [])] } : {}) } }
   } }
 }

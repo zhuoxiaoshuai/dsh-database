@@ -230,6 +230,61 @@ test('updatable views honour per-column write rights', () => {
   assert.deepEqual(capability.updateColumns, ['name'])
 })
 
+const quotedMetadata = {
+  primaryKeys: ['Name'],
+  columns: [
+    { name: 'Name', type: 'text', key: 'PRI' },
+    { name: 'name', type: 'bytea' },
+    { name: 'note', type: 'text' },
+  ],
+}
+
+test('B02 PostgreSQL table capability keeps exact source names and their types', () => {
+  const capability = finalizeMaintenanceCapability({
+    source: 'table', schema: 'app', table: 'items', dialect: 'postgresql', metadata: quotedMetadata,
+  })
+  assert.deepEqual(capability.columns.map(column => [column.resultColumn, column.sourceColumn, column.editable]), [
+    ['Name', 'Name', true], ['name', 'name', false], ['note', 'note', true],
+  ])
+  assert.deepEqual(capability.insertColumns, ['Name', 'note'])
+  assert.deepEqual(capability.resultPrimaryKeys, ['Name'])
+})
+
+test('B02 PostgreSQL keeps case-distinct query aliases and identifies the actual projected primary key', async () => {
+  const options = { source: 'query', schema: 'app', table: 'items', dialect: 'postgresql', metadata: quotedMetadata }
+  const shape = await analyzeQueryMaintenance('postgresql', 'SELECT Name AS "Alias", "Name" AS alias FROM app.items', ['Alias', 'alias'])
+  const capability = finalizeMaintenanceCapability({ ...options, shape })
+  assert.deepEqual(capability.columns.map(column => [column.resultColumn, column.sourceColumn, column.editable]), [
+    ['Alias', 'name', false], ['alias', 'Name', true],
+  ])
+  assert.deepEqual(capability.resultPrimaryKeys, ['alias'])
+
+  const partial = await analyzeQueryMaintenance('postgresql', 'SELECT name AS "Different" FROM app.items', ['Different'])
+  const incomplete = finalizeMaintenanceCapability({ ...options, shape: partial })
+  assert.deepEqual(incomplete.resultPrimaryKeys, [])
+  assert.equal(incomplete.canDelete, false)
+
+  const fallback = finalizeMaintenanceCapability({ ...options, shape: { columns: [
+    { resultColumn: 'known', sourceColumn: 'NOTE', editable: true },
+    { resultColumn: 'ambiguous', sourceColumn: 'NAME', editable: true },
+  ] } })
+  assert.deepEqual(fallback.columns.map(column => [column.sourceColumn, column.editable]), [['note', true], [undefined, false]])
+  assert.match(fallback.columns[1].reason, /重名|歧义/)
+})
+
+test('quoted SQL tokens and raw metadata names retain their separate identities across schemas', async () => {
+  const shape = await analyzeQueryMaintenance('postgresql', 'SELECT o."A""b" AS "A""lias", o.note FROM "Other"."ITEMS" AS o', ['A"lias', 'note'])
+  assert.equal(shape.schema, 'Other')
+  assert.equal(shape.table, 'ITEMS')
+  const capability = finalizeMaintenanceCapability({
+    source: 'query', schema: shape.schema, table: shape.table, dialect: 'postgresql', shape,
+    metadata: { primaryKeys: ['A"b'], columns: [{ name: 'A"b', type: 'text' }, { name: 'note', type: 'text' }] },
+  })
+  assert.deepEqual(capability.columns.map(column => [column.resultColumn, column.sourceColumn]), [['A"lias', 'A"b'], ['note', 'note']])
+  assert.deepEqual(capability.primaryKeys, ['A"b'])
+  assert.deepEqual(capability.resultPrimaryKeys, ['A"lias'])
+})
+
 test('common MySQL single-table variants keep one maintenance table', async () => {
   const cases = [
     'select * from user;',

@@ -4,7 +4,7 @@ import { DEFAULT_QUERY_PAGE_SIZE, RESULT_PREVIEW_MAX_COLUMNS, SQL_FIELD_MAX_LENG
 import { dialectCapabilities } from './dialect-capabilities.ts'
 import { clientWorkspaceDescriptor, isDataSourceId } from './data-sources/registry.ts'
 import type { DataSourceId } from './data-sources/types.ts'
-import type { MaintenanceCapability } from './maintenance-capability.ts'
+import type { MaintenanceReceipt, MaintenanceRequest } from './maintenance-contract.ts'
 import type { RedisResponse } from './redis-result.ts'
 import type { ExplorerListInput, ExplorerReadInput, ExplorerPage } from './explorer.ts'
 import { sanitizeExecutionDocument, type ExecutionDocument } from './execution-document.ts'
@@ -383,7 +383,7 @@ export interface WorkspaceBridge {
   /** 后台表统计；与 catalog 解耦，走查询池的 background 通道。 */
   tableStats?(connection: Connection, input: TableStatsRequest, signal?: AbortSignal): Promise<TableStatsResult>
   browse?(connection: Connection, input: BrowseRequest, signal?: AbortSignal): Promise<Result & { generatedSql: string; warning: string }>
-  maintenance?(connection: Connection, input: Record<string, unknown>): Promise<MaintenanceResult>
+  maintenance?<R extends MaintenanceRequest>(connection: Connection, input: R): Promise<MaintenanceReceipt<R>>
   executions?(action: ExecutionApiAction, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
   templates?(action: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
   redis?(connection: Connection, action: 'redis-command' | 'redis-scan' | 'redis-key-suggest' | 'redis-key' | 'redis-metadata', input: Record<string, unknown>, signal?: AbortSignal): Promise<RedisResponse>
@@ -393,7 +393,7 @@ export interface WorkspaceBridge {
   explorer?(connection: Connection, action: 'list', input: ExplorerListInput, signal?: AbortSignal): Promise<ExplorerPage>
   explorer?(connection: Connection, action: 'read', input: ExplorerReadInput, signal?: AbortSignal): Promise<unknown>
 }
-export interface MaintenanceResult extends Partial<MaintenanceCapability> { id?: string; expiresAt?: number; executionId?: string; sql?: string; params?: (string | null)[]; status?: string; message?: string; enabled?: boolean; environment?: string; destructive?: boolean; before?: CatalogResult; steps?: { sql: string; kind: string; state: string; error?: string }[]; expectedRows?: number; revision?: string }
+
 export interface BrowseRequest { schema: string; table: string; page: number; filterSql?: string; filters?: { column: string; operator: string; value: string }[]; sort?: { column: string; direction: string } }
 /**
  * 表统计是可选能力：方言在各自 catalog 模块实现 tableStats 后在此登记。

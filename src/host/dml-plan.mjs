@@ -55,7 +55,7 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
     if (operation.kind !== 'insert') throw new Error('批量插入只支持新增记录。')
     if (!sqlDialect.supportsBatchInsert) throw new Error('此数据源不支持批量插入。')
     if (!rows.length) throw new Error('批量插入至少需要 1 行。')
-    if (rows.length > 100) throw new Error('单次批量插入最多 100 行。')
+    if (rows.length > MAINTENANCE_BATCH_ROW_LIMIT) throw new Error(`单次批量插入最多 ${MAINTENANCE_BATCH_ROW_LIMIT} 行。`)
     const keys = []
     const seen = new Set()
     for (const row of rows) {
@@ -145,9 +145,10 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
     ? '批量变更内容超过 256 KiB，请拆分文件后重试。'
     : '变更内容超过 16 KiB，请减少本次修改。')
   if (rows) {
-    // 一条语句的绑定参数上限由方言决定（SQL Server 2100），宽表必须由调用方缩小批次。
-    const limit = sqlDialect.batchParameterLimit ?? 65535
+    // 一条语句的绑定参数上限由方言决定，宽表必须由调用方缩小批次。
+    const limit = sqlDialect.batchParameterLimit ?? DEFAULT_BATCH_PARAMETER_LIMIT
     if (params.length > limit) throw new Error(`单批绑定参数超过 ${limit} 个，请减少列数或拆分文件后重试。`)
   }
-  return { kind: 'dml', operation: operation.kind, schema, table, sql, params, maxRows: 100, expectedRows: rows ? rows.length : 1, ...(valueChecks.length?{valueChecks}: {}) }
+  return { kind: 'dml', operation: operation.kind, schema, table, sql, params, maxRows: MAINTENANCE_BATCH_ROW_LIMIT, expectedRows: rows ? rows.length : 1, ...(valueChecks.length?{valueChecks}: {}) }
 }
+import { DEFAULT_BATCH_PARAMETER_LIMIT, MAINTENANCE_BATCH_ROW_LIMIT } from '../shared/data-sources/sql-capabilities.ts'

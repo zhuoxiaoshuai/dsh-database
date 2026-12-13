@@ -1,7 +1,22 @@
-import type { Connection, Result } from '../shared/workbench.ts'
+import type { CatalogResult, Connection, Result } from '../shared/workbench.ts'
 import type { ExecutionType } from '../shared/execution.ts'
 import { executionStop, projectResultForAi } from '../shared/execution.ts'
 import type { OperationBinding, OperationLifecycle, OperationMetadata, OperationStatus } from './operation-runtime.ts'
+
+export function preserveSqlWorkerProgress(action: string, error: Error, progress?: Record<string, unknown>): void {
+  if (!progress || (action !== 'query' && action !== 'manual-query')) return
+  const receipt = error as Error & { effect?: string; phase?: string; steps?: unknown; batch?: unknown }
+  Object.assign(receipt, {
+    effect: receipt.effect || 'unknown',
+    phase: receipt.phase || 'receipt',
+    steps: receipt.steps || progress.steps,
+    batch: receipt.batch || progress.batch,
+  })
+}
+
+export function interruptedMaintenanceProgress(progress: Record<string, unknown>, message: string): CatalogResult {
+  return { ...progress, status: 'unknown', message, collectedAt: new Date().toISOString(), source: '插件已接收的 DDL 逐步执行回执' }
+}
 
 export function sqlOperationBinding(owner: string | undefined, connection: Connection): OperationBinding {
   return { owner, connectionId: connection.id, generation: connection.generation!, connectionName: connection.name,

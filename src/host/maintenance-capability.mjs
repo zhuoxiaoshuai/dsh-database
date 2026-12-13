@@ -5,6 +5,7 @@ import { getDataSource } from './data-sources/sql-registry.mjs'
 import { getSqlDialect } from './dialects/registry.mjs'
 import { isBinaryColumnType } from './cell-value.mjs'
 import { isGeneratedColumn, isHiddenColumn, viewColumnAllows } from '../shared/column-write-policy.mjs'
+import { createFieldResolver } from '../shared/field-resolver.ts'
 import { skipRegion } from '../shared/sql-lex.ts'
 import { foldIdentifier, unquoteIdentifier as unquote } from '../shared/identifier-case.mjs'
 import { comparableColumn } from './dml-plan.mjs'
@@ -114,7 +115,9 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], 
   const tableMatch = fromText.match(new RegExp(`^(${ident})(?:\\s*\\.\\s*(${ident}))?(?:\\s+(?:AS\\s+)?(${ident}))?$`, 'i'))
   if (!tableMatch) return unavailable('query', '来源不是可确认的单一基础表。')
   const identifierCase = getSqlDialect(dialect).identifierCase
-  const identifier = value => resultOrigin && identifierCase !== 'preserve' ? foldIdentifier(identifierCase, value) : unquote(value)
+  const identifier = value => (resultOrigin || dialect === 'postgresql') && identifierCase !== 'preserve'
+    ? foldIdentifier(identifierCase, value)
+    : unquote(value)
   const schema = tableMatch[2] ? identifier(tableMatch[1]) : undefined
   const table = identifier(tableMatch[2] || tableMatch[1])
   const alias = tableMatch[3] ? unquote(tableMatch[3]) : undefined
@@ -136,7 +139,7 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], 
       continue
     }
     const direct = part.match(new RegExp(`^(?:(${ident})\\s*\\.\\s*)?(${ident})(?:\\s+(?:AS\\s+)?(${ident}))?$`, 'i'))
-    const resultColumn = resultColumns[index] || (direct ? unquote(direct[3] || direct[2]) : `#${index + 1}`)
+    const resultColumn = resultColumns[index] || (direct ? identifier(direct[3] || direct[2]) : `#${index + 1}`)
     if (!direct || (direct[1] && ![alias, table].filter(Boolean).some(name => name.toLowerCase() === unquote(direct[1]).toLowerCase()))) {
       hasExpression = true
       columns.push({ resultColumn, editable: false, reason: '计算表达式不可编辑。' })
@@ -149,8 +152,12 @@ export async function analyzeQueryMaintenance(dialect, sql, resultColumns = [], 
     columns.push({ resultColumn, sourceColumn: identifier(direct[2]), editable: true })
   }
   const counts = new Map()
-  for (const column of columns) counts.set(column.resultColumn.toLowerCase(), (counts.get(column.resultColumn.toLowerCase()) || 0) + 1)
-  for (const column of columns) if (counts.get(column.resultColumn.toLowerCase()) > 1) {
+  const resultKey = name => dialect === 'postgresql' ? name : name.toLowerCase()
+  for (const { resultColumn } of columns) {
+    const key = resultKey(resultColumn)
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  for (const column of columns) if (counts.get(resultKey(column.resultColumn)) > 1) {
     column.editable = false
     column.reason = '结果列名重复，无法安全映射。'
   }
@@ -163,14 +170,17 @@ export function finalizeMaintenanceCapability({
   const primaryKeys = resolvePrimaryKeys(dialect, metadata || {})
   const rawColumns = metadata?.columns || []
   const identityColumns = rawColumns.filter(isGeneratedColumn).map(column => String(column.name))
-  const known = new Map(rawColumns.map(column => [String(column.name).toLowerCase(), String(column.name)]))
-  const rawOf = sourceColumn => rawColumns.find(item => String(item.name).toLowerCase() === String(sourceColumn).toLowerCase())
+  const fields = createFieldResolver(rawColumns, column => String(column.name), name => name.toLowerCase())
   const typePolicy = rawColumn => getSqlDialect(dialect).columnCapabilities?.(rawColumn)
   const writableSource = rawColumn => !rawColumn || (typePolicy(rawColumn)?.writable ?? true)
   const columns = (shape?.columns || rawColumns.map(column => ({ resultColumn: String(column.name), sourceColumn: String(column.name), editable: true }))).map(column => {
-    const sourceColumn = column.sourceColumn ? known.get(column.sourceColumn.toLowerCase()) : undefined
-    if (!sourceColumn) return { ...column, editable: false, reason: column.reason || '不是目标表的真实字段。' }
-    const rawColumn = rawOf(sourceColumn)
+    const match = column.sourceColumn ? fields.resolve(column.sourceColumn) : undefined
+    if (match?.status !== 'matched') return {
+      ...column, sourceColumn: undefined, editable: false,
+      reason: column.reason || (match?.status === 'ambiguous' ? '目标表字段名有歧义，无法匹配。' : '不是目标表的真实字段。'),
+    }
+    const rawColumn = match.field
+    const sourceColumn = String(rawColumn.name)
     const policy = typePolicy(rawColumn)
     if (policy && !policy.writable) return {...column,sourceColumn,editable:false,reason:policy.reason}
     if (!policy && isBinaryColumnType(rawColumn?.type)) return { ...column, sourceColumn, editable: false, reason: '二进制字段只支持查看。' }
@@ -178,19 +188,22 @@ export function finalizeMaintenanceCapability({
     if (isGeneratedColumn(rawColumn)) return { ...column, sourceColumn, editable: false, reason: /auto_increment/i.test(String(rawColumn?.extra || '')) ? '自增列不可修改。' : '生成列不可修改。' }
     return { ...column, sourceColumn }
   })
-  const resultPrimaryKeys = primaryKeys.map(key => columns.find(column => column.sourceColumn?.toLowerCase() === key.toLowerCase())?.resultColumn).filter(Boolean)
+  const resultPrimaryKeys = primaryKeys.map(key => {
+    const match = fields.resolve(key)
+    return match.status === 'matched' ? columns.find(column => column.sourceColumn === String(match.field.name))?.resultColumn : undefined
+  }).filter(Boolean)
   const completeKey = primaryKeys.length > 0 && resultPrimaryKeys.length === primaryKeys.length
   const directInsert = source === 'table' || !shape?.hasExpression
   const directColumns = columns.filter(column => column.sourceColumn)
   // 有完整主键，或结果中至少有一个可参与等值比较的真实字段，即可定位记录。
   const locatable = completeKey || directColumns.some(column => {
-    const rawColumn = rawOf(column.sourceColumn)
+    const rawColumn = fields.getExact(column.sourceColumn)
     return !!rawColumn && comparableColumn(dialect, rawColumn)
   })
   const canUpdate = privileges.update === true && locatable && columns.some(column => column.editable)
   // 新增与修改解耦：没有主键也能新增，但生成列、隐藏列和视图不可插入列仍然排除。
   const insertable = columns.filter(column => {
-    const raw = rawOf(column.sourceColumn)
+    const raw = fields.getExact(column.sourceColumn)
     return !!column.sourceColumn && !isGeneratedColumn(raw) && !isHiddenColumn(raw) && writableSource(raw) && viewColumnAllows(metadata, column.sourceColumn, 'insert')
   })
   const canInsert = privileges.insert === true && directInsert && insertable.length > 0

@@ -320,14 +320,13 @@ test('sharedQuery is read only by its public projection and legacy migration', (
   assert.deepEqual(offenders, [], '只有公共投影与旧数据迁移允许读取 sharedQuery')
 })
 
-test('ConnectionService keeps no per-source structured entry beyond the migration allowlist', () => {
-  // 结构化专属入口按源迁移到 HostSourceModule.native，公共类只留 sourceNative。
-  // 名单只减不增：Redis 迁完后 redisRequest 也应从名单里消失。
-  const allowlist = new Set(['redisRequest'])
+test('ConnectionService routes structured requests through sourceNative', () => {
   const publicMethods = [...read('src/host/connection-service.ts').matchAll(/^ {2}(?:async )?([a-zA-Z][A-Za-z0-9_]*)\(/gm)]
     .map(match => match[1])
   const offenders = [...new Set(publicMethods.filter(name => /^(redis|nacos|kafka)/.test(name)))]
-  assert.deepEqual(offenders.filter(name => !allowlist.has(name)), [], '新增源专属方法必须走 module.native 端口')
+  assert.deepEqual(offenders, [], '新增源专属方法必须走 module.native 端口')
+  assert.doesNotMatch(read('src/host/connection-catalog-gateway.ts'), /redisRequest\(|executeRedisReadTool\(/)
+  assert.match(read('src/host/data-sources/redis/module.ts'), /native: createRedisNative/)
 })
 
 test('Nacos structured entry lives on its module port', () => {
