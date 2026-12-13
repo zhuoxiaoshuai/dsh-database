@@ -180,16 +180,21 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-toast-info{border-color:var(--db-line);background:var(--db-nav);color:var(--db-text)}
 /* Shared dialogs own header/body/footer; business pages only supply content. */
 /* 视口级弹框层：挂在 body 上，沿用 .db-workbench 类名继承 token/字体/按钮基线。
-   层本身不吃指针（无弹框时不能挡住页面），遮罩层再开回 auto。 */
-.db-workbench.db-dialog-layer{position:fixed;inset:0;z-index:60;display:block;height:auto;min-height:0;padding:0;background:transparent;border:0;box-shadow:none;overflow:hidden;pointer-events:none;isolation:isolate}
-.db-overlay{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:12px;background:var(--db-backdrop);overflow:hidden;pointer-events:auto}
-.db-dialog{display:flex;flex-direction:column;min-width:0;min-height:0;width:min(600px,100%);max-width:100%;max-height:100%;padding:12px;background:var(--db-overlay-panel);color:var(--db-text);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);overflow:hidden;gap:8px}
+   层本身不吃指针（无弹框时不能挡住页面）。遮罩只覆盖所属工作台矩形——插件是宿主里的一栏，
+   没有资格把聊天区和其它面板一起变暗、一起吞掉点击；弹框本体仍按视口居中，宽度不被窄侧栏夹住。 */
+.db-workbench.db-dialog-layer{position:fixed;inset:0;z-index:60;display:block;height:auto;min-height:0;padding:0;background:transparent;border:0;box-shadow:none;overflow:visible;pointer-events:none;isolation:isolate}
+.db-overlay{position:fixed;inset:0;z-index:50;display:block;background:none;overflow:visible;pointer-events:none}
+/* 遮罩矩形由 DialogFrame 按所属工作台矩形给出（left/top/width/height）；没有归属时才退回整页。 */
+.db-modal-backdrop{position:fixed;inset:0;background:var(--db-backdrop);pointer-events:auto}
+/* 弹框定位层：整页居中，但自己不吃指针，点空白处落到遮罩或宿主上。 */
+.db-modal-stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;pointer-events:none;overflow:visible}
+.db-dialog{display:flex;flex-direction:column;min-width:0;min-height:0;width:min(600px,calc(100vw - 24px));max-width:100%;max-height:100%;padding:12px;background:var(--db-overlay-panel);color:var(--db-text);border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-overlay);box-shadow:var(--db-shadow);overflow:hidden;gap:8px;pointer-events:auto}
 /* 表单类弹框（新建/编辑连接、重命名、移动到文件夹）不再被 180–320px 的侧栏夹小。 */
-.db-dialog-form{width:min(680px,100%)}
-.db-dialog-confirm{width:min(400px,100%)}
-.db-dialog-wide{width:min(880px,100%)}
+.db-dialog-form{width:min(680px,calc(100vw - 24px))}
+.db-dialog-confirm{width:min(400px,calc(100vw - 24px))}
+.db-dialog-wide{width:min(880px,calc(100vw - 24px))}
 /* 合并对比 900 档：两栏对比 + 结果抽屉；仍受 100% 上限，窄容器自动回落。 */
-.db-dialog-xwide{width:min(900px,100%)}
+.db-dialog-xwide{width:min(900px,calc(100vw - 24px))}
 .db-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:31px;flex-shrink:0;margin:0}
 /* 标题与说明同行：说明截断并保留 title，标题栏总高稳定在 31，不被换行撑高。 */
 .db-dialog-heading>div{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1}
@@ -207,8 +212,8 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-operation-menu button,.db-dropdown button,.db-search-select-menu button{min-height:22px;height:22px;font-size:12px;line-height:22px;padding:0 8px;gap:6px;border-radius:var(--db-radius-control);white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .db-operation-menu [role=separator]{height:1px;margin:2px 4px;background:var(--db-line)}
 .db-operation-menu button[aria-disabled=true]{color:var(--db-disabled-text);background:var(--db-disabled-bg);-webkit-text-fill-color:var(--db-disabled-text);cursor:not-allowed}
-@media (max-width:479px){.db-overlay{padding:8px}
-.db-overlay:has(>.db-connection-dialog){padding-top:18px}
+@media (max-width:479px){.db-modal-stage{padding:8px}
+.db-modal-stage:has(>.db-connection-dialog){padding-top:18px}
 .db-dialog{padding:8px}
 .db-dialog-wide,.db-dialog-xwide{height:100%}
 }.db-dialog fieldset{min-width:0;width:100%;margin:0;padding:0;border:0}
@@ -382,7 +387,8 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
    让 CSV/JSON 与 收起/复制/删除 吃同一个 gap 1px（设计 main-v2#L230），否则组内沿用 m14 的 gap 4px。 */
 .db-query-result-head-actions>.db-result-export-actions{display:contents}
 .db-query-result-head>.db-query-result-tabs{order:1}
-.db-query-result-head>.db-query-result-status{order:2}
+/* 执行状态 chip 放最左（2026-12-13 用户裁决）：先看到「成功」再看页签。 */
+.db-query-result-head>.db-query-result-status{order:0;margin-right:2px}
 .db-workbench .db-query-result-head-actions button{width:24px;height:24px;min-width:24px;min-height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted);font-size:11px;line-height:1}
 .db-workbench .db-query-result-head-actions button:hover{background:var(--db-hover);color:var(--db-text)}
 /* 宽档动作键带文字（裁决 C-06-03：图标 12 + 间隙 4 + 文字 12px/400 + 内距 0 6，高仍 24）；
@@ -429,14 +435,6 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-query-result-keep{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .db-query-result-keep[hidden]{display:none}.db-query-result-body>.db-error{flex:1;min-height:0;margin:8px;overflow:auto}
 .db-query-result-foot{grid-row:4;min-height:24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:2px 8px;padding:0 8px;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-panel);overflow:hidden}
-/* 对象页页脚固定两行：查找/翻页一行、维护动作一行，避免窄栏下逐项换行堆到 4 行。须置于 .db-query-result-foot 之后才能覆盖 flex-wrap。 */
-.db-object-result-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:min-content;align-items:center;column-gap:8px;row-gap:2px}
-.db-object-result-foot .db-query-result-summary{grid-column:1;grid-row:2;justify-self:start;max-width:100%;min-width:0}
-.db-object-result-foot .db-query-result-actions{display:contents}
-.db-object-result-foot .db-query-result-search-slot{grid-column:1;grid-row:1;min-width:0}
-.db-object-result-foot .db-result-pager,.db-object-result-foot .db-result-tools{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
-.db-object-result-foot .db-result-pager{grid-column:2;grid-row:1;justify-self:end;justify-content:flex-end}
-.db-object-result-foot .db-result-tools{grid-column:2;grid-row:2;justify-self:end}
 
 .db-query-result-search-slot{flex:none;display:flex;align-items:center}
 /* 只有页脚里的查找条参与行内伸展（让 Esc 提示贴右）；网格内部槽保持 flex:none，避免抢占网格高度。 */
@@ -486,7 +484,7 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
    设计稿 L44 是 *{box-sizing:border-box}；浮层在 body 下拿不到 .db-workbench 的 box-sizing，须自己声明，
    否则 20 + 上边框 1 = 21（真机实测 21）。 */
 .db-search-select-menu.db-schema-picker .db-search-select-keys,
-.db-search-select-menu.db-table-picker .db-search-select-keys{box-sizing:border-box;display:flex;align-items:center;height:20px;padding:0 8px;border-top:1px solid var(--db-line);font-size:9px;line-height:20px;color:var(--db-placeholder);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-search-select-menu.db-table-picker .db-search-select-keys{box-sizing:border-box;display:flex;align-items:center;height:20px;padding:0 8px;border-top:1px solid var(--db-line);font-size:10px;line-height:20px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 模板条目是「标题 + 摘要」两行结构：必须覆盖通用搜索菜单的 23px 定高/23px 行高，
    否则内容被裁成一条细缝，下拉看起来是空的。 */
 .db-template-picker-menu>button.db-template-picker-option{display:flex;flex-direction:column;align-items:flex-start;gap:2px;height:auto;min-height:0;line-height:18px;white-space:normal;overflow:visible;padding:6px 8px}
@@ -494,14 +492,21 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-template-picker-menu>button.db-template-picker-option small{flex:none;font-size:12px;line-height:16px;color:var(--db-muted);-webkit-text-fill-color:currentColor;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal}
 .db-workbench .db-sql-toolbar .db-sql-run-progress{flex-shrink:0;font-size:12px;white-space:nowrap}
 
-.db-sql-step-log{flex:1;min-height:0;overflow:auto;padding:8px 10px;display:flex;flex-direction:column;gap:10px;scrollbar-gutter:stable}.db-sql-step-item{border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);padding:8px 10px;background:var(--db-panel)}
-.db-sql-step-item header{margin-bottom:6px;font-size:12px}
-.db-sql-step-item pre{margin:0;white-space:pre-wrap;font:12px/1.6 var(--db-mono)}
-.db-sql-step-item p{margin:6px 0 0;font-size:12px;color:var(--db-muted)}
-.db-sql-step-item.is-failed{border-color:color-mix(in srgb,var(--db-error) 40%,var(--db-line))}
-.db-sql-step-item.is-unknown{border-color:color-mix(in srgb,var(--db-warn) 55%,var(--db-line));background:color-mix(in srgb,var(--db-warn) 6%,var(--db-panel));box-shadow:inset 2px 0 0 var(--db-warn)}
-.db-sql-step-actions{display:flex;gap:6px;margin-top:8px}
-.db-sql-step-actions button{height:24px;padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-nav);font-size:12px}
+.db-sql-step-log{flex:1;min-height:0;overflow:auto;padding:2px 0;display:flex;flex-direction:column;scrollbar-gutter:stable}
+/* 回执提示（结果已删除 / 目标已变化）：一行淡色注脚，不再用整块正文抢占消息页。 */
+.db-sql-step-notice{flex:none;margin:0;padding:4px 12px;border-bottom:var(--db-border-width) solid var(--db-line);font-size:12px;line-height:18px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 消息页（Navicat 消息页形态，2026-12-12）：一条语句一行文本，不再每条包一张卡片。 */
+.db-sql-step-line{display:flex;align-items:baseline;gap:10px;min-width:0;padding:3px 12px;font-size:12px;line-height:18px}
+.db-sql-step-line:hover{background:var(--db-hover)}
+.db-sql-step-index{flex:none;min-width:26px;text-align:right;color:var(--db-muted);font-variant-numeric:tabular-nums}
+.db-sql-step-status{flex:none;min-width:44px;color:var(--db-muted)}
+.db-sql-step-line.is-ok .db-sql-step-status{color:var(--db-ok)}
+.db-sql-step-line.is-failed .db-sql-step-status,.db-sql-step-line.is-unknown .db-sql-step-status,.db-sql-step-line.is-cancelled .db-sql-step-status{color:var(--db-error)}
+.db-sql-step-sql{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px/18px var(--db-mono);color:var(--db-text)}
+.db-sql-step-note{flex:0 1 auto;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--db-muted)}
+.db-sql-step-warn{flex:1 1 100%;color:var(--db-warn)}
+.db-sql-step-actions{display:flex;flex:none;gap:6px}
+.db-sql-step-actions button{height:22px;padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-nav);font-size:12px}
 .db-sql-tab>.db-sql-run-workspace{flex:1;min-height:0}
 .db-workbench .db-template-list{flex:1;min-height:0;overflow:auto;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);padding:4px;margin:0 8px 8px}
 
@@ -593,15 +598,21 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-query-result-grid>.db-grid-scroll,.db-query-result-grid>.db-grid-copy{flex:1;min-height:0}
 /* 结果网格常驻滚动槽：无滚动条时不改变内容宽度，切换消息/结果时不会横向抖一下。 */
 .db-query-result-grid .db-grid-scroll{scrollbar-gutter:stable}/* 网格内查找浮层（v3.5）：不再占一条横带，浮在列表右上角、盖住表头上沿；点外部/Esc 收起。 */
-.db-workbench .db-query-result-grid>.db-grid-search-popover{position:absolute;z-index:30;top:3px;right:8px;width:min(340px,calc(100% - 16px));padding:3px 6px;border:var(--db-border-width) solid var(--db-line-strong);border-radius:var(--db-radius-overlay);background:var(--db-panel);box-shadow:var(--db-shadow)}
+.db-workbench .db-query-result-grid>.db-grid-find-entry{position:absolute;left:8px;bottom:6px;z-index:3;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 6px;border:0;border-radius:5px;background:var(--db-panel);color:var(--db-placeholder);font-size:12px;line-height:1;opacity:.65;transition:opacity .12s,background .12s,color .12s}
+.db-workbench .db-query-result-grid>.db-grid-find-entry>svg{width:12px;height:12px;flex:none}
+.db-workbench .db-query-result-grid>.db-grid-find-entry>kbd{font:inherit;letter-spacing:.02em;color:inherit;background:var(--db-surface);border-radius:3px;padding:1px 3px}
+.db-workbench .db-query-result-grid:hover>.db-grid-find-entry,
+.db-workbench .db-query-result-grid>.db-grid-find-entry:focus-visible{opacity:1;color:var(--db-muted)}
+.db-workbench .db-query-result-grid>.db-grid-find-entry:hover{background:var(--db-hover);color:var(--db-text)}
+.db-workbench .db-query-result-grid>.db-grid-search-popover{position:absolute;z-index:30;bottom:3px;left:8px;width:min(420px,calc(100% - 16px));padding:3px 6px;border:var(--db-border-width) solid var(--db-line-strong);border-radius:var(--db-radius-overlay);background:var(--db-panel);box-shadow:var(--db-shadow)}
 .db-workbench .db-query-result-grid>.db-grid-search-popover>.db-grid-search{display:flex;align-items:center;gap:4px;height:28px;min-width:0}
 /* 条件切换压成图标钮（漏斗 + 下箭头），用 1px 竖线与主操作分组；文案只在 tooltip 里。 */
 .db-grid-search-popover .db-grid-search-close{margin-left:4px}
-.db-grid-search-popover .db-grid-search-scope{flex:none;display:flex;margin-left:6px;padding-left:6px;border-left:var(--db-border-width) solid var(--db-line)}
+.db-grid-search-popover .db-grid-search-scope{flex:none;display:flex;margin-left:auto;padding-left:6px;border-left:var(--db-border-width) solid var(--db-line)}
 .db-grid-search-popover .db-grid-search-scope>button.db-grid-search-btn{width:29px;height:24px;min-height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:1px;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted)}
 .db-grid-search-popover .db-grid-search-scope-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .db-workbench .db-grid-search-popover .db-grid-search-scope>button.db-grid-search-btn:hover{background:var(--db-hover);color:var(--db-text)}
-.db-grid-search-popover .db-grid-search-field{position:relative;flex:1 1 auto;min-width:0}
+.db-grid-search-popover .db-grid-search-field{position:relative;flex:0 1 260px;min-width:120px}
 .db-workbench .db-grid-search-popover input.db-grid-search-input{flex:1 1 auto;width:auto;min-width:0;max-width:none;height:24px;min-height:24px;max-height:24px;padding:0 52px 0 22px;font-size:12px}
 .db-grid-search-popover .db-grid-search-count{position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--db-muted);text-align:right;font-variant-numeric:tabular-nums;pointer-events:none}
 .db-workbench .db-grid-search-popover .db-grid-search>button.db-grid-search-btn{width:24px;height:24px;min-height:24px;padding:0;display:grid;place-items:center;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted)}
@@ -624,19 +635,39 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-cell-preview-bar>strong{flex:none;font-size:12px}
 .db-cell-preview-bar>span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .db-cell-preview-bar>svg{flex:none}
-.db-cell-detail-viewer{flex:none;display:flex;flex-direction:column;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-panel);min-height:0;overflow:hidden}
+.db-cell-detail-viewer{position:relative;flex:none;display:flex;flex-direction:column;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-panel);min-height:0;overflow:hidden}
 /* 分隔条 4：字段详情轨道前的拖拽缝按 spec-v2#L861「网格 → 查找条 26 → 分隔条 4 → 字段详情 150」定高。 */
 .db-cell-detail-resizer{height:4px;flex:none;cursor:ns-resize;background:var(--db-nav);touch-action:none}
 .db-cell-detail-resizer:hover{background:var(--db-hover)}
 /* 字段详情头（v3.3）：头 34 / 控件 24 / 字 12 / 间距 6。   旧值头 25 + 控件 26：控件比容器还高 1px，整行顶到上下边，且 9 个元素无分组，是"乱"的主因。   这里用局部 --db-inline-height 把本区控件统一收到 24，不影响工作台其它区域。 */
 .db-cell-detail-head{--db-inline-height:24px;display:flex;align-items:center;justify-content:flex-start;gap:6px;padding:0 10px;flex-shrink:0;height:34px;min-height:34px;border-bottom:var(--db-border-width) solid var(--db-line)}
 .db-cell-detail-head>strong{font-size:12px;font-weight:500;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
-/* 右侧动作成组靠右：先一条 1px 竖线把「列名」与「搜索/视图/提交」分开，再统一 6 间距。 */
-.db-cell-detail-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:auto;padding-left:10px;border-left:var(--db-border-width) solid var(--db-line)}
+/* 动作组紧跟列名（2026-12-12 裁决：主操作在左），用 1px 竖线把「列名」和控件分开；辅助项另起一组靠右。 */
+.db-cell-detail-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;padding-left:10px;border-left:var(--db-border-width) solid var(--db-line)}
+.db-cell-detail-aside{display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:auto;padding-left:10px;border-left:var(--db-border-width) solid var(--db-line)}
+.db-cell-detail-aside>button{height:var(--db-inline-height);padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);font-size:12px;color:var(--db-text)}
+.db-cell-detail-aside>button:hover:not(:disabled){background:var(--db-hover)}
+.db-cell-detail-aside>button.db-cell-detail-icon{display:inline-flex;align-items:center;justify-content:center;width:var(--db-inline-height);padding:0}
+.db-cell-detail-aside>button.db-cell-detail-bottom{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:70px;height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 8px;font-size:12px;white-space:nowrap}
+.db-cell-detail-aside>button.db-cell-detail-bottom:disabled{color:var(--db-muted);cursor:default}
 .db-cell-detail-actions>label{display:flex;align-items:center;gap:4px;height:var(--db-inline-height);font-size:12px;white-space:nowrap;color:var(--db-text)}.db-cell-detail-actions>select{height:var(--db-inline-height);padding:0 4px;border-radius:var(--db-radius-control);font-size:12px}
 .db-cell-detail-actions>button{height:var(--db-inline-height);padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);font-size:12px;color:var(--db-text)}
 .db-cell-detail-actions>button:hover:not(:disabled){background:var(--db-hover)}
-/* 换行开关走 aria-pressed 的"按下"态：浅色 tint + accent 字，和复选框的勾选语感一致但只占一个图标位。 */
+/* 详情内查找替换浮层（2026-12-12）：挂在头右下方，不占正文轨道；查找与替换各有独立输入，只读值替换项禁用。 */
+.db-cell-find-popover{position:absolute;z-index:40;top:calc(34px + 4px);right:8px;width:min(360px,calc(100% - 16px));display:flex;flex-direction:column;gap:4px;padding:6px;border:var(--db-border-width) solid var(--db-line-strong);border-radius:var(--db-radius-overlay);background:var(--db-panel);box-shadow:var(--db-shadow)}
+.db-cell-find-row{display:flex;align-items:center;gap:4px;min-width:0}
+.db-cell-find-field{position:relative;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:4px;padding:0 6px;height:24px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-surface);color:var(--db-muted)}
+.db-cell-find-field>input{flex:1 1 auto;min-width:0;height:22px;padding:0;border:0;background:transparent;font-size:12px;color:var(--db-text)}
+.db-cell-find-field>input:disabled{color:var(--db-muted);cursor:default}
+.db-cell-find-count{flex:none;font-size:11px;color:var(--db-muted);font-variant-numeric:tabular-nums}
+.db-cell-find-btn{flex:none;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted)}
+.db-cell-find-btn:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-cell-find-btn:disabled{color:var(--db-line-strong);cursor:default}
+.db-cell-find-text{flex:none;height:24px;padding:0 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel);font-size:12px;color:var(--db-text);white-space:nowrap}
+.db-cell-find-text:hover:not(:disabled){background:var(--db-hover)}
+.db-cell-find-text:disabled{color:var(--db-muted);border-color:var(--db-line);cursor:default}
+/* 替换展开键与「上一处/下一处」同形，因此用一条竖线把它隔成另一组。 */
+.db-cell-find-popover .db-cell-find-toggle{width:30px;margin-left:2px;padding-left:4px;border-left:var(--db-border-width) solid var(--db-line);border-radius:0}
 .db-cell-detail-actions>button[aria-pressed=true]{background:var(--db-tint);border-color:var(--db-tint);color:var(--db-accent)}
 /* 应用到单元格：仍是主操作，但从蓝底文字按钮降为 accent 描边图标，不再抢占整行的视觉重心。 */
 .db-cell-detail-actions>button.db-cell-detail-apply{color:var(--db-accent);border-color:color-mix(in srgb,var(--db-accent) 40%,var(--db-line))}
@@ -644,10 +675,6 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-cell-detail-head>.db-cell-detail-toggle{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted)}
 .db-cell-detail-head>.db-cell-detail-toggle:hover{background:var(--db-hover);color:var(--db-text)}
 .db-cell-detail-viewer .db-cell-detail,.db-cell-detail-editor{flex:1;min-height:0;margin:0;padding:8px 10px;overflow:auto;border:0;background:var(--db-surface);font:12px/1.7 var(--db-mono);color:var(--db-text);resize:none;white-space:pre-wrap;overflow-wrap:anywhere}
-.db-workbench input.db-cell-detail-search{flex:0 1 10em;width:10em;min-width:6em;max-width:10em;height:var(--db-inline-height);min-height:var(--db-inline-height);max-height:var(--db-inline-height);margin:0;padding:0 8px;border-radius:var(--db-radius-control);font-size:12px}
-/* 编辑态/结构化态下查找框是不可用的：底色降到导航色、边框降到普通线，避免读成一个可点的灰按钮。 */
-.db-workbench input.db-cell-detail-search:disabled{border-color:var(--db-line);background:var(--db-nav);color:var(--db-muted)}/* 搜索状态留在工具行内：不占正文轨道高度，搜索前后预览区顶边保持不动。 */
-.db-cell-detail-search-status{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--db-muted)}
 /* 组内只读提示：与按钮同高、11px muted，读成注脚而不是控件。 */
 .db-cell-detail-actions>.db-muted{flex:none;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:var(--db-inline-height)}/* 长文本滚动预览：状态行跟在正文末尾随内容滚动，不额外占用结果区轨道高度。 */
 .db-cell-detail-load{display:block;margin-top:6px;font:12px/1.6 var(--db-font);color:var(--db-muted);white-space:normal}
@@ -730,6 +757,12 @@ font-synthesis:none}.db-workbench.db-dark,body[data-ds-dark-theme] .db-workbench
 .db-object-tree.db-conn-tree .db-tree-conn>.db-tree-row{min-height:28px}.db-tree-conn-row{position:relative;display:block;min-width:0}
 .db-tree-conn-row>.db-tree-conn{min-width:0}
 .db-tree-conn-main{display:flex;flex-direction:column;justify-content:center;gap:0;min-width:0;flex:1}
+.db-tree-conn-head{display:flex;align-items:center;gap:4px;min-width:0}
+/* 名称后的环境角标（用户 2026-12-12 裁决）：9px 徽标 + 环境色，名称先省略、角标不缩。 */
+.db-tree-env{flex:none;padding:0 3px;border-radius:3px;font-size:9px;font-weight:600;line-height:12px;letter-spacing:.02em;color:var(--db-muted);background:var(--db-surface);box-shadow:inset 0 0 0 1px var(--db-line)}
+.db-tree-env[data-env=sit]{color:var(--db-info);background:var(--db-info-tint);box-shadow:none}
+.db-tree-env[data-env=uat]{color:var(--db-warn);background:var(--db-warn-tint);box-shadow:none}
+.db-tree-env[data-env=pvt]{color:var(--db-error);background:var(--db-error-tint);box-shadow:none}
 .db-tree-conn-main .db-tree-label{flex:0 1 auto;min-width:0;font-size:12px;line-height:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 第二行只留类型名（≤10 字）：连上才浅绿，未连接/连接中为灰（用户 2026-12-12 裁决）。 */
 .db-tree-conn-type{display:block;min-width:0;font-size:11px;font-weight:500;line-height:12px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -849,10 +882,8 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-detail-object dt{color:var(--db-muted);font-size:12px}
 .db-detail-object dd{margin:0;font-size:12px;line-height:18px;overflow-wrap:anywhere}
 .db-structure-pane{position:relative;flex:0 0 auto;min-width:0;min-height:0;border-left:var(--db-border-width) solid var(--db-line);display:flex;flex-direction:column;overflow:hidden}
-.db-structure-pane-body{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 12px 8px 14px;display:flex;flex-direction:column;gap:8px}
 .db-structure-pane-resizer{position:absolute;top:0;bottom:0;left:0;width:7px;z-index:2;cursor:col-resize;touch-action:none;background:var(--db-nav)}
 .db-structure-pane-resizer:hover{background:var(--db-hover)}
-.db-structure-pane h3{margin:0;font-size:14px}
 .db-object-home .db-grid-scroll{flex:1}
 .db-object-list tbody tr{cursor:pointer}
 /* 对象列表列宽由 colgroup 决定：fixed 布局让长表名不再参与宽度竞争，也才能让拖拽改宽生效。 */
@@ -889,7 +920,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 行内动作按钮按控件高（26）收口：表格单元格是 27/28 的定高盒，28 高的主按钮会把行顶到 29。 */
 .db-workbench .db-grid tbody td :is(.db-primary,.db-text-button,.db-icon-button){height:var(--db-h-ctl);min-height:var(--db-h-ctl)}
 .db-workbench .db-grid td{box-sizing:border-box}
-.db-workbench .db-grid tbody td>div{max-height:calc(var(--db-row-height) - var(--db-border-width) - 1px);overflow:hidden}.db-sql-tab .db-structure-pane .db-grid th,.db-sql-tab .db-structure-pane .db-grid td{min-width:0;padding:0 8px;height:var(--db-row-height)}
+.db-workbench .db-grid tbody td>div{max-height:calc(var(--db-row-height) - var(--db-border-width) - 1px);overflow:hidden}
 .is-detail-compact .db-object-home-resizer{display:none}
 .is-detail-compact .db-object-home-detail:not(.is-rail){position:absolute;inset:0 0 0 auto;max-width:calc(100% - 24px);z-index:41;visibility:hidden;pointer-events:none;background:var(--db-overlay-panel);box-shadow:var(--db-shadow)}
 /* 同 .db-object-sidebar：关着时裁掉绘制（右侧抽屉从右往左裁）。 */
@@ -975,7 +1006,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 连接弹窗：沿用 remote-exec 的浮动壳语言（12 圆角 / 双层阴影 / 加深遮罩 / 44-46 头尾 / 无分割线），
    只作用于 .db-connection-dialog，不改共享 .db-dialog，避免影响确认框与宽表单。
    颜色全部由 --db-* 派生，不引入新色相。 */
-.db-workbench .db-overlay:has(>.db-connection-dialog){padding-top:22px;background:linear-gradient(var(--db-backdrop),var(--db-backdrop)),var(--db-backdrop)}.db-connection-dialog{padding:0;gap:0;border-color:color-mix(in srgb,var(--db-line) 55%,var(--db-panel));border-radius:12px;box-shadow:var(--db-shadow-soft),0 18px 40px -10px var(--db-backdrop)}
+.db-workbench .db-modal-stage:has(>.db-connection-dialog){padding-top:22px}.db-connection-dialog{padding:0;gap:0;border-color:color-mix(in srgb,var(--db-line) 55%,var(--db-panel));border-radius:12px;box-shadow:var(--db-shadow-soft),0 18px 40px -10px var(--db-backdrop)}
 .db-connection-dialog .db-dialog-heading{min-height:44px;padding:0 8px 0 14px;gap:8px}
 .db-connection-dialog .db-dialog-body{display:flex;flex-direction:column;gap:12px;padding:14px 14px 14px}.db-connection-dialog .db-dialog-footer{height:46px;min-height:46px;padding:0 14px;border-top:0;flex-wrap:nowrap}
 .db-connection-dialog .db-dialog-body::-webkit-scrollbar{width:6px;height:6px}
@@ -990,9 +1021,9 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-connection-dialog .db-dialog-test:hover:not(:disabled){background:color-mix(in srgb,var(--db-accent) 14%,var(--db-panel));border-color:transparent;color:var(--db-text)}
 .db-connection-dialog .db-dialog-test:disabled{background:var(--db-disabled-bg);border-color:var(--db-disabled-line);color:var(--db-disabled-text)}
 /* 连接弹窗：顶边固定，展开「高级设置」只向下延伸；到视口上限后由正文滚动，禁止整窗上下跳。 */
-.db-overlay:has(> .db-connection-dialog){align-items:flex-start}
-.db-overlay:has(> .db-connection-dialog)>.db-connection-dialog{max-height:calc(100dvh - 34px)}
-@media (max-width:479px){  .db-overlay:has(> .db-connection-dialog)>.db-connection-dialog{max-height:calc(100dvh - 26px)}
+.db-modal-stage:has(> .db-connection-dialog){align-items:flex-start}
+.db-modal-stage:has(> .db-connection-dialog)>.db-connection-dialog{max-height:calc(100dvh - 34px)}
+@media (max-width:479px){  .db-modal-stage:has(> .db-connection-dialog)>.db-connection-dialog{max-height:calc(100dvh - 26px)}
 }
 /* 表单分组：单卡承载连接参数（字段两列成对），其余全部收进「高级设置」；   卡内 8、卡间 10。规则见 docs/connection-form-spec.md。 */
 .db-connection-dialog .db-connection-fields{gap:10px}
@@ -1242,10 +1273,6 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-redis-key-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .db-workbench .db-redis-key-line input{width:180px;height:var(--db-inline-height);min-height:var(--db-inline-height);padding:0 8px;border-radius:var(--db-radius-control);font-size:12px}
 
-.db-sql-step-preview{height:220px;min-height:120px;display:flex;flex-direction:column;margin-top:8px}
-
-.db-structure-pane h3{display:flex;align-items:center;justify-content:space-between;gap:8px}
-
 .db-result-snapshot{color:var(--db-muted);font-size:12px}
 .db-result-snapshot pre{margin:6px 0;max-height:120px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .cm-tooltip-autocomplete-disabled{visibility:hidden}
@@ -1462,17 +1489,14 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
    同时关掉 field-sizing:content 并锁死 min/max，选中/打开即缩水的根因才被拔掉。
    注：≤640 的内距 4/14 仍留在 m03-16（只保留 padding，宽度已交回这里）。 */
 .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
-.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
-.db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}
+.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}
 @media (min-width:641px) and (max-width:1024px){
   .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
-  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
-  .db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{width:82px;min-width:82px;max-width:82px}
+  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{width:82px;min-width:82px;max-width:82px}
 }
 @media (max-width:640px){
   .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
-  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
-  .db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{width:44px;min-width:44px;max-width:44px}
+  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{width:44px;min-width:44px;max-width:44px}
 }
 
 @container db-source (max-width:479px){
@@ -1535,15 +1559,27 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-kafka-assignment-overview .db-kafka-owner-host{color:var(--db-accent);font-variant-numeric:tabular-nums;font-weight:600}
 .db-kafka-partition-chip{display:inline-flex;align-items:center;justify-content:center;min-width:18px;margin:0 3px 2px 0;padding:0 4px;border:var(--db-border-width) solid var(--db-line);border-radius:3px;background:var(--db-surface);color:var(--db-text);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 .db-kafka-partition-range{display:inline-block;padding:0 6px;border:var(--db-border-width) solid var(--db-line);border-radius:3px;background:var(--db-surface);color:var(--db-text);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;cursor:help}
-/* 消费概览筛选：输入框保留原生 input，仅覆盖外观；窄屏时独占一行。 */
+/* 消费概览筛选：搜索框带图标，两个收窄开关做成可切换的胶囊；窄屏时搜索框独占一行。 */
 .db-kafka-panel .db-resource-heading .db-resource-summary::before,
 .db-kafka-drilldown .db-resource-heading .db-resource-summary::before{content:none}
-.db-kafka-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-width:0;padding:2px 0}
-.db-kafka-filter-bar>input{box-sizing:border-box;flex:1 1 220px;min-width:0;height:var(--db-control-height);min-height:var(--db-control-height);padding:0 8px;font-size:13px;line-height:1.4;color:var(--db-text);background:var(--db-panel);border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control)}
-.db-kafka-filter-bar>input:focus-visible{outline:2px solid color-mix(in srgb,var(--db-accent) 38%,transparent);outline-offset:1px;border-color:var(--db-accent)}
-.db-kafka-filter-check{display:inline-flex;align-items:center;gap:5px;flex:none;min-height:var(--db-control-height);font-size:12px;color:var(--db-text);cursor:pointer}
-.db-kafka-filter-check>input{width:14px;height:14px;margin:0;accent-color:var(--db-accent);cursor:pointer}
-.db-kafka-filter-bar>.db-muted{flex:none;font-size:12px}
+.db-kafka-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;padding:0}
+.db-kafka-search{position:relative;flex:0 1 220px;min-width:150px;display:flex;align-items:center}
+.db-kafka-search>svg{position:absolute;left:8px;color:var(--db-placeholder);pointer-events:none}
+.db-kafka-search>input{box-sizing:border-box;width:100%;min-width:0;height:26px;min-height:26px;max-height:26px;padding:0 8px 0 26px;font-size:12px;line-height:1.4;color:var(--db-text);background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:8px}
+.db-workbench .db-kafka-search>input:not([type=checkbox]){padding:0 8px 0 26px;height:26px;min-height:26px;max-height:26px}
+.db-kafka-search>input::placeholder{color:var(--db-placeholder)}
+.db-kafka-search>input:focus{outline:2px solid color-mix(in srgb,var(--db-accent) 32%,transparent);outline-offset:1px;border-color:var(--db-accent)}
+.db-kafka-filter-check{display:inline-flex;align-items:center;gap:5px;flex:none;height:26px;padding:0 9px 0 7px;border:var(--db-border-width) solid var(--db-control-line);border-radius:999px;background:var(--db-panel);color:var(--db-muted);font-size:12px;cursor:pointer;user-select:none}
+.db-kafka-filter-check:hover:not(:has(>input:disabled)){border-color:var(--db-text);color:var(--db-text)}
+.db-kafka-filter-check:has(>input:checked){background:var(--db-tint);border-color:color-mix(in srgb,var(--db-accent) 30%,var(--db-tint));color:var(--db-accent);font-weight:600}
+.db-kafka-filter-check>input{appearance:none;-webkit-appearance:none;width:11px;height:11px;margin:0;border:1px solid currentColor;border-radius:3px;background:transparent;opacity:.6;cursor:pointer}
+.db-kafka-filter-check>input:checked{background:currentColor;opacity:1}
+.db-kafka-filter-check>input:disabled{opacity:.3;cursor:default}
+.db-kafka-filter-bar>.db-muted{flex:none;font-size:12px;color:var(--db-placeholder);font-variant-numeric:tabular-nums}
+.db-kafka-refresh{flex:none;display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:var(--db-muted)}
+.db-kafka-refresh:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-kafka-refresh:disabled{color:var(--db-placeholder)}
+.db-kafka-filter-bar>.db-kafka-refresh{margin-left:auto}
 /* 同页钻取：整块作为一个卡片，内部两张表用细分隔线分区。 */
 .db-kafka-drilldown-anchor{scroll-margin-block-start:12px}
 .db-kafka-drilldown{display:flex;flex-direction:column;min-width:0;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);overflow:hidden;animation:db-kafka-drilldown-in 180ms cubic-bezier(.2,.8,.3,1)}
@@ -1569,7 +1605,9 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 列表 ↔ 详情是同一区域的两种状态，返回按钮与标题起点对齐。 */
 .db-kafka-detail-nav{display:flex;flex-wrap:wrap;gap:8px;align-self:flex-start}
 /* 详情页每个页签只有一张表：高度固定（随视口），切页签时下方内容与表格起点都不动。 */
-.db-kafka-table-scroll{height:clamp(210px,30vh,460px);overflow:auto;overscroll-behavior:contain}
+/* 表格高度跟内容走，只设上限：一行数据时卡片就矮，不留大片空白；多了在卡体内滚动。 */
+.db-kafka-table-scroll{height:auto;max-height:clamp(220px,32vh,520px);overflow:auto;overscroll-behavior:contain}
+.db-kafka-panel>.db-resource-section>.db-kafka-table-scroll{min-height:60px}
 /* DbTable 自带一层 .db-grid-scroll（overflow:auto + overscroll-behavior:contain）。
    这里高度由外层框定，内层若保持可滚状态会把滚轮吃掉又不产生滚动（contain 不让事件传给外层），
    表现为「鼠标滚轮滚不动列表」。所以固定高度框内让内层只负责布局，滚动统一交给外层。 */
@@ -1646,10 +1684,10 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 成员引导式空状态 */
 /* 空态卡：头部（标题+徽章+计数+采集时间）+ 居中说明体，与表格卡片结构对齐 */
 
-/* 消费概览窄屏：筛选条允许换行。 */
+/* 消费概览窄屏：搜索框独占一行，胶囊与刷新留在第二行。 */
 @container db-kafka-detail (max-width:635px){
-  .db-kafka-filter-bar>input{flex-basis:100%}
-  .db-kafka-filter-bar>.db-muted{margin-left:auto}
+  .db-kafka-search{flex-basis:100%}
+  .db-kafka-filter-bar>.db-kafka-refresh{margin-left:auto}
 }
 
 /* 消息折叠条目 */
@@ -1717,7 +1755,6 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* H1 标题台阶：页级标题 16/650（与 12px 正文尺寸比 1.33），面板级标题 13/650；正文 12–13/400 不动。 */
 .db-workbench .db-resource-heading h3{font-size:16px;font-weight:650;line-height:1.3}
 .db-workbench .db-resource-heading.is-section h4,
-.db-workbench .db-structure-pane h3,
 .db-workbench .db-kafka-results>strong,
 .db-workbench .db-cell-detail-head>strong,
 .db-workbench .db-cell-preview-bar>strong,
@@ -1772,7 +1809,6 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-workbench .db-query-result-summary,
 .db-workbench .db-shell-status,
 .db-workbench .db-context-line,
-.db-workbench .db-cell-detail-search-status,
 .db-workbench .db-grid-search-count,
 .db-workbench .db-template-list-count,
 .db-workbench .db-kafka-snapshot-note,
@@ -1898,6 +1934,9 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-shell-status-state,.db-shell-status-sep,.db-shell-status-env{flex:none}
 .db-shell-status-vsep{width:1px;height:16px;background:var(--db-line);flex:none}
 .db-shell-status-name{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-family:var(--db-mono);font-weight:600;color:var(--db-text)}
+/* 连接名即 hover 入口：虚线下划线提示可悬停，不加按钮、不占宽度（v3.9）。 */
+.db-shell-status-conn{cursor:default}
+.db-shell-status-conn:hover .db-shell-status-name{text-decoration:underline;text-decoration-style:dashed;text-decoration-color:var(--db-line-strong);text-underline-offset:3px}
 .db-shell-status-detail{min-width:0;flex:0 1 auto;margin-left:auto;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}/* 新建任务入口在页签左侧：设计 main-v2 L87-88（.task-new 在 .tabs 之前、padding 0 9、gap 4、右侧 1px 分隔）。
    右侧任务列表容器保持 m14-64 的 border-left，两个容器分开，避免左入口继承右侧边线。 */
 .db-task-strip>.db-task-actions.is-new{padding:0 9px;gap:4px;border-left:0;border-right:var(--db-border-width) solid var(--db-line)}
@@ -2026,8 +2065,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
   font-size:11px;line-height:1.4;
 }
 .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
-.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
-.db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{
+.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{
   font-family:var(--db-mono);text-overflow:ellipsis;
 }
 /* 结果头：底色回到 --db-panel（GA-06-C01，设计要求与工作台面板同底）；页签 padding 10、间距 0；成功 chip 12px/#1F7A45/padding 6/gap 4。 */
@@ -2035,13 +2073,26 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-query-result-tabs{gap:0}
 .db-query-result-tabs>button{padding:0 6px 0 10px}
 .db-query-result-status{display:flex;align-items:center;align-self:stretch;gap:4px;flex:none;padding:0 6px;font-size:12px;color:var(--db-ok);white-space:nowrap}
-/* 摘要页签内容：只汇总本次执行已有数据（我方增强，非 Navicat 功能）。 */
-.db-result-summary-pane{height:100%;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
-.db-result-summary-pane dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
-.db-result-summary-pane dl>div{padding:6px 8px;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control);background:var(--db-panel)}
-.db-result-summary-pane dt{font-size:12px;color:var(--db-muted)}
-.db-result-summary-pane dd{margin:2px 0 0;font:12px/1.5 var(--db-mono);color:var(--db-text)}
-.db-result-summary-note{margin:0;font-size:12px;color:var(--db-muted)}
+/* 摘要页（Navicat 摘要页结构，2026-12-12）：左上计数 / 右上时间窗 / 右下「仅显示错误」/ 下方逐条明细表。 */
+.db-result-summary-pane{height:100%;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;scrollbar-gutter:stable}
+.db-summary-meta{display:flex;align-items:flex-start;gap:24px;flex-wrap:wrap}
+.db-summary-counts,.db-summary-timing{margin:0;display:grid;grid-template-columns:max-content max-content;gap:2px 12px}
+.db-summary-counts>div,.db-summary-timing>div{display:contents}
+.db-summary-counts dt,.db-summary-timing dt{font-size:12px;line-height:20px;color:var(--db-muted);white-space:nowrap}
+.db-summary-counts dd,.db-summary-timing dd{margin:0;font-size:12px;line-height:20px;color:var(--db-text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.db-summary-counts dd.is-error{color:var(--db-error)}
+.db-summary-filter{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--db-muted);white-space:nowrap}
+.db-summary-table{flex:1;min-height:0;display:flex;flex-direction:column;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-panel);overflow:hidden;background:var(--db-panel)}
+.db-summary-table-head,.db-summary-table-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) 88px 88px;align-items:center;gap:8px;padding:0 10px;height:28px;min-height:28px;font-size:12px}
+.db-summary-table-head{height:28px;background:var(--db-nav);border-bottom:var(--db-border-width) solid var(--db-line);color:var(--db-muted)}
+.db-summary-table-body{flex:1;min-height:0;overflow:auto}
+.db-summary-table-row{border-bottom:var(--db-border-width) solid var(--db-line)}
+.db-summary-table-row:last-child{border-bottom:0}
+.db-summary-table-row>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-summary-table-row>span:first-child{font-family:var(--db-mono)}
+.db-summary-table-row.is-ok>span:nth-child(2){color:var(--db-ok)}
+.db-summary-table-row.is-failed>span:nth-child(2),.db-summary-table-row.is-unknown>span:nth-child(2){color:var(--db-error)}
+.db-summary-table-empty{padding:10px;font-size:12px;color:var(--db-muted)}
 /* 结果页脚恒定单行 28（v3.3）：与查找条 32 / 详情头 34 同属"结果区底带"，控件统一 24、字 12。   旧值 25 高 + 分页按钮 14px 字，比同一屏其它控件都大一号，是"大小不和谐"的第三处。 */
 .db-query-result-foot.db-sql-result-foot{height:28px;min-height:28px;max-height:28px;padding:0 10px;gap:0 8px;flex-wrap:nowrap;overflow:hidden}
 .db-sql-result-foot .db-query-result-summary{flex:0 0 auto;max-width:none;white-space:nowrap;font-size:12px;color:var(--db-muted)}
@@ -2052,6 +2103,9 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-sql-result-foot .db-query-result-actions>.db-maintenance-small[aria-label="上一页"]{margin-left:10px}
 .db-sql-result-foot .db-query-result-actions>.db-maintenance-small[aria-label="导出全部"],.db-sql-result-foot .db-query-result-actions>.db-maintenance-small[aria-label="取消导出"]{margin-left:6px}
 .db-sql-result-foot .db-query-result-actions>.db-muted{font-size:12px;white-space:nowrap}
+/* 分页图标化（2026-12-13 裁决）：‹ 页码 ›，页大小与页码说明走 title，不再占一行中文。 */
+.db-sql-result-foot .db-query-result-actions>.db-pager-step{width:24px;min-width:24px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.db-sql-result-foot .db-query-result-actions>.db-pager-index{min-width:16px;text-align:center;font-size:12px;line-height:24px;color:var(--db-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 /* 最后一组图标动作（新增/删除/保存/撤销）：与文字按钮之间留 8，自身 24×24、间距 2。 */
 .db-sql-result-foot .db-query-result-actions>.db-icon-button{margin-left:0}
 .db-sql-result-foot .db-query-result-actions>.db-icon-button:first-of-type{margin-left:8px}
@@ -2091,7 +2145,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 可编辑单元格的可发现性（设计稿无对应规则，属我方补充）：编辑光标 + hover 描边。 */
 .db-grid td[data-editable='true']{cursor:cell}
 .db-grid td[data-editable='true']:hover{box-shadow:inset 0 0 0 var(--db-border-width) var(--db-line-strong)}
-.db-object-subnav{display:flex;align-items:center;gap:8px}
+.db-object-subnav{display:flex;align-items:center;gap:8px;padding:0 12px}
 .db-grid-edit-tip{margin-left:auto;font-size:12px;color:var(--db-muted);white-space:nowrap}
 /* 真机 1024/824：宿主右栏列宽 344/424，40px 保留带既对不上宿主也未换来可见空间，
    反而让工作区 dock 内缩、结果框只剩 184px。改为由 is-detail-compact 把关闭态 dock 移出文档流，
@@ -2265,14 +2319,15 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* 图标列 20：连接树 / 对象树 / 搜索树共用这一份（图标居中），名称起点由此为 50 + 18d。
    :where() 把特异性压到 (0,1,0)，让 m02-08 的 .db-tree-mark:empty{display:none} 仍能收起空列。 */
 .db-conn-tree :where(.db-tree-mark){display:flex;flex-direction:column;align-items:center;justify-content:center;width:20px;min-width:0;flex-shrink:0;gap:1px;line-height:1;overflow:hidden}
-/* 缩进阶梯（padding 模式：连接树 / 对象树）：8 + depth×step，depth 1..7；depth 0 由基础规则 8px 给出 */
-.db-object-tree.db-conn-tree .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 1 * var(--tree-step))}
-.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 2 * var(--tree-step))}
-.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 3 * var(--tree-step))}
-.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 4 * var(--tree-step))}
-.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 5 * var(--tree-step))}
-.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 6 * var(--tree-step))}
-.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf){padding-left:calc(8px + 7 * var(--tree-step))}
+/* 缩进阶梯（padding 模式：连接树 / 对象树）：8 + depth×step，depth 1..7；depth 0 由基础规则 8px 给出。
+   提示行（TreeRetryHint / 过期提示）同样进阶梯：错误文案必须从所在节点的缩进开始，不能贴到树的左缘。 */
+.db-object-tree.db-conn-tree .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 1 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 2 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 3 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 4 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 5 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 6 * var(--tree-step))}
+.db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids .db-tree-kids :is(.db-tree-row,.db-tree-leaf,.db-tree-hint){padding-left:calc(8px + 7 * var(--tree-step))}
 /* 导轨 x：margin 模式（搜索树）kids 已随缩进右移，导轨贴 kids 左缘 1px；padding 模式 kids 不右移，需逐层给值 15 + 18×(父级深度) */
 .db-object-tree.db-conn-tree .db-tree-kids{--tree-rail:15px}
 .db-object-tree.db-conn-tree .db-tree-kids .db-tree-kids{--tree-rail:33px}
@@ -2373,8 +2428,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
   .db-workbench .db-sql-toolbar .db-icon-button{width:24px;height:24px;min-width:24px;min-height:24px}
   .db-workbench .db-sql-toolbar .db-search-select{flex:0 1 auto;min-width:40px;overflow:hidden}
   .db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input,
-  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input,
-  .db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{padding-left:4px;padding-right:14px}
+  .db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{padding-left:4px;padding-right:14px}
 }
 
 /* GA-05-L01/L02：行号栏 38（窄 32），正文起点 48（窄 40）；行号色/栏底按设计 token。 */
@@ -2483,7 +2537,9 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 /* ── SQL 命令条改版（设计 2026-12-12）：动作靠左、环境胶囊靠右、主按钮定宽 ──
    规则全部落在文件末尾，只做覆盖，不动上面既有分档与令牌；尺寸取自设计稿：
    命令条 48、主按钮 96×30、图标按钮 30×30、环境胶囊 30（圆角 9）、查找入口 20。 */
-.db-workbench .db-sql-toolbar .db-sql-toolbar-scope{margin-left:auto;display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}
+.db-workbench .db-sql-toolbar .db-sql-toolbar-scope{margin-left:8px;display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}
+.db-workbench .db-sql-toolbar .db-sql-toolbar-scope::before{content:'';flex:none;width:1px;height:14px;margin-right:4px;background:var(--db-line)}
+.db-workbench .db-sql-toolbar .db-toolbar-status{margin-left:auto;padding-left:8px;white-space:nowrap}
 .db-workbench .db-sql-toolbar .db-sql-toolbar-scope>.db-search-select,
 .db-workbench .db-sql-toolbar .db-sql-toolbar-scope>.db-icon-button{flex:none}
 /* 主按钮：三段文案同宽，▶ / ■ 图标随态切换，宽度与左边缘永不移动。 */
@@ -2500,9 +2556,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-workbench .db-sql-toolbar .db-scope-capsule>.db-search-select:focus-within{background:var(--db-hover)}
 .db-workbench .db-sql-toolbar .db-scope-capsule>.db-search-select+.db-search-select::before{content:'';position:absolute;left:-2px;top:50%;width:1px;height:14px;margin-top:-7px;background:var(--db-line)}
 .db-workbench .db-sql-toolbar .db-scope-capsule .db-search-select input.db-search-select-input{height:22px;min-height:22px;padding:0 17px 0 18px;border:0;border-radius:7px;background:transparent;box-shadow:none;font-size:12px;color:var(--db-text)}
-.db-workbench .db-sql-toolbar .db-scope-capsule .db-connection-picker input.db-search-select-input{width:176px;min-width:176px;max-width:176px}
 .db-workbench .db-sql-toolbar .db-scope-capsule :is(.db-schema-picker,.db-table-picker) input.db-search-select-input{width:88px;min-width:88px;max-width:88px}
-.db-workbench .db-sql-toolbar .db-sql-toolbar-scope>.db-template-toolbar-picker{flex:none;width:100px;min-width:100px;max-width:100px}
 .db-workbench .db-sql-toolbar .db-scope-capsule .db-picker-icon{position:absolute;left:6px;color:var(--db-placeholder);pointer-events:none}
 .db-workbench .db-sql-toolbar .db-scope-capsule .db-picker-caret{position:absolute;right:5px;color:var(--db-muted);pointer-events:none}
 .db-workbench .db-sql-toolbar .db-scope-capsule>.db-table-picker,
@@ -2510,7 +2564,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-workbench .db-sql-toolbar .db-scope-capsule>.db-table-picker .db-search-select-input{color:var(--db-accent);font-weight:600}
 /* 编辑器右下角查找入口：常驻但很轻，悬停才实心；面板打开时让位（面板本身就在底部）。 */
 .db-sql-editor{position:relative}
-.db-workbench .db-editor-find{position:absolute;right:8px;bottom:6px;z-index:3;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 5px;border:0;border-radius:5px;background:var(--db-panel);color:var(--db-placeholder);font-size:12px;line-height:1;opacity:.65;transition:opacity .12s,background .12s,color .12s}
+.db-workbench .db-editor-find{position:absolute;left:8px;bottom:6px;z-index:3;display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 5px;border:0;border-radius:5px;background:var(--db-panel);color:var(--db-placeholder);font-size:12px;line-height:1;opacity:.65;transition:opacity .12s,background .12s,color .12s}
 .db-workbench .db-editor-find>svg{width:12px;height:12px;flex:none}
 .db-workbench .db-editor-find>kbd{font:inherit;letter-spacing:.02em;color:inherit;background:var(--db-surface);border-radius:3px;padding:1px 3px}
 .db-workbench .db-sql-editor:hover .db-editor-find,
@@ -2522,9 +2576,7 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 }
 /* 窄档：胶囊按分档收窄，仍保持「一段路径」的外观，不与动作抢行。 */
 @media (max-width:1024px){
-  .db-workbench .db-sql-toolbar .db-scope-capsule .db-connection-picker input.db-search-select-input{width:118px;min-width:118px;max-width:118px}
   .db-workbench .db-sql-toolbar .db-scope-capsule :is(.db-schema-picker,.db-table-picker) input.db-search-select-input{width:66px;min-width:66px;max-width:66px}
-  .db-workbench .db-sql-toolbar .db-sql-toolbar-scope>.db-template-toolbar-picker{width:72px;min-width:72px;max-width:72px}
 }
 /* 表右键菜单的破坏性项：删除表用危险色，和网格里的删除行一致。 */
 .db-workbench .db-classic-menu button.db-menu-danger{color:var(--db-danger)}
@@ -2537,3 +2589,230 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-workbench .db-csv-map select{width:100%;max-width:260px;height:26px;border:var(--db-border-width) solid var(--db-control-line);border-radius:var(--db-radius-control);background:var(--db-panel);color:var(--db-text);font-size:12px}
 .db-workbench .db-csv-preview .db-grid-scroll{max-height:220px;overflow:auto;border:var(--db-border-width) solid var(--db-line);border-radius:var(--db-radius-control)}
 .db-workbench .db-csv-preview td{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ── 查询页卡片化（设计 2026-12-12 第 3 版）：画布底 + 编辑器白卡 + 结构白卡 ── */
+.db-workbench{--db-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.db-workbench .db-sql-split{background:var(--db-bg)}
+.db-workbench .db-sql-editor-row{gap:10px;padding:8px 10px 2px}
+.db-workbench .db-sql-editor{background:var(--db-editor);border:var(--db-border-width) solid var(--db-line);border-radius:12px;box-shadow:var(--db-shadow-soft)}
+.db-workbench .db-sql-result{margin:2px 10px 10px;background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:12px;box-shadow:var(--db-shadow-soft)}
+/* 结果页签行只滚动不画条：横向溢出时滚动条会吃掉 35px 行高里的一条，切换页签（条出现/消失、焦点滚动）
+   表现为整行页签上下跳。页签多到溢出仍可横向滚动/拖动触控板。
+   同时把页签行从「不收缩」改成可收缩：多结果集时先让页签行内部横向滚动，右侧动作组（收起/复制/导出）不被顶出。 */
+.db-workbench .db-query-result-tabs{flex:1 1 auto;min-width:0;scrollbar-width:none}
+.db-workbench .db-query-result-tabs::-webkit-scrollbar{width:0;height:0}
+.db-workbench .db-structure-pane{background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:12px;box-shadow:var(--db-shadow-soft)}
+.db-workbench .db-structure-pane-resizer{left:0;width:7px;background:transparent}
+.db-workbench .db-structure-pane-resizer:hover{background:var(--db-hover)}
+/* 结构面板头：图标 + 表名 + 字段数 + 重读/关闭，与结果区头部同一套高度与节奏。 */
+.db-structure-head{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 6px 0 10px;border-bottom:var(--db-border-width) solid var(--db-line)}
+.db-structure-icon{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:7px;background:var(--db-surface);color:var(--db-muted)}
+.db-structure-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--db-text);font-size:13px;font-weight:650;line-height:1.35}
+.db-structure-count{flex:none;color:var(--db-placeholder);font-size:12px}
+.db-structure-actions{flex:none;margin-left:auto;display:flex;align-items:center;gap:2px}
+.db-structure-note{padding:8px 12px;margin:0}
+/* 字段表：表头下沉到 surface、行 32、行间细分隔线；类型胶囊 / PRI 徽标 / 空值斜体。 */
+.db-structure-body{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 0 6px}
+.db-structure-table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0}
+.db-structure-table th{position:sticky;top:0;z-index:1;height:30px;padding:0 6px;background:var(--db-surface);border-bottom:var(--db-border-width) solid var(--db-line);color:var(--db-placeholder);font-size:12px;font-weight:600;text-align:left;white-space:nowrap}
+.db-structure-table th:first-child,.db-structure-table td:first-child{padding-left:12px}
+.db-structure-table td{padding:5px 6px;border-bottom:var(--db-border-width) solid var(--db-grid-line);color:var(--db-text);font-size:12px;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-structure-table tbody tr:last-child td{border-bottom:0}
+.db-structure-table tbody tr:hover td{background:var(--db-hover)}
+.db-structure-field-cell{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.db-structure-field{display:flex;align-items:center;gap:6px;min-width:0;line-height:1.3}
+.db-structure-field>svg{flex:none;color:var(--db-placeholder)}
+.db-structure-field>svg.is-key{color:var(--db-warn)}
+.db-structure-field-name{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--db-text);font-family:var(--db-mono);font-size:12px;letter-spacing:-.01em}
+/* 注释与 Extra 收进字段格第二行：340px 宽的默认面板里 7 列挤不下，这里整行只保留 5 列。 */
+.db-structure-meta{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--db-placeholder);font-size:12px;line-height:1.3}
+.db-structure-type{display:inline-block;max-width:100%;height:19px;line-height:17px;padding:0 6px;border:var(--db-border-width) solid var(--db-grid-line);border-radius:5px;background:var(--db-surface);color:var(--db-muted);font-family:var(--db-mono);font-size:12px;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis}
+.db-structure-flag{color:var(--db-muted);font-family:var(--db-mono);font-size:12px}
+.db-structure-key{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:4px;background:var(--db-surface);color:var(--db-muted);font-size:12px;font-weight:600;letter-spacing:.02em}
+.db-structure-key.is-pri{background:var(--db-warn-tint);color:var(--db-warn)}
+.db-structure-key.is-uni,.db-structure-key.is-mul{background:var(--db-tint);color:var(--db-accent)}
+.db-structure-default{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;color:var(--db-muted);font-family:var(--db-mono);font-size:12px}
+.db-structure-default.is-null{color:var(--db-placeholder);font-style:italic}
+.db-structure-dash{color:var(--db-line-strong)}
+/* 窄档：卡片内收，把宽度让回编辑器正文。 */
+@media (max-width:1024px){
+  .db-workbench .db-sql-editor-row{gap:8px;padding:6px 8px 2px}
+  .db-workbench .db-sql-result{margin:2px 8px 8px}
+}
+
+/* ── 对象页卡片化（设计 2026-12-13）：卡头筛选 / 卡体网格 / 卡底操作 ──
+   一张卡承载表详情：筛选与刷新在卡头，数据在卡体，分页与编辑动作在卡底。
+   结果区不再有「消息 / 结果」双层，数据结构页也不再单独占页签。 */
+.db-object-panel{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--db-panel);border:var(--db-border-width) solid var(--db-line);border-radius:12px;overflow:hidden;box-shadow:var(--db-shadow-soft)}
+.db-object-panel>.db-query-result-frame{flex:1;min-height:0;border:0;border-radius:0;background:transparent}
+.db-object-panel .db-query-result-head{display:none}
+
+/* 卡头：条件条。列/操作符是选择，值才需要输入；条件多了换行，右侧动作组不挪位。 */
+.db-object-filterbar{flex:none;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 8px;min-height:42px;padding:8px 10px 8px 12px;border-bottom:var(--db-border-width) solid var(--db-line);background:var(--db-panel)}
+.db-object-filter-label{flex:none;display:inline-flex;align-items:center;gap:6px;height:26px;color:var(--db-muted);font-size:12px}
+.db-object-filter-conds{flex:1 1 320px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.db-object-filter-cond{display:inline-flex;align-items:center;height:26px;border:var(--db-border-width) solid var(--db-line);border-radius:8px;background:var(--db-panel);overflow:hidden}
+.db-object-filter-cond:hover{border-color:var(--db-line-strong)}
+.db-object-filter-cond:focus-within{border-color:var(--db-accent);box-shadow:0 0 0 2px var(--db-tint)}
+.db-workbench .db-object-filter-column,.db-workbench .db-object-filter-operator{height:24px;min-height:24px;max-height:24px;border:0;border-radius:0;background:transparent;padding:0 4px 0 7px;font-size:12px;color:var(--db-text);max-width:130px}
+.db-workbench .db-object-filter-column{font-family:var(--db-mono);letter-spacing:-.01em}
+.db-workbench .db-object-filter-operator{max-width:74px;border-left:var(--db-border-width) solid var(--db-grid-line);color:var(--db-accent);font-weight:600}
+.db-object-filter-value{flex:none;width:132px;height:24px;margin:0;padding:0 7px;border:0;border-left:var(--db-border-width) solid var(--db-grid-line);background:transparent;font-family:var(--db-mono);font-size:12px;color:var(--db-text);outline:0}
+.db-object-filter-value.is-blank{display:inline-flex;align-items:center;color:var(--db-placeholder)}
+.db-object-filter-kill{flex:none;display:grid;place-items:center;width:24px;height:24px;margin-right:1px;border:0;border-radius:6px;background:transparent;color:var(--db-placeholder)}
+.db-object-filter-kill:hover{background:var(--db-hover);color:var(--db-muted)}
+.db-object-filter-add{flex:none;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--db-muted);font-size:12px}
+.db-object-filter-add:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-object-filter-add.is-empty{border:var(--db-border-width) dashed color-mix(in srgb,var(--db-muted) 68%,var(--db-panel));color:var(--db-muted)}
+.db-object-filter-add:disabled{color:var(--db-placeholder)}
+.db-object-filter-add>svg{flex:none}
+
+/* SQL 模式：裸表达式是备选入口，不再默认展示。 */
+.db-object-filter-sql{flex:1 1 320px;min-width:0;display:flex}
+.db-object-filter-sql-input{width:100%;height:26px;padding:0 9px;border:var(--db-border-width) solid var(--db-line);border-radius:8px;background:var(--db-panel);font-family:var(--db-mono);font-size:12px;color:var(--db-text);outline:0}
+.db-object-filter-sql-input:focus{border-color:var(--db-accent);box-shadow:0 0 0 2px var(--db-tint)}
+
+.db-object-filter-actions{flex:none;margin-left:auto;display:flex;align-items:center;gap:6px}
+.db-object-filter-note{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--db-warn);font-size:12px}
+.db-object-filter-toggle{flex:none;height:26px;padding:0 8px;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted);font-size:12px;font-weight:600}
+.db-object-filter-toggle:hover{background:var(--db-hover);color:var(--db-text)}
+.db-object-filter-toggle[aria-pressed=true]{background:var(--db-tint);border-color:var(--db-tint);color:var(--db-accent)}
+/* 主按钮定宽三态（筛选 / 筛选 N / 筛选中…）不发生宽度跳变。 */
+.db-workbench .db-object-filter-apply{flex:none;min-width:78px;height:26px;padding:0 12px;border:var(--db-border-width) solid var(--db-accent);border-radius:var(--db-radius-control);background:var(--db-accent);color:var(--db-on-accent);font-size:12px;font-weight:600}
+.db-workbench .db-object-filter-apply:hover:not(:disabled){background:var(--db-accent-hover);border-color:var(--db-accent-hover)}
+.db-workbench .db-object-filter-apply:disabled{background:var(--db-surface);border-color:var(--db-line);color:var(--db-placeholder)}
+.db-object-filter-clear{flex:none;height:26px;padding:0 8px;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted);font-size:12px}
+.db-object-filter-clear:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-object-filter-clear:disabled{color:var(--db-placeholder)}
+.db-object-filter-sep{flex:none;width:var(--db-border-width);height:14px;background:var(--db-line)}
+.db-object-filter-icon{flex:none;display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:var(--db-muted)}
+.db-object-filter-icon:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-object-filter-icon:disabled{color:var(--db-placeholder)}
+
+/* 卡底：左摘要（页码/行数/耗时/未保存/提示）、右分页与编辑动作。 */
+.db-object-card-foot{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;height:38px;min-height:38px;padding:0 10px 0 12px;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-panel)}
+.db-object-card-foot .db-query-result-search-slot{display:none}
+.db-object-card-foot .db-query-result-summary{margin-right:auto;min-width:0;display:flex;align-items:center;gap:8px;overflow:hidden;color:var(--db-muted);font-size:12px;white-space:nowrap}
+.db-object-card-foot .db-query-result-summary b{font-weight:600;color:var(--db-text)}
+.db-object-card-foot .db-query-result-actions{display:flex;align-items:center;gap:6px;margin-left:auto;flex:none}
+.db-object-summary{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+.db-object-dirty{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:5px;background:var(--db-warn-tint);color:var(--db-warn);font-size:12px;font-weight:600}
+.db-object-hint{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--db-placeholder);font-size:12px}
+.db-object-pager,.db-object-edits{display:flex;align-items:center;gap:6px;flex:none}
+.db-object-edits{margin-left:6px}
+.db-object-edits>.db-result-export-actions{display:flex;align-items:center}
+.db-object-save{font-weight:600}
+.db-object-empty{flex:1;display:grid;place-items:center;margin:0;padding:16px;color:var(--db-muted);font-size:12px}
+.db-object-notes{display:flex;flex-direction:column;gap:2px;padding:6px 12px;border-bottom:var(--db-border-width) solid var(--db-line);background:var(--db-surface)}
+.db-object-alert{margin:0;color:var(--db-danger);font-size:12px}
+.db-object-note{margin:0;color:var(--db-muted);font-size:12px}
+
+/* 页签行右侧的字段/索引计数：与页签同一行，不另起一行占高度。 */
+.db-object-subnav-count{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:5px;background:var(--db-surface);color:var(--db-placeholder);font-size:12px}
+/* 画布：页签下留一圈浅底，白色卡片才浮得起来（数据 / 字段 / 索引共用同一层）。 */
+.db-object-canvas{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px 12px 12px;background:var(--db-bg)}
+.db-object-canvas[hidden]{display:none}
+.db-meta-pane{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px 12px 12px;background:var(--db-bg)}
+.db-object-panel-head{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 8px 0 12px;border-bottom:var(--db-border-width) solid var(--db-line)}
+.db-object-panel-title{display:inline-flex;align-items:center;gap:6px;color:var(--db-text);font-size:12.5px;font-weight:600}
+.db-object-panel-title>svg{color:var(--db-muted)}
+.db-object-count{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;background:var(--db-surface);color:var(--db-placeholder);font-size:12px;font-weight:600}
+.db-object-panel-note{color:var(--db-placeholder);font-size:12px}
+.db-object-panel-actions{margin-left:auto;display:flex;align-items:center;gap:2px}
+.db-object-panel-action{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:0;border-radius:var(--db-radius-control);background:transparent;color:var(--db-muted);font-size:12px}
+.db-object-panel-action:hover{background:var(--db-hover);color:var(--db-text)}
+.db-object-icon-button{display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:var(--db-muted)}
+.db-object-icon-button:hover:not(:disabled){background:var(--db-hover);color:var(--db-text)}
+.db-object-icon-button:disabled{color:var(--db-placeholder)}
+.db-object-panel-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.db-object-panel-body>.db-grid-scroll{flex:1;min-height:0}
+.db-object-panel-foot{flex:none;display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-top:var(--db-border-width) solid var(--db-line);background:var(--db-surface);color:var(--db-placeholder);font-size:12px}
+
+@media (max-width:1024px){
+  .db-object-filter-value{width:96px}
+  .db-object-filter-actions{gap:4px}
+  .db-object-card-foot{height:36px;min-height:36px;padding:0 8px}
+}
+
+/* ── Kafka 面板卡片化（2026-12-13）：一条指标带 + 一张卡（卡头工具 / 卡体表格 / 卡底注脚） ──
+   指标从五张等高盒收成一条连体带（格间 1px 线，靠 gap 露出底板），卡片沿用查询页/对象页的
+   12 圆角与柔和投影；工具行贴成卡头，计数与采集时间落到卡底，表格不再被两层灰字顶住。 */
+.db-kafka-panel>.db-resource-metrics,.db-kafka-lead-metrics>.db-resource-metrics{
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;min-height:0;padding:0;
+  border:var(--db-border-width) solid var(--db-line);border-radius:12px;background:var(--db-grid-line);
+  overflow:hidden;box-shadow:var(--db-shadow-soft)
+}
+.db-kafka-panel>.db-resource-metrics>.db-resource-metric,.db-kafka-lead-metrics>.db-resource-metrics>.db-resource-metric{
+  gap:2px;padding:8px 14px 9px;border:0;border-radius:0;background:var(--db-panel);box-shadow:none
+}
+.db-kafka-panel>.db-resource-metrics>.db-resource-metric.is-hero,.db-kafka-lead-metrics>.db-resource-metrics>.db-resource-metric.is-hero{
+  background:var(--db-panel);box-shadow:inset 2px 0 0 var(--db-accent)
+}
+.db-kafka-panel>.db-resource-metrics .db-resource-metric-label,.db-kafka-lead-metrics>.db-resource-metrics .db-resource-metric-label{
+  font-size:12px;line-height:16px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.db-kafka-panel>.db-resource-metrics .db-resource-metric-value,.db-kafka-lead-metrics>.db-resource-metrics .db-resource-metric-value{
+  font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.01em
+}
+.db-kafka-panel>.db-resource-metrics .db-resource-metric-value small,.db-kafka-lead-metrics>.db-resource-metrics .db-resource-metric-value small{font-size:12px}
+
+/* 卡：一张卡只有三段——卡头（标题 + 筛选 + 刷新）、卡体（表格）、卡底（计数与采集时间）。 */
+.db-kafka-panel>.db-resource-section{
+  border-radius:12px;border-color:var(--db-line);background:var(--db-panel);box-shadow:var(--db-shadow-soft)
+}
+.db-kafka-panel>.db-resource-section>.db-kafka-table-toolbar{
+  min-height:42px;margin:0;padding:0 8px 0 12px;border-bottom:var(--db-border-width) solid var(--db-line);background:var(--db-panel)
+}
+.db-kafka-panel>.db-resource-section>.db-kafka-table-toolbar>.db-kafka-filter-bar{flex:1 1 320px}
+.db-kafka-panel .db-kafka-toolbar-title{font-size:12.5px;font-weight:600;color:var(--db-text)}
+.db-kafka-panel .db-kafka-toolbar-tail{gap:8px}
+.db-kafka-panel .db-kafka-table-scroll{border-top:0}
+.db-kafka-card-foot{
+  display:flex;align-items:center;gap:10px;flex:none;height:30px;padding:0 12px;
+  border-top:var(--db-border-width) solid var(--db-line);background:var(--db-surface);
+  color:var(--db-placeholder);font-size:12px;font-variant-numeric:tabular-nums
+}
+.db-kafka-card-foot>span+span::before{content:'·';margin-right:8px;color:var(--db-line-strong)}
+.db-kafka-card-foot>.db-kafka-card-foot-end{margin-left:auto}
+
+/* 「操作」区：与上方卡片同款，折叠标题即卡头，展开内容两列对齐。 */
+.db-kafka-overview-detail>.db-kafka-tools{
+  border:var(--db-border-width) solid var(--db-line);border-radius:12px;background:var(--db-panel);
+  box-shadow:var(--db-shadow-soft);overflow:hidden
+}
+.db-kafka-overview-detail>.db-kafka-tools>summary{
+  display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;list-style:none;cursor:pointer;
+  border-bottom:var(--db-border-width) solid transparent;background:transparent;
+  color:var(--db-text);font-size:12.5px;font-weight:600
+}
+.db-kafka-overview-detail>.db-kafka-tools>summary::-webkit-details-marker{display:none}
+.db-kafka-overview-detail>.db-kafka-tools>summary::after{
+  content:'';flex:none;width:6px;height:6px;margin-left:auto;
+  border-right:1.5px solid var(--db-muted);border-bottom:1.5px solid var(--db-muted);
+  transform:rotate(45deg);transition:transform var(--db-transition)
+}
+.db-kafka-overview-detail>.db-kafka-tools[open]>summary{border-bottom-color:var(--db-line)}
+.db-kafka-overview-detail>.db-kafka-tools[open]>summary::after{transform:rotate(-135deg)}
+.db-kafka-overview-detail>.db-kafka-tools>summary:hover::after{border-color:var(--db-text)}
+.db-kafka-tools .db-kafka-operation-picker{padding:12px 12px 0}
+.db-kafka-tools .db-resource-form{padding:12px;gap:10px 16px}
+
+/* 详情页：卡片之间统一 10px，页签行与第一张卡不贴边。 */
+.db-kafka-overview-detail{gap:10px;padding:10px 12px 12px}
+.db-kafka-panel{gap:10px}
+
+@media (max-width:1024px){
+  .db-kafka-panel>.db-resource-metrics>.db-resource-metric,.db-kafka-lead-metrics>.db-resource-metrics>.db-resource-metric{padding:7px 10px 8px}
+  .db-kafka-panel>.db-resource-metrics .db-resource-metric-value,.db-kafka-lead-metrics>.db-resource-metrics .db-resource-metric-value{font-size:16px}
+  .db-kafka-panel>.db-resource-section>.db-kafka-table-toolbar{min-height:0;padding:6px 8px 6px 10px}
+}
+
+/* 连接预览卡片（v3.9）：状态栏连接名与左侧树连接行共用。只读浮层，不吃指针。 */
+.db-conn-preview{position:fixed;z-index:70;box-sizing:border-box;width:252px;padding:9px 10px 8px;border:1px solid var(--db-line-strong);border-radius:var(--db-radius-panel);background:var(--db-overlay-panel);box-shadow:var(--db-shadow);pointer-events:none}
+.db-conn-preview-name{margin:0;font-size:12px;font-weight:600;line-height:17px;color:var(--db-text);word-break:break-all}
+.db-conn-preview-meta{display:flex;align-items:center;gap:5px;margin:2px 0 0;font-size:11px;line-height:15px;color:var(--db-muted)}
+.db-conn-preview-state{display:inline-flex;align-items:center;gap:3px;height:15px;padding:0 5px;border-radius:3px;background:var(--db-disabled-bg);color:var(--db-muted);font-size:10px;font-weight:500}
+.db-conn-preview-state::before{content:"";width:4px;height:4px;border-radius:50%;background:currentColor}
+.db-conn-preview-state.is-live{background:var(--db-ok-tint);color:var(--db-ok)}
+.db-conn-preview-fields{display:grid;grid-template-columns:46px minmax(0,1fr);column-gap:6px;row-gap:3px;align-items:baseline;margin:7px 0 0;padding-top:7px;border-top:1px solid var(--db-line)}
+.db-conn-preview-fields dt{font-size:11px;line-height:16px;color:var(--db-muted)}
+.db-conn-preview-fields dd{margin:0;font-size:12px;line-height:16px;color:var(--db-text);word-break:break-all;font-variant-numeric:tabular-nums}
