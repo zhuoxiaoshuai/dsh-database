@@ -66,11 +66,14 @@ Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂�
 | `src/shared/data-sources/registry.ts` | 纯描述导入、描述数组、支持 ID |
 | `src/client/data-sources/registry.ts` | 客户端模块导入及绑定数组 |
 | `src/host/data-sources/modules.ts` | Host 模块导入及绑定数组；runtime 注册由 hostModules 派生（`getSourceRuntime`／`registeredSourceRuntimes`） |
+| `src/host/data-sources/ai-modules.ts` | SQL 方言由 Shared 已注册方言自动加入现有 SQL 工具组；有专用工具的来源登记自身工具组 |
 | `src/host/knowledge-policy-registry.ts` | 非 SQL 经验分析策略及支持 ID；SQL 专属分析仍走原适配 |
 | `scripts/build.mjs` | 新 Worker 复制；源目录 mjs 已递归复制，检查所有外部相对导入 |
 | `package.json` 与锁文件 | 精确驱动版本、Worker 文件清单、专属验收命令；不要静默改变旧命令含义 |
 
 另核对 `src/host/data-sources/provider-registry.mjs`（Provider 工厂与形状校验）及其两张注册表 `sql-registry.mjs`／`redis-registry.mjs` 的底层 Provider 语义：它们承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
+
+`test/source-registry-consistency.test.mjs` 以 Shared 的 ID 和家族核对各注册图。Client 和 Host 分别绑定同一个 Shared 描述和同一个 Worker runtime 声明。驱动与底层 Provider 注册仅由 Worker 装配。SQL 工具组按 Shared 方言顺序派生，Host 每组登记一次。
 
 不保证“只改两个文件”。允许修改共享类型和根部静态绑定；不允许新增源时在公共查询、AI、经验或工作台流程加入产品 ID 特判。
 
@@ -97,7 +100,8 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 | 认证／目标校验 | 未认证 401，非法上下文拒绝 |
 | 公共查询 | 真实标准挂载、ConnectionService 和 Worker，单次只产生一条记录 |
 | AI | 发布／执行，输入接管拒绝 AI，交还后执行及 execution ID |
-| 经验 | 正式存储保存不执行，试运行正常执行且单一记录 |
+| 结构化 Explorer | 使用模拟源的 native 端口，经认证入口读对象并完成 Worker 请求 |
+| 经验 | 从查询页保存，正式存储保存不执行。重新打开保存的命令并运行后产生一条记录 |
 | 页面 | 420／768／1200 宽度，浏览器无 pageerror |
 
 `test/source-module-contract.test.mjs` 只证明注册契约、缺项／重复／未知 ID 拒绝；不能代替上述闭环。新源另补自身协议、ACL、取消、超时、断线、二进制、分页及结果上限实连测试。
@@ -112,7 +116,7 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 
 ## Redis 命令作为标准执行参考（2026-10-01）
 
-Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/execution.ts`；SCAN、Key 补全／浏览／编辑及读取工具继续保留专属结构化入口，不能将它们描述为已统一。
+Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/execution.ts`。SCAN、Key 补全／浏览／编辑和命令元数据走 `HostSourceModule.native`。四个结构化 HTTP 动作绑定 Redis 目标与人工身份。Explorer 可以登记 `nativeActions`，由公共传输层路由到源端口。
 
 `PreparedTextOperation` 可以提供 `classifyInterruption(error, { aborted, dispatched })` 和 `completedResultIsDefinitive`。生命周期由 Host 提供；不能从浏览器上传可信派发状态。`runOperation` 回调的 `markDispatched()` 必须在 Worker 的 postMessage 成功后调用。未提供中断分类的模块沿用已有分类。结果事件使用实际记录终态，释放取消监听器及控制器；每次调用只有一条主记录。
 
@@ -146,7 +150,7 @@ SQL source-execute 支持 `{ text, context?: { schema?: string } }`，返回原 
 
 ## 结构化 AI 读取复用生命周期的参考
 
-Redis `read-operation.ts` 和 `ConnectionService.executeRedisReadTool()` 展示了不转换为命令文本的结构化读取适配。只允许确定的工具操作及只读 Worker 请求；参数、对象读取和分页归源实现，记录／取消／派发／终态清理由 `runOperation()` 提供。不要给同一工具再创建另一条记录或叠加配额队列。
+Redis `native.ts` 和 `read-operation.ts` 展示了结构化读取适配。现有 `ConnectionService.executeRedisReadTool()` 把实际工具身份转交 Redis 端口。源端口只接受已登记的 AI 读取操作，将控制权及版本复核交给派发前钩子，使用 AI 配额和 `runOperation()` 的单条记录。浏览器读取及 Key 修改使用人工配额。Worker 继续区分共享读取与写入中断，保留各自的取消、清理与回执规则。
 
 公共外围可选 `summarizeFailure(error, lifecycle, status)` 仅提供安全持久摘要，未提供时保留默认行为。Redis 读取固定摘要不保存原始 Key／match／结果，保留当前 SHA-256 Key 目标摘要；工具输出不增加内部终态字段。读取不发布虚构文本或编辑器结果事件。
 

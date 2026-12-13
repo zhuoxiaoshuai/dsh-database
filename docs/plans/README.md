@@ -2,6 +2,8 @@
 
 本目录保存具体任务的实施计划。
 
+正在推进的架构优化见[分阶段方案](architecture-optimization.md)和[进度台账](architecture-optimization-progress.md)。
+
 Plan 和 Architecture 职责不同。
 
 Architecture：

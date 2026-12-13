@@ -315,3 +315,118 @@ L1 的验收标准建议写成硬条件：**同尺寸截图 sha256 一致**（�
 **4. 验证**
 
 `npm run typecheck` 通过；`npm run style:build` 已重建（`style-css.ts` 290373 bytes）；`test:style-gate` PASS（32 页 × 720/560/400，0 项不达标）；夹具实测 `searchSlot 0 / searchBar 28 / searchBtn 24 / searchInput 24 / detailHead 34 / foot 28`，`crop-search-popover.png` 与 `06-detail-light.png` 已重出。
+
+## 十四、v3.6 导出合一 / 页签重排 / 详情动作左移 + 查找替换 / 消息摘要 Navicat 化（2026-12-12）
+
+**1. 导出收成一个入口**
+
+`ResultExportButtons` 去掉按容器宽度在「CSV + JSON」与「⋯ 更多导出」之间切换的逻辑（原 `EXPORT_OVERFLOW_WIDTH=430` + ResizeObserver），固定为「导出 ⌄」单按钮 + 菜单（导出 CSV / 导出 JSON），宽窄档同一形态。
+
+**2. 结果页签顺序**
+
+`QueryResultFrame` 改为 消息 → 摘要 → 结果（结果 1..n）→ 图表，图表压到最右。原顺序里图表排在结果之前，几乎不用却占着第二位。
+
+**3. 详情头：主操作左移 + 查找替换浮层**
+
+- 动作组从 `margin-left:auto` 改为紧跟列名，顺序按裁决：结构化（若有）→ 格式 → 换行 → 复制 → ✓ 应用到单元格 → 🔍 查找；新增 `.db-cell-detail-aside` 承接辅助项（下载完整值 / 到底部）靠右。
+- 常驻搜索框撤掉，改成图标按钮开合浮层 `.db-cell-find-popover`（挂头右下、不占正文轨道）。浮层两行：查找框（内嵌放大镜 + `n/m` 计数）+ 上/下一处 + 关闭；替换框 + 替换 / 全部替换。查找与替换都走草稿（`setDraft`），仍由 ✓ 写回单元格；只读值替换框与按钮禁用并给出 `只读值不可替换`。
+- 新增 `stepMatch(±1)` 统一跳转：编辑态换 textarea 选区，只读态用 Range + `scrollTop` 定位命中。
+
+**4. 摘要 / 消息按 Navicat 重排**
+
+- 摘要 `SqlResultSummary`：左上计数（已处理的查询 / 成功 / 错误 / 影响行数），右上时间窗（开始 / 结束 / 运行时间），右下「仅显示错误」，下方四列明细表（查询 / 消息 / 查询时间 / 获取时间，取数耗时无数据留 `—`）。时间窗由 `sql-workspace-tab` 新增的 `runWindow` 记录，不逐条编造时间戳。
+- 消息 `SqlReceipts`：卡片式回执改为等宽文本行 `#n 状态 SQL … 行数 · 耗时`，失败行标红并保留「仅重试此条 / 从此条继续」；`summarizeBatchOutcome` 的汇总文案不再单独占一行（与逐条回执重复）。类名保留 `db-sql-step-item` 供既有验收选择器复用。
+- 结果页脚（行数 + 行操作）只在「结果」页签渲染，消息/摘要/图表页不再留一条空轨道。
+
+**5. 浮层面板右对齐修正**
+
+`useFloatingSurface` 的 `fit` 分支原先用 `width=260` 反推左缘，贴边锚点会把面板推出工作台右界。改为按实测宽度对齐锚点右缘，导出菜单现在与「导出」按钮右缘齐平。
+
+**6. 验证**
+
+`typecheck` 通过；`style:build` 重建（300018 bytes）且 `style:build:check` 一致；`test:style-gate` PASS（32 页 × 720/560/400，0 项不达标）。夹具新增 `07-detail-find` / `08-summary` / `09-message` / `10-export` 四个场景并重出全部截图。`test:sql-workspace` 当前在首屏等不到「原查询」页签，页面无 pageerror，属并行改动（`database-workspace` / `connection-*` / `csv-import-*` 等未收尾）期间的既有红，与本轮改动无关。
+
+## 十五、v3.7 命令条收束：作用域左移、撤查询框、按 id 选中
+
+用户裁决（2026-12-13）：命令条右端那组控件太散，"往左移放到左边"；模板「查询」搜索框撤掉（编辑器右下角已有查找入口）；三个下拉悬停不摊名单；两条同配置连接切换时同时显示选中。
+
+**1. 作用域胶囊左移**
+
+`.db-sql-toolbar-scope` 去掉 `margin-left:auto`，改为紧跟左侧动作组（`margin-left:8px` + 前置 1px 竖线，与 `.db-cmd-sep` 同高 14px）。右端只留 `toolbarEnd` 的保存状态文案，由 `.db-toolbar-status{margin-left:auto}` 靠右，命令条不再出现"左边一簇、右边一簇"的空洞。
+
+**2. 撤掉模板「查询」picker**
+
+`SqlPickersSlot` 不再渲染 `SqlToolbarTemplatePicker`，只保留「连接 › 库 › 表」作用域胶囊；`SqlTabToolbarExtras` 因此去掉 `bridge` / `templateReloadKey` / `onInsert` 三个入参，`sql-workspace-tab` 删除 `insertTemplateSql`，`ai-collab-pane` 同步去掉透传。`sql-toolbar-template-picker.tsx` 组件本身保留（公共组件夹具与后续模板入口仍用它），只是命令条不再挂载。清理了 `style.css` 里 6 处 `.db-template-toolbar-picker` 尺寸规则。
+
+**3. 三个下拉悬停即摊开名单**
+
+`SearchSelect` 新增 `openOnHover`（默认关）：鼠标停留 260ms 才展开，扫过工具栏不会连环弹层；展开不抢焦点，点候选直接生效。作用域胶囊内的连接 / 库 / 表三处启用。同时给输入框补 `title`，截断的值悬停可见全文。原来的浮层页脚（`1 个库 · 输入可过滤`）压迫候选行，已从这三处撤掉（页脚样式保留给其它 picker）。
+
+**4. 连接按 id 选中，同名不再双高亮**
+
+根因：连接 picker 用 `connection.name` 当值和选项，两条同配置同名连接会同时命中 `aria-selected`，切换后无法判断选中的是哪条。修法：
+
+- `SearchSelect` 支持对象候选 `{ value, label }` 与 `selectedKey`：值走 id，显示走名称，选中态只按 `selectedKey` 判；`pick` 回填 label，不把内部 id 灌进输入框。
+- `SqlPickersSlot` 传 `value={当前连接显示名}` + `selectedKey={connection.id}` + `options=[{value:id,label}]`；同名连接（≥2 条）在 label 后追加 `环境 · 库`，全同则用 id 尾 4 位，保证肉眼可分。
+
+**5. 验收脚本同步**
+
+- `scripts/verify-modules/m04-pickers.mjs`：`PICKER` 去掉 `query`；M04-F4 / F5 / F6 转 `RETIRED`（浮层载体已撤）；F5g 由「三 picker 同宽」改判两 picker；M04-V9 的浮层几何改取 schema picker；M04-I4 的变异锚点从已删的模板规则换到 table picker 规则。
+- `scripts/region-ga04-05/index.mjs`：`pickers.template` 记 null，GA-04-F08 由「模板插入 SQL」改判「命令条不再保留模板 picker」。
+
+**6. 验证**
+
+`typecheck` 通过（1.0.30）；`style:build` 重建（299557 bytes）、`style:build:check` 一致；`test:style-gate` PASS（32 页 × 720/560/400，0 项不达标）。夹具新增 `11-toolbar-hover`（悬停展开候选）并重出全套截图。
+
+**未验证**：同名双连接的实际选中效果需真实环境两条同名连接；夹具只有一个 live 连接，`selectedKey` 路径由类型与代码审读确认。
+
+**7. 执行状态 chip 移到最左**
+
+`.db-query-result-head>.db-query-result-status` 的 `order` 由 2 改为 0（+2px 右间距），只改视觉顺序、不动 DOM：`✓ 成功` 现在排在页签之前，页签顺序（消息 → 摘要 → 结果 → 图表）与右侧动作组都不变。
+
+**8. 两处查找入口一起移到左下角**
+
+- 编辑器：`.db-editor-find`（`🔍 Ctrl F`）由 `right:8px` 改为 `left:8px`，位置随行号栏内侧，鼠标移入编辑器才由 `.65` 渐显。
+- 结果区：头部动作组里的「查找」按钮撤掉，改由 `QueryResultGrid` 自身在网格左下角渲染 `.db-grid-find-entry`（同款小入口：图标 + 查找 + `Ctrl F`）。点击开合 `.db-grid-search-popover`，浮层位置也从右上改为 `left:8px;bottom:3px`，入口与浮层同在左下角、互斥显示。
+- 结果头动作组因此只剩「收起结果 / 导出 ⌄」；`sql-workspace-tab` 不再需要 `Search` 图标与头部查找按钮，`resultSearchOpen` 仍由父层持有，通过 `searchOpen`/`onSearchOpenChange` 双向同步。
+
+**9. 验收脚本口径同步**
+
+`m06-result-head` 的动作白名单加入「导出」、判据改为「首收起、末导出、无复制、无删除」；`region-ga06-07` 的 GA-06-L11 同步为同一判据（原先按 `收起/复制/CSV/JSON` 四键精确判序）。
+
+---
+
+## 十六、v3.8 细节收尾（2026-12-13）
+
+**1. 分页彻底图标化**
+`sql-tab-result-actions.tsx` 的页脚由「上一页 / 第 N 页 · 每页 500 行 / 下一页」改为 `‹ 2 ›`：`ChevronLeft` + `.db-pager-index`（只显示数字）+ `ChevronRight`，`aria-label` 与 `title` 承载「第 N 页 · 每页 500 行 · 说明」。样式见 `.db-sql-result-foot .db-query-result-actions>.db-pager-step`（24×24）与 `>.db-pager-index`（16px 起、tabular-nums）。
+
+**2. 详情查找替换默认收成一行**
+查找浮层默认只有 `[输入框][0/0][🔍]`，放大镜移到字段右端；行尾 `⌄` 展开替换行，用 1px 竖线（`.db-cell-find-toggle`）与「上一处/下一处」隔开；每次重新打开浮层或切换单元格都回到折叠态。
+
+**3. 验收同步**
+`sql-workspace-ui-acceptance.mjs` 的页大小断言改读 `.db-pager-index` 的 `title`，翻页断言改读该节点的数字文本。
+
+---
+
+## 十七、v3.9 连接身份只出现在树与状态栏（2026-12-13）
+
+**1. 命令条撤掉「连接」下拉**
+`SqlPickersSlot` 只剩 `库 › 表`；连带删除 `connections` / `onConnectionChange` 两条链路（`SqlWorkspaceTabProps`、`sql-workspace-tab`、`sql-tab-result-actions`、`sql-workspace-bindings` 的 sql 页签传参）。页签不再切连接，切换连接只走左侧树。
+
+**2. 连接预览卡片**
+新增 `workspace/parts/controls/connection-preview.tsx`：
+
+- `ConnectionPreview`：`cloneElement` 给触发点注入 `onPointerEnter/Leave`，240ms 后浮出，不改变原 DOM（树行与状态栏各自的布局不受影响）；portal 到 `body`，用 `useWorkbenchTheme()` 内联 `--db-*` 变量（否则 body 层没有主题变量，卡片会变成透明）。
+- 定位：`left` 夹在视口内，上方空间 > 180px 用 `bottom` 贴触发点上方，否则 `top` 贴下方；底部定位不必先量卡片高度。
+- `pointer-events:none`：只读信息层，鼠标穿过不会闪烁，也不会挡住树行的拖拽与点击。
+- 内容：第一行完整连接名；第二行状态（已连接/未连接）+ 方言 + 环境；字段两列 = 地址 / 端口 / 用户名 / 服务名（Oracle 系）/ 数据库 / 租户 / 集群 / 实例 / 命名空间 / 版本。空值整行省略，**永不显示密码与证书**。
+
+**3. 两处挂载**
+左侧树 `db-tree-conn-row` 整行包一层；底部状态栏 `db-shell-status-conn` 包一层，连接名的 `title` 撤掉（改 `aria-label`），否则浏览器原生 tooltip 会盖住卡片。状态栏连接名 hover 时加虚线下划线作为可悬停提示。
+
+**4. 样式**
+`.db-conn-preview{position:fixed;z-index:70;box-sizing:border-box;width:252px;...}` 及 `.db-conn-preview-name/meta/state/fields`，全部走语义色 token。
+
+**5. 夹具**
+`audit-fixture.mjs` 的连接 mock 补 `settings`（host/port/username/database），新增场景 `13-conn-preview-status` / `14-conn-preview-tree`，并把卡片文字与盒模型写进 `audit.json` 的 `conn-preview` 项。
