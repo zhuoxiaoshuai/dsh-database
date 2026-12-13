@@ -53,10 +53,13 @@ test('should add note on brief table receipt when a table note matches', async (
   assert.equal(value.columns.length, 1)
   assert.deepEqual(value.columns[0], {
     name: 'id', type: 'bigint', nullable: false, columnKey: 'PRI', comment: '主键', defaultValue: undefined,
+    // 精度/标度是类型细节：精简回执也要保留（本批 B2 修复），不能再只放进 omitted。
+    precision: 20, scale: 0,
   })
   assert.deepEqual(value.indexes, { status: 'actual', count: 1, names: ['IX_USERS'] })
   assert.deepEqual(value.constraints, { status: 'actual', count: 1, names: ['PRIMARY'] })
-  assert.ok(value.omitted.includes('precision'))
+  assert.equal(value.omitted.includes('precision'), false)
+  assert.equal(value.omitted.includes('extra'), true, 'extra 仍只在完整结构里给')
   assert.equal(typeof value.sql, 'string')
 })
 

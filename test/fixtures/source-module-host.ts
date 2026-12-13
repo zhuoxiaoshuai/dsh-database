@@ -20,7 +20,11 @@ export const mockHostModule = {
     mockPolicy.analyze(prepared.text)
     return {...prepared,stage:'authorized',queue:'manual',input:{...prepared.input}}
   } },
-  explorer: { id: 'mock-source', readonlyActions: ['mock-read'], list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item', title: '对象 item', kind: 'item', hasChildren: false }], complete: true }), read: async transport => transport.request('mock-read', { text: 'READ item' }) },
+  native: () => ({ request({ action, input, signal, dispatch }) {
+    if (action !== 'mock-read') throw new Error('模拟对象操作无效。')
+    return dispatch(action, input, signal)
+  } }),
+  explorer: { id: 'mock-source', nativeActions: ['mock-read'], list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item', title: '对象 item', kind: 'item', hasChildren: false }], complete: true }), read: async transport => transport.request('mock-read', { text: 'READ item' }) },
   knowledge: { id: 'mock-source', dispatch(store, connectionId, body) {
     if (body.action === 'knowledge-search') return { items: store.searchKnowledge('mock-source', connectionId, body.query) }
     if (body.action === 'knowledge-publish') return store.publishKnowledge({ ...body, sourceId: 'mock-source', connectionId })

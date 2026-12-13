@@ -9,6 +9,47 @@ import { getSqlDataSource as getSqlRuntimeProvider, registeredDataSources as reg
 import { getRedisDataSource as getRedisRuntimeProvider } from '../src/host/data-sources/redis-registry.mjs'
 import { clientWorkspaceDescriptor, supportedAllDataSources, isSqlDataSourceId } from '../src/shared/data-sources/registry.ts'
 
+test('SQL static capability projections retain dialect values and intentional omissions', () => {
+  const dialects = {
+    mysql: ['preserve', true, 65535, true, true, false, true],
+    'oceanbase-mysql': ['preserve', true, 65535, false, true, false, true],
+    oracle: ['upper', false, undefined, true, false, true, false],
+    'oceanbase-oracle': ['upper', false, undefined, false, false, true, false],
+    sqlite: ['preserve', true, 32766, true, true, false, false],
+    sqlserver: ['preserve', true, 2000, true, true, true, false],
+    postgresql: ['lower', true, 65535, true, false, true, false],
+  }
+  for (const [id, [identifierCase, batch, limit, structure, showIndex, columnComment, inlineColumnComment]] of Object.entries(dialects)) {
+    const client = clientWorkspaceDescriptor(id)
+    const { capabilities, driver: { sql } } = getDataSource(id)
+    assert.deepEqual(
+      [client.identifierCase, client.supportsStructureMaintenance, client.supportsShowIndex, client.supportsColumnComment, client.inlineColumnComment],
+      [identifierCase, structure, showIndex, columnComment, inlineColumnComment], id,
+    )
+    assert.deepEqual(
+      [capabilities.dataMaintenance, capabilities.structureMaintenance, capabilities.showIndex, capabilities.columnComment],
+      [true, structure, showIndex, columnComment], id,
+    )
+    assert.equal(Object.hasOwn(client, 'supportsBatchInsert'), batch, id)
+    assert.equal(client.supportsBatchInsert, batch || undefined, id)
+    assert.equal(Object.hasOwn(capabilities, 'batchInsert'), batch, id)
+    assert.equal(capabilities.batchInsert, batch || undefined, id)
+    assert.equal(sql.supportsBatchInsert, batch, id)
+    assert.equal(Object.hasOwn(sql, 'batchParameterLimit'), batch, id)
+    assert.equal(Object.hasOwn(client, 'batchParameterLimit'), batch, id)
+    assert.equal(sql.batchParameterLimit, limit, id)
+    assert.equal(client.batchParameterLimit, limit, id)
+    assert.equal(sql.identifierCase, identifierCase, id)
+    if (id === 'oceanbase-oracle') {
+      assert.equal(Object.hasOwn(sql, 'supportsColumnComment'), false, id)
+      assert.equal(Object.hasOwn(sql, 'inlineColumnComment'), false, id)
+    } else {
+      assert.equal(sql.supportsColumnComment, columnComment, id)
+      assert.equal(sql.inlineColumnComment, inlineColumnComment, id)
+    }
+  }
+})
+
 test('host and client register the same isolated SQL sources and capabilities', () => {
   assert.deepEqual(registeredDataSources(), ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql'])
   assert.deepEqual(registeredSqlRuntimeProviders(), registeredDataSources())

@@ -92,9 +92,9 @@ test('worker 回执与宿主还原都必须保留 errno/sqlState', () => {
   assert.match(worker, /errno:\s*error\?\.errno/)
   assert.match(worker, /sqlState:\s*error\?\.sqlState/)
   const service = readFileSync(new URL('../src/host/connection-service.ts', import.meta.url), 'utf8')
-  const gateway = readFileSync(new URL('../src/host/connection-catalog-gateway.ts', import.meta.url), 'utf8')
-  assert.match(gateway, /errno:\s*reply\.errno/)
-  assert.match(gateway, /sqlState:\s*reply\.sqlState/)
+  const dispatch = readFileSync(new URL('../src/host/worker-request.ts', import.meta.url), 'utf8')
+  assert.match(dispatch, /errno:\s*reply\.errno/)
+  assert.match(dispatch, /sqlState:\s*reply\.sqlState/)
 })
 
 test('家族自回的 ok:false（多语句部分失败）也带执行回执', () => {
@@ -146,11 +146,22 @@ test('1045 归为权限问题，明确说重试无效', () => {
   assert.match(parsed.next[0].note, /重试同一条一定还是失败/)
 })
 
-test('语句超时可重试，并带上收窄后的参数', () => {
+test('语句超时可重试，且不向不接受 limit 的工具追加参数', () => {
   const parsed = failure(sqlError('Query inactivity timeout', { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }), { sql: 'select 1' })
   assert.equal(parsed.category, 'timeout')
   assert.equal(parsed.retryable, true)
-  assert.equal(parsed.next[0].args.limit, 200)
+  // database_execute_sql 不接受 limit：追加会被参数校验拒绝，等于给了一条照抄必失败的建议。
+  assert.equal('limit' in parsed.next[0].args, false)
+})
+
+test('查询超时按原行数收窄，不放大原请求', () => {
+  const timeout = () => sqlError('Query inactivity timeout', { code: 'PROTOCOL_SEQUENCE_TIMEOUT' })
+  const narrowed = JSON.parse(aiToolFailure('database_query', timeout(), { sql: 'select 1', limit: 10 }))
+  assert.equal(narrowed.next[0].args.limit, 10)
+  const capped = JSON.parse(aiToolFailure('database_query', timeout(), { sql: 'select 1' }))
+  assert.equal(capped.next[0].args.limit, 200)
+  const oversized = JSON.parse(aiToolFailure('database_query', timeout(), { sql: 'select 1', limit: 5000 }))
+  assert.equal(oversized.next[0].args.limit, 200)
 })
 
 test('SQLSTATE 与 Oracle vendor code 都能识别', () => {

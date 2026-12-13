@@ -105,6 +105,9 @@ test('should build catalog statements with bound parameters when kinds are suppo
   const columns = statement({ kind: 'columns', schema: 'app', table: 'orders' })
   assert.match(columns.sql, /pg_attribute/)
   assert.deepEqual(columns.params, ['app', 'orders'])
+  // conkey 是 smallint[]：写成 ANY((SELECT conkey …)) 会被当成逐行比较，PG 报 smallint = smallint[]。
+  assert.doesNotMatch(columns.sql, /ANY\s*\(\s*\(\s*SELECT/i, '数组比较不能写成 ANY((SELECT …))')
+  assert.match(columns.sql, /a\.attnum = ANY\(p\.conkey\)/)
 
   const indexes = statement({ kind: 'indexes', schema: 'app', table: 'orders' })
   assert.match(indexes.sql, /pg_index/)

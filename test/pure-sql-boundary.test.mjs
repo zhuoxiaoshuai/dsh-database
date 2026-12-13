@@ -4,13 +4,16 @@ import { spawnSync } from 'node:child_process'
 import { OracleValueResources } from '../src/host/data-sources/oracle/resources.mjs'
 import { build } from 'esbuild'
 import { quoteIdentifier } from '../src/host/query-policy.mjs'
+import { verifyHostBoundary } from '../scripts/runtime-output-map.mjs'
+import { assertNoWorkerAssembly, inputPaths } from './helpers/dependency-boundaries.mjs'
 
 test('SQL policy dependency closure excludes native execution assembly', async () => {
   const result=await build({entryPoints:['src/host/query-policy.mjs'],bundle:true,write:false,metafile:true,platform:'node',format:'esm',packages:'external'})
-  const inputs=Object.keys(result.metafile.inputs).map(value=>value.replaceAll('\\','/'))
+  const inputs=inputPaths(result.metafile)
   assert.ok(inputs.length)
   assert.deepEqual(inputs.filter(value=>/\/(?:driver|catalog|maintenance|resources|bridge)\.(?:mjs|ts)$/.test(value)),[])
-  for(const output of Object.values(result.metafile.outputs))assert.deepEqual(output.imports.filter(item=>/^(?:mysql2|oracledb|redis|kafkajs)(?:\/|$)/.test(item.path)),[])
+  verifyHostBoundary(result.metafile)
+  assertNoWorkerAssembly(result.metafile)
   assert.equal(quoteIdentifier('mysql','a`b'),'`a``b`')
   assert.equal(quoteIdentifier('oracle','a"b'),'"a""b"')
   assert.equal(quoteIdentifier('oceanbase-oracle','a"b'),'"a""b"')

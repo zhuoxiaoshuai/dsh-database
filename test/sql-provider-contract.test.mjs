@@ -76,6 +76,31 @@ test('registry rejects a missing or invalid identifierCase', () => {
   assert.throws(() => createDataSourceRegistry([invalid]), /SQL 驱动能力不完整/)
 })
 
+test('registry rejects invalid binding limits and mismatched static declarations', () => {
+  for (const limit of [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN, 65534]) {
+    const provider = cloneProvider('mysql')
+    provider.driver.sql.batchParameterLimit = limit
+    assert.throws(() => createDataSourceRegistry([provider]), /batchParameterLimit/, String(limit))
+  }
+  for (const [id, area, key, value] of [
+    ['mysql', 'sql', 'identifierCase', 'lower'],
+    ['oracle', 'sql', 'supportsBatchInsert', true],
+    ['oracle', 'sql', 'batchParameterLimit', 65535],
+    ['mysql', 'sql', 'inlineColumnComment', false],
+    ['sqlite', 'sql', 'supportsColumnComment', true],
+    ['mysql', 'capabilities', 'showIndex', false],
+    ['mysql', 'capabilities', 'columnComment', true],
+    ['mysql', 'capabilities', 'dataMaintenance', false],
+    ['mysql', 'capabilities', 'structureMaintenance', false],
+    ['oracle', 'capabilities', 'batchInsert', false],
+  ]) {
+    const provider = cloneProvider(id)
+    const capabilities = area === 'sql' ? provider.driver.sql : provider.capabilities
+    capabilities[key] = value
+    assert.throws(() => createDataSourceRegistry([provider]), new RegExp(key), id)
+  }
+})
+
 test('registry rejects missing data-maintenance hooks', () => {
   const provider = cloneProvider('mysql')
   delete provider.driver.sql.equality

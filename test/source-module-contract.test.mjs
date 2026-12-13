@@ -60,6 +60,10 @@ test('combined modules reject incomplete capabilities and unknown IDs', () => {
   assert.throws(() => host.get('unknown'), /不支持/)
   assert.equal(createHostModuleRegistry([{ ...hostModule, knowledge: undefined }], ['mysql']).get('mysql').knowledge, undefined)
   assert.throws(() => createHostModuleRegistry([{ ...hostModule, knowledge: {} }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, native: {} }], ['mysql']), /不完整/)
+  const nativeExplorer = { ...hostModule.explorer, nativeActions: ['missing'] }
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, explorer: nativeExplorer, native: () => ({}) }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, explorer: { ...nativeExplorer, nativeActions: ['catalog'] } }], ['mysql']), /不完整/)
   assert.throws(() => createHostModuleRegistry([{ ...hostModule, connection: { ...hostModule.connection, normalizeStoredSettings: undefined } }], ['mysql']), /不完整/)
   const standard = { ...hostModule, execution: { mode: 'standard-text', prepareText() {}, normalizeContext() {}, authorize() {} } }
   assert.equal(createHostModuleRegistry([standard], ['mysql']).get('mysql'), standard)
@@ -78,4 +82,6 @@ test('AI tool registration is separate from standalone source execution', () => 
   assert.throws(() => createSourceAiRegistry([...sourceAiModules.ids().map(id => sourceAiModules.get(id)), mysql]), /不完整|重复/)
   assert.throws(() => createSourceAiRegistry(sourceAiModules.ids().map(id => id === 'mysql'
     ? { ...sourceAiModules.get(id), register: undefined } : sourceAiModules.get(id))), /不完整/)
+  assert.throws(() => createSourceAiRegistry(sourceAiModules.ids().map(id => id === 'mysql'
+    ? { ...sourceAiModules.get(id), key: 'redis' } : sourceAiModules.get(id))), /工具组与方言不匹配/)
 })

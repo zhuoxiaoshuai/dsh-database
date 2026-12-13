@@ -23,6 +23,9 @@ test('should read columns and object metadata through OBJECT_ID parameters', () 
     assert.match(request.sql, /sys\.columns/)
     assert.match(request.sql, /OBJECT_ID\(@p1 \+ '\.' \+ @p2\)/)
     assert.deepEqual(request.params, ['sales', 'orders'])
+    // IDENTITY 是 T-SQL 保留字：裸别名会让整条语句报 Incorrect syntax near the keyword 'identity'。
+    assert.doesNotMatch(request.sql, /AS identity\b/i, 'IDENTITY 别名必须加方括号')
+    assert.match(request.sql, /AS \[identity\]/)
   }
 })
 
