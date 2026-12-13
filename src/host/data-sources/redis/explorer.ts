@@ -9,6 +9,7 @@ const decodeKey = (ref: string) => {
 
 export const redisExplorer: ExplorerProvider = {
   id: 'redis',
+  nativeActions: ['redis-scan', 'redis-key'],
   async list(transport, input, signal) {
     if (input.parent) throw new Error('Redis Key 列表不支持父节点。')
     const page = await transport.request('redis-scan', { cursor: input.cursor || '0', match: input.search || '*', ...(input.database ? { database: input.database } : {}), ...(input.withTypes ? { withTypes: true } : {}) }, signal)

@@ -222,7 +222,7 @@ test('cluster SCAN pages each master with a nodeIndex:nodeCursor', async () => {
   assert.deepEqual(first.keys, ['a'])
   assert.equal(first.cursor, '0:42')
   assert.equal(first.complete, false)
-  assert.deepEqual(calls[0][1], ['SCAN', '0', 'MATCH', 'user:*', 'COUNT', '100'])
+  assert.deepEqual(calls[0][1], ['SCAN', '0', 'MATCH', 'user:*', 'COUNT', '500'])
   const second = await driver.scan(client, { cursor: first.cursor, match: 'user:*' })
   assert.deepEqual(second.keys, ['b'])
   assert.equal(second.cursor, '1:0')
@@ -362,7 +362,7 @@ test('Key suggestion escapes glob characters and bounds pages, duplicates and re
   assert.equal(result.complete, false)
   assert.equal(result.scannedPages, 5)
   assert.equal(calls.length, 5)
-  assert.ok(calls.every(args => args.join(' ').includes('MATCH ab* COUNT 100')))
+  assert.ok(calls.every(args => args.join(' ').includes('MATCH ab* COUNT 500')))
   const many = { async sendCommand() { return ['7', Array.from({ length: 100 }, (_, index) => `ab:${index}`)] } }
   assert.equal((await driver.suggestKeys(many, { prefix: 'ab' })).keys.length, 30)
   const abort = new AbortController()

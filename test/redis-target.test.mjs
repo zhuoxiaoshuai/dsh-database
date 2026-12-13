@@ -104,7 +104,7 @@ for (const mode of ['missing', 'partial', 'delayed']) test(`Redis marker wait is
 
 for (const operation of ['redis_keys', 'redis_value']) for (const change of ['takeover', 'text', 'database', 'generation', 'cancel']) test(`queued ${operation} rejects ${change} without dispatch and keeps one record`, async t => {
   const f = await readFixture(t)
-  const blockers = Array.from({ length: 3 }, () => f.service.redisRequest(f.connection.id, f.connection.generation, 'redis-command', { command: 'BLOCK' }))
+  const blockers = Array.from({ length: 3 }, () => f.service.executeRedisCommand(f.connection.id, f.connection.generation, { command: 'BLOCK' }))
   await waitFor(() => f.dispatched().length === 3)
   const abort = new AbortController()
   const pending = f.invoke(operation, operation === 'redis_keys' ? { match: 'private:queued:*' } : { key: 'private:queued:key' }, abort.signal)
@@ -182,11 +182,34 @@ for (const operation of ['redis_keys', 'redis_value']) test(`${operation} cancel
 
 test('Redis metadata action returns server command docs without creating a record', async t => {
   const f = await readFixture(t)
-  const metadata = await f.service.redisRequest(f.connection.id, f.connection.generation, 'redis-metadata', {})
+  const metadata = await f.service.sourceNative({ sourceId: 'redis', connectionId: f.connection.id, generation: f.connection.generation,
+    action: 'redis-metadata', input: {}, actor: 'user' })
   assert.equal(metadata.source, 'docs')
   assert.equal(metadata.commands.strlen.arguments[0].type, 'key')
   assert.equal(f.executions.list('owner').length, 0)
   assert.equal(f.dispatched().length, 0)
+})
+
+test('Redis native browsing uses the manual reserve while a third AI lookup is queued', async t => {
+  const f = await readFixture(t)
+  const abort = new AbortController()
+  const reads = Array.from({ length: 3 }, () => f.invoke('redis_keys', { match: 'fixture:hang' }, abort.signal))
+  const settled = Promise.allSettled(reads)
+  try {
+    await waitFor(() => f.dispatched().length === 2)
+    const { id: connectionId, generation } = f.connection
+    const result = await f.service.sourceNative({ sourceId: 'redis', connectionId, generation,
+      action: 'redis-key', input: { key: 'manual:key', operation: 'delete' }, actor: 'user' })
+    assert.equal(result.keyType, 'string')
+    assert.deepEqual(f.dispatched().map(entry => entry.action), ['redis-scan', 'redis-scan', 'redis-key'])
+    assert.equal(f.executions.list('owner').length, 3, 'manual Key operation has no execution record')
+    assert.equal(f.executions.list('owner').filter(record => record.events.some(event => event.kind === 'dispatched')).length, 2)
+  } finally {
+    abort.abort()
+    await settled
+  }
+  assert.ok(f.executions.list('owner').every(record => record.status === 'cancelled'))
+  assert.equal(f.service.list()[0].generation, f.connection.generation)
 })
 
 test('read send failure has no dispatched event and cleans Worker listeners', async t => {
@@ -223,10 +246,10 @@ for (const actor of ['ai', 'user']) for (const change of ['takeover', 'text', 'd
   const connection = await service.open(connectionInput({ dialect: 'redis', port: 6379, database: '0', redisMode: 'standalone' }), false)
   const { id, generation } = connection
   const document = service.updateExecutionDocument(id, 'PING', actor, service.getExecutionDocument(id).revision, generation)
-  const blockers = Array.from({ length: 3 }, () => service.redisRequest(id, generation, 'redis-command', { command: 'BLOCK' }))
+  const blockers = Array.from({ length: 3 }, () => service.executeRedisCommand(id, generation, { command: 'BLOCK' }))
   await waitForMarker(marker, { count: 3, worker })
   const pending = actor === 'ai'
-    ? service.redisRequest(id, generation, 'redis-command', { command: 'PING' }, undefined, 'ai', { queryRevision: document.revision })
+    ? service.executeRedisCommand(id, generation, { command: 'PING' }, undefined, 'ai', { queryRevision: document.revision })
     : service.runExecutionDocument(id, generation, document.revision)
   const rejected = assert.rejects(pending)
   if (change === 'takeover') service.controlExecutionDocument(id, actor === 'ai' ? 'user' : 'ai', undefined, generation, service.getExecutionDocument(id).revision)
@@ -258,6 +281,9 @@ test('host redis-command keeps the validated database instead of dropping it', (
   assert.equal(prepared.database, '2')
   assert.equal(redisExecution.normalizeContext(undefined, { database: '4' }).database, '4')
   assert.equal(redisPreparedInput('redis-scan', { cursor: '0', match: 'a*' }, '3').database, '3')
+  // withTypes 是 Key 树按类型显示图标的唯一来源：API 边界把它丢掉会让整棵树退回中性图标。
+  assert.deepEqual(redisPreparedInput('redis-scan', { cursor: '0', match: 'a*', withTypes: true }, '3'), { cursor: '0', match: 'a*', withTypes: true, database: '3' })
+  assert.equal('withTypes' in redisPreparedInput('redis-scan', { cursor: '0', match: 'a*', withTypes: 'yes' }, undefined), false)
   assert.throws(() => redisExecution.normalizeContext({ database: 'nope' }, { database: '0' }), /0–65535/)
 })
 
@@ -299,7 +325,7 @@ test('all Redis command entrypoints share one record, safe history and one docum
   const events = []
   const emit = executions.emitWorkbench.bind(executions)
   executions.emitWorkbench = (owner, event) => { events.push(event); emit(owner, event) }
-  await service.redisRequest(connection.id, connection.generation, 'redis-command', { command: 'GET secret-key' })
+  await service.executeRedisCommand(connection.id, connection.generation, { command: 'GET secret-key' })
   await service.executeText({ owner: 'owner', connectionId: connection.id, generation: connection.generation, text: 'GET secret-key', initiator: 'user', context: { database: '2' } })
   const document = service.updateExecutionDocument(connection.id, 'GET secret-key', 'user', service.getExecutionDocument(connection.id).revision, connection.generation)
   await service.runExecutionDocument(connection.id, connection.generation, document.revision)

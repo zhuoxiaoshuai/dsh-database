@@ -53,12 +53,37 @@ Redis 的 Key 列表原先对每个 Key 都用同一个索引图标（`SolidInde
 
 新建 Key 弹窗里的类型下拉没有动：那是选择控件，形状图标对选项辨识没有增益，反而要额外维护一份映射。
 
+## 2026-12-13 修正：图标此前根本没生效
+
+实机截图里整棵树全是中性 Key 图标，**不是字形问题，是类型数据在宿主边界被丢掉了**：
+
+- 客户端 `explorer(connection, 'list', { ..., withTypes: true })` 发得没错，`explorer.ts` 也把它转成了 `redis-scan` 的 `withTypes`。
+- 但 `src/host/redis-request.ts` 的 `redisPreparedInput` 对 `redis-scan` 只保留 `{ cursor, match, database }`，**`withTypes` 被过滤掉**，worker 的 `pageTypes()` 因此永远拿到 `undefined`，`keyTypes` 全空：图标全落回中性 Key，行尾类型文字也一起消失。
+- 修复：只透传布尔 `true`（其余值不带，避免把任意对象透传给 worker）：
+
+```ts
+if (action === 'redis-scan') return { cursor: input.cursor, match: input.match, ...(input.withTypes === true ? { withTypes: true } : {}), ...scope }
+```
+
+回归用例加在 `test/redis-target.test.mjs`（`withTypes: true` 透传、`withTypes: 'yes'` 不透传）。
+
+## 2026-12-13 同时做的两处提速
+
+| 改动 | 数据 | 说明 |
+| --- | --- | --- |
+| SCAN 每页 `COUNT 100 → 500`（新增 `SCAN_COUNT`，成员分页仍用 `PAGE = 100`） | 20 ms RTT、1 万 Key「加载全部」：**6270 ms → 1409 ms**（100 页 → 20 页）；本地 205 ms → 194 ms | `TYPE` 补全上限 256 → 512，覆盖整页；成员 HSCAN/SSCAN/ZSCAN 不动，避免超过 `MEMBER_PAGE` 被截断后白取带宽 |
+| 驱动改为直接 `@redis/client`（`package.json` 增同名 6.2.1 依赖） | 冷进程 `import` 1076 → 766 ms；worker 启动中位数 1319 → 989 ms | `redis` 伞包会额外加载 bloom/json/search/timeseries 四个模块；`RESP_TYPES`/`ErrorReply`/`createClient` 都从 `@redis/client` 导出 |
+
+改完实测（`lib/redis-worker.mjs`，1 万 Key、5 类混合）：本地建连 1005 ms（其中 worker 启动 964 ms、worker 内握手 41 ms），首屏 500 条含类型 1034 ms，`redis-key` 读取 3 ms；20 ms RTT 下建连 950 ms、每页扫描 70 ms。
+
+冷启动剩下的 ~0.9 s 全是 worker 线程启动（V8 加载驱动 + 线程初始化），与网络无关；要再降只能让共享载体常驻或启动预热，属于内存换时间的产品取舍，本次未做。
+
 ## 验证
 
-- `npm run typecheck`：通过（host + client 两个 tsconfig）。
-- `npm run build`：通过，CSS 内联字节数未变（本次没有改 `style.css`）。
-- `node --experimental-strip-types --test test/redis-key-type-icons.test.mjs`：3/3 通过。
-- `npm test`：2589 项全绿（0 失败）。
+- `npm run typecheck`、`npm run build`、`npm run docs:check`、`style:build:check` 全通过。
+- `node --experimental-strip-types --test test/redis.test.mjs test/redis-target.test.mjs test/redis-key-type-icons.test.mjs`：92/92。
+- 全量 `npm test`：2855 项 2849 通过；6 项失败集中在 `maintenance-ui` / `query-detail-layout` / `catalog-refresh-scope` / `ai-v2-login-attribution`，均为工作区里未提交的 UI 改动（`src/client/style.css`、`query-result-frame.tsx`）导致，与本轮 Redis 改动无交集；其中 `ai-v2-login-attribution` 单跑复现不出，属并行跑时的偶发。
+
 
 ## 已知边界
 

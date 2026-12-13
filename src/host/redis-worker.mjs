@@ -6,7 +6,7 @@ import { getRedisDataSource } from './data-sources/redis-registry.mjs'
 import { nativeErrorText } from './connect-error.mjs'
 import { encodeReply } from './data-sources/redis/index.mjs'
 import { createRedisClients } from './data-sources/redis/clients.mjs'
-import { ErrorReply } from 'redis'
+import { ErrorReply } from '@redis/client'
 
 // 轻源共享 worker：同方言多个连接共用本线程，按 connectionId 分桶。
 // 每桶一个独立 runtime 实例（连接句柄与租约都在桶内），回程统一补 connectionId 标，宿主据此分发。
