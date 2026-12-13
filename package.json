@@ -1,6 +1,6 @@
 {
   "name": "dsh-db-suite",
-  "version": "1.0.27",
+  "version": "1.0.33",
   "license": "Apache-2.0",
   "author": "liu",
   "description": "MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle inside DeepSeek Harness. Shared AI query editor with environment-graded writes. Written entirely with AI.",
@@ -74,6 +74,9 @@
     "lib/browse.mjs",
     "lib/maintenance.mjs",
     "lib/maintenance-capability.mjs",
+    "lib/maintenance-cache.mjs",
+    "lib/maintenance-plans.mjs",
+    "lib/maintenance-ddl.mjs",
     "lib/sql-result-source.mjs",
     "lib/dml-plan.mjs",
     "lib/ddl-plan.mjs",
@@ -213,6 +216,7 @@
   "dependencies": {
     "@griffithswaite/ts-plsql-parser": "1.1.1",
     "@lezer/xml": "1.0.6",
+    "@redis/client": "6.2.1",
     "antlr4": "4.13.0",
     "fast-xml-parser": "5.11.2",
     "jsonc-parser": "3.3.1",
