@@ -1,5 +1,5 @@
 import {EmptyState} from '../feedback/empty-state.tsx'
-import {ChevronRight, Copy, X} from 'lucide-react'
+import {ChevronRight, X} from 'lucide-react'
 import React from 'react'
 import {useDockSplit} from '../../../dock-split-context.ts'
 import {ResultCopyContext, ResultRowDeleteContext, moveResultTabFocus, type ResultCopyApi, type ResultRowDeleteApi, type ResultRowDeleteState} from '../../../result-head-context.ts'
@@ -81,7 +81,8 @@ export function QueryResultFrame({
   const body = pane === 'message' ? message : pane === 'summary' ? summaryView : pane === 'chart' ? chartView : children
   const tabs = resultTabs && resultTabs.length > 1 ? resultTabs : undefined
   const hasFoot = !!(summary || actions)
-  const showFoot = hasFoot || keepFoot
+  // 底栏只属于结果网格：切到消息/摘要/图表时整条隐藏，避免留一条空轨道压在页面底部。
+  const showFoot = (hasFoot || keepFoot) && pane === 'result'
   // 结果头右侧动作按裁决顺序渲染（2026-11-15）：收起结果 → 复制 → CSV/JSON（调用方传入）。
   // 前三项取设计 spec-v2#L511 的书写顺序；设计 main-v2#L873-880 的动作组不含删除项，
   // 删除单位是「该结果集」，入口只留在结果页签的关闭位上（D47 已作废）。
@@ -92,6 +93,7 @@ export function QueryResultFrame({
       copyHandler.current = handler
       return () => { if (copyHandler.current === handler) copyHandler.current = null }
     },
+    run() { copyHandler.current?.() },
   }), [])
   const dock = useDockSplit()
   // 行删除：网格注册处理器并上报选区，底栏按钮只负责触发——单行与多行共用一条路径，不新增第二个按钮。
@@ -134,17 +136,13 @@ export function QueryResultFrame({
           {/* 宽档（容器 ≥1024）显示文字，窄档由 CSS 隐藏：裁决 C-06-03。 */}
           <span className="db-result-action-label">收起结果</span>
         </button>}
-        <button type="button" className="db-icon-button" aria-label="复制" title="复制结果（Ctrl+C）" onClick={() => copyHandler.current?.()}>
-          <Copy size={12} strokeWidth={1.7} aria-hidden="true" />
-          <span className="db-result-action-label">复制</span>
-        </button>
+        {/* 复制已并入右侧「导出」下拉（2026-12-13 裁决）：动作组不再单列复制按钮。 */}
         {exportActions}
       </div>
       {onPaneChange && <div className="db-query-result-tabs" role="tablist" aria-label="结果视图" onKeyDown={moveResultTabFocus}>
-        {/* 页签顺序按裁决：消息 → 摘要 → 图表 → 结果；默认仍激活「结果」。 */}
+        {/* 页签顺序（2026-12-12 裁决）：消息 → 摘要 → 结果 → 图表；图表用得少，压到最右。 */}
         <button type="button" role="tab" aria-selected={pane === 'message'} onClick={() => onPaneChange('message')}>{messageLabel}</button>
         {summaryView !== undefined && <button type="button" role="tab" aria-selected={pane === 'summary'} onClick={() => onPaneChange('summary')}>{summaryLabel}</button>}
-        {chartView !== undefined && <button type="button" role="tab" aria-selected={pane === 'chart'} onClick={() => onPaneChange('chart')}>{chartLabel}</button>}
         {showResult && (tabs
           ? tabs.map(tab => <span className="rtab-item" key={tab.key}>
               <button
@@ -158,6 +156,7 @@ export function QueryResultFrame({
           : <button type="button" role="tab" aria-selected={pane === 'result'} onClick={() => onPaneChange('result')}>
               <span className="rtab-label">{resultLabel}</span>
             </button>)}
+        {chartView !== undefined && <button type="button" role="tab" aria-selected={pane === 'chart'} onClick={() => onPaneChange('chart')}>{chartLabel}</button>}
       </div>}
       {status}
     </header>
@@ -176,8 +175,9 @@ export function QueryResultFrame({
       style={footHeight ? { height: footHeight, minHeight: footHeight, ...(hasFoot ? null : { visibility: 'hidden' as const }) } : hasFoot ? undefined : { visibility: 'hidden' }}
       aria-hidden={hasFoot ? undefined : true}>
       <div className="db-query-result-search-slot" />
-      {summary && <div className="db-query-result-summary">{summary}</div>}
-      {actions && <div className="db-query-result-actions">{actions}</div>}
+      {/* 摘要/消息/图表页不显示结果集的「行数 + 行操作」底栏：那组动作只对结果网格有意义。 */}
+      {pane === 'result' && summary && <div className="db-query-result-summary">{summary}</div>}
+      {pane === 'result' && actions && <div className="db-query-result-actions">{actions}</div>}
     </footer>}
     </section>
     </ResultRowDeleteContext.Provider>

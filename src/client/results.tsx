@@ -1,5 +1,5 @@
-import React, { memo, useLayoutEffect, useRef, useState } from 'react'
-import { Download, Ellipsis, FileJson } from 'lucide-react'
+import React, { memo, useState } from 'react'
+import { ChevronDown, Copy, Download, FileJson } from 'lucide-react'
 import { exportResult, type Result } from '../shared/workbench.ts'
 import type {OracleValueContext} from './oracle-value-panel.tsx'
 import type { ResultCatalog } from './sql/result-columns.ts'
@@ -7,6 +7,7 @@ import { QueryResultGrid } from './query-result-grid.tsx'
 import { downloadBlob } from './workspace/parts/feedback/download.ts'
 import { MenuSurface } from './workspace/parts/overlay/menu.tsx'
 import type { MenuAnchor } from './workspace/parts/overlay/floating-surface.tsx'
+import { ResultCopyContext } from './result-head-context.ts'
 
 export function resultSummary(result: Result, notice?: string): string {
   const hint = [notice, result.cellStates?.some(state=>state.status!=='complete')?'部分字段为预览，请通过字段详情读取完整值':'', result.message, result.truncated ? '达到上限，仅展示部分结果' : ''].filter(Boolean).join(' · ')
@@ -19,39 +20,24 @@ export function downloadResult(result: Result, format: 'csv' | 'json', filename 
 }
 
 /** 结果头容器低于该宽度时，CSV/JSON 收进「更多导出」菜单（与 style.css 的 db-result 容器查询同档）。 */
-const EXPORT_OVERFLOW_WIDTH = 430
-
 export function ResultExportButtons({ result }: { result: Result }): React.ReactElement {
-  const group = useRef<HTMLSpanElement>(null)
   const [menu, setMenu] = useState<MenuAnchor>()
-  const [overflow, setOverflow] = useState(false)
-  // 以结果头部容器宽度分档：宽档平铺 CSV/JSON；窄档保留「⋯」入口，导出能力不丢失。
-  useLayoutEffect(() => {
-    const element = group.current
-    const owner = element?.closest('.db-query-result-head') ?? element?.closest('.db-query-result-frame')
-    if (!owner) return
-    const measure = () => setOverflow(owner.clientWidth > 0 && owner.clientWidth <= EXPORT_OVERFLOW_WIDTH)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(owner)
-    return () => observer.disconnect()
-  }, [])
-  const action = overflow
-    ? <button type="button" className="db-icon-button" aria-label="更多导出" title="更多导出" aria-haspopup="menu" aria-expanded={!!menu} onClick={event => setMenu({ element: event.currentTarget })}><Ellipsis size={12} strokeWidth={1.7} aria-hidden="true" /><span className="db-result-action-label">更多导出</span></button>
-    : <>
-        <button type="button" className="db-maintenance-small" aria-label="CSV" title="导出 CSV" onClick={() => downloadResult(result, 'csv')}><Download size={12} strokeWidth={1.7} aria-hidden="true" /><span className="db-result-action-label">CSV</span></button>
-        <button type="button" className="db-maintenance-small" aria-label="JSON" title="导出 JSON" onClick={() => downloadResult(result, 'json')}><FileJson size={12} strokeWidth={1.7} aria-hidden="true" /><span className="db-result-action-label">JSON</span></button>
-      </>
-  const buttons = <span ref={group} className="db-result-export-actions">
-    {action}
-    {overflow && menu && <MenuSurface anchor={menu} close={() => setMenu(undefined)} label="更多导出">
-      <button type="button" role="menuitem" onClick={() => downloadResult(result, 'csv')}><Download size={13} aria-hidden="true" />导出 CSV</button>
-      <button type="button" role="menuitem" onClick={() => downloadResult(result, 'json')}><FileJson size={13} aria-hidden="true" />导出 JSON</button>
+  // 「复制」并入本下拉（2026-12-13 裁决）：动作组只留「导出 ⌄」，菜单里先复制、再两种导出。
+  const copy = React.useContext(ResultCopyContext)
+  // 单一「导出」按钮 + 下拉（2026-12-12 裁决）：CSV / JSON 不再各占一个位置，
+  // 结果头动作组只留一个导出入口，宽窄档同一形态（不再按宽度在平铺/省略号之间切换）。
+  return <span className="db-result-export-actions">
+    <button type="button" className="db-maintenance-small" aria-label="导出" title="导出结果" aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const element = event.currentTarget; setMenu(current => current ? undefined : { element }) }}>
+      <Download size={12} strokeWidth={1.7} aria-hidden="true" />
+      <span className="db-result-action-label">导出</span>
+      <ChevronDown size={11} strokeWidth={1.7} aria-hidden="true" />
+    </button>
+    {menu && <MenuSurface anchor={menu} close={() => setMenu(undefined)} label="导出">
+      {copy && <button type="button" role="menuitem" onClick={() => { setMenu(undefined); copy.run() }}><Copy size={13} aria-hidden="true" />复制结果</button>}
+      <button type="button" role="menuitem" onClick={() => { setMenu(undefined); downloadResult(result, 'csv') }}><Download size={13} aria-hidden="true" />导出 CSV</button>
+      <button type="button" role="menuitem" onClick={() => { setMenu(undefined); downloadResult(result, 'json') }}><FileJson size={13} aria-hidden="true" />导出 JSON</button>
     </MenuSurface>}
   </span>
-  // 就地渲染，由调用方放进结果头动作组的指定位置（按设计顺序：复制 → CSV/JSON → 收起 → 删除）。
-  // 不再 portal 到头部槽位：portal 只能追加到末尾，视觉顺序会与 DOM/Tab 顺序分离。
-  return buttons
 }
 
 function ReadonlyResultGridContents({ result,valueContext,catalog }: { result: Result;valueContext?:OracleValueContext;catalog?:ResultCatalog }): React.ReactElement {

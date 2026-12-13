@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge } from '../shared/workbench.ts'
 import { CSV_MAX_BYTES, CsvError, parseCsv, type CsvDelimiter, type CsvTable } from '../shared/csv.ts'
 import {
@@ -8,6 +8,7 @@ import {
 import { DialogFrame } from './workspace/parts/overlay/dialog-frame.tsx'
 import { Button } from './workspace/parts/controls/button.tsx'
 import { ResourceError } from './workspace/parts/feedback/resource-error.tsx'
+import { executeDmlOp, runDmlSubmission } from './execute-dml.ts'
 
 type Phase = 'ready' | 'running' | 'done'
 type Failure = { batch: number; total: number; message: string; effect: 'none' | 'unknown' }
@@ -22,7 +23,7 @@ const DELIMITERS: { value: '' | CsvDelimiter; label: string }[] = [
 ]
 
 export function CsvImportDialog({
-  bridge, connection, schema, table, columns, batchSize = CSV_IMPORT_BATCH_SIZE, ensure, onClose, onImported,
+  bridge, connection, schema, table, columns, batchSize = CSV_IMPORT_BATCH_SIZE, ensure, isCurrent, onClose, onImported,
 }: {
   bridge: WorkspaceBridge
   connection: Connection
@@ -31,10 +32,13 @@ export function CsvImportDialog({
   columns: CsvImportColumn[]
   batchSize?: number
   ensure(): Promise<{ ok: boolean; reason: string }>
+  isCurrent(): boolean
   onClose(): void
   onImported(imported: number): void
 }) {
-  const [fileName, setFileName] = useState('')
+  const [selection, setSelection] = useState<{ name: string; token: symbol; reading: boolean }>()
+  const latestSelection = useRef<symbol>()
+  const importing = useRef(false)
   const [raw, setRaw] = useState('')
   const [delimiter, setDelimiter] = useState<'' | CsvDelimiter>('')
   const [parsed, setParsed] = useState<CsvTable>()
@@ -64,24 +68,36 @@ export function CsvImportDialog({
   }
 
   const pick = async (file: File | undefined) => {
-    if (!file) return
-    setFileName(file.name)
+    if (!file || importing.current) return
+    const token = Symbol()
+    latestSelection.current = token
+    setParsed(undefined)
+    setRaw('')
+    setWarning('')
+    setMapping([])
+    setPhase('ready')
+    setOutcome(undefined)
+    setError('')
     if (file.size > CSV_MAX_BYTES) {
-      setParsed(undefined)
-      setRaw('')
-      setWarning('')
-      setMapping([])
-      setPhase('ready')
-      setOutcome(undefined)
+      setSelection({ name: file.name, token, reading: false })
       setError(`文件超过 ${CSV_MAX_BYTES / 1024 / 1024} MiB 上限，请拆分后再导入。`)
       return
     }
-    const text = await file.text()
-    const warning = text.includes('\uFFFD') ? '文件里出现无法解码的字符，可能不是 UTF-8；请另存为 UTF-8 后重试。' : ''
-    rebuild(text, delimiter, warning)
+    setSelection({ name: file.name, token, reading: true })
+    try {
+      const text = await file.text()
+      if (latestSelection.current !== token) return
+      const warning = text.includes('\uFFFD') ? '文件里出现无法解码的字符，可能不是 UTF-8；请另存为 UTF-8 后重试。' : ''
+      rebuild(text, delimiter, warning)
+    } catch (reason) {
+      if (latestSelection.current === token) setError(reason instanceof Error ? reason.message : '无法读取 CSV 文件。')
+    } finally {
+      if (latestSelection.current === token) setSelection({ name: file.name, token, reading: false })
+    }
   }
 
   const changeDelimiter = (next: '' | CsvDelimiter) => {
+    if (importing.current || selection?.token !== latestSelection.current || selection?.reading) return
     setDelimiter(next)
     if (raw) rebuild(raw, next)
   }
@@ -92,30 +108,32 @@ export function CsvImportDialog({
   }, [parsed, mapping, columns, emptyAsNull])
   const batches = useMemo(() => chunkRows(prepared.rows, batchSize), [prepared.rows, batchSize])
   const mapped = mapping.filter((target): target is string => !!target)
-  const start = async () => {
-    if (!prepared.rows.length || prepared.error) return
-    const gate = await ensure()
-    if (!gate.ok) { setError(gate.reason); return }
+  const start = () => runDmlSubmission(importing, async () => {
+    if (phase !== 'ready' || selection?.token !== latestSelection.current
+      || selection?.reading || !prepared.rows.length || prepared.error) return
     setError('')
     setPhase('running')
+    setProgress({ batch: 0, total: batches.length })
     setOutcome(undefined)
+    let gate
+    try {
+      gate = await ensure()
+    } catch (reason) {
+      gate = { ok: false, reason: reason instanceof Error ? reason.message : '无法开启维护。' }
+    }
+    if (!gate.ok) {
+      setError(gate.reason)
+      setPhase('ready')
+      return
+    }
     let imported = 0
     for (let index = 0; index < batches.length; index += 1) {
       setProgress({ batch: index + 1, total: batches.length })
-      let executing = false
       try {
-        const preview = await bridge.maintenance!(connection, {
-          kind: 'preview', schema, table, operation: { kind: 'insert', rows: batches[index] },
-        })
-        if (!preview.id) throw Object.assign(new Error('无法预览本批次。'), { effect: 'none' })
-        executing = true
-        const result = await bridge.maintenance!(connection, { kind: 'execute', id: preview.id, confirmed: true })
-        if (result.status !== 'success') {
-          throw Object.assign(new Error(result.message || '本批结果未知，请刷新核对。'), { effect: result.status === 'unknown' ? 'unknown' : 'none' })
-        }
+        await executeDmlOp(bridge, connection, schema, table, { kind: 'insert', rows: batches[index] }, isCurrent)
         imported += batches[index].length
       } catch (reason) {
-        const effect = (reason as { effect?: 'none' | 'unknown' })?.effect ?? (executing ? 'unknown' : 'none')
+        const effect = (reason as { effect?: 'none' | 'unknown' })?.effect ?? 'none'
         const message = reason instanceof Error ? reason.message : '导入失败。'
         setOutcome({ imported, total: prepared.rows.length, failure: { batch: index + 1, total: batches.length, message, effect } })
         setPhase('done')
@@ -126,18 +144,19 @@ export function CsvImportDialog({
     setOutcome({ imported, total: prepared.rows.length })
     setPhase('done')
     onImported(imported)
-  }
+  })
 
   const busy = phase === 'running'
+  const close = () => { if (!importing.current) onClose() }
   const footer = phase === 'done'
-    ? <Button variant="primary" onClick={onClose}>关闭</Button>
+    ? <Button variant="primary" onClick={close}>关闭</Button>
     : <>
-      <Button disabled={busy} onClick={onClose}>取消</Button>
-      <Button variant="primary" disabled={busy || !prepared.rows.length || !!prepared.error || !!error} onClick={() => void start()}>
-        {busy ? `正在导入 ${progress.batch}/${progress.total} 批…` : '开始导入'}
+      <Button disabled={busy} onClick={close}>取消</Button>
+      <Button variant="primary" disabled={busy || selection?.reading || !prepared.rows.length || !!prepared.error} onClick={() => void start()}>
+        {busy ? (progress.batch ? `正在导入 ${progress.batch}/${progress.total} 批…` : '正在开启维护…') : '开始导入'}
       </Button>
     </>
-  return <DialogFrame title="导入 CSV" size="wide" close={onClose} busy={busy} context={`${schema}.${table}`} footer={footer}>
+  return <DialogFrame title="导入 CSV" size="wide" close={close} busy={busy} context={`${schema}.${table}`} footer={footer}>
     <div className="db-csv-pick">
       <label className="db-csv-file">
         <span>CSV 文件</span>
@@ -148,18 +167,23 @@ export function CsvImportDialog({
           {DELIMITERS.map(item => <option key={item.value || 'auto'} value={item.value}>{item.label}</option>)}
         </select>
       </label>
-      <label className="db-csv-null"><input type="checkbox" checked={emptyAsNull} disabled={busy} onChange={event => setEmptyAsNull(event.target.checked)} />空单元格按 NULL</label>
+      <label className="db-csv-null"><input type="checkbox" checked={emptyAsNull} disabled={busy} onChange={event => { if (!importing.current) setEmptyAsNull(event.target.checked) }} />空单元格按 NULL</label>
     </div>
-    {fileName && <p className="db-info-note">{fileName}{parsed ? ` · ${parsed.rows.length} 行 · ${batches.length} 批（每批最多 ${batchSize} 行）` : ''}</p>}
+    {selection && <p className="db-info-note">{selection.name}{selection.reading ? ' · 正在读取…' : parsed ? ` · ${parsed.rows.length} 行 · ${batches.length} 批（每批最多 ${batchSize} 行）` : ''}</p>}
     {error && <ResourceError message={error}/>}
     {warning && <p className="db-warning-note">{warning}</p>}
-    {parsed && !error && <div className="db-csv-map">
+    {parsed && <div className="db-csv-map">
       <table className="db-grid"><thead><tr><th>CSV 列</th><th>目标字段</th></tr></thead><tbody>
         {parsed.header.map((name, index) => <tr key={`${index}:${name}`}>
           <td title={name}>{name || <span className="db-muted">（空列名）</span>}</td>
-          <td><select value={mapping[index] ?? ''} disabled={busy} onChange={event => setMapping(old => old.map((target, position) => position === index ? (event.target.value || null) : target))}>
-            <option value="">忽略</option>
-            {columns.map(column => <option key={column.name} value={column.name} disabled={column.allowed === false}>{column.name}{column.allowed === false ? '（不可写）' : ''}</option>)}
+          <td><select value={mapping[index] === undefined ? '' : mapping[index] === null ? 'ignore' : `column:${mapping[index]}`} disabled={busy} onChange={event => {
+            if (importing.current) return
+            const value = event.target.value
+            if (value) setMapping(old => old.map((target, position) => position === index ? (value === 'ignore' ? null : value.slice('column:'.length)) : target))
+          }}>
+            {mapping[index] === undefined && <option value="" disabled>选择目标字段</option>}
+            <option value="ignore">忽略</option>
+            {columns.map(column => <option key={column.name} value={`column:${column.name}`} disabled={column.allowed === false}>{column.name}{column.allowed === false ? '（不可写）' : ''}</option>)}
           </select></td>
         </tr>)}
       </tbody></table>
@@ -171,7 +195,7 @@ export function CsvImportDialog({
     </div>}
     {parsed && prepared.error && <ResourceError message={prepared.error}/>}
     {prepared.rows.length > 0 && !prepared.error && <p className="db-info-note">每批一个事务、一次确认；批次之间不原子，失败即停，已提交的批次会保留。</p>}
-    {phase === 'running' && <p className="db-info-note" role="status">正在导入第 {progress.batch}/{progress.total} 批…</p>}
+    {busy && progress.batch > 0 && <p className="db-info-note" role="status">正在导入第 {progress.batch}/{progress.total} 批…</p>}
     {outcome && <div className={outcome.failure ? 'db-warning-note' : 'db-info-note'} role="status">
       {outcome.failure
         ? <>已提交 {outcome.imported}/{outcome.total} 行；第 {outcome.failure.batch}/{outcome.failure.total} 批失败：{outcome.failure.message}

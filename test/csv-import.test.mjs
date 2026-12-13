@@ -13,6 +13,21 @@ test('auto-maps headers by trimmed, case-insensitive name and leaves unknown hea
   assert.deepEqual(autoMapColumns([' ID ', 'Name', 'extra'], columns), ['id', 'name', null])
 })
 
+test('B02 distinguishes exact case-sensitive headers and requires a choice for an ambiguous fallback', () => {
+  const targets = [{ name: 'id' }, { name: 'Name' }, { name: 'name' }]
+  const header = ['id', 'Name', 'name', ' NAME ']
+  const csv = { header, rows: [['1', 'upper', 'lower', 'ignored']] }
+  const mapping = autoMapColumns(header, targets)
+  assert.deepEqual(mapping, ['id', 'Name', 'name', undefined])
+  assert.match(buildCsvImportRows(csv, mapping, targets, { emptyAsNull: true }).error, /请选择.*NAME/)
+  mapping[3] = null
+  assert.deepEqual(buildCsvImportRows(csv, mapping, targets, { emptyAsNull: true }).rows, [
+    { id: '1', Name: 'upper', name: 'lower' },
+  ])
+  assert.deepEqual(autoMapColumns(['name', 'NAME'], targets.with(1, { name: 'Name', allowed: false })), ['name', undefined])
+  assert.match(buildCsvImportRows({ header: ['Name', 'Name'], rows: [] }, ['Name', null], targets, { emptyAsNull: true }).error, /表头重复/)
+})
+
 test('rejects duplicate targets, missing required columns and unknown or disallowed targets', () => {
   const base = { header: ['id', 'name'], rows: [['1', 'Ada']] }
   assert.match(buildCsvImportRows(base, ['id', 'id'], columns, { emptyAsNull: true }).error, /重复/)

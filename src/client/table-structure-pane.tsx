@@ -1,11 +1,13 @@
 import {DrawerClose} from './workspace/parts/layout/drawer-chrome.tsx'
+import {IconButton} from './workspace/parts/controls/button.tsx'
 import {ResourceError} from './workspace/parts/feedback/resource-error.tsx'
+import {Columns3, Key, RefreshCw, Table2} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection } from '../shared/workbench.ts'
 import { useDragResize } from './workspace/parts/hooks/use-drag-resize.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 
-const PANE_DEFAULT = 340
+const PANE_DEFAULT = 460
 const PANE_MIN = 180
 const EDITOR_MIN = 160
 
@@ -39,6 +41,7 @@ export function TableStructurePane({
   const cached = cache.detailSnapshot(connection, schema, table)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(!cached)
+  const [reloads, setReloads] = useState(0)
   const applyWidth = (next: number) => {
     // 宽度取整：拖动差值来自 clientX，缩放屏上是小数。
     const aligned = Math.round(next)
@@ -67,24 +70,43 @@ export function TableStructurePane({
     setError('')
     void cache.loadTable(connection, schema, table).catch(e => { if (alive) setError(e instanceof Error ? e.message : '无法读取结构') }).finally(() => { if (alive) setBusy(false) })
     return () => { alive = false }
-  }, [cache, connection, schema, table])
+  }, [cache, connection, schema, table, reloads])
   const detail = cache.detailSnapshot(connection, schema, table)
+  const columns = detail?.columns || []
   return <div className="db-structure-pane" ref={paneRef} style={{ width }} aria-label={`${table} 表结构`}>
     <div className="db-structure-pane-resizer" role="separator" aria-orientation="vertical" aria-label="拖拽调整表结构宽度" onPointerDown={event => { origin.current = widthRef.current; onResize(event) }} />
-    <div className="db-structure-pane-body">
-      <h3>{table}<DrawerClose label="关闭表结构" close={onClose}/></h3>
-      {busy && <p className="db-info-note" role="status">正在读取字段…</p>}
-      {error && <ResourceError message={error}/>}
-      {detail && <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th><th>注释</th></tr></thead>
-        <tbody>{(detail.columns || []).map(column => <tr key={String(column.name)}>
-          <td>{String(column.name ?? '')}</td>
-          <td>{String(column.type || '')}</td>
-          <td>{String(column.nullable ?? '')}</td>
-          <td>{String(column.key || column.columnKey || '')}</td>
-          <td>{column.defaultValue === undefined || column.defaultValue === null ? 'NULL' : String(column.defaultValue)}</td>
-          <td>{String(column.extra || '')}</td>
-          <td>{fieldComment(column)}</td>
-        </tr>)}</tbody></table></div>}
+    <div className="db-structure-head">
+      <span className="db-structure-icon" aria-hidden="true"><Table2 size={13}/></span>
+      <span className="db-structure-name">{table}</span>
+      {detail && <span className="db-structure-count">{columns.length} 个字段</span>}
+      <span className="db-structure-actions">
+        <IconButton label="重新读取表结构" disabled={busy} onClick={() => setReloads(n => n + 1)}><RefreshCw size={13}/></IconButton>
+        <DrawerClose label="关闭表结构" close={onClose}/>
+      </span>
     </div>
+    {busy && <p className="db-info-note db-structure-note" role="status">正在读取字段…</p>}
+    {error && <div className="db-structure-note"><ResourceError message={error}/></div>}
+    {detail && <div className="db-structure-body"><table className="db-structure-table">
+      <colgroup><col style={{ width: '27%' }}/><col style={{ width: '27%' }}/><col style={{ width: '8%' }}/><col style={{ width: '13%' }}/><col/></colgroup>
+      <thead><tr><th>字段</th><th>类型</th><th>空值</th><th>键</th><th>默认值</th></tr></thead>
+      <tbody>{columns.map(column => {
+        const key = String(column.key || column.columnKey || '').toUpperCase()
+        const nullable = String(column.nullable ?? '')
+        const extra = String(column.extra || '')
+        const comment = fieldComment(column)
+        const meta = [comment, extra].filter(Boolean).join(' · ')
+        const fallback = column.defaultValue === undefined || column.defaultValue === null
+        return <tr key={String(column.name)}>
+          <td><span className="db-structure-field-cell">
+            <span className="db-structure-field">{key === 'PRI' ? <Key size={12} className="is-key"/> : <Columns3 size={12}/>}<span className="db-structure-field-name">{String(column.name ?? '')}</span></span>
+            {meta && <span className="db-structure-meta" title={meta}>{meta}</span>}
+          </span></td>
+          <td>{String(column.type || '') ? <span className="db-structure-type" title={String(column.type)}>{String(column.type)}</span> : <span className="db-structure-dash">—</span>}</td>
+          <td><span className="db-structure-flag">{nullable}</span></td>
+          <td>{key ? <span className={`db-structure-key is-${key.toLowerCase()}`}>{key}</span> : <span className="db-structure-dash">—</span>}</td>
+          <td>{fallback ? <span className="db-structure-default is-null">NULL</span> : <span className="db-structure-default" title={String(column.defaultValue)}>{String(column.defaultValue)}</span>}</td>
+        </tr>
+      })}</tbody>
+    </table></div>}
   </div>
 }

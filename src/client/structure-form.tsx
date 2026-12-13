@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
-import { environmentLabel, normalizeEnvironment, type CatalogResult, type Connection, type MaintenanceResult, type WorkspaceBridge } from '../shared/workbench.ts'
+import { environmentLabel, normalizeEnvironment, type CatalogResult, type Connection, type WorkspaceBridge } from '../shared/workbench.ts'
+import type { DdlPreviewReceipt, MaintenanceExecuteReceipt, MaintenanceReceipt, MaintenanceRequest } from '../shared/maintenance-contract.ts'
 import { structureExecuteOutcome, structureStatusLabel } from '../shared/structure-outcome.ts'
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import {DialogFrame} from './workspace/parts/overlay/dialog-frame.tsx'
@@ -17,13 +18,13 @@ function visibleActions(capabilities: ReturnType<typeof dialectCapabilities>) {
 export function StructureForm({ bridge, connection, schema, table, metadata, executionId, intent, onClose, onChanged, onRenamed }: { bridge: WorkspaceBridge; connection: Connection; schema: string; table?: string; metadata?: CatalogResult; executionId?: string; intent?: 'rename' | 'truncate' | 'drop'; onClose(): void; onChanged(): void; onRenamed?(nextName: string): void }) {
   const capabilities = dialectCapabilities(connection.dialect)
   const direct = intent !== undefined
-  const [name, setName] = useState(table || ''), [enabled, setEnabled] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [review, setReview] = useState<MaintenanceResult>(), [outcome, setOutcome] = useState<MaintenanceResult>()
+  const [name, setName] = useState(table || ''), [enabled, setEnabled] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [review, setReview] = useState<DdlPreviewReceipt>(), [outcome, setOutcome] = useState<MaintenanceExecuteReceipt>()
   const [operations, setOperations] = useState<Record<string, unknown>[]>([]), [kind, setKind] = useState(intent === 'rename' ? 'renameTable' : intent === 'truncate' ? 'truncateTable' : intent === 'drop' ? 'dropTable' : 'addColumn'), [objectName, setObjectName] = useState(''), [type, setType] = useState(capabilities.defaultColumnType), [nullable, setNullable] = useState(true)
   const [comment, setComment] = useState(''), [columns, setColumns] = useState(''), [unique, setUnique] = useState(false), [constraint, setConstraint] = useState('unique'), [refTable, setRefTable] = useState(''), [refColumns, setRefColumns] = useState(''), [checkColumn, setCheckColumn] = useState(''), [checkValue, setCheckValue] = useState('0'), [checkOperator, setCheckOperator] = useState('gte')
   const [newColumns, setNewColumns] = useState<{ name: string; type: string; nullable: boolean; primary: boolean }[]>([{ name: 'id', type: capabilities.defaultPrimaryKeyType, nullable: false, primary: true }]), [targetName, setTargetName] = useState('')
   const pending = useRef(false)
   const close = useCallback(() => { if (pending.current) return; if (review?.id && !outcome) void bridge.maintenance!(connection, { kind: 'reject', id: review.id }).catch(() => {}); onClose() }, [bridge, connection, review, outcome, onClose])
-  const task = async (body: Record<string, unknown>) => { if (pending.current) return; pending.current = true; setBusy(true); setError(''); try { return await bridge.maintenance!(connection, body) } catch (e) { const message = e instanceof Error ? e.message : '结构操作失败'; setError(message); if (/结果未知|维护超时|连接已关闭/.test(message)) return { status: 'unknown', message } } finally { pending.current = false; setBusy(false) } }
+  const task = async <R extends MaintenanceRequest,>(body: R, onUnknown?: (receipt: MaintenanceExecuteReceipt) => MaintenanceReceipt<R>) => { if (pending.current) return; pending.current = true; setBusy(true); setError(''); try { return await bridge.maintenance!(connection, body) } catch (e) { const message = e instanceof Error ? e.message : '结构操作失败'; setError(message); if (/结果未知|维护超时|连接已关闭/.test(message)) return onUnknown?.({ status: 'unknown', message }) } finally { pending.current = false; setBusy(false) } }
   const add = () => {
     if (operations.length >= 20) return
     const op: Record<string, unknown> = { kind, name: objectName }
@@ -39,7 +40,7 @@ export function StructureForm({ bridge, connection, schema, table, metadata, exe
     if (result?.steps || result?.sql) setReview(result)
   }
   const execute = async () => {
-    const result = await task({ kind: 'execute', id: review?.id, confirmed: true, targetName, ...(executionId ? { executionId } : {}) })
+    const result = await task({ kind: 'execute', id: review?.id, confirmed: true, targetName, ...(executionId ? { executionId } : {}) }, receipt => receipt)
     if (!result) return
     setOutcome(structureExecuteOutcome(result, result.steps || review?.steps))
     if (direct && kind === 'renameTable' && result.status === 'success') onRenamed?.(objectName.trim())

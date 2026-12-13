@@ -4,6 +4,8 @@ import type { KeyboardEvent } from 'react'
 export type ResultCopyApi = {
   /** 网格注册“复制当前结果”的处理器，返回注销函数。 */
   register(handler: () => void): () => void
+  /** 触发网格已注册的复制处理器（导出菜单里的「复制结果」项调用）。 */
+  run(): void
 }
 
 /** 头部「复制」按钮与网格选区的注册通道（设计：复制结果（Ctrl+C））。 */

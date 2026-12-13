@@ -2,26 +2,21 @@ import { useState } from 'react'
 import { IconButton } from '../workspace/parts/controls/button.tsx'
 import { ResultRowDeleteButton } from '../row-delete-button.tsx'
 import { SqlPickersSlot } from '../sql-pickers-slot.tsx'
-import { Check, Download, FileJson, Pin, PinOff, Plus, X } from 'lucide-react'
-import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
+import { Check, ChevronLeft, ChevronRight, Download, FileJson, Pin, PinOff, Plus, X } from 'lucide-react'
+import type { Connection } from '../../shared/workbench.ts'
 import type { SchemaCache } from '../schema/schema-cache.ts'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../../shared/limits.ts'
 import { MenuSurface } from '../workspace/parts/overlay/menu.tsx'
 import type { MenuAnchor } from '../workspace/parts/overlay/floating-surface.tsx'
 
-export function SqlTabToolbarExtras({ bridge, connection, connections, onConnectionChange, schema, schemas, cache, onSchemaChange, picked, onPickTable, templateReloadKey, onInsert, keepResults, setKeepResults }: {
-  bridge: WorkspaceBridge
+export function SqlTabToolbarExtras({ connection, schema, schemas, cache, onSchemaChange, picked, onPickTable, keepResults, setKeepResults }: {
   connection: Connection
-  connections?: readonly Connection[]
-  onConnectionChange?(id: string): void
   schema: string
   schemas: string[]
   cache: SchemaCache
   onSchemaChange(schema: string): void
   picked: string
   onPickTable(name: string): void
-  templateReloadKey?: number
-  onInsert(sql: string): void
   keepResults: boolean
   setKeepResults(updater: (value: boolean) => boolean): void
 }): React.ReactElement {
@@ -30,9 +25,9 @@ export function SqlTabToolbarExtras({ bridge, connection, connections, onConnect
       aria-pressed={keepResults} onClick={() => setKeepResults(value => !value)}>
       {keepResults ? <Pin size={15} /> : <PinOff size={15} />}
     </IconButton>
-    <SqlPickersSlot bridge={bridge} connection={connection} connections={connections} onConnectionChange={onConnectionChange}
+    <SqlPickersSlot connection={connection}
       schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange}
-      picked={picked} onPickTable={onPickTable} templateReloadKey={templateReloadKey} onInsert={onInsert} />
+      picked={picked} onPickTable={onPickTable} />
   </>
 }
 
@@ -62,9 +57,9 @@ export function SqlTabResultActions({ pagedResult, busy, saving, pageIndex, turn
   const exportingNow = exporting !== undefined
   return <>
     {pagedResult && <>
-      <button type="button" className="db-maintenance-small" aria-label="上一页" title={pagedResult.message} disabled={busy || saving || exportingNow || pageIndex <= 0} onClick={() => turnManualPage(-1)}>上一页</button>
-      <span className="db-muted" title={pagedResult.message}>第 {pageIndex + 1} 页 · 每页 {DEFAULT_QUERY_PAGE_SIZE} 行</span>
-      <button type="button" className="db-maintenance-small" aria-label="下一页" title={pagedResult.message} disabled={busy || saving || exportingNow || !pagedResult.truncated} onClick={() => turnManualPage(1)}>下一页</button>
+      <button type="button" className="db-maintenance-small db-pager-step" aria-label="上一页" title="上一页" disabled={busy || saving || exportingNow || pageIndex <= 0} onClick={() => turnManualPage(-1)}><ChevronLeft size={13} strokeWidth={1.7} aria-hidden="true" /></button>
+      <span className="db-pager-index" title={`第 ${pageIndex + 1} 页 · 每页 ${DEFAULT_QUERY_PAGE_SIZE} 行${pagedResult.message ? ` · ${pagedResult.message}` : ''}`}>{pageIndex + 1}</span>
+      <button type="button" className="db-maintenance-small db-pager-step" aria-label="下一页" title="下一页" disabled={busy || saving || exportingNow || !pagedResult.truncated} onClick={() => turnManualPage(1)}><ChevronRight size={13} strokeWidth={1.7} aria-hidden="true" /></button>
     </>}
     {exportingNow
       ? <button type="button" className="db-maintenance-small" aria-label="取消导出" title="停止逐页拉取，不会生成文件" onClick={cancelExport}>取消导出 {exporting} 行</button>

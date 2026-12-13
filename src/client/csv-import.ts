@@ -1,7 +1,9 @@
 import type { CsvTable } from '../shared/csv.ts'
+import { createFieldResolver } from '../shared/field-resolver.ts'
+import { DEFAULT_BATCH_PARAMETER_LIMIT, MAINTENANCE_BATCH_ROW_LIMIT } from '../shared/data-sources/sql-capabilities.ts'
 
 /** 单批行数：与 host 的 100 行上限保持一致。 */
-export const CSV_IMPORT_BATCH_SIZE = 100
+export const CSV_IMPORT_BATCH_SIZE = MAINTENANCE_BATCH_ROW_LIMIT
 
 export interface CsvImportColumn {
   name: string
@@ -11,8 +13,8 @@ export interface CsvImportColumn {
   required?: boolean
 }
 
-/** 与 CSV 表头等长：每项是目标字段名或 null（忽略该列）。 */
-export type CsvMapping = (string | null)[]
+/** 与 CSV 表头等长。null 表示忽略，undefined 表示歧义待选择。 */
+export type CsvMapping = (string | null | undefined)[]
 
 export interface CsvImportRows {
   rows: Record<string, string | null>[]
@@ -24,10 +26,14 @@ export function normalizeHeader(value: string): string {
   return value.trim().toLowerCase()
 }
 
-/** 只做去空格、忽略大小写的精确匹配；不做模糊匹配，避免把同名列悄悄写错。 */
+/** 原名优先，去空格和忽略大小写后只有唯一候选才自动匹配。 */
 export function autoMapColumns(header: string[], columns: readonly CsvImportColumn[]): CsvMapping {
-  const byName = new Map(columns.map(column => [normalizeHeader(column.name), column.name]))
-  return header.map(name => byName.get(normalizeHeader(name)) ?? null)
+  const fields = createFieldResolver(columns, column => column.name, normalizeHeader)
+  return header.map(name => {
+    const result = fields.resolve(name)
+    if (result.status === 'matched') return result.field.name
+    return result.status === 'ambiguous' ? undefined : null
+  })
 }
 
 export function chunkRows<T>(rows: readonly T[], size = CSV_IMPORT_BATCH_SIZE): T[][] {
@@ -38,10 +44,10 @@ export function chunkRows<T>(rows: readonly T[], size = CSV_IMPORT_BATCH_SIZE): 
 }
 
 /**
- * 行数上限之外还要守住单条语句的绑定参数上限（SQL Server 2100）。
+ * 行数上限之外还要守住单条语句的绑定参数上限。
  * 按「可导入列数」保守估算，不依赖用户当前实际映射了几列。
  */
-export function batchSizeFor(columnCount: number, parameterLimit = 65535): number {
+export function batchSizeFor(columnCount: number, parameterLimit = DEFAULT_BATCH_PARAMETER_LIMIT): number {
   const columns = Math.max(1, Math.floor(columnCount))
   const limit = Math.max(1, Math.floor(parameterLimit))
   return Math.max(1, Math.min(CSV_IMPORT_BATCH_SIZE, Math.floor(limit / columns)))
@@ -61,10 +67,13 @@ export function buildCsvImportRows(
   if (mapping.length !== table.header.length) return { rows: [], error: '列映射与表头列数不一致。' }
   const seenHeaders = new Set<string>()
   for (const name of table.header) {
-    const normalized = normalizeHeader(name)
-    if (!normalized) return { rows: [], error: 'CSV 表头存在空列名。' }
-    if (seenHeaders.has(normalized)) return { rows: [], error: `CSV 表头重复：${name.trim()}` }
-    seenHeaders.add(normalized)
+    if (!name.trim()) return { rows: [], error: 'CSV 表头存在空列名。' }
+    if (seenHeaders.has(name)) return { rows: [], error: `CSV 表头重复：${name.trim()}` }
+    seenHeaders.add(name)
+  }
+  const unresolved = mapping.indexOf(undefined)
+  if (unresolved !== -1) {
+    return { rows: [], error: `请选择“${table.header[unresolved].trim()}”的目标字段或设为忽略。` }
   }
   const targets = new Set<string>()
   for (const target of mapping) {

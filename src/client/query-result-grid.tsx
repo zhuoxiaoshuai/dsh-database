@@ -5,6 +5,7 @@ import { isBinaryCell } from '../shared/cell-value.ts'
 import { DataGrid, type CellPos, type DataGridHandle, type DataGridProps } from './data-grid.tsx'
 import { GridCopyShell } from './grid-copy/shell.tsx'
 import { GridSearchBar } from './grid-search/bar.tsx'
+import { Search } from 'lucide-react'
 import { searchCells, searchColumns, type SearchScope } from './grid-search/match.ts'
 import { revealInScroller } from './grid-search/reveal.ts'
 import { useFindShortcut } from './grid-search/use-find-shortcut.ts'
@@ -304,7 +305,16 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   const oracle = useOracleValue({ context: valueContext, result: grid.result, row: detailPos?.row ?? -1, column: detailPos?.col ?? -1, value: detailValue, meta: detailMeta, state: detailState })
 
   return <div className="db-query-result-grid" ref={root}>
-    {/* 右上角浮层：不占版面，Esc / 点外部收起，Ctrl+F 重新打开并聚焦。 */}
+    {/* 左下角浮动入口（2026-12-13 裁决）：与编辑器左下角的查找入口同形，检索不占版面。
+        pointerdown 必须就地截住：网格的拖拽选区会 setPointerCapture，否则这次点击被捕获成选格、入口收不到 click。 */}
+    {!searchOpen && onSearchOpenChange && <button type="button" className="db-grid-find-entry" data-db-action="grid-search" aria-label="查找" title="在结果中查找（Ctrl+F）"
+      onPointerDown={event => event.stopPropagation()}
+      onClick={() => setSearchOpen(true)}>
+      <Search size={12} strokeWidth={1.7} aria-hidden="true" />
+      <span>查找</span>
+      <kbd>Ctrl F</kbd>
+    </button>}
+    {/* 左下角浮层：不占版面，Esc / 点外部收起，Ctrl+F 重新打开并聚焦。 */}
     {searchOpen && <div className="db-grid-search-popover" role="dialog" aria-label="结果内查找"><GridSearchBar
       query={query}
       index={safeIndex}

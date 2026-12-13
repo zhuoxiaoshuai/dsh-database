@@ -1,6 +1,6 @@
 import {copyText} from './workspace/parts/feedback/clipboard.ts'
 import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownToLine, Check, ChevronDown, ChevronUp, Download, WrapText } from 'lucide-react'
+import { ArrowDownToLine, Check, ChevronDown, ChevronUp, Download, Search, WrapText, X } from 'lucide-react'
 import { formatPreview, isBinaryPlaceholder } from '../shared/cell-value.ts'
 import { useDragResize } from './workspace/parts/hooks/use-drag-resize.ts'
 import { formatValue } from './workspace/parts/formatted-cell-value.ts'
@@ -53,7 +53,7 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
 }, ref) {
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const bodyRef = useRef<HTMLPreElement>(null)
-  const searchRef = useRef<HTMLInputElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   /** 编辑态查找到第几处：正文里没有可用的高亮层，用 textarea 选区逐处跳转。 */
   const hitCursor = useRef(0)
   const [draft, setDraft] = useState(value ?? '')
@@ -62,6 +62,13 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
   // 结构化视图与原文视图互斥；切到另一个单元格时回到原文。
   const [structure, setStructure] = useState(false)
   const [search, setSearch] = useState('')
+  // 查找/替换浮层：常驻搜索框已撤（2026-12-12），改成图标按钮按需展开，且必须同时支持替换。
+  // 2026-12-13 裁决：默认只摊开查找行，替换行由行尾下箭头展开，避免一开面板就压住正文。
+  const [findOpen, setFindOpen] = useState(false)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [replaceWith, setReplaceWith] = useState('')
+  const findRef = useRef<HTMLInputElement>(null)
+  const replaceRef = useRef<HTMLInputElement>(null)
   // 默认不折行：单元格里看到的是一行，详情里先给同样的「一行 + 横向滚动」，需要时再点换行。
   const [wrap, setWrap] = useState(false)
   const [copyFeedback,setCopyFeedback]=useState('')
@@ -75,6 +82,9 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     draftOwner.current = { value, column, resetKey }
     setDraft(value ?? '')
     setSearch('')
+    setReplaceWith('')
+    setFindOpen(false)
+    setReplaceOpen(false)
     setStructure(false)
     hitCursor.current = 0
   }
@@ -82,12 +92,17 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     focusEditor() { editorRef.current?.focus() },
   }))
   // 非编辑态 Esc 收起详情；焦点在输入类控件（行内单元格编辑器、搜索框、正文编辑器）时不抢 Esc。
+  // Esc 是宿主也在用的键：焦点与指针都不在详情里时不能替用户收起插件面板。
   useEffect(() => {
     if (!expanded) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const target = event.target instanceof HTMLElement ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      const root = rootRef.current
+      if (!root) return
+      const inside = (!!target && root.contains(target)) || root.matches(':hover')
+      if (!inside) return
       onExpandedChange(false)
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -136,6 +151,51 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     hitCursor.current = index + 1
     editor.focus()
     editor.setSelectionRange(matches[index], matches[index] + search.length)
+  }
+  // 替换：只读值不可改（浮层里输入与按钮同步禁用）；编辑态只改草稿，仍由 ✓ 写回单元格。
+  const replaceOne = (): void => {
+    if (!canEdit || !search || !matches.length) return
+    const start = editorRef.current?.selectionStart ?? 0
+    const at = matches.find(position => position >= start) ?? matches[0]
+    const next = draft.slice(0, at) + replaceWith + draft.slice(at + search.length)
+    setDraft(next)
+    const caret = at + replaceWith.length
+    requestAnimationFrame(() => { const editor = editorRef.current; if (editor) { editor.focus(); editor.setSelectionRange(caret, caret) } })
+    hitCursor.current = 0
+  }
+  const replaceAll = (): void => {
+    if (!canEdit || !search || !matches.length) return
+    setDraft(draft.split(search).join(replaceWith))
+    hitCursor.current = 0
+  }
+  useLayoutEffect(() => {
+    if (findOpen) findRef.current?.focus()
+  }, [findOpen])
+  useLayoutEffect(() => {
+    if (findOpen && replaceOpen) replaceRef.current?.focus()
+  }, [findOpen, replaceOpen])
+  /** 只读态跳转：把指定命中滚进可视区（正文没有可编辑光标，只能滚动定位）。 */
+  const revealMatch = (index: number): void => {
+    const node = bodyRef.current
+    const textNode = node && Array.from(node.childNodes).find(child => child.nodeType === Node.TEXT_NODE) as Text | undefined
+    if (!node || !textNode) return
+    const range = document.createRange()
+    range.setStart(textNode, matches[index])
+    range.setEnd(textNode, matches[index] + search.length)
+    const box = node.getBoundingClientRect(), hit = range.getBoundingClientRect()
+    if (hit.top < box.top || hit.bottom > box.bottom) node.scrollTop += hit.top - box.top - 8
+  }
+  /** 上一处/下一处共用一条路径：编辑态换 textarea 选区，只读态滚动定位。 */
+  const stepMatch = (delta: number): void => {
+    if (!matches.length) return
+    const index = (hitCursor.current + delta + matches.length) % matches.length
+    hitCursor.current = index + 1
+    if (canEdit) {
+      const editor = editorRef.current
+      if (!editor) return
+      editor.focus()
+      editor.setSelectionRange(matches[index], matches[index] + search.length)
+    } else revealMatch(index)
   }
   // 搜索未命中：逐批续读直到命中或全部取完；到达预览上限后 done 生效，不会死循环。
   useLayoutEffect(() => {
@@ -192,26 +252,14 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
     <strong>{column || '字段详情'}</strong>
     <span>{formatPreview(value ?? null)}</span>
   </button>
-  return <div className="db-cell-detail-viewer" style={{ height: Math.min(height, maxHeight) }} aria-label="字段详情">
+  return <div ref={rootRef} className="db-cell-detail-viewer" style={{ height: Math.min(height, maxHeight) }} aria-label="字段详情">
     <div className="db-cell-detail-resizer" role="separator" aria-orientation="horizontal" aria-label="调整字段详情高度" onPointerDown={event => { dragOrigin.current = height; onResizeStart?.(); onResize(event) }} />
     {copyFeedback&&<span role="status" className="db-muted">{copyFeedback}</span>}
     <header className="db-cell-detail-head">
       <button type="button" className="db-cell-detail-toggle" aria-label="收起字段详情" onClick={() => onExpandedChange(false)}><ChevronDown size={14} /></button>
       <strong>{column || '单元格'}</strong>
+      {/* 主操作紧跟列名（2026-12-12 裁决）：结构化 → 格式 → 换行 → 复制 → 应用到单元格 → 查找。 */}
       <div className="db-cell-detail-actions">
-        {/* 搜索框与视图/动作同组靠右：左侧只留「列名」，行首不再被一个输入框切断。 */}
-        <input
-          ref={searchRef}
-          className="db-cell-detail-search"
-          aria-label="字段详情内搜索"
-          value={search}
-          disabled={structured}
-          placeholder={structured ? '结构化视图不支持查找' : '搜索内容'}
-          title={canEdit ? '回车定位到下一处命中' : undefined}
-          onChange={event => { hitCursor.current = 0; setSearch(event.target.value) }}
-          onKeyDown={event => { if (event.key === 'Enter' && canEdit) { event.preventDefault(); jumpToMatch() } }}
-        />
-        {search && !structured && <span className="db-cell-detail-search-status" role="status" aria-live="polite">{searchStatus}</span>}
         {structureValue !== undefined && <button type="button" aria-pressed={structured} title={structured ? '回到原文视图' : '以可折叠结构查看 JSON'} onClick={() => { setSearch(''); setStructure(current => !current) }}>{structured ? '还原' : '结构化'}</button>}
         <select
           aria-label="字段详情格式"
@@ -239,6 +287,30 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
           onClick={() => setWrap(value => !value)}
         ><WrapText size={14} aria-hidden="true" /></button>}
         <button type="button" onClick={() => void copy()}>{incomplete?'复制预览':'复制'}</button>
+        {canEdit && <button
+          type="button"
+          className="db-cell-detail-icon db-cell-detail-apply"
+          aria-label="应用到单元格"
+          title="应用到单元格：把这里的修改写回当前格"
+          onClick={apply}
+        ><Check size={14} aria-hidden="true" /></button>}
+        <button
+          type="button"
+          className="db-cell-detail-icon"
+          aria-pressed={findOpen}
+          aria-expanded={findOpen}
+          aria-label="查找替换"
+          title="查找与替换（Ctrl+F）"
+          disabled={structured}
+          onClick={() => setFindOpen(open => {
+            // 每次重开都从「只有查找行」开始，替换由行尾箭头按需展开。
+            if (!open) setReplaceOpen(false)
+            return !open
+          })}
+        ><Search size={14} aria-hidden="true" /></button>
+      </div>
+      {/* 辅助项靠右：下载完整值、连续续读到底部。 */}
+      {(onDownload || scrollLoad) && <div className="db-cell-detail-aside">
         {onDownload && <button type="button" className="db-cell-detail-icon" aria-label="下载完整值" title="下载完整值" disabled={downloadDisabled} onClick={onDownload}><Download size={14} /></button>}
         {scrollLoad && <button
           type="button"
@@ -251,15 +323,49 @@ export const CellDetailViewer = forwardRef<CellDetailViewerHandle, {
           {scrollLoad.loading ? <span className="db-spinner" aria-hidden="true" /> : <ArrowDownToLine size={13} aria-hidden="true" />}
           <span>到底部</span>
         </button>}
-        {/* 提交入口与其它动作同档图标：文字按钮在 9 个控件的行里太抢，功能不变。 */}
-        {canEdit && <button
-          type="button"
-          className="db-cell-detail-icon db-cell-detail-apply"
-          aria-label="应用到单元格"
-          title="应用到单元格：把这里的修改写回当前格"
-          onClick={apply}
-        ><Check size={14} aria-hidden="true" /></button>}
-      </div>
+      </div>}
+      {findOpen && <div className="db-cell-find-popover" role="dialog" aria-label="查找替换">
+        <div className="db-cell-find-row">
+          <span className="db-cell-find-field">
+            <input
+              ref={findRef}
+              aria-label="查找内容"
+              placeholder="查找"
+              value={search}
+              onChange={event => { hitCursor.current = 0; setSearch(event.target.value) }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') { event.preventDefault(); if (canEdit) jumpToMatch() }
+                else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFindOpen(false) }
+              }}
+            />
+            <span className="db-cell-find-count" title={searchStatus} aria-live="polite">{search ? (matches.length ? `${Math.min(hitCursor.current || 1, matches.length)}/${matches.length}` : '0/0') : '0/0'}</span>
+            {/* 搜索图标放字段右端（2026-12-13 裁决）：左边让给输入内容。 */}
+            <Search size={11} aria-hidden="true" />
+          </span>
+          <button type="button" className="db-cell-find-btn" aria-label="上一处" title="上一处" disabled={!matches.length} onClick={() => stepMatch(-1)}><ChevronUp size={12} aria-hidden="true" /></button>
+          <button type="button" className="db-cell-find-btn" aria-label="下一处" title="下一处" disabled={!matches.length} onClick={() => stepMatch(1)}><ChevronDown size={12} aria-hidden="true" /></button>
+          <button type="button" className="db-cell-find-btn" aria-label="关闭查找" title="关闭查找" onClick={() => setFindOpen(false)}><X size={12} aria-hidden="true" /></button>
+          {/* 替换默认收起：行尾下箭头展开，避免一开浮层就压两行正文。 */}
+          <button type="button" className="db-cell-find-btn db-cell-find-toggle" aria-label={replaceOpen ? '收起替换' : '展开替换'} aria-expanded={replaceOpen} title={replaceOpen ? '收起替换' : '替换'} onClick={() => setReplaceOpen(open => !open)}>
+            <ChevronDown size={12} aria-hidden="true" style={{ transform: replaceOpen ? 'rotate(180deg)' : undefined }} />
+          </button>
+        </div>
+        {replaceOpen && <div className="db-cell-find-row">
+          <span className="db-cell-find-field">
+            <input
+              ref={replaceRef}
+              aria-label="替换为"
+              placeholder={canEdit ? '替换为' : '只读值不可替换'}
+              value={replaceWith}
+              disabled={!canEdit}
+              onChange={event => setReplaceWith(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); replaceOne() } else if (event.key === 'Escape') { event.preventDefault(); setFindOpen(false) } }}
+            />
+          </span>
+          <button type="button" className="db-cell-find-text" disabled={!canEdit || !search || !matches.length} title={canEdit ? '替换当前一处' : '只读值不可替换'} onClick={replaceOne}>替换</button>
+          <button type="button" className="db-cell-find-text" disabled={!canEdit || !search || !matches.length} title={canEdit ? '替换全部命中' : '只读值不可替换'} onClick={replaceAll}>全部替换</button>
+        </div>}
+      </div>}
     </header>
     {canEdit ? <textarea ref={editorRef} className="db-cell-detail-editor" aria-label={`编辑 ${column || '单元格'}`} value={draft} onChange={e => setDraft(e.target.value)} spellCheck={false} />
       : structured ? <JsonStructure value={structureValue} />

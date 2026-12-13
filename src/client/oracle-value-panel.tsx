@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
-import type {CellState,ColumnValueMeta,Connection,Result,WorkspaceBridge,MaintenanceResult} from '../shared/workbench.ts'
+import type {CellState,ColumnValueMeta,Connection,Result,WorkspaceBridge} from '../shared/workbench.ts'
+import type { DmlPreviewReceipt, MaintenanceRequest } from '../shared/maintenance-contract.ts'
 import type {MaintenanceCapability} from '../shared/maintenance-capability.ts'
 import {downloadBlob} from './workspace/parts/feedback/download.ts'
 import { base64FromBytes, bytesFromBase64 } from '../shared/base64-bytes.ts'
@@ -166,10 +167,10 @@ export function useOracleValue(input:{context?:OracleValueContext;result:Result;
 
 /** Oracle 类型写入面板：只保留维护能力，预览与下载入口统一在字段详情里。 */
 export function OracleValuePanel({context,result,row,column,value,meta,state,writable}:{context:OracleValueContext;result:Result;row:number;column:number;value:string|null|undefined;meta:ColumnValueMeta;state?:CellState;writable:boolean}) {
-  const [text,setText]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[review,setReview]=useState<MaintenanceResult>(),[draft,setDraft]=useState(''),[writeBlocked,setWriteBlocked]=useState(false)
+  const [text,setText]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[review,setReview]=useState<DmlPreviewReceipt>(),[draft,setDraft]=useState(''),[writeBlocked,setWriteBlocked]=useState(false)
   const controller=useRef<AbortController>(new AbortController()),upload=useRef<string>(),epoch=useRef(0)
   const request=async(input:object)=>{const token=epoch.current,signal=controller.current.signal;const reply=await context.bridge.sourceRequest!(context.connection,'oracle-value',input,signal) as any;if(token!==epoch.current||signal.aborted)throw new Error('字段或连接已变化，已丢弃迟到结果。');return reply}
-  const maintenance=async(input:Record<string,unknown>)=>{const token=epoch.current;const reply=await context.bridge.maintenance!(context.connection,input);if(token!==epoch.current)throw new Error('字段或连接已变化，请核验维护回执。');return reply}
+  const maintenance=async<R extends MaintenanceRequest,>(input:R)=>{const token=epoch.current;const reply=await context.bridge.maintenance!(context.connection,input);if(token!==epoch.current)throw new Error('字段或连接已变化，请核验维护回执。');return reply}
   useEffect(()=>{
     epoch.current++;controller.current.abort();controller.current=new AbortController();setText('');setMessage('');setReview(undefined);setDraft(value||'');setWriteBlocked(false)
     return()=>{epoch.current++;controller.current.abort()}
