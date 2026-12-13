@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef,type RefObject} from 'react'
+import {dismissClickInside} from './pointer-scope.ts'
 const groups=new WeakMap<Element,Set<()=>void>>()
 const owners=new WeakMap<Element,Element>()
 export function workbenchBoundary(anchor:Element|null){
@@ -28,8 +29,10 @@ export function useOverlayEvents({open,anchor,surface,close,exclusive=false,incl
     const outside=(event:PointerEvent)=>{
       const target=event.target as Node
       if(surface.current?.contains(target)||(includeAnchor&&anchor.current?.contains(target)))return
+      // swallow 只在插件内生效：宿主区域的那次点击必须原样落到宿主元素上。
+      const inside=dismissClickInside(owner,target)
       latest.current(false)
-      if(swallowClick)swallowDismissClick()
+      if(swallowClick&&inside)swallowDismissClick()
     }
     const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&(surface.current?.contains(document.activeElement)||anchor.current?.contains(document.activeElement))){event.preventDefault();event.stopPropagation();latest.current(true)}}
     window.addEventListener('pointerdown',outside);window.addEventListener('keydown',key)

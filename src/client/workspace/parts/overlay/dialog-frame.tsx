@@ -2,6 +2,7 @@ import React, {useId,useLayoutEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {X} from 'lucide-react'
 import {useDialog,useBackdropDismiss} from './dialog.ts'
+import {isRendered} from './pointer-scope.ts'
 import {dialogLayer} from './dialog-layer.tsx'
 import {useWorkbenchTheme} from '../theme/use-workbench-theme.ts'
 import {IconButton} from '../controls/button.tsx'
@@ -19,15 +20,46 @@ export function DialogFrame({title,ariaLabel,close,busy=false,children,footer,co
   const [host]=useState(()=>typeof document==='undefined'?null:dialogLayer())
   const anchor=useRef<HTMLSpanElement>(null)
   const [owner,setOwner]=useState<HTMLElement|null>(null)
-  useLayoutEffect(()=>{setOwner(anchor.current?.closest<HTMLElement>('.db-workbench')??null)},[])
+  /**
+   * 遮罩矩形 = 所属工作台矩形。
+   *
+   * 弹框本体仍按视口居中（宽度不被 180–320 的侧栏夹住，这也是当初挂到 body 的原因），
+   * 但变暗与「点遮罩关闭」只发生在插件自己那一栏：宿主聊天区、左侧栏不该被一栏的弹框挡住。
+   */
+  const [scope,setScope]=useState<{left:number;top:number;width:number;height:number}|null>(null)
+  /** 所属工作台不显示（宿主收起侧栏/切走页签）时不渲染：否则遮罩会留在一个看不见的页签上挡住宿主。 */
+  const [shown,setShown]=useState(false)
+  useLayoutEffect(()=>{
+    const node=anchor.current?.closest<HTMLElement>('.db-workbench')??null
+    setOwner(node)
+    // 没有工作台归属（独立渲染）时按整页处理，行为与改动前一致。
+    if(!node){setShown(true);return}
+    const measure=()=>{
+      if(!isRendered(node)){setShown(false);return}
+      const box=node.getBoundingClientRect()
+      if(!box.width||!box.height){setShown(false);return}
+      const next={left:Math.round(box.left),top:Math.round(box.top),width:Math.round(box.width),height:Math.round(box.height)}
+      setShown(true)
+      setScope(current=>current&&current.left===next.left&&current.top===next.top&&current.width===next.width&&current.height===next.height?current:next)
+    }
+    measure()
+    const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure)
+    observer?.observe(node)
+    window.addEventListener('resize',measure)
+    window.addEventListener('scroll',measure,true)
+    return()=>{observer?.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure,true)}
+  },[])
   const theme=useWorkbenchTheme(owner)
   const dismiss=()=>{if(!busy)close()}
-  useDialog(ref,dismiss);const backdrop=useBackdropDismiss(dismiss)
+  useDialog(ref,dismiss,shown);const backdrop=useBackdropDismiss(dismiss)
   const heading=<header className="db-dialog-heading">{lead}<div><h2 title={title}>{title}{badge&&<span className="db-dialog-badge" title={typeof badge==='string'?badge:undefined}>{badge}</span>}</h2>{context&&<div className="db-dialog-context" title={typeof context==='string'?context:undefined}>{context}</div>}</div><IconButton label={closeLabel} disabled={busy} onClick={dismiss}><X size={16}/></IconButton></header>
   const body=<>{heading}<div className="db-dialog-body">{children}</div>{footer&&<footer className="db-dialog-footer">{footer}</footer>}</>
   const attributes={className:`db-dialog db-dialog-${size} ${className}`,role:'dialog','aria-modal':true as const,'aria-label':ariaLabel??title,'data-db-dialog-id':id,tabIndex:-1}
   const content=onSubmit?<form {...attributes} ref={ref as React.RefObject<HTMLFormElement>} onSubmit={onSubmit} onInvalidCapture={onInvalidCapture}>{body}</form>:<div {...attributes} ref={ref as React.RefObject<HTMLDivElement>}>{body}</div>
   // 主题 token 只声明在 .db-workbench 上，portal 到 body 后必须用内联变量带过去。
-  const overlay=<div className="db-overlay db-modal" style={theme.style} {...theme.attributes} {...backdrop}>{content}</div>
-  return <><span ref={anchor} hidden aria-hidden="true"/>{host?createPortal(overlay,host):overlay}</>
+  const overlay=<div className="db-overlay db-modal" style={theme.style} {...theme.attributes}>
+    <div className="db-modal-backdrop" style={scope??undefined} {...backdrop}/>
+    <div className="db-modal-stage">{content}</div>
+  </div>
+  return <><span ref={anchor} hidden aria-hidden="true"/>{shown&&host?createPortal(overlay,host):null}</>
 }

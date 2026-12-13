@@ -1,5 +1,6 @@
 import {useOverlayEvents,workbenchBoundary} from './overlay-events.ts'
 export {workbenchBoundary} from './overlay-events.ts'
+import {isRendered} from './pointer-scope.ts'
 import {useLayoutEffect, useRef, useState, type RefObject} from 'react'
 import {useWorkbenchTheme} from '../theme/use-workbench-theme.ts'
 
@@ -23,13 +24,16 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
       const trigger = anchor.current
       if (!surface.current) {latest.current(false); return}
       // 点坐标菜单（页签右键）没有锚点元素，不能按「锚点已脱离」处理，否则打开即被关掉。
-      if (!point && (!trigger?.isConnected || !trigger.getClientRects().length)) {latest.current(false); return}
+      if (!point && (!trigger?.isConnected || !isRendered(trigger))) {latest.current(false); return}
       const bounds = owner?.getBoundingClientRect()
       const left = Math.max(0,bounds?.left ?? 0)+8, right = Math.min(window.innerWidth,bounds?.right ?? window.innerWidth)-8
       const top = Math.max(0,bounds?.top ?? 0)+8, bottom = Math.min(window.innerHeight,bounds?.bottom ?? window.innerHeight)-8
       const rect = trigger?.getBoundingClientRect(), actualWidth = Math.max(0,Math.min(width,right-left))
       const desired = Math.min(surface.current.scrollHeight,Math.max(0,bottom-top))
-      const x = point?.x ?? (fit || align === 'start' ? (rect?.left ?? left) : (rect?.right ?? right)-actualWidth)
+      // fit 面板宽度由内容决定，右对齐必须按实测宽度算：用 width=260 反推会让贴边的锚点把面板推到左侧。
+      const surfaceWidth = fit ? (surface.current?.getBoundingClientRect().width ?? 0) : 0
+      const anchorWidth = fit ? (surfaceWidth || actualWidth) : actualWidth
+      const x = point?.x ?? (align === 'start' ? (rect?.left ?? left) : (rect?.right ?? right)-anchorWidth)
       let actualTop: number, maxHeight: number
       if (point) {
         actualTop = Math.max(top,Math.min(point.y+desired>bottom ? bottom-desired : point.y,Math.max(top,bottom-desired)))
@@ -55,7 +59,6 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
       // 必须在 setPosition 之外量宽：updater 由 React 在**后续渲染**里执行（basicStateReducer），
       // 那时浮层可能已经关闭并卸载（surface.current 为 null），在 updater 里读 ref 会抛
       // TypeError 并连带卸载整个工作台（真机：输错值→Esc 后整条命令条消失）。
-      const surfaceWidth = fit ? (surface.current?.getBoundingClientRect().width ?? 0) : 0
       setPosition(previous => {
         // fit 面板按内容定宽，必须按实测宽度夹住右缘，贴边锚点才不会伸出工作台
         const fitWidth = Math.max(0,Math.min(surfaceWidth || actualWidth,right-left))
@@ -77,7 +80,9 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
     const observer = new ResizeObserver(place)
     if (owner) observer.observe(owner)
     if (surface.current) observer.observe(surface.current)
-    const mutations=new MutationObserver(()=>{if(point)return;if(!anchor.current?.isConnected||!anchor.current.getClientRects().length)latest.current(false)})
+    // 面板被宿主收起/切走时锚点往往只是不可见（不是脱离），同样要收起浮层：浮层挂在 body 上，
+    // 不跟着面板一起消失，会留在宿主界面中间。
+    const mutations=new MutationObserver(()=>{if(point)return;if(!anchor.current||!isRendered(anchor.current))latest.current(false)})
     if(owner)mutations.observe(owner,{subtree:true,attributes:true,attributeFilter:['hidden','aria-hidden','class'],childList:true})
     window.addEventListener('resize',place); window.addEventListener('scroll',scroll,true)
     return () => {
