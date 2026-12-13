@@ -5,6 +5,7 @@ import {resolve,dirname} from 'node:path'
 import {build} from 'esbuild'
 import {emitRuntime,verifyHostBoundary} from '../scripts/runtime-output-map.mjs'
 import {EXPECTED_NODE_ENGINES} from '../scripts/lib/package-policy.mjs'
+import { assertNoWorkerAssembly } from './helpers/dependency-boundaries.mjs'
 
 test('runtime output mapping ships each source once with complete relative dependencies',async()=>{
  const result=await emitRuntime(),pkg=JSON.parse(readFileSync('package.json','utf8'))
@@ -39,8 +40,26 @@ test('manifest keeps the canonical patch and no DSH version gate',()=>{
 test('actual Host closure excludes native assembly and dynamic driver imports',async()=>{
  const result=await build({entryPoints:['src/index.ts','src/serve.ts'],bundle:true,splitting:true,write:false,metafile:true,outdir:'lib',platform:'node',format:'esm',packages:'external',sourcemap:true,define:{__PLUGIN_VERSION__:'"test"'}})
  verifyHostBoundary(result.metafile)
+ assertNoWorkerAssembly(result.metafile)
  assert.ok(Object.keys(result.metafile.outputs).some(file=>file.endsWith('/index.js.map')))
  assert.throws(()=>verifyHostBoundary({inputs:{},outputs:{x:{imports:[{path:'mysql2/promise',kind:'dynamic-import',external:true}]}}}),/driver leaked/)
  const entries=Object.values(result.metafile.outputs).filter(value=>value.entryPoint)
  assert.equal(entries.length,2)
+})
+
+test('Host and SQL rules gate rejects Worker transport and the built-in SQLite driver', async t => {
+  const faults = [
+    ["export * from './data-sources/nacos/http-client.mjs'", /Worker assembly leaked .*src\/host\/data-sources\/nacos\/http-client\.mjs/],
+    ["export const sqlite = import('node:sqlite')", /Worker assembly leaked .*node:sqlite/],
+  ]
+  for (const [contents, expected] of faults) {
+    await t.test(contents, async () => {
+      const { metafile } = await build({
+        bundle: true, write: false, metafile: true, platform: 'node', format: 'esm', packages: 'external',
+        stdin: { contents, resolveDir: resolve('src/host'), sourcefile: 'src/host/assembly-probe.mjs' },
+      })
+      verifyHostBoundary(metafile)
+      assert.throws(() => assertNoWorkerAssembly(metafile), expected)
+    })
+  }
 })

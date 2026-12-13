@@ -35,7 +35,7 @@ function fixture(t, admission = { peer: { principal: { kind: 'owner' } } }) {
     if (oldAppdata === undefined) delete process.env.APPDATA
     else process.env.APPDATA = oldAppdata
   })
-  return { routes, tools, listeners, admissions }
+  return { routes, tools, listeners, admissions, registration }
 }
 
 function invoke(route, { method = 'GET', owner = 'conversation-a', url, headers, body, peer } = {}) {
@@ -453,4 +453,13 @@ test('cancelled reads close the response without a 400 when the client switches 
   assert.equal(status, 0)
   assert.equal(ended, false)
   assert.equal(destroyed, true)
+})
+
+test('database workset tools are taken from the database registration', t => {
+  const { tools, registration } = fixture(t)
+  assert.ok(registration.worksetTools.includes('database_execute_sql'))
+  assert.ok(!registration.worksetTools.includes('database_status'))
+  assert.deepEqual(registration.worksetTools, [...tools.values()]
+    .filter(tool => Object.hasOwn(tool.parameters.properties ?? {}, 'connectionId'))
+    .map(tool => tool.name))
 })

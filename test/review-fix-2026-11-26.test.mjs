@@ -35,10 +35,9 @@ test('clipSql truncates by UTF-8 bytes without splitting characters', () => {
 
 test('AI truncation guidance never suggests a limit beyond the server cap', () => {
   const atCap = JSON.parse(aiToolResult('database_execute_sql', { limit: DEFAULT_QUERY_ROW_LIMIT }, JSON.stringify({ truncated: true, rows: [] })))
-  assert.ok(Array.isArray(atCap.next) && atCap.next.length > 0)
-  const capArgs = atCap.next[0].args ?? {}
-  assert.ok(capArgs.limit === undefined || capArgs.limit <= DEFAULT_QUERY_ROW_LIMIT)
-  assert.ok(typeof atCap.next[0].note === 'string' && atCap.next[0].note.length > 0, 'at cap must advise narrowing instead of growing limit')
+  // 已达上限时不再给可执行 next：同一参数只会拿回同样多的行，改为 guidance 要求收窄。
+  assert.deepEqual(atCap.next, [])
+  assert.match(String(atCap.guidance), /收窄/)
 
   const belowCap = JSON.parse(aiToolResult('database_execute_sql', { limit: 100 }, JSON.stringify({ truncated: true, rows: [] })))
   const nextLimit = belowCap.next[0].args.limit
