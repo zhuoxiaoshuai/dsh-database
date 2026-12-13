@@ -4,6 +4,9 @@ const SCHEMA_FILTER = "n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information
 
 const RELKIND = `CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'p' THEN 'PARTITIONED TABLE' ELSE 'BASE TABLE' END`
 
+// 主键判定：conkey 是 smallint[]，必须写成 attnum = ANY(conkey)。
+// 写成 ANY((SELECT conkey …)) 会被 PG 当成逐行比较（每行一个数组），
+// 报 operator does not exist: smallint = smallint[]，字段与索引页一起挂。
 const COLUMNS_SQL = `SELECT a.attname AS name,
   pg_catalog.format_type(a.atttypid, a.atttypmod) AS type,
   NOT a.attnotnull AS nullable,
@@ -11,7 +14,7 @@ const COLUMNS_SQL = `SELECT a.attname AS name,
   COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '') AS comment,
   a.attidentity AS identity,
   a.attgenerated AS generated,
-  COALESCE(a.attnum = ANY((SELECT p.conkey FROM pg_catalog.pg_constraint p WHERE p.conrelid = c.oid AND p.contype = 'p')), false) AS "primaryKey"
+  EXISTS (SELECT 1 FROM pg_catalog.pg_constraint p WHERE p.conrelid = c.oid AND p.contype = 'p' AND a.attnum = ANY(p.conkey)) AS "primaryKey"
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace

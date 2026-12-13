@@ -1,10 +1,11 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import { oracleSource } from './oracle.ts'
 import type { SqlClientDescriptor } from './types.ts'
 
 export const oceanbaseOracleSource: SqlClientDescriptor = Object.freeze({
   ...oracleSource,
   id: 'oceanbase-oracle', displayName: 'OceanBase Oracle', badge: 'OB', defaultPort: 2881,
-  supportsStructureMaintenance: false,
+  ...sqlClientCapabilities('oceanbase-oracle'),
   explainPrefix: 'EXPLAIN',
   // OceanBase Oracle 模式的 database 就是默认 Schema（租户另填），与 Oracle 的 Service Name 不同。
   defaultSchema(connection: Parameters<SqlClientDescriptor['ownsSchema']>[0]) {

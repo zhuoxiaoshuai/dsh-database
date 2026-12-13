@@ -223,6 +223,28 @@ function approvalReason(intent: WriteIntent, subagentSessionId?: string): string
  * 开关关闭时返回 undefined（调用方据此跳过审批）；开启但没有审批方时，
  * 返回的 approver 会在调用时失败关闭——宁可写不进去，也不能静默放行。
  */
+/**
+ * 审批阶段异常：无论审批方抛什么，都明确「写入未执行」。
+ * 保留原始 message/结构化字段，避免把审批服务故障误报成用户取消。
+ */
+export function approvalStageFailure(error: unknown): Error {
+  if (error && typeof error === 'object') {
+    try {
+      if (Object.isExtensible(error)) {
+        const record = error as Record<string, unknown>
+        if (record.effect === undefined) record.effect = 'none'
+        if (record.phase === undefined) record.phase = 'check'
+        if (record.code === undefined) record.code = 'APPROVAL_FAILED'
+        return error as Error
+      }
+    } catch { /* 走副本 */ }
+  }
+  const message = error instanceof Error && error.message
+    ? error.message
+    : typeof error === 'string' && error ? error : '审批服务异常，写入未执行。'
+  return Object.assign(new Error(message), { code: 'APPROVAL_FAILED', effect: 'none', phase: 'check', original: error })
+}
+
 export function createWriteApprover(
   ctx: Context,
   execution: { agent?: unknown; signal?: AbortSignal },
@@ -231,7 +253,9 @@ export function createWriteApprover(
   if (!options.enabled) return undefined
   const approval = (ctx as { approval?: ApprovalLike }).approval
   return async (intent: WriteIntent): Promise<void> => {
-    if (execution.signal?.aborted) throw execution.signal.reason
+    // 取消也属于派发前拒绝：结构化标记 effect=none，回执不能报「已发送」。
+    const cancelled = () => Object.assign(new Error('写入审批已取消，未执行。'), { code: 'CANCELLED', effect: 'none', phase: 'check', cancelled: true })
+    if (execution.signal?.aborted) throw cancelled()
     const target = resolveWriteApprovalTarget(ctx, execution.agent)
     const auditTarget = { source: options.source, sessionId: executionSessionId(target.agent) }
     if (!approval) {
@@ -239,13 +263,20 @@ export function createWriteApprover(
       throw writeDenied('宿主没有可用的审批方，写入未执行。')
     }
     appendAudit(options.audit, writeAuditEvent(intent, auditTarget, { kind: 'approval-pending', outcome: 'pending' }))
-    const verdict = await approval.request({
-      agent: target.agent,
-      toolName: options.toolName,
-      reason: approvalReason(intent, target.subagentSessionId),
-      signal: execution.signal,
-    })
-    if (execution.signal?.aborted) throw execution.signal.reason
+    let verdict: string
+    try {
+      verdict = await approval.request({
+        agent: target.agent,
+        toolName: options.toolName,
+        reason: approvalReason(intent, target.subagentSessionId),
+        signal: execution.signal,
+      })
+    } catch (error) {
+      // 等待期间取消与审批方自身异常必须分开：前者是用户主动，后者是服务故障。
+      if (execution.signal?.aborted) throw cancelled()
+      throw approvalStageFailure(error)
+    }
+    if (execution.signal?.aborted) throw cancelled()
     if (verdict === 'allowed-once') {
       appendAudit(options.audit, writeAuditEvent(intent, auditTarget, { kind: 'write-allowed', outcome: 'allowed' }))
       return

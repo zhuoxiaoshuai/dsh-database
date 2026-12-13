@@ -1,3 +1,4 @@
+import { sqlProviderCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { sqliteDialect } from './driver.mjs'
 import * as connection from './connection.mjs'
 import * as catalog from './catalog.mjs'
@@ -12,7 +13,7 @@ const isFatalQuery = (error, flags = {}) => !!flags.aborted || !!flags.cancelled
 export const sqliteProvider = Object.freeze({
   id: 'sqlite', family: 'sql',
   runtime: sqliteRuntime,
-  capabilities: Object.freeze({ showIndex: true, showStatement: false, columnComment: false, dataMaintenance: true, structureMaintenance: true, batchInsert: true }),
+  capabilities: Object.freeze({ ...sqlProviderCapabilities('sqlite'), showStatement: false }),
   connection,
   driver: sqliteDialect,
   catalog,

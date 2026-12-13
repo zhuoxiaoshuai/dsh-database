@@ -55,7 +55,7 @@ export interface SqlClientDescriptor {
   supportsStructureMaintenance?: boolean
   /** 为 true 时数据页开放 CSV 批量导入（单批多行 INSERT）。Oracle 19c 不支持，保持关闭。 */
   supportsBatchInsert?: boolean
-  /** 单条 INSERT 的绑定参数上限；未声明按 65535 处理（SQL Server 为 2100）。 */
+  /** 单条 INSERT 的绑定参数上限。 */
   batchParameterLimit?: number
   /** 为 false 时隐藏「修改表注释」；未声明的方言按支持处理。 */
   supportsTableComment?: boolean

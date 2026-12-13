@@ -1,3 +1,4 @@
+import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { mysqlConnectionConfig } from './connection.mjs'
 import { retryPdTimeout } from './transient.mjs'
@@ -84,17 +85,13 @@ function watchConnection(connection, listener) {
 
 export const sql = Object.freeze({
   id: 'mysql',
-  supportsBatchInsert: true,
-  batchParameterLimit: 65535,
-  identifierCase: 'preserve',
+  ...sqlDriverCapabilities('mysql'),
   quote: mysqlQuote,
   bindPlaceholder: () => '?',
   limitClause: (limit, offset = 0) => `LIMIT ${limit} OFFSET ${offset}`,
   equality: (left, placeholder, column) => /char/i.test(column?.type || '') ? `BINARY ${left} <=> BINARY ${placeholder}` : `${left} <=> ${placeholder}`,
   columnTypePattern: /^(?:TINYINT|SMALLINT|MEDIUMINT|INT|INTEGER|BIGINT|DECIMAL(?:\(\d{1,2}(?:,\d{1,2})?\))?|NUMERIC(?:\(\d{1,2}(?:,\d{1,2})?\))?|FLOAT|DOUBLE|BOOLEAN|DATE|DATETIME(?:\([0-6]\))?|TIMESTAMP(?:\([0-6]\))?|TIME|CHAR\(\d{1,5}\)|VARCHAR\(\d{1,5}\)|TEXT|MEDIUMTEXT|LONGTEXT|JSON|BLOB)$/,
   identityClause: ' AUTO_INCREMENT',
-  inlineColumnComment: true,
-  supportsColumnComment: false,
   writableObjectStatement: (schema, name) => ({ sql: 'SELECT TABLE_TYPE AS type FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=? LIMIT 1', params: [schema, name] }),
   maxIdentifierBytes: 64,
   escapeLiteral: (value, sqlMode = '') => sqlMode.split(',').includes('NO_BACKSLASH_ESCAPES') ? value : value.replaceAll('\\', '\\\\'),

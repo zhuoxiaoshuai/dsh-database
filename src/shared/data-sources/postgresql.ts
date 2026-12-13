@@ -1,3 +1,4 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import type { SqlClientDescriptor } from './types.ts'
 type SourceConnection = Parameters<SqlClientDescriptor['ownsSchema']>[0]
 
@@ -16,9 +17,7 @@ export function postgresSslMode(value: unknown): PostgresSslMode {
 const listed = (names: string[], value?: string) => value && names.includes(value.trim()) ? value.trim() : ''
 
 export const postgresqlSource: SqlClientDescriptor = Object.freeze({
-  supportsStructureMaintenance: true,
-  supportsBatchInsert: true,
-  batchParameterLimit: 65535,
+  ...sqlClientCapabilities('postgresql'),
   id: 'postgresql', family: 'sql', showsSchemaTree: true, displayName: 'PostgreSQL', badge: 'PG', defaultPort: 5432,
   connection: {
     requiresUsername: true, requiresPassword: true,
@@ -31,8 +30,7 @@ export const postgresqlSource: SqlClientDescriptor = Object.freeze({
     connectionExtras: (input: Record<string, unknown>) => ({ sslmode: postgresSslMode(input.sslmode) }),
     connectionFingerprintSuffix: (input: { sslmode?: string }) => [postgresSslMode(input.sslmode)],
   },
-  namespaceLabel: 'Schema', namespaceCaseInsensitive: false, identifierCase: 'lower',
-  supportsShowIndex: false, supportsColumnComment: true, inlineColumnComment: false,
+  namespaceLabel: 'Schema', namespaceCaseInsensitive: false,
   defaultColumnType: 'text', defaultPrimaryKeyType: 'bigint', identifierQuote: '"',
   pageClause: (limit: number, offset: number) => `LIMIT ${limit} OFFSET ${offset}`,
   // PostgreSQL 的 database 由连接固定，schema 才是对象的 owner。

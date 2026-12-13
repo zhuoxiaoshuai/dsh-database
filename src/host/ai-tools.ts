@@ -163,31 +163,70 @@ function auditTableNames(tables: unknown[]): readonly string[] | undefined {
 /**
  * 用 SQL 查结构时直接给出替代调用。
  * 带上 category/code/next：这些回执以前只有 ok/error/help，字段集合与其它失败形状不一致。
+ *
+ * 只拦「整句就是在读数据字典」的写法：SHOW / DESC / FROM 系统目录。
+ * 不做无条件的 `information_schema`、`sys` 关键词拦截——业务 SQL 里出现这些词是合法的。
  */
-function catalogInsteadOfSql(sql: string): Record<string, unknown> | undefined {
+function catalogInsteadOfSql(sql: string, connection?: Connection, declaredSchema?: string): Record<string, unknown> | undefined {
   const text = sql.replace(/^\s+/, '')
-  if (/^show\s+(full\s+)?tables\b/i.test(text) || /^show\s+(databases|schemas)\b/i.test(text)) {
-    return {
-      ok: false,
-      category: 'validation',
-      code: 'USE_CATALOG_TOOL',
-      retryable: false,
-      error: '列表和库结构用 database_catalog，不要 SHOW TABLES / SHOW DATABASES。',
-      help: '列库：database_catalog kind=schemas。列表：kind=tables。列：kind=table 加 table。',
-      next: [{ tool: 'database_catalog', args: { kind: 'schemas' }, note: '列库用 kind=schemas；列表用 kind=tables。' }],
-    }
+  // next 建议钉住本次已解析的目标，避免照抄后按「最近活跃」换连接。
+  const target: Record<string, unknown> = connection === undefined
+    ? {}
+    : { connectionId: connection.id, generation: connection.generation }
+  const defaultSchema = connection === undefined ? '' : executionTargetSchema(connection, undefined)
+  // schema 优先级：SQL 里明确限定的库 > 调用方传入的 schema > 方言默认目标。
+  const fallbackSchema = (declaredSchema || '').trim() || defaultSchema
+  const withSchema = (extra: Record<string, unknown>, schema = fallbackSchema) => ({
+    ...target, ...(schema ? { schema } : {}), ...extra,
+  })
+  const guidance = (error: string, help: string, nextArgs: Record<string, unknown>, note: string) => ({
+    ok: false,
+    category: 'validation',
+    code: 'USE_CATALOG_TOOL',
+    retryable: false,
+    error,
+    help,
+    next: [{ tool: 'database_catalog', args: nextArgs, note }],
+  })
+  // SHOW TABLES [FROM db]
+  const showTables = /^show\s+(full\s+)?tables(?:\s+(?:from|in)\s+([^\s;]+))?\s*;?\s*$/i.exec(text)
+  if (showTables) {
+    const schema = showTables[2]?.replace(/[`"[\]]/g, '') || fallbackSchema
+    return guidance('列表用 database_catalog，不要 SHOW TABLES。', 'database_catalog kind=tables；要结构再 kind=table 加 table。',
+      withSchema({ kind: 'tables' }, schema), '列表用 kind=tables；列结构用 kind=table。')
   }
-  if (/^show\s+(full\s+)?columns\b/i.test(text) || /^desc(?:ribe)?\s+/i.test(text) || /information_schema\.(tables|columns|schemata)\b/i.test(text)) {
-    return {
-      ok: false,
-      category: 'validation',
-      code: 'USE_CATALOG_TOOL',
-      retryable: false,
-      error: '表结构用 database_catalog，不要 DESC / SHOW COLUMNS / information_schema。',
-      help: 'database_catalog kind=table，传 schema 和 table。',
-      next: [{ tool: 'database_catalog', args: { kind: 'table' }, note: '补上 schema 与 table 两个参数。' }],
-    }
+  if (/^show\s+(databases|schemas)\b/i.test(text)) {
+    return guidance('列库用 database_catalog，不要 SHOW DATABASES。', 'database_catalog kind=schemas。',
+      withSchema({ kind: 'schemas' }, ''), '列库用 kind=schemas。')
   }
+  const declared = describeTableOf(text)
+  if (declared !== undefined) {
+    // 表名能直接看出：schema 优先取语句里的限定名，否则用传入值/默认目标。
+    const dot = declared.lastIndexOf('.')
+    const table = dot >= 0 ? declared.slice(dot + 1) : declared
+    const schema = dot >= 0 ? declared.slice(0, dot) : fallbackSchema
+    return guidance('表结构用 database_catalog，不要 DESC / SHOW COLUMNS。',
+      'database_catalog kind=table，传 schema 和 table。', withSchema({ kind: 'table', table }, schema),
+      `已按语句里的表名填好目标表：${table}。`)
+  }
+  if (/^show\s+(full\s+)?columns\b/i.test(text) || /\bfrom\s+(?:information_schema\.|pg_catalog\.|sys\.)/i.test(text)) {
+    // 看不出具体表名：给列表入口，不生成缺 table 的 describe。
+    return guidance('表结构用 database_catalog，不要 DESC / SHOW COLUMNS / 系统目录查询。',
+      'database_catalog kind=table，传 schema 和 table；不确定表名先用 kind=tables。',
+      withSchema({ kind: 'tables' }), '不确定表名时先用 kind=tables 列表，再按真实表名查结构。')
+  }
+}
+
+/** 从 DESC / SHOW COLUMNS 里取表名；取不到返回 undefined。 */
+function describeTableOf(text: string): string | undefined {
+  const describe = /^desc(?:ribe)?\s+([^\s;]+)/i.exec(text)?.[1]
+  if (describe) return describe.replace(/[`"[\]]/g, '')
+  // MySQL 的第二个 FROM/IN 才是库名：只取第一个对象名会错用默认库。
+  const columns = /^show\s+(?:full\s+)?columns\s+(?:from|in)\s+([^\s;]+)(?:\s+(?:from|in)\s+([^\s;]+))?/i.exec(text)
+  if (!columns) return undefined
+  const table = columns[1].replace(/[`"[\]]/g, '')
+  const schema = columns[2]?.replace(/[`"[\]]/g, '')
+  return schema ? `${schema}.${table}` : table
 }
 
 /** 文件回执：只给模型路径与摘要，行内容在文件里。 */
@@ -240,7 +279,7 @@ const MAX_STATUS_NEXT = 6
 
 type ImportSkip = { name: string; host: string; port?: number; username: string; database: string; reason: string; message?: string }
 /** AI 导入只登记 host/port 形态的来源：文件型（SQLite）与 Nacos 资源发现不在名单内。 */
-const AI_IMPORT_DIALECTS: readonly DataSourceId[] = supportedAllDataSources.filter(id => {
+export const AI_IMPORT_DIALECTS: readonly DataSourceId[] = supportedAllDataSources.filter(id => {
   if (id === 'nacos') return false
   const source = clientWorkspaceDescriptor(id)
   return !('connection' in source) || source.connection.kind !== 'file'
@@ -349,8 +388,393 @@ function describeSkipped(item: ImportSkip, index: number) {
   }
 }
 
+/** 回执统一用 JSON 字符串：模型可见内容只有一个通道。 */
+const json = (value: unknown) => JSON.stringify(value)
+
+/** database_execute_sql / db_execute 的参数面（v1 与 v2 共用）。 */
+export type SqlToolArgs = { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; scope?: string; publish?: string; limit?: number; taskId?: string; expect?: unknown }
+
+/**
+ * SQL 执行的可复用依赖：只收窄到本工具真正要用的五项。
+ * 认证、登录、目录网关、队列、取消、审计、审批都仍在 service/context 的既有链路里，不由这里重造。
+ */
+export interface SqlCommandDeps {
+  context: AiToolContext
+  service: SqlAiPort
+  executions: ExecutionStore
+  validOwner: (id: string) => boolean
+  redactionRules: () => RedactionRule[]
+}
+
+/** 工作台编辑器视图：只读连接列表与编辑器文档，不触发任何数据库请求。 */
+export function editorViewsOf(service: SqlAiPort) {
+  return workbenchEditorViews({ connections: service.list(), lastActiveId: lastActiveIdOf(service) })
+}
+
+/**
+ * action=read + scope=tabs：读查询页页签。
+ * 只读本地工作台，零数据库请求；v1 的 database_execute_sql 与 v2 的 db_editor 共用。
+ */
+export async function readEditorTabs(deps: SqlCommandDeps, execution: ToolExecution): Promise<string> {
+  const service = deps.service
+  const executions = deps.executions
+  const session = sessionId(execution, deps.validOwner)
+  return await runLocalAiOperation(executions, execution, session, undefined, 'database_read_collab', {
+    title: '读取查询页页签',
+    reason: '用户可能已改过语句或接管控制权。',
+  }, async context => {
+    const id = context.executionId
+    context.markChecked()
+    context.markRunning()
+    const items = editorViewsOf(service)
+    context.annotate({ sql: items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql, draft: queryDraft(items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql) })
+    const message = items.length ? `已读取 ${items.length} 个连接上的当前 SQL。` : '工作台还没有 SQL。'
+    return { message, conclusion: message, value: json({
+      executionId: id,
+      note: 'activeQuery 是查询页当前页签。aiQuery 是 AI Query。lastRun 无单元格。',
+      items,
+    }) }
+  })
+}
+
+/**
+ * action=read：读工作台当前语句。空文档明确返回 empty，不触发执行或登录。
+ */
+export async function readEditorCurrent(deps: SqlCommandDeps, args: SqlToolArgs): Promise<string> {
+  const service = deps.service
+  const taskId = resolveTaskId(args.taskId)
+  const lastActiveId = lastActiveIdOf(service)
+  const resolved = resolveSql(service, args.connectionId, args.generation, true, lastActiveId)
+  if (!resolved.ok) return json({ ...resolved, taskId })
+  const item = resolved.connection
+  const current = service.getSharedQuery(item.id)
+  const text = typeof current.sql === 'string' ? current.sql.trim() : ''
+  if (!text) {
+    return json({
+      action: 'read',
+      taskId,
+      empty: true,
+      connectionId: item.id,
+      generation: item.generation,
+      name: item.name,
+      help: '工作台没有当前语句。查库请省略 action，直接传 sql；schema 可省略。',
+    })
+  }
+  return json({
+    action: 'read',
+    taskId,
+    connectionId: item.id,
+    generation: item.generation,
+    name: item.name,
+    schema: current.schema || item.workbench?.schema || defaultExecutionSchema(item),
+    sql: current.sql || '',
+    controller: current.controller || 'ai',
+    revision: current.revision || 1,
+    lastRun: current.lastRun,
+    help: '这是工作台当前语句。要执行请省略 action，传 sql；connectionId/generation/schema 均可省略。',
+  })
+}
+
+/**
+ * database_execute_sql 的完整处理函数：参数校验、目标判定、目录纠正、写审批、审计、
+ * 脱敏、文件交付、判据回写都在这条链上。
+ *
+ * 抽出来是为了让后续 v2 的 db_execute 直接复用同一条写路径，而不是「新工具再经宿主调一次旧工具」。
+ * 行为与抽取前逐字一致：只把闭包变量换成 deps，逻辑与分支顺序未改。
+ */
+export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecution, args: SqlToolArgs): Promise<string> {
+  const service = deps.service
+  const executions = deps.executions
+  const ctx = deps.context
+  const session = sessionId(execution, deps.validOwner)
+  const taskId = resolveTaskId(args.taskId)
+  const sql = typeof args.sql === 'string' ? args.sql.trim() : ''
+  // 只读意图先分流：与抽取前同一判断顺序，v1 行为不变。
+  if (args.action === 'read' && args.scope === 'tabs') return await readEditorTabs(deps, execution)
+  if (args.action === 'read' && !sql) return await readEditorCurrent(deps, args)
+  if (!sql) throw new Error('看当前 SQL 请传 action=read；执行请提供 sql。')
+  assertDataExpectShape(args.expect)
+  const resolved = resolveSql(service, args.connectionId, args.generation)
+  if (!resolved.ok) return json({ ...resolved, taskId })
+  const connection = resolved.connection
+  // 目录用法纠正放在目标解析之后：这样回执里的 next 能钉住同一条连接（解析本身不派发）。
+  const listed = catalogInsteadOfSql(sql, connection, args.schema)
+  if (listed) return json({ ...listed, taskId })
+  const target = resolveAiExecutionTarget(connection, args.schema)
+  if (target.schema === '') {
+    // 连接没有可推导的默认目标（MySQL 空库 / Oracle 无登录用户）时才要求显式 schema。
+    return json({
+      ok: false,
+      taskId,
+      category: 'validation',
+      code: 'SCHEMA_REQUIRED',
+      retryable: false,
+      error: '连接未声明默认库，执行 SQL 需要显式 schema。',
+      message: '连接未声明默认库，执行 SQL 需要显式 schema。',
+      missing: 'schema',
+      connections: [{
+        connectionId: connection.id,
+        generation: connection.generation,
+        name: connection.name,
+        dialect: connection.dialect,
+      }],
+      example: { connectionId: connection.id, generation: connection.generation, schema: '<库名>', sql: args.sql },
+      next: [{
+        tool: 'database_catalog',
+        args: { kind: 'schemas', connectionId: connection.id, generation: connection.generation },
+        note: '先取库名清单，再带上 schema 重试。',
+      }],
+    })
+  }
+  const current = service.getSharedQuery(connection.id)
+  const publish = args.publish === 'workbench' || args.publish === 'model' ? args.publish : undefined
+  const published = publish ? publish === 'workbench' : sharedQuerySurface(sql) === 'result'
+  let outcome: Record<string, unknown>
+  // 开关关闭时工厂返回 undefined，写入路径与以前完全一致。
+  const confirmWrite = ctx.writeApproval?.(execution)
+  // 写语句判定只算一次：成功与异常两条审计路径共用；只读 SELECT 不记审计。
+  const isWriteStatement = sqlTextWrites(sql, connection.dialect)
+  try { outcome = await service.runSharedQuery({
+    owner: session,
+    connectionId: connection.id,
+    generation: connection.generation,
+    schema: target.schema,
+    sql,
+    revision: current.revision,
+    ...(confirmWrite ? { confirmWrite } : {}),
+    purpose: publish === 'workbench' ? 'result' : publish === 'model' ? 'verify' : undefined,
+    initiator: 'ai',
+    taskId,
+    callId: execution.callId,
+    rootCallId: execution.rootCallId,
+    limit: args.limit,
+  }, execution.signal) } catch (caught) {
+    const receipt = caught as { steps?: Result['steps']; batch?: Result[]; effect?: string; phase?: string; executionId?: string; executionStatus?: string; message?: string }
+    // 失败的执行同样要留下“说不清”；放在分支之前，单语句与部分成功两条路都覆盖。
+    if (typeof receipt.executionId === 'string' && receipt.executionId && executions.get(receipt.executionId)?.status !== 'succeeded') {
+      executions.annotate(receipt.executionId, { verdict: 'unknown', checks: [] })
+    }
+    // 只有写语句的失败才记审计；effect 未知与普通异常分开标记，便于事后核验。
+    if (isWriteStatement) {
+      const failedExecutionId = typeof receipt.executionId === 'string' && receipt.executionId ? receipt.executionId : undefined
+      const unknown = receipt.effect === 'unknown' || receipt.executionStatus === 'unknown'
+      appendAudit(ctx.audit, sqlWriteAuditEvent({
+        kind: unknown ? 'write-unknown' : 'write-error',
+        outcome: unknown ? 'unknown' : 'failed',
+        action: '执行 SQL 写操作',
+        connection,
+        target,
+        sql,
+        session,
+        ...(failedExecutionId === undefined ? {} : { executionId: failedExecutionId }),
+        ...(unknown
+          ? { reason: 'effect-unknown' }
+          : { errorCode: receipt.executionStatus || receipt.phase || 'execution-failed' }),
+      }))
+    }
+    if (!receipt.steps) throw caught
+    const statements = (receipt.batch || []).slice(0, AI_EXECUTE_MAX_STATEMENTS).map(result => {
+      const data = { ...result, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(result.cellStates?{cellStates:result.cellStates.map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>nested)}))}:{}) }
+      if (canAiWrite(connection.environment)) return data
+      const { rows: _rows, ...rest } = data
+      return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: target.schema, connectionId: connection.id,
+        columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules: deps.redactionRules() }) }
+    })
+    return json({
+      ok: false,
+      taskId,
+      category: 'execution-failed',
+      code: 'PARTIAL_EXECUTION',
+      retryable: false,
+      status: receipt.executionStatus || (receipt.effect === 'unknown' ? 'unknown' : 'failed'),
+      executionId: receipt.executionId,
+      resolvedSchema: target.schema,
+      schemaSource: target.schemaSource,
+      error: receipt.message || '多语句执行中断。',
+      message: receipt.message || '多语句执行中断。',
+      phase: receipt.phase,
+      steps: receipt.steps,
+      statements,
+      help: '成功步骤已经提交，不得重复执行；未知步骤须先核验。',
+      // 有执行记录就用 executionId 回看（带结果才能拿到逐步状态）；否则按任务回看；两者都没有则不给假建议。
+      next: typeof receipt.executionId === 'string' && receipt.executionId
+        ? [{ tool: 'database_history', args: { executionId: receipt.executionId, includeResult: true }, note: '成功步骤已提交：用执行记录核验逐步结果，不要重放整批语句。' }]
+        : taskId ? [{ tool: 'database_history', args: { taskId }, note: '按任务回看本次步骤状态；不要重放整批语句。' }] : [],
+    })
+  }
+  const model = outcome.model && typeof outcome.model === 'object' ? { ...outcome.model as Record<string, unknown> } : {}
+  const tables = Array.isArray(outcome.tables) ? outcome.tables : []
+  const sit = canAiWrite(connection.environment)
+  const redactRows = (sql: string, columns: string[], rows: (string | null)[][], truncated: boolean, elapsedMs: number) => redactQueryResult({
+    sql, tables, schema: target.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules: deps.redactionRules(),
+  })
+  // 完整行只存在于 outcome.result；model.rows 已被预览预算二次裁剪，不能拿来判阈值或落盘。
+  const result = outcome.result && typeof outcome.result === 'object'
+    ? outcome.result as { columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
+    : undefined
+  let redactedResult: Record<string, unknown> | undefined
+  if (!sit && Array.isArray(model.rows) && result) {
+    redactedResult = redactRows(String(outcome.sql || args.sql), Array.isArray(result.columns) ? result.columns : [], result.rows || [], !!result.truncated, Number(result.elapsedMs || 0))
+    delete model.rows
+    Object.assign(model, redactedResult)
+  }
+  if (!sit && Array.isArray(model.statements)) {
+    model.statements = model.statements.map(item => {
+      if (!item || typeof item !== 'object') return item
+      const row = item as { sql?: string; columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
+      if (!Array.isArray(row.rows)) return item
+      const redacted = redactRows(String(row.sql || outcome.sql || args.sql), Array.isArray(row.columns) ? row.columns : [], row.rows, !!row.truncated, Number(row.elapsedMs || 0))
+      const { rows: _rows, ...rest } = row
+      return { ...rest, ...redacted }
+    })
+  }
+  // 多语句本轮不接入文件交付：只对单结果主路径在完整行上判阈值、写文件。
+  const fullRows = result && Array.isArray(result.rows) ? result.rows : []
+  const fileData = sit
+    ? { columns: Array.isArray(result?.columns) ? result.columns : [], rows: fullRows }
+    : redactedResult ? redactedFileData(redactedResult) : undefined
+  const fileSettings = ctx.resultFiles
+  const rowLimit = fileSettings?.maxRows ?? 0
+  // 服务端单条查询硬封顶 DEFAULT_QUERY_ROW_LIMIT(500)，等于阈值时必须交付：
+  // 默认阈值也是 500，用 `>` 会让默认配置永远不触发，文件交付成为死代码。
+  // 字节阈值（AI_RESULT_MAX_BYTES）与行阈值任一满足即交付。
+  const fileDelivery = fileSettings?.enabled === true && !Array.isArray(model.statements) && fileData
+    && ((rowLimit > 0 && fullRows.length >= rowLimit)
+      || resultCsvExceedsBytes(fileData.columns, fileData.rows, AI_RESULT_MAX_BYTES))
+    ? await deliverResultFile({ context: ctx, owner: session, executionId: String(outcome.executionId || ''), columns: fileData.columns, rows: fileData.rows })
+    : undefined
+  // 回执里的人称固定为“人工”，对 AI 调用方是误导，改写为 AI 口吻。
+  const aiText = (text: unknown) => typeof text === 'string'
+    ? text.replace(' · 人工直接提交 · 未发送 AI', ' · 由 AI 发起').replace(' · 未发送 AI', '')
+    : text
+  if ('message' in model) model.message = aiText(model.message)
+  if (Array.isArray(model.statements)) {
+    model.statements = model.statements.map(item => {
+      if (!item || typeof item !== 'object' || !('message' in item)) return item
+      const row = item as Record<string, unknown>
+      return { ...row, message: aiText(row.message) }
+    })
+  }
+  const executionStatus = typeof (outcome as { status?: unknown }).status === 'string'
+    ? (outcome as { status: string }).status
+    : 'succeeded'
+  const succeeded = executionStatus === 'succeeded'
+  // 取消/失败的结果不能拿来做判据，否则空结果可能被判成 pass。
+  const evaluation = evaluateExecutionExpect(executionStatus, args.expect, {
+    columns: model.columns,
+    rows: model.rows,
+    rowCount: model.rowCount,
+  })
+  if (succeeded && typeof outcome.executionId === 'string' && outcome.executionId) {
+    const record = executions.get(outcome.executionId)
+    // 只给真正成功的执行写判定：终态已被取消/失败改写时，不能补一个 pass 上去。
+    // 没有判据时 verdict 恒为 unknown 且 checks 为空，与记录缺省同义——不再为此多触发一次全量落盘。
+    if (record?.status === 'succeeded' && (evaluation.verdict !== 'unknown' || evaluation.checks.length > 0)) {
+      executions.annotate(outcome.executionId, { verdict: evaluation.verdict, checks: evaluation.checks })
+    }
+  }
+  // 落文件后回执只留摘要与路径；写入失败则保留内联结果并附警告。
+  const receiptModel = fileDelivery === undefined
+    ? model
+    : 'file' in fileDelivery
+      ? (() => {
+        const { rows: _rows, ...rest } = model
+        // 结果在上限处被截断时，文件只是已返回部分，不能说成「完整结果」。
+        const summary = result?.truncated === true
+          ? `已返回的前 ${fileDelivery.file.rowCount} 行已写入 ${fileDelivery.file.path}（结果在上限处被截断）。`
+          : `完整结果共 ${fileDelivery.file.rowCount} 行，已写入 ${fileDelivery.file.path}。`
+        return { ...rest, file: fileDelivery.file, message: summary }
+      })()
+      : { ...model, warning: fileDelivery.warning }
+  // 写成功才记 allowed；只读 SELECT 成功不产生审计。
+  if (succeeded && isWriteStatement) {
+    appendAudit(ctx.audit, sqlWriteAuditEvent({
+      kind: 'write-allowed',
+      outcome: 'allowed',
+      action: '执行 SQL 写操作',
+      connection,
+      target,
+      sql,
+      session,
+      statementKind: auditStatementKind(sql),
+      tables: auditTableNames(tables),
+      executionId: typeof outcome.executionId === 'string' && outcome.executionId ? outcome.executionId : undefined,
+    }))
+  }
+  return json({
+    ok: succeeded,
+    taskId,
+    status: executionStatus,
+    executed: true,
+    published,
+    publish: publish || 'auto',
+    sql: outcome.sql,
+    tables,
+    ...receiptModel,
+    schema: target.schema,
+    resolvedSchema: target.schema,
+    schemaSource: target.schemaSource,
+    connectionId: connection.id,
+    executionId: outcome.executionId,
+    controlLost: !!outcome.controlLost,
+    initiator: 'ai',
+    verdict: evaluation.verdict,
+    checks: evaluation.checks,
+  })
+}
+
+/**
+ * database_history / db_history 的共用处理：按 executionId 或 taskId 回看，不重跑。
+ * 只读执行记录，不解析连接、不登录；会话隔离沿用记录里的 conversationId。
+ */
+export function runHistoryQuery(
+  executions: ExecutionStore,
+  session: string,
+  args: { taskId?: string; executionId?: string; limit?: number; includeResult?: boolean },
+): string {
+  const taskId = optionalTaskId(args.taskId)
+  const executionId = typeof args.executionId === 'string' ? args.executionId.trim() : ''
+  if (!taskId && !executionId) return json({ ok: false, code: 'TASK_OR_EXECUTION_REQUIRED', error: 'taskId 或 executionId 至少给一个。' })
+  if (executionId) {
+    const entry = executions.get(executionId, args.includeResult === true)
+    if (!entry) return json({ ok: false, code: 'NOT_FOUND', executionId, error: '没有这条执行记录。' })
+    if (entry.conversationId && entry.conversationId !== session) return json({ ok: false, code: 'NOT_FOUND', executionId, error: '没有这条执行记录。' })
+    // 历史按存档原样返回：不再二次脱敏、不再封顶行数。
+    // 单条只保留一份负载：resultEnvelope 与 result 内容重复，去掉前者避免接近 128KB 的冗余。
+    const entryFields = { ...entry }
+    delete entryFields.resultEnvelope
+    return json({ ok: true, taskId: entry.taskId ?? taskId ?? null, entry: entryFields })
+  }
+  const limit = Math.max(1, Math.min(50, Number.isInteger(args.limit) ? args.limit! : 20))
+  const all = executions.list(session, taskId)
+  return json({
+    ok: true,
+    taskId,
+    total: all.length,
+    ...(all.length > limit ? { omitted: all.length - limit } : {}),
+    entries: all.slice(0, limit).map(entry => ({
+      executionId: entry.executionId,
+      taskId: entry.taskId ?? null,
+      callId: entry.callId,
+      connectionId: entry.connectionId,
+      schema: entry.schema,
+      operation: entry.operation,
+      type: entry.type,
+      status: entry.status,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      sql: entry.sql ? entry.sql.slice(0, 2000) : undefined,
+      title: entry.title,
+      reason: entry.reason,
+      message: entry.message,
+      resultMeta: entry.resultMeta,
+      initiator: entry.initiator,
+      verdict: entry.verdict ?? null,
+    })),
+  })
+}
+
 export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, redactionRules: () => RedactionRule[] = () => []): void {
-  const json = (value: unknown) => JSON.stringify(value)
   const liveSummaries = () => service.list().filter(item =>
     isSqlDataSourceId(item.dialect)
   ).map(item => {
@@ -369,7 +793,6 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       sharedQueryRevision: document?.revision || 1,
     }
   })
-  const editorViews = () => workbenchEditorViews({ connections: service.list(), lastActiveId: lastActiveIdOf(service) })
   ctx.tools.register(defineTool({
     name: 'database_status',
     description: '可选：查看已登录连接与实时状态；查库用 database_*。执行、目录、经验库工具会按当前会话自动解析连接，只有需要连接清单、多连接选择或排障时再调。',
@@ -452,47 +875,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
     async execute(args: { connections?: unknown[] }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
-      return await runLocalAiOperation(executions, execution, session, undefined, 'database_import_connections', {
-        title: '批量登记数据库连接，供稍后在工作台补密码登录',
-        reason: '从外部清单导入连接信息，不保存密码、不发起登录。',
-      }, async context => {
-        const id = context.executionId
-        context.markChecked()
-        context.markRunning()
-        const validation = validateAiImportConnections(args.connections)
-        if (!validation.ok) {
-          const message = '连接边界校验失败，未导入任何连接。'
-          return { value: json({ executionId: id, created: [], skipped: [], errors: validation.errors, message }), message, conclusion: message }
-        }
-        const result = service.importConnections(validation.connections)
-        const created = result.created.map(item => ({
-          connectionId: item.id,
-          name: item.name,
-          dialect: item.dialect,
-          host: item.settings && 'host' in item.settings ? item.settings.host : undefined,
-          port: item.settings && 'port' in item.settings ? item.settings.port : undefined,
-          database: item.settings && 'database' in item.settings ? item.settings.database : item.database,
-          ...(item.settings && 'brokers' in item.settings ? { brokers: item.settings.brokers, tls: item.settings.tls, saslMechanism: item.settings.saslMechanism } : {}),
-          username: item.settings?.username,
-          environment: item.environment,
-          live: false,
-          hasPassword: false,
-        }))
-        const rawList = Array.isArray(args.connections) ? args.connections : []
-        const defaulted = created.filter(item => {
-          if (item.dialect !== 'kafka') return false
-          const raw = rawList.find(entry => entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === item.name)
-          return !!raw && ((raw as Record<string, unknown>).environment === undefined || (raw as Record<string, unknown>).environment === '')
-        })
-        const message = `已登记 ${created.length} 条，跳过 ${result.skipped.length} 条。`
-        return { value: json({
-          executionId: id,
-          created,
-          skipped: result.skipped.map((item, index) => describeSkipped(item as ImportSkip, index)),
-          ...(defaulted.length ? { environmentNote: `${defaulted.length} 条未指定 environment，保持 unset（只读）。` } : {}),
-          message,
-        }), message, conclusion: message }
-      })
+      return await runImportConnections({ context: ctx, service, executions, validOwner }, execution, session, args.connections)
     },
   }), {kind:'local'})
   ctx.tools.register(defineTool({
@@ -547,285 +930,8 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
       expect: { type: 'json', description: '最小判据：{rowCount?, firstRow?:{列:期望值}}；不传或判不了为 unknown。' },
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(args: { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; scope?: string; publish?: string; limit?: number; taskId?: string; expect?: unknown }, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      const taskId = resolveTaskId(args.taskId)
-      const sql = typeof args.sql === 'string' ? args.sql.trim() : ''
-      if (args.action === 'read' && args.scope === 'tabs') {
-        return await runLocalAiOperation(executions, execution, session, undefined, 'database_read_collab', {
-          title: '读取查询页页签',
-          reason: '用户可能已改过语句或接管控制权。',
-        }, async context => {
-          const id = context.executionId
-          context.markChecked()
-          context.markRunning()
-          const items = editorViews()
-          context.annotate({ sql: items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql, draft: queryDraft(items[0]?.activeQuery?.sql || items[0]?.aiQuery?.sql) })
-          const message = items.length ? `已读取 ${items.length} 个连接上的当前 SQL。` : '工作台还没有 SQL。'
-          return { message, conclusion: message, value: json({
-            executionId: id,
-            note: 'activeQuery 是查询页当前页签。aiQuery 是 AI Query。lastRun 无单元格。',
-            items,
-          }) }
-        })
-      }
-      if (args.action === 'read' && !sql) {
-        const lastActiveId = lastActiveIdOf(service)
-        const resolved = resolveSql(service, args.connectionId, args.generation, true, lastActiveId)
-        if (!resolved.ok) return json({ ...resolved, taskId })
-        const item = resolved.connection
-        const current = service.getSharedQuery(item.id)
-        const text = typeof current.sql === 'string' ? current.sql.trim() : ''
-        if (!text) {
-          return json({
-            action: 'read',
-            taskId,
-            empty: true,
-            connectionId: item.id,
-            generation: item.generation,
-            name: item.name,
-            help: '工作台没有当前语句。查库请省略 action，直接传 sql；schema 可省略。',
-          })
-        }
-        return json({
-          action: 'read',
-          taskId,
-          connectionId: item.id,
-          generation: item.generation,
-          name: item.name,
-          schema: current.schema || item.workbench?.schema || defaultExecutionSchema(item),
-          sql: current.sql || '',
-          controller: current.controller || 'ai',
-          revision: current.revision || 1,
-          lastRun: current.lastRun,
-          help: '这是工作台当前语句。要执行请省略 action，传 sql；connectionId/generation/schema 均可省略。',
-        })
-      }
-      if (!sql) throw new Error('看当前 SQL 请传 action=read；执行请提供 sql。')
-      assertDataExpectShape(args.expect)
-      const listed = catalogInsteadOfSql(sql)
-      if (listed) return json({ ...listed, taskId })
-      const resolved = resolveSql(service, args.connectionId, args.generation)
-      if (!resolved.ok) return json({ ...resolved, taskId })
-      const connection = resolved.connection
-      const target = resolveAiExecutionTarget(connection, args.schema)
-      if (target.schema === '') {
-        // 连接没有可推导的默认目标（MySQL 空库 / Oracle 无登录用户）时才要求显式 schema。
-        return json({
-          ok: false,
-          taskId,
-          category: 'validation',
-          code: 'SCHEMA_REQUIRED',
-          retryable: false,
-          error: '连接未声明默认库，执行 SQL 需要显式 schema。',
-          message: '连接未声明默认库，执行 SQL 需要显式 schema。',
-          missing: 'schema',
-          connections: [{
-            connectionId: connection.id,
-            generation: connection.generation,
-            name: connection.name,
-            dialect: connection.dialect,
-          }],
-          example: { connectionId: connection.id, generation: connection.generation, schema: '<库名>', sql: args.sql },
-          next: [{
-            tool: 'database_catalog',
-            args: { kind: 'schemas', connectionId: connection.id, generation: connection.generation },
-            note: '先取库名清单，再带上 schema 重试。',
-          }],
-        })
-      }
-      const current = service.getSharedQuery(connection.id)
-      const publish = args.publish === 'workbench' || args.publish === 'model' ? args.publish : undefined
-      const published = publish ? publish === 'workbench' : sharedQuerySurface(sql) === 'result'
-      let outcome: Record<string, unknown>
-      // 开关关闭时工厂返回 undefined，写入路径与以前完全一致。
-      const confirmWrite = ctx.writeApproval?.(execution)
-      // 写语句判定只算一次：成功与异常两条审计路径共用；只读 SELECT 不记审计。
-      const isWriteStatement = sqlTextWrites(sql, connection.dialect)
-      try { outcome = await service.runSharedQuery({
-        owner: session,
-        connectionId: connection.id,
-        generation: connection.generation,
-        schema: target.schema,
-        sql,
-        revision: current.revision,
-        ...(confirmWrite ? { confirmWrite } : {}),
-        purpose: publish === 'workbench' ? 'result' : publish === 'model' ? 'verify' : undefined,
-        initiator: 'ai',
-        taskId,
-        callId: execution.callId,
-        rootCallId: execution.rootCallId,
-        limit: args.limit,
-      }, execution.signal) } catch (caught) {
-        const receipt = caught as { steps?: Result['steps']; batch?: Result[]; effect?: string; phase?: string; executionId?: string; executionStatus?: string; message?: string }
-        // 失败的执行同样要留下“说不清”；放在分支之前，单语句与部分成功两条路都覆盖。
-        if (typeof receipt.executionId === 'string' && receipt.executionId && executions.get(receipt.executionId)?.status !== 'succeeded') {
-          executions.annotate(receipt.executionId, { verdict: 'unknown', checks: [] })
-        }
-        // 只有写语句的失败才记审计；effect 未知与普通异常分开标记，便于事后核验。
-        if (isWriteStatement) {
-          const failedExecutionId = typeof receipt.executionId === 'string' && receipt.executionId ? receipt.executionId : undefined
-          const unknown = receipt.effect === 'unknown' || receipt.executionStatus === 'unknown'
-          appendAudit(ctx.audit, sqlWriteAuditEvent({
-            kind: unknown ? 'write-unknown' : 'write-error',
-            outcome: unknown ? 'unknown' : 'failed',
-            action: '执行 SQL 写操作',
-            connection,
-            target,
-            sql,
-            session,
-            ...(failedExecutionId === undefined ? {} : { executionId: failedExecutionId }),
-            ...(unknown
-              ? { reason: 'effect-unknown' }
-              : { errorCode: receipt.executionStatus || receipt.phase || 'execution-failed' }),
-          }))
-        }
-        if (!receipt.steps) throw caught
-        const statements = (receipt.batch || []).slice(0, AI_EXECUTE_MAX_STATEMENTS).map(result => {
-          const data = { ...result, rows: result.rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), ...(result.cellStates?{cellStates:result.cellStates.map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>nested)}))}:{}) }
-          if (canAiWrite(connection.environment)) return data
-          const { rows: _rows, ...rest } = data
-          return { ...rest, ...redactQueryResult({ sql: result.sql || sql, tables: [], schema: target.schema, connectionId: connection.id,
-            columns: result.columns, rows: data.rows, truncated: result.truncated, elapsedMs: result.elapsedMs, executionId: receipt.executionId || '', rules: redactionRules() }) }
-        })
-        return json({
-          ok: false,
-          taskId,
-          category: 'execution-failed',
-          code: 'PARTIAL_EXECUTION',
-          retryable: false,
-          status: receipt.executionStatus || (receipt.effect === 'unknown' ? 'unknown' : 'failed'),
-          executionId: receipt.executionId,
-          resolvedSchema: target.schema,
-          schemaSource: target.schemaSource,
-          error: receipt.message || '多语句执行中断。',
-          message: receipt.message || '多语句执行中断。',
-          phase: receipt.phase,
-          steps: receipt.steps,
-          statements,
-          help: '成功步骤已经提交，不得重复执行；未知步骤须先核验。',
-          next: [{ tool: 'database_status', args: {}, note: '成功步骤已提交：先核验实际落库结果，不要重放整批语句。' }],
-        })
-      }
-      const model = outcome.model && typeof outcome.model === 'object' ? { ...outcome.model as Record<string, unknown> } : {}
-      const tables = Array.isArray(outcome.tables) ? outcome.tables : []
-      const sit = canAiWrite(connection.environment)
-      const redactRows = (sql: string, columns: string[], rows: (string | null)[][], truncated: boolean, elapsedMs: number) => redactQueryResult({
-        sql, tables, schema: target.schema, connectionId: connection.id, columns, rows: rows.slice(0, DEFAULT_QUERY_ROW_LIMIT), truncated, elapsedMs, executionId: String(outcome.executionId || ''), rules: redactionRules(),
-      })
-      // 完整行只存在于 outcome.result；model.rows 已被预览预算二次裁剪，不能拿来判阈值或落盘。
-      const result = outcome.result && typeof outcome.result === 'object'
-        ? outcome.result as { columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
-        : undefined
-      let redactedResult: Record<string, unknown> | undefined
-      if (!sit && Array.isArray(model.rows) && result) {
-        redactedResult = redactRows(String(outcome.sql || args.sql), Array.isArray(result.columns) ? result.columns : [], result.rows || [], !!result.truncated, Number(result.elapsedMs || 0))
-        delete model.rows
-        Object.assign(model, redactedResult)
-      }
-      if (!sit && Array.isArray(model.statements)) {
-        model.statements = model.statements.map(item => {
-          if (!item || typeof item !== 'object') return item
-          const row = item as { sql?: string; columns?: string[]; rows?: (string | null)[][]; truncated?: boolean; elapsedMs?: number }
-          if (!Array.isArray(row.rows)) return item
-          const redacted = redactRows(String(row.sql || outcome.sql || args.sql), Array.isArray(row.columns) ? row.columns : [], row.rows, !!row.truncated, Number(row.elapsedMs || 0))
-          const { rows: _rows, ...rest } = row
-          return { ...rest, ...redacted }
-        })
-      }
-      // 多语句本轮不接入文件交付：只对单结果主路径在完整行上判阈值、写文件。
-      const fullRows = result && Array.isArray(result.rows) ? result.rows : []
-      const fileData = sit
-        ? { columns: Array.isArray(result?.columns) ? result.columns : [], rows: fullRows }
-        : redactedResult ? redactedFileData(redactedResult) : undefined
-      const fileSettings = ctx.resultFiles
-      const rowLimit = fileSettings?.maxRows ?? 0
-      // 服务端单条查询硬封顶 DEFAULT_QUERY_ROW_LIMIT(500)，等于阈值时必须交付：
-      // 默认阈值也是 500，用 `>` 会让默认配置永远不触发，文件交付成为死代码。
-      // 字节阈值（AI_RESULT_MAX_BYTES）与行阈值任一满足即交付。
-      const fileDelivery = fileSettings?.enabled === true && !Array.isArray(model.statements) && fileData
-        && ((rowLimit > 0 && fullRows.length >= rowLimit)
-          || resultCsvExceedsBytes(fileData.columns, fileData.rows, AI_RESULT_MAX_BYTES))
-        ? await deliverResultFile({ context: ctx, owner: session, executionId: String(outcome.executionId || ''), columns: fileData.columns, rows: fileData.rows })
-        : undefined
-      // 回执里的人称固定为“人工”，对 AI 调用方是误导，改写为 AI 口吻。
-      const aiText = (text: unknown) => typeof text === 'string'
-        ? text.replace(' · 人工直接提交 · 未发送 AI', ' · 由 AI 发起').replace(' · 未发送 AI', '')
-        : text
-      if ('message' in model) model.message = aiText(model.message)
-      if (Array.isArray(model.statements)) {
-        model.statements = model.statements.map(item => {
-          if (!item || typeof item !== 'object' || !('message' in item)) return item
-          const row = item as Record<string, unknown>
-          return { ...row, message: aiText(row.message) }
-        })
-      }
-      const executionStatus = typeof (outcome as { status?: unknown }).status === 'string'
-        ? (outcome as { status: string }).status
-        : 'succeeded'
-      const succeeded = executionStatus === 'succeeded'
-      // 取消/失败的结果不能拿来做判据，否则空结果可能被判成 pass。
-      const evaluation = evaluateExecutionExpect(executionStatus, args.expect, {
-        columns: model.columns,
-        rows: model.rows,
-        rowCount: model.rowCount,
-      })
-      if (succeeded && typeof outcome.executionId === 'string' && outcome.executionId) {
-        const record = executions.get(outcome.executionId)
-        // 只给真正成功的执行写判定：终态已被取消/失败改写时，不能补一个 pass 上去。
-        // 没有判据时 verdict 恒为 unknown 且 checks 为空，与记录缺省同义——不再为此多触发一次全量落盘。
-        if (record?.status === 'succeeded' && (evaluation.verdict !== 'unknown' || evaluation.checks.length > 0)) {
-          executions.annotate(outcome.executionId, { verdict: evaluation.verdict, checks: evaluation.checks })
-        }
-      }
-      // 落文件后回执只留摘要与路径；写入失败则保留内联结果并附警告。
-      const receiptModel = fileDelivery === undefined
-        ? model
-        : 'file' in fileDelivery
-          ? (() => {
-            const { rows: _rows, ...rest } = model
-            // 结果在上限处被截断时，文件只是已返回部分，不能说成「完整结果」。
-            const summary = result?.truncated === true
-              ? `已返回的前 ${fileDelivery.file.rowCount} 行已写入 ${fileDelivery.file.path}（结果在上限处被截断）。`
-              : `完整结果共 ${fileDelivery.file.rowCount} 行，已写入 ${fileDelivery.file.path}。`
-            return { ...rest, file: fileDelivery.file, message: summary }
-          })()
-          : { ...model, warning: fileDelivery.warning }
-      // 写成功才记 allowed；只读 SELECT 成功不产生审计。
-      if (succeeded && isWriteStatement) {
-        appendAudit(ctx.audit, sqlWriteAuditEvent({
-          kind: 'write-allowed',
-          outcome: 'allowed',
-          action: '执行 SQL 写操作',
-          connection,
-          target,
-          sql,
-          session,
-          statementKind: auditStatementKind(sql),
-          tables: auditTableNames(tables),
-          executionId: typeof outcome.executionId === 'string' && outcome.executionId ? outcome.executionId : undefined,
-        }))
-      }
-      return json({
-        ok: succeeded,
-        taskId,
-        status: executionStatus,
-        executed: true,
-        published,
-        publish: publish || 'auto',
-        sql: outcome.sql,
-        tables,
-        ...receiptModel,
-        schema: target.schema,
-        resolvedSchema: target.schema,
-        schemaSource: target.schemaSource,
-        connectionId: connection.id,
-        executionId: outcome.executionId,
-        controlLost: !!outcome.controlLost,
-        initiator: 'ai',
-        verdict: evaluation.verdict,
-        checks: evaluation.checks,
-      })
+    async execute(args: SqlToolArgs, execution: ToolExecution) {
+      return await runSqlCommand({ context: ctx, service, executions, validOwner, redactionRules }, execution, args)
     },
   })
   ctx.tools.register(executeSqlTool('database_execute_sql', '传入 sql 则执行，不要带 action。当前 SQL 用 action=read；scope=tabs 读页签。SIT 直接写不审批；UAT/PVT 只读。'), {kind:'connection',family:'sql',requiresConnection:(args:Record<string,unknown>)=>typeof args.sql==='string'&&!!args.sql.trim()})
@@ -843,46 +949,7 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
     isConcurrencySafe: () => true,
     async execute(args: { taskId?: string; executionId?: string; limit?: number; includeResult?: boolean }, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
-      const taskId = optionalTaskId(args.taskId)
-      const executionId = typeof args.executionId === 'string' ? args.executionId.trim() : ''
-      if (!taskId && !executionId) return json({ ok: false, code: 'TASK_OR_EXECUTION_REQUIRED', error: 'taskId 或 executionId 至少给一个。' })
-      if (executionId) {
-        const entry = executions.get(executionId, args.includeResult === true)
-        if (!entry) return json({ ok: false, code: 'NOT_FOUND', executionId, error: '没有这条执行记录。' })
-        if (entry.conversationId && entry.conversationId !== session) return json({ ok: false, code: 'NOT_FOUND', executionId, error: '没有这条执行记录。' })
-        // 历史按存档原样返回：不再二次脱敏、不再封顶行数。
-        // 单条只保留一份负载：resultEnvelope 与 result 内容重复，去掉前者避免接近 128KB 的冗余。
-        const entryFields = { ...entry }
-        delete entryFields.resultEnvelope
-        return json({ ok: true, taskId: entry.taskId ?? taskId ?? null, entry: entryFields })
-      }
-      const limit = Math.max(1, Math.min(50, Number.isInteger(args.limit) ? args.limit! : 20))
-      const all = executions.list(session, taskId)
-      return json({
-        ok: true,
-        taskId,
-        total: all.length,
-        ...(all.length > limit ? { omitted: all.length - limit } : {}),
-        entries: all.slice(0, limit).map(entry => ({
-          executionId: entry.executionId,
-          taskId: entry.taskId ?? null,
-          callId: entry.callId,
-          connectionId: entry.connectionId,
-          schema: entry.schema,
-          operation: entry.operation,
-          type: entry.type,
-          status: entry.status,
-          createdAt: entry.createdAt,
-          updatedAt: entry.updatedAt,
-          sql: entry.sql ? entry.sql.slice(0, 2000) : undefined,
-          title: entry.title,
-          reason: entry.reason,
-          message: entry.message,
-          resultMeta: entry.resultMeta,
-          initiator: entry.initiator,
-          verdict: entry.verdict ?? null,
-        })),
-      })
+      return runHistoryQuery(executions, session, args)
     },
   }), { kind: 'local' })
 
@@ -899,118 +966,197 @@ export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executio
     },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
     isConcurrencySafe: () => true,
-    async execute(args: {
-      action?: string; query?: string; connectionId?: string; dialect?: string; id?: string
-    }, execution: ToolExecution) {
+    async execute(args: TemplatesToolArgs, execution: ToolExecution) {
       const session = sessionId(execution, validOwner)
-      const action = args.action
-      if (action !== 'libraries' && action !== 'search' && action !== 'get' && action !== 'cluster') {
-        throw new Error('action 须为 libraries、search、get 或 cluster；经验库只读，保存与整理请在经验页完成。')
-      }
-      const bind = (connectionId?: string) => resolveKnowledge(service, connectionId)
-      if (action === 'get') {
-        if (!args.id) throw new Error('请提供 id。')
-        const resolved = args.connectionId ? bind(args.connectionId) : undefined
-        if (resolved && !resolved.ok) return json(resolved)
-        const command = resolved?.ok && isCommandKnowledge(resolved.connection.dialect)
-        return await runLocalAiOperation(executions, execution, session, undefined, 'database_templates', {
-          title: command ? '读取经验原文，仍须通过当前连接策略' : '读取 SQL 经验原文，仍须通过当前连接策略',
-          reason: '为查看可执行原文，仍须通过当前连接策略。',
-        }, async context => {
-          const id = context.executionId
-          if (command && resolved?.ok) {
-            const item = service.templates.getKnowledge(resolved.connection.dialect, args.id || '', resolved.connection.id)
-            if (!item) throw new Error('模板不存在、未发布或已归档。')
-            context.markChecked()
-            context.markRunning()
-            context.annotate({ sql: item.text, draft: queryDraft(item.text) })
-            return { conclusion: `已读取模板「${clipName(item.title)}」。`, value: json({
-              executionId: id, id: item.id, title: item.title, summary: item.summary, tags: item.tags,
-              sourceId: item.sourceId, text: item.text, version: item.version, familyId: item.familyId, archiveGuard: item.archiveGuard, analysis: item.analysis,
-            }) }
-          }
-          const item = service.templates.get(args.id || '', true)
-          if (!item) throw new Error('模板不存在、未发布或已归档。')
-          context.markChecked()
-          context.markRunning()
-          context.annotate({ sql: item.originalSql, draft: queryDraft(item.originalSql) })
-          return { conclusion: `已读取模板「${clipName(item.title)}」。`, value: json({
-            executionId: id,
-            id: item.id, title: item.title, summary: item.summary, tags: item.tags, dialect: item.dialect,
-            originalSql: item.originalSql, features: item.features, version: item.version, familyId: item.familyId, archiveGuard: item.archiveGuard,
-          }) }
-        })
-      }
-      if (action === 'libraries') {
-        return await runLocalAiOperation(executions, execution, session, undefined, 'database_templates', {
-          title: '列出可整理的经验库',
-          reason: '供用户选择要整理的连接。',
-        }, async context => {
-          const id = context.executionId
-          context.markChecked()
-          context.markRunning()
-          const libraries = connectionRefs(service).flatMap(item => {
-            if (item.family !== 'sql' && item.dialect !== 'redis' && item.dialect !== 'kafka') return []
-            return [{ connectionId: item.id, name: item.name, dialect: item.dialect, count: service.templates.libraryCount(item.id, item.dialect), pending: !!service.templates.getTidy(item.id) }]
-          })
-          const message = libraries.length ? `共 ${libraries.length} 个经验库。` : '没有可整理的经验库。'
-          return { message, conclusion: message, value: json({ executionId: id, libraries, help: '请用户选择 connectionId，或全部。选定后可用 cluster 查看结构相同的条目。' }) }
-        })
-      }
-      if (action === 'cluster') {
-        const resolved = bind(args.connectionId)
-        if (!resolved.ok) return json(resolved)
-        const connection = resolved.connection
-        return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
-          title: '分组当前连接的经验，便于整理说明和去重',
-          reason: '为整理经验库列出结构相同的条目。',
-        }, async context => {
-          const id = context.executionId
-          context.markChecked()
-          context.markRunning()
-          const sourceId = connection.dialect
-          const groups = isCommandKnowledge(sourceId)
-            ? service.templates.clusterKnowledge(sourceId, connection.id)
-            : service.templates.clusterPublished(connection.id, sourceId)
-          return { message: `共 ${groups.length} 组经验。`, conclusion: groups.length ? `共 ${groups.length} 组经验。` : '没有可整理的经验。', value: json({ executionId: id, groups }) }
-        })
-      }
-      let connection: Connection | undefined
-      if (args.connectionId) {
-        const resolved = bind(args.connectionId)
-        if (!resolved.ok) return json(resolved)
-        connection = resolved.connection
-      }
-      if (connection && isCommandKnowledge(connection.dialect)) {
-        const sourceId = connection.dialect
-        return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
-          title: args.query ? `检索经验“${clipName(args.query, 24)}”，复用已发布写法` : '检索最近经验，复用已发布写法',
-          reason: '为复用已发布的命令写法。',
-        }, async context => {
-          const id = context.executionId
-          context.markChecked()
-          context.markRunning()
-          const items = service.templates.searchKnowledge(sourceId, connection.id, args.query || '').map(item => ({
-            id: item.id, title: item.title, summary: item.summary, tags: item.tags, sourceId: item.sourceId,
-            operation: item.analysis.operation, risk: item.analysis.risk, version: item.version, archiveGuard: item.archiveGuard,
-          }))
-          return { message: `检索到 ${items.length} 条模板。`, conclusion: items.length ? `检索到 ${items.length} 条模板。` : '没有匹配的经验。', value: json({ executionId: id, items }) }
-        })
-      }
-      const dialect = args.dialect || connection?.dialect
-      return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
-        title: args.query ? `检索 SQL 经验“${clipName(args.query, 24)}”，复用已发布写法` : '检索最近 SQL 经验，复用已发布写法',
-        reason: '为复用已发布的查询写法。',
-      }, async context => {
-        const id = context.executionId
-        context.markChecked()
-        context.markRunning()
-        const items = service.templates.search(args.query || '', dialect, connection?.id).map(item => ({
-          id: item.id, title: item.title, summary: item.summary, tags: item.tags, dialect: item.dialect,
-          operation: item.features.operation, tables: item.features.tables, risk: item.features.risk, version: item.version, archiveGuard: item.archiveGuard,
-        }))
-        return { message: `检索到 ${items.length} 条模板。`, conclusion: items.length ? `检索到 ${items.length} 条模板。` : '没有匹配的 SQL 经验。', value: json({ executionId: id, items }) }
-      })
+      return await runTemplatesQuery({ context: ctx, service, executions, validOwner }, execution, session, args)
     },
   }), {kind:'local'})
+}
+
+/** 经验库（只读）的可复用依赖：与导入一样，只收窄到真正用到的四项。 */
+export interface AuxToolDeps {
+  context: AiToolContext
+  service: SqlAiPort
+  executions: ExecutionStore
+  validOwner: (id: string) => boolean
+}
+
+export type TemplatesToolArgs = { action?: string; query?: string; connectionId?: string; dialect?: string; id?: string }
+
+/**
+ * 批量登记连接：只登记主机与方言，不校验连通性、不登录、不接收密码。
+ * v1 的 database_import_connections 与 v2 的 db_import 共用，校验与回执形状保持一致。
+ */
+export async function runImportConnections(
+  deps: AuxToolDeps,
+  execution: ToolExecution,
+  session: string,
+  connections: unknown[] | undefined,
+): Promise<string> {
+  const service = deps.service
+  const executions = deps.executions
+  return await runLocalAiOperation(executions, execution, session, undefined, 'database_import_connections', {
+    title: '批量登记数据库连接，供稍后在工作台补密码登录',
+    reason: '从外部清单导入连接信息，不保存密码、不发起登录。',
+  }, async context => {
+    const id = context.executionId
+    context.markChecked()
+    context.markRunning()
+    const validation = validateAiImportConnections(connections)
+    if (!validation.ok) {
+      const message = '连接边界校验失败，未导入任何连接。'
+      return { value: json({ executionId: id, created: [], skipped: [], errors: validation.errors, message }), message, conclusion: message }
+    }
+    const result = service.importConnections(validation.connections)
+    const created = result.created.map(item => ({
+      connectionId: item.id,
+      name: item.name,
+      dialect: item.dialect,
+      host: item.settings && 'host' in item.settings ? item.settings.host : undefined,
+      port: item.settings && 'port' in item.settings ? item.settings.port : undefined,
+      database: item.settings && 'database' in item.settings ? item.settings.database : item.database,
+      ...(item.settings && 'brokers' in item.settings ? { brokers: item.settings.brokers, tls: item.settings.tls, saslMechanism: item.settings.saslMechanism } : {}),
+      username: item.settings?.username,
+      environment: item.environment,
+      live: false,
+      hasPassword: false,
+    }))
+    const rawList = Array.isArray(connections) ? connections : []
+    const defaulted = created.filter(item => {
+      if (item.dialect !== 'kafka') return false
+      const raw = rawList.find(entry => entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === item.name)
+      return !!raw && ((raw as Record<string, unknown>).environment === undefined || (raw as Record<string, unknown>).environment === '')
+    })
+    const message = `已登记 ${created.length} 条，跳过 ${result.skipped.length} 条。`
+    return { value: json({
+      executionId: id,
+      created,
+      skipped: result.skipped.map((item, index) => describeSkipped(item as ImportSkip, index)),
+      ...(defaulted.length ? { environmentNote: `${defaulted.length} 条未指定 environment，保持 unset（只读）。` } : {}),
+      message,
+    }), message, conclusion: message }
+  })
+}
+
+/**
+ * 经验库只读查询：libraries / search / get / cluster。
+ * v1 的 database_templates 与 v2 的 db_templates 共用；非法 action 与缺 id 仍抛错，
+ * 由 v2 入口在调用前改判为结构化校验失败（v1 行为不变）。
+ */
+export async function runTemplatesQuery(
+  deps: AuxToolDeps,
+  execution: ToolExecution,
+  session: string,
+  args: TemplatesToolArgs,
+): Promise<string> {
+  const service = deps.service
+  const executions = deps.executions
+  const action = args.action
+  if (action !== 'libraries' && action !== 'search' && action !== 'get' && action !== 'cluster') {
+    throw new Error('action 须为 libraries、search、get 或 cluster；经验库只读，保存与整理请在经验页完成。')
+  }
+  const bind = (connectionId?: string) => resolveKnowledge(service, connectionId)
+  if (action === 'get') {
+    if (!args.id) throw new Error('请提供 id。')
+    const resolved = args.connectionId ? bind(args.connectionId) : undefined
+    if (resolved && !resolved.ok) return json(resolved)
+    const command = resolved?.ok && isCommandKnowledge(resolved.connection.dialect)
+    return await runLocalAiOperation(executions, execution, session, undefined, 'database_templates', {
+      title: command ? '读取经验原文，仍须通过当前连接策略' : '读取 SQL 经验原文，仍须通过当前连接策略',
+      reason: '为查看可执行原文，仍须通过当前连接策略。',
+    }, async context => {
+      const id = context.executionId
+      if (command && resolved?.ok) {
+        const item = service.templates.getKnowledge(resolved.connection.dialect, args.id || '', resolved.connection.id)
+        if (!item) throw new Error('模板不存在、未发布或已归档。')
+        context.markChecked()
+        context.markRunning()
+        context.annotate({ sql: item.text, draft: queryDraft(item.text) })
+        return { conclusion: `已读取模板「${clipName(item.title)}」。`, value: json({
+          executionId: id, id: item.id, title: item.title, summary: item.summary, tags: item.tags,
+          sourceId: item.sourceId, text: item.text, version: item.version, familyId: item.familyId, archiveGuard: item.archiveGuard, analysis: item.analysis,
+        }) }
+      }
+      const item = service.templates.get(args.id || '', true)
+      if (!item) throw new Error('模板不存在、未发布或已归档。')
+      context.markChecked()
+      context.markRunning()
+      context.annotate({ sql: item.originalSql, draft: queryDraft(item.originalSql) })
+      return { conclusion: `已读取模板「${clipName(item.title)}」。`, value: json({
+        executionId: id,
+        id: item.id, title: item.title, summary: item.summary, tags: item.tags, dialect: item.dialect,
+        originalSql: item.originalSql, features: item.features, version: item.version, familyId: item.familyId, archiveGuard: item.archiveGuard,
+      }) }
+    })
+  }
+  if (action === 'libraries') {
+    return await runLocalAiOperation(executions, execution, session, undefined, 'database_templates', {
+      title: '列出可整理的经验库',
+      reason: '供用户选择要整理的连接。',
+    }, async context => {
+      const id = context.executionId
+      context.markChecked()
+      context.markRunning()
+      const libraries = connectionRefs(service).flatMap(item => {
+        if (item.family !== 'sql' && item.dialect !== 'redis' && item.dialect !== 'kafka') return []
+        return [{ connectionId: item.id, name: item.name, dialect: item.dialect, count: service.templates.libraryCount(item.id, item.dialect), pending: !!service.templates.getTidy(item.id) }]
+      })
+      const message = libraries.length ? `共 ${libraries.length} 个经验库。` : '没有可整理的经验库。'
+      return { message, conclusion: message, value: json({ executionId: id, libraries, help: '请用户选择 connectionId，或全部。选定后可用 cluster 查看结构相同的条目。' }) }
+    })
+  }
+  if (action === 'cluster') {
+    const resolved = bind(args.connectionId)
+    if (!resolved.ok) return json(resolved)
+    const connection = resolved.connection
+    return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
+      title: '分组当前连接的经验，便于整理说明和去重',
+      reason: '为整理经验库列出结构相同的条目。',
+    }, async context => {
+      const id = context.executionId
+      context.markChecked()
+      context.markRunning()
+      const sourceId = connection.dialect
+      const groups = isCommandKnowledge(sourceId)
+        ? service.templates.clusterKnowledge(sourceId, connection.id)
+        : service.templates.clusterPublished(connection.id, sourceId)
+      return { message: `共 ${groups.length} 组经验。`, conclusion: groups.length ? `共 ${groups.length} 组经验。` : '没有可整理的经验。', value: json({ executionId: id, groups }) }
+    })
+  }
+  let connection: Connection | undefined
+  if (args.connectionId) {
+    const resolved = bind(args.connectionId)
+    if (!resolved.ok) return json(resolved)
+    connection = resolved.connection
+  }
+  if (connection && isCommandKnowledge(connection.dialect)) {
+    const sourceId = connection.dialect
+    return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
+      title: args.query ? `检索经验“${clipName(args.query, 24)}”，复用已发布写法` : '检索最近经验，复用已发布写法',
+      reason: '为复用已发布的命令写法。',
+    }, async context => {
+      const id = context.executionId
+      context.markChecked()
+      context.markRunning()
+      const items = service.templates.searchKnowledge(sourceId, connection.id, args.query || '').map(item => ({
+        id: item.id, title: item.title, summary: item.summary, tags: item.tags, sourceId: item.sourceId,
+        operation: item.analysis.operation, risk: item.analysis.risk, version: item.version, archiveGuard: item.archiveGuard,
+      }))
+      return { message: `检索到 ${items.length} 条模板。`, conclusion: items.length ? `检索到 ${items.length} 条模板。` : '没有匹配的经验。', value: json({ executionId: id, items }) }
+    })
+  }
+  const dialect = args.dialect || connection?.dialect
+  return await runLocalAiOperation(executions, execution, session, connection, 'database_templates', {
+    title: args.query ? `检索 SQL 经验“${clipName(args.query, 24)}”，复用已发布写法` : '检索最近 SQL 经验，复用已发布写法',
+    reason: '为复用已发布的查询写法。',
+  }, async context => {
+    const id = context.executionId
+    context.markChecked()
+    context.markRunning()
+    const items = service.templates.search(args.query || '', dialect, connection?.id).map(item => ({
+      id: item.id, title: item.title, summary: item.summary, tags: item.tags, dialect: item.dialect,
+      operation: item.features.operation, tables: item.features.tables, risk: item.features.risk, version: item.version, archiveGuard: item.archiveGuard,
+    }))
+    return { message: `检索到 ${items.length} 条模板。`, conclusion: items.length ? `检索到 ${items.length} 条模板。` : '没有匹配的 SQL 经验。', value: json({ executionId: id, items }) }
+  })
 }

@@ -1,3 +1,4 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import type { SqlClientDescriptor } from './types.ts'
 type SourceConnection = Parameters<SqlClientDescriptor['ownsSchema']>[0]
 
@@ -7,9 +8,7 @@ const listed = (names: string[], value?: string) => value && names.includes(valu
 
 export const oceanbaseMysqlSource: SqlClientDescriptor = Object.freeze({
   // MySQL 模式走同一套 SQL 语义；结构维护在真实实例验证前不开放。
-  supportsStructureMaintenance: false,
-  supportsBatchInsert: true,
-  batchParameterLimit: 65535,
+  ...sqlClientCapabilities('oceanbase-mysql'),
   id: 'oceanbase-mysql', family: 'sql', showsSchemaTree: true, displayName: 'OceanBase MySQL', badge: 'OB', defaultPort: 2881,
   connection: {
     requiresUsername: true, requiresPassword: true,
@@ -22,8 +21,7 @@ export const oceanbaseMysqlSource: SqlClientDescriptor = Object.freeze({
     connectionExtras: (input: Record<string, unknown>) => ({ tenant: String(input.tenant), cluster: String(input.cluster || '') }),
     connectionFingerprintSuffix: (input: { tenant?: string; cluster?: string }) => [String(input.tenant || ''), String(input.cluster || '')],
   },
-  namespaceLabel: '数据库', namespaceCaseInsensitive: false, identifierCase: 'preserve',
-  supportsShowIndex: true, supportsColumnComment: false, inlineColumnComment: true,
+  namespaceLabel: '数据库', namespaceCaseInsensitive: false,
   defaultColumnType: 'VARCHAR(255)', defaultPrimaryKeyType: 'BIGINT', identifierQuote: '`',
   pageClause: (limit: number, offset: number) => `LIMIT ${limit} OFFSET ${offset}`,
   formatterLanguage: 'mysql', supportsQQuote: false, supportsHashComment: true,

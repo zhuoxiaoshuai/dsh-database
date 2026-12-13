@@ -13,7 +13,8 @@ const COLUMNS_SQL = `SELECT c.name AS name, ${COLUMN_TYPE} AS type,
   CAST(CASE WHEN c.is_nullable = 1 THEN 1 ELSE 0 END AS bit) AS nullable,
   dc.definition AS defaultValue,
   CAST(ep.value AS nvarchar(4000)) AS comment,
-  CASE WHEN ic.object_id IS NULL THEN 0 ELSE 1 END AS identity,
+  -- IDENTITY 是 T-SQL 保留字：别名必须加方括号，否则整条字段/索引语句语法错误（Incorrect syntax near the keyword 'identity'）。
+  CASE WHEN ic.object_id IS NULL THEN 0 ELSE 1 END AS [identity],
   c.is_computed AS generated
 FROM sys.columns c
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id

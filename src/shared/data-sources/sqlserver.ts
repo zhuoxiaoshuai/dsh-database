@@ -1,3 +1,4 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import type { SqlClientDescriptor } from './types.ts'
 type SourceConnection = Parameters<SqlClientDescriptor['ownsSchema']>[0]
 
@@ -7,9 +8,7 @@ const systemSchemas = new Set(['sys', 'information_schema', 'guest'])
 const listed = (names: string[], value?: string) => value && names.includes(value.trim()) ? value.trim() : ''
 
 export const sqlserverSource: SqlClientDescriptor = Object.freeze({
-  supportsStructureMaintenance: true,
-  supportsBatchInsert: true,
-  batchParameterLimit: 2000,
+  ...sqlClientCapabilities('sqlserver'),
   id: 'sqlserver', family: 'sql', showsSchemaTree: true, displayName: 'SQL Server', badge: 'MS', defaultPort: 1433,
   connection: {
     requiresUsername: true, requiresPassword: true,
@@ -41,8 +40,7 @@ export const sqlserverSource: SqlClientDescriptor = Object.freeze({
       String(input.trustServerCertificate !== false),
     ],
   },
-  namespaceLabel: 'Schema', namespaceCaseInsensitive: true, identifierCase: 'preserve',
-  supportsShowIndex: true, supportsColumnComment: true, inlineColumnComment: false,
+  namespaceLabel: 'Schema', namespaceCaseInsensitive: true,
   defaultColumnType: 'nvarchar(255)', defaultPrimaryKeyType: 'bigint', identifierQuote: '[]',
   pageClause: (limit: number, offset: number) => `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
   pageClauseNeedsOrder: true, ownerFromSchema: true,

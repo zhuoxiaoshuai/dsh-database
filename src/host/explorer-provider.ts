@@ -7,6 +7,7 @@ export type ExplorerTransport = {
 export type ExplorerProvider<Id extends string = DataSourceId> = {
   id: Id
   readonlyActions?: readonly string[]
+  nativeActions?: readonly string[]
   list(transport: ExplorerTransport, input: ExplorerListInput, signal?: AbortSignal): Promise<ExplorerPage>
   read(transport: ExplorerTransport, input: ExplorerReadInput, signal?: AbortSignal): Promise<unknown>
 }

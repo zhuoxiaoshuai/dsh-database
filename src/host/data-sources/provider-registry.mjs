@@ -1,4 +1,5 @@
 import { isValidSourceRuntime } from './runtime-contract.mjs'
+import { hasStaticSqlCapabilities, sqlDriverCapabilities, sqlProviderCapabilities } from '../../shared/data-sources/sql-capabilities.ts'
 
 const requiredDriverMethods = [
   'openCatalog', 'openQuery', 'openMaintenance', 'destroy', 'cancel', 'probe',
@@ -29,6 +30,10 @@ const SQL_STRUCTURE_HOOKS = {
 const SQL_OPTIONAL_FUNCTIONS = ['columnCapabilities', 'projectColumn', 'validateColumnType']
 const SQL_IDENTIFIER_CASES = new Set(['upper', 'lower', 'preserve'])
 
+function mismatchedCapabilities(actual, expected, keys) {
+  return keys.filter(key => Object.hasOwn(actual, key) !== Object.hasOwn(expected, key) || actual[key] !== expected[key])
+}
+
 function assertSqlDriverContract(provider) {
   const sql = provider.driver?.sql
   if (!sql || typeof sql !== 'object') throw new Error(`SQL 驱动能力不完整：${provider.id}`)
@@ -44,6 +49,12 @@ function assertSqlDriverContract(provider) {
   invalid.push(...SQL_OPTIONAL_FUNCTIONS.filter(hook => sql[hook] !== undefined && typeof sql[hook] !== 'function'))
   if (sql.supportsLobWrite !== undefined && typeof sql.supportsLobWrite !== 'boolean') invalid.push('supportsLobWrite')
   if (sql.supportsBatchInsert !== undefined && typeof sql.supportsBatchInsert !== 'boolean') invalid.push('supportsBatchInsert')
+  if (sql.batchParameterLimit !== undefined && (!Number.isSafeInteger(sql.batchParameterLimit) || sql.batchParameterLimit <= 0)) invalid.push('batchParameterLimit')
+  if (hasStaticSqlCapabilities(provider.id)) {
+    const expected = sqlDriverCapabilities(provider.id)
+    const fields = ['identifierCase', 'supportsBatchInsert', 'batchParameterLimit', 'supportsColumnComment', 'inlineColumnComment']
+    invalid.push(...mismatchedCapabilities(sql, expected, fields).filter(key => !invalid.includes(key)))
+  }
   if (invalid.length) throw new Error(`SQL 驱动能力不完整：${provider.id}（${invalid.join('、')}）`)
 }
 
@@ -72,6 +83,12 @@ export function createDataSourceRegistry(providers) {
     if (!provider.maintenance || maintenanceMethods.some(method => typeof provider.maintenance[method] !== 'function')) throw new Error(`数据源维护能力不完整：${provider.id}`)
     if (!provider.recovery || ['discardOnTimeout', 'isFatalCatalog', 'isFatalQuery'].some(method => typeof provider.recovery[method] !== 'function')) throw new Error(`数据源恢复能力不完整：${provider.id}`)
     assertSqlDriverContract(provider)
+    if (hasStaticSqlCapabilities(provider.id)) {
+      const expected = sqlProviderCapabilities(provider.id)
+      const fields = ['showIndex', 'columnComment', 'dataMaintenance', 'structureMaintenance', 'batchInsert']
+      const invalid = mismatchedCapabilities(provider.capabilities, expected, fields)
+      if (invalid.length) throw new Error(`数据源能力声明不一致：${provider.id}（${invalid.join('、')}）`)
+    }
     registered.set(provider.id, provider)
   }
   return Object.freeze({

@@ -88,23 +88,6 @@ interface WorksetEntriesLike {
   }): () => void
 }
 
-const OWNS_TOOL = (name: string): boolean =>
-  name.startsWith('database_') || name.startsWith('redis_') || name.startsWith('kafka_') || name.startsWith('nacos_')
-
-/** 只声明真正接受 connectionId 的工具：其它工具（status / import）无法按目标核对，硬塞进来会被 guard 误拦。 */
-function worksetTools(ctx: Context): readonly string[] {
-  return ctx.tools.definitions()
-    .filter(tool => OWNS_TOOL(tool.name))
-    // ToolDefinition.parameters 是 JSON Schema：connectionId 在 properties 里，
-    // 不在 parameters 顶层。这里按 schema 判断，避免把能按目标核对的工具全过滤掉。
-    .filter(tool => {
-      const schema = tool.parameters as { properties?: Record<string, unknown> } | undefined
-      return schema?.properties !== undefined
-        && Object.prototype.hasOwnProperty.call(schema.properties, 'connectionId')
-    })
-    .map(tool => tool.name)
-}
-
 /** 数据库业务字段：schema/limit/publish/brief 都对应真实工具参数，不伪造。 */
 export const WORKSET_FIELDS: readonly WorksetFieldLike[] = [
   {
@@ -162,7 +145,7 @@ function registerWorksetEntries(ctx: Context, registration: ReturnType<typeof tr
   const attach = (): void => {
     const entries = ctx.get('worksetEntries', false) as WorksetEntriesLike | undefined
     if (entries === undefined || entries === null || typeof entries.register !== 'function') return
-    const tools = worksetTools(ctx)
+    const tools = registration.worksetTools ?? []
     if (tools.length === 0) return
     dispose?.()
     dispose = entries.register({

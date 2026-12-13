@@ -1,6 +1,7 @@
 // SQLite 驱动：node:sqlite 的 DatabaseSync 是同步 API，无法从 worker 线程内打断，
 // 取消/超时由宿主终止执行进程（runtime.terminateOnCancel）。这里负责连接、目录、查询与写入；
 // 连接级只读锁（credentials.readOnly）决定文件以只读还是可写方式打开。
+import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { formatFetchedValue } from '../../cell-value.mjs'
@@ -16,9 +17,7 @@ const SQLITE_SCHEMA = 'main'
 
 export const sql = Object.freeze({
   id: 'sqlite',
-  supportsBatchInsert: true,
-  batchParameterLimit: 32766,
-  identifierCase: 'preserve',
+  ...sqlDriverCapabilities('sqlite'),
   quote: sqliteQuote,
   bindPlaceholder: () => '?',
   limitClause: (limit, offset = 0) => `LIMIT ${limit} OFFSET ${offset}`,
@@ -34,8 +33,6 @@ export const sql = Object.freeze({
   maxIdentifierBytes: 255,
   escapeLiteral: value => value,
   identityClause: '',
-  inlineColumnComment: false,
-  supportsColumnComment: false,
   createTableSuffix: '',
   renameTable: (target, identifier) => `ALTER TABLE ${target} RENAME TO ${identifier}`,
   // 注释、约束变更与改列都需要重建表；统一给出可读拒绝，而不是让预览抛出未定义行为。

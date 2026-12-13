@@ -1,4 +1,5 @@
+import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { sql as mysqlSql } from '../mysql/driver.mjs'
 
-/** MySQL 兼容模式：除 id 外全部继承 MySQL 的 SQL 钩子，不复制实现。 */
-export const sql = Object.freeze({ ...mysqlSql, id: 'oceanbase-mysql' })
+/** MySQL 兼容模式沿用 MySQL 的 SQL 钩子。 */
+export const sql = Object.freeze({ ...mysqlSql, id: 'oceanbase-mysql', ...sqlDriverCapabilities('oceanbase-mysql') })

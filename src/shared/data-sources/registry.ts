@@ -36,8 +36,9 @@ const workspaceSources = createClientSourceRegistry<DataSourceId, SqlClientDescr
   mysqlSource, oceanbaseMysqlSource, oracleSource, oceanbaseOracleSource, sqliteSource, sqlserverSource, postgresqlSource, redisSource, kafkaSource, nacosSource,
 ], ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis', 'kafka', 'nacos'])
 
-const sqlSourceIds = new Set<string>(workspaceSources.ids().filter(id => workspaceSources.get(id).family === 'sql'))
 export const supportedAllDataSources = Object.freeze(workspaceSources.ids())
+export const supportedSqlDataSources = Object.freeze(supportedAllDataSources.filter((id): id is SqlDataSourceId => workspaceSources.get(id).family === 'sql'))
+const sqlSourceIds = new Set<string>(supportedSqlDataSources)
 export function clientWorkspaceDescriptor(id: DataSourceId): SqlClientDescriptor | RedisClientDescriptor | KafkaClientDescriptor | NacosClientDescriptor {
   return workspaceSources.get(id)
 }

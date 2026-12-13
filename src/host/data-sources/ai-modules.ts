@@ -1,5 +1,5 @@
 import type { DataSourceId } from '../../shared/data-sources/types.ts'
-import { supportedAllDataSources } from '../../shared/data-sources/registry.ts'
+import { clientWorkspaceDescriptor, supportedAllDataSources, supportedSqlDataSources } from '../../shared/data-sources/registry.ts'
 import { sqlAi } from './sql-ai.ts'
 import { registerRedisAiTools } from '../redis-ai-tools.ts'
 import { registerKafkaAiTools } from './kafka/ai-tools.ts'
@@ -17,13 +17,7 @@ export interface SourceAiModule {
 }
 
 const entries: readonly SourceAiModule[] = [
-  { sourceId: 'mysql', ...sqlAi },
-  { sourceId: 'oceanbase-mysql', ...sqlAi },
-  { sourceId: 'oracle', ...sqlAi },
-  { sourceId: 'oceanbase-oracle', ...sqlAi },
-  { sourceId: 'sqlite', ...sqlAi },
-  { sourceId: 'sqlserver', ...sqlAi },
-  { sourceId: 'postgresql', ...sqlAi },
+  ...supportedSqlDataSources.map(sourceId => ({ sourceId, ...sqlAi })),
   { sourceId: 'redis', key: 'redis', register: registerRedisAiTools },
   { sourceId: 'kafka', key: 'kafka', register: registerKafkaAiTools },
   { sourceId: 'nacos', key: 'nacos', register: registerNacosAiTools },
@@ -35,6 +29,9 @@ export function createSourceAiRegistry(modules: readonly SourceAiModule[]) {
   for (const module of modules) {
     if (!module || !supportedAllDataSources.includes(module.sourceId) || byId.has(module.sourceId)
       || !module.key || typeof module.register !== 'function') throw new Error(`Host AI 数据源模块不完整或重复：${String(module?.sourceId)}`)
+    if ((clientWorkspaceDescriptor(module.sourceId).family === 'sql') !== (module.key === sqlAi.key)) {
+      throw new Error(`Host AI 数据源工具组与方言不匹配：${module.sourceId}`)
+    }
     byId.set(module.sourceId, module)
   }
   for (const id of supportedAllDataSources) if (!byId.has(id)) throw new Error(`缺少 Host AI 数据源模块：${id}`)

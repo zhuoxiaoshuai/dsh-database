@@ -1,3 +1,4 @@
+import { sqlProviderCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { postgresqlDialect } from './driver.mjs'
 import * as connection from './connection.mjs'
 import * as catalog from './catalog.mjs'
@@ -19,7 +20,7 @@ const isFatalCatalog = error => !error?.cancelled && isLost(error)
 export const postgresqlProvider = Object.freeze({
   id: 'postgresql', family: 'sql',
   runtime: postgresqlRuntime,
-  capabilities: Object.freeze({ showIndex: false, showStatement: false, columnComment: true, dataMaintenance: true, structureMaintenance: true, batchInsert: true }),
+  capabilities: Object.freeze({ ...sqlProviderCapabilities('postgresql'), showStatement: false }),
   connection,
   driver: postgresqlDialect,
   catalog,

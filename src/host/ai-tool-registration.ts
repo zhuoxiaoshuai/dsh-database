@@ -28,26 +28,39 @@ function withPresentation(output: unknown): Record<string, unknown> {
   return { ...base, presentationMeta: aiResultMeta }
 }
 
+type Dispatch = (args: Record<string, unknown>) => Promise<unknown>
+
 /** All source adapters pass through one Host-owned routing layer. It resolves the connection target and ensures login; AI calls are allowed by default. */
 export function aiToolRegistration(register:(tool:unknown)=>void,service:ConnectionService,validOwner:(owner:string)=>boolean) {
-  // 成功统一补截断信号，失败统一转信封；各家族原有字段保持不动。
-  const settle=(tool:Tool,run:(args:Record<string,unknown>,execution:ToolExecution)=>Promise<unknown>)=>({
+  /**
+   * 成功统一补截断信号，失败统一转信封；各家族原有字段保持不动。
+   *
+   * 回执与失败信封里用的 args 必须是**派发时**的 args（连接型工具已被注入解析后的
+   * connectionId/generation）。v1 用的是调用方原始参数，于是回执给出的 next 建议只有
+   * kind/schema，照抄就会重新按「最近活跃」选连接，把 A 上的结构建议落到 B 上。
+   */
+  const settle=(tool:Tool,run:(args:Record<string,unknown>,execution:ToolExecution,dispatch:Dispatch)=>Promise<unknown>)=>({
     ...tool,
     // 24 个工具都在这一层收口：投影只加在最外侧，工具体不用逐个改。
     output: withPresentation(tool.output),
     presentResult: aiResultView,
     execute:async(args:Record<string,unknown>,execution:ToolExecution)=>{
-      try{return aiToolResult(tool.name,args,await run(args,execution))}
-      // 透传 args：next 建议要能用上 schema / sql，才能指向「去读这张表的结构」。
-      catch(error){return aiToolFailure(tool.name,error,args)}
+      let effective=args
+      const dispatch:Dispatch=(next)=>{effective=next;return tool.execute(next,execution)}
+      try{
+        // 必须先 await 再读 effective：参数求值顺序是从左到右，先读会拿到未注入目标的原始 args。
+        const value=await run(args,execution,dispatch)
+        return aiToolResult(tool.name,effective,value)
+      }
+      catch(error){return aiToolFailure(tool.name,error,effective)}
     },
   })
   return (raw:unknown, route:AiToolRoute)=>{
     if(!route || !['local','connection'].includes(route.kind) || route.kind==='connection' && !['sql','redis','kafka','nacos'].includes(route.family))throw new Error('AI工具缺少可信访问元数据。')
     const tool=raw as Tool
-    if(route.kind==='local'){register(settle(tool,(args,execution)=>tool.execute(args,execution)));return}
-    register(settle(tool,async(args,execution)=>{
-      if(route.requiresConnection && !route.requiresConnection(args))return tool.execute(args,execution)
+    if(route.kind==='local'){register(settle(tool,(args,_execution,dispatch)=>dispatch(args)));return}
+    register(settle(tool,async(args,execution,dispatch)=>{
+      if(route.requiresConnection && !route.requiresConnection(args))return dispatch(args)
       toolOwner(execution,validOwner)
       const family=route.family
       // 路由只需要身份与运行态：refs() 不读 layout、不读执行记录。
@@ -61,7 +74,7 @@ export function aiToolRegistration(register:(tool:unknown)=>void,service:Connect
       const current=(service.refs ? service.refs() : service.list()).find(c=>c.id===connection.id)
       // 只有一开始就在线的连接才要求 generation 不变；离线重连本来就会换 generation。
       if(!current||(connection.live&&connection.generation!==current.generation))throw Object.assign(new Error('连接已变化，操作未派发。'),{effect:'none',phase:'check'})
-      return tool.execute({...args,connectionId:current.id,generation:current.generation},execution)
+      return dispatch({...args,connectionId:current.id,generation:current.generation})
     }))
   }
 }

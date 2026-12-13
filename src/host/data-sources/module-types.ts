@@ -1,4 +1,5 @@
 import type { DataSourceId } from '../../shared/data-sources/types.ts'
+import type { ExecutionDocument } from '../../shared/execution-document.ts'
 import type { Connection, SourceConnectionInput, SourceConnectionSettings } from '../../shared/workbench.ts'
 import type { ExplorerProvider } from '../explorer-provider.ts'
 import type { ExecutionStore } from '../execution-store.ts'
@@ -46,7 +47,7 @@ export type SourceNativeDispatch = (
   operation: string,
   input: Record<string, unknown>,
   signal?: AbortSignal,
-  hooks?: { onDispatched?(): void },
+  hooks?: { beforeDispatch?(): void; onDispatched?(): void },
 ) => Promise<Record<string, unknown>>
 
 export interface SourceNativeRequest {
@@ -61,6 +62,7 @@ export interface SourceNativeRequest {
   rootCallId?: string
   /** 每次取用前后都要复核连接仍在同一 generation。 */
   validate(): void
+  readDocument(): ExecutionDocument
   dispatch: SourceNativeDispatch
 }
 
@@ -72,6 +74,7 @@ export interface SourceNativePort {
 export interface SourceNativeTargetRequest {
   /** 只有 AI 执行携带会话归属。 */
   owner?: string
+  sourceId?: DataSourceId
   connectionId: string
   generation: unknown
   action: string

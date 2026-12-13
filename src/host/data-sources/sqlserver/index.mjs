@@ -1,3 +1,4 @@
+import { sqlProviderCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { sqlserverDialect } from './driver.mjs'
 import * as connection from './connection.mjs'
 import * as catalog from './catalog.mjs'
@@ -16,7 +17,7 @@ const isFatalCatalog = error => !error?.cancelled && LOST.test(`${error?.code ||
 export const sqlserverProvider = Object.freeze({
   id: 'sqlserver', family: 'sql',
   runtime: sqlserverRuntime,
-  capabilities: Object.freeze({ showIndex: true, showStatement: true, columnComment: true, dataMaintenance: true, structureMaintenance: true, batchInsert: true }),
+  capabilities: Object.freeze({ ...sqlProviderCapabilities('sqlserver'), showStatement: true }),
   connection,
   driver: sqlserverDialect,
   catalog,

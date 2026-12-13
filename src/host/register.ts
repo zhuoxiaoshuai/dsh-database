@@ -40,6 +40,8 @@ export interface DatabaseRegistration {
   storageDegraded(): boolean
   /** 工作集目标快照；每次调用现取，连接增删后不用重启。 */
   targets?(): readonly DatabaseTarget[]
+  /** 已注册且接受 connectionId 的插件工具。 */
+  worksetTools?: readonly string[]
   dispose(): Promise<void>
 }
 
@@ -176,6 +178,7 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
   let stopRemoved = () => {}
   // 捕获每个工具的 disposer：注册中途失败回滚或插件释放时逐一卸载，避免悬空工具指向已释放服务。
   const toolDisposers: Array<() => void> = []
+  const worksetTools: string[] = []
   const unregisterTools = (): void => { for (const dispose of toolDisposers.splice(0)) { try { dispose() } catch { /* 宿主可能已随 ctx 卸载 */ } } }
   const disposeStep = async (label: string, run: () => unknown): Promise<void> => {
     try { await run() }
@@ -462,7 +465,16 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
     })
     const gatedContext={
       defineTool,
-      tools:{register:aiToolRegistration(tool=>{const dispose=ctx.tools.register(tool as ToolDefinition);toolDisposers.push(dispose);return dispose},service,liveOwner)},
+      tools: { register: aiToolRegistration(tool => {
+        const definition = tool as ToolDefinition
+        const dispose = ctx.tools.register(definition)
+        toolDisposers.push(dispose)
+        const schema = definition.parameters as { properties?: Record<string, unknown> } | undefined
+        if (schema?.properties !== undefined && Object.prototype.hasOwnProperty.call(schema.properties, 'connectionId')) {
+          worksetTools.push(definition.name)
+        }
+        return dispose
+      }, service, liveOwner) },
       audit,
       // 开关关闭时工厂返回 undefined：24 个工具的写入路径保持原样。
       writeApproval: (execution: Parameters<typeof createWriteApprover>[1]) => createWriteApprover(ctx, execution, { enabled: confirmSitWrites, toolName: 'database_execute_sql', audit, source: 'sql' }),
@@ -499,6 +511,7 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
   }
   return {
     available: true,
+    worksetTools,
     storageDegraded: () => executions.storageDegraded || service.storageDegraded,
     targets: () => {
       try {

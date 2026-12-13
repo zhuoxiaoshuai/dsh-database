@@ -1,3 +1,4 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import type { SqlClientDescriptor } from './types.ts'
 type SourceConnection = Parameters<SqlClientDescriptor['ownsSchema']>[0]
 
@@ -8,7 +9,7 @@ const listed = (names: string[], value?: string) => {
 }
 
 export const oracleSource: SqlClientDescriptor = Object.freeze({
-  supportsStructureMaintenance: true,
+  ...sqlClientCapabilities('oracle'),
   id: 'oracle', family: 'sql', showsSchemaTree: true, displayName: 'Oracle', badge: 'O', defaultPort: 1521,
   connection: {
     requiresUsername: true, requiresPassword: true,
@@ -24,8 +25,7 @@ export const oracleSource: SqlClientDescriptor = Object.freeze({
     },
     connectionFingerprintSuffix: (input: { oracleMode?: string;oracleDriverMode?: string;oracleClientPath?:string }) => [input.oracleMode === 'sid' ? 'sid' : 'service',input.oracleDriverMode || 'thin',input.oracleDriverMode==='thick'?input.oracleClientPath || '':''],
   },
-  namespaceLabel: 'Schema', namespaceCaseInsensitive: true, identifierCase: 'upper',
-  supportsShowIndex: false, supportsColumnComment: true, inlineColumnComment: false,
+  namespaceLabel: 'Schema', namespaceCaseInsensitive: true,
   defaultColumnType: 'VARCHAR2(255)', defaultPrimaryKeyType: 'NUMBER(19)', identifierQuote: '"',
   pageClause: (limit: number, offset: number) => `OFFSET ${offset} ROWS FETCH FIRST ${limit} ROWS ONLY`,
   formatterLanguage: 'plsql', supportsQQuote: true, supportsHashComment: false,

@@ -1,3 +1,4 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import type { SqlClientDescriptor } from './types.ts'
 type SourceConnection = Parameters<SqlClientDescriptor['ownsSchema']>[0]
 
@@ -6,13 +7,10 @@ const alwaysVisible = new Set(['mysql', 'information_schema', 'performance_schem
 const listed = (names: string[], value?: string) => value && names.includes(value.trim()) ? value.trim() : ''
 
 export const mysqlSource: SqlClientDescriptor = Object.freeze({
-  supportsStructureMaintenance: true,
-  supportsBatchInsert: true,
-  batchParameterLimit: 65535,
+  ...sqlClientCapabilities('mysql'),
   id: 'mysql', family: 'sql', showsSchemaTree: true, displayName: 'MySQL', badge: 'M', defaultPort: 3306,
   connection: { requiresUsername: true, requiresPassword: true, validateConnectionTarget() {}, connectionExtras: () => ({}), connectionFingerprintSuffix: () => [] },
-  namespaceLabel: '数据库', namespaceCaseInsensitive: false, identifierCase: 'preserve',
-  supportsShowIndex: true, supportsColumnComment: false, inlineColumnComment: true,
+  namespaceLabel: '数据库', namespaceCaseInsensitive: false,
   defaultColumnType: 'VARCHAR(255)', defaultPrimaryKeyType: 'BIGINT', identifierQuote: '`',
   pageClause: (limit: number, offset: number) => `LIMIT ${limit} OFFSET ${offset}`,
   formatterLanguage: 'mysql', supportsQQuote: false, supportsHashComment: true,

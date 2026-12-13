@@ -1,3 +1,4 @@
+import { sqlClientCapabilities } from './sql-capabilities.ts'
 import type { SqlClientDescriptor } from './types.ts'
 type SourceConnection = Parameters<SqlClientDescriptor['ownsSchema']>[0]
 
@@ -6,9 +7,7 @@ const SQLITE_SCHEMA = 'main'
 
 export const sqliteSource: SqlClientDescriptor = Object.freeze({
   // 人工结构维护开放（建表/删表/字段/索引）；改列与约束需要重建表，入口在 UI 隐藏。
-  supportsStructureMaintenance: true,
-  supportsBatchInsert: true,
-  batchParameterLimit: 32766,
+  ...sqlClientCapabilities('sqlite'),
   supportsTableComment: false, supportsConstraints: false, supportsAlterColumn: false,
   id: 'sqlite', family: 'sql', showsSchemaTree: true, displayName: 'SQLite', badge: 'S', defaultPort: 0,
   connection: {
@@ -20,8 +19,7 @@ export const sqliteSource: SqlClientDescriptor = Object.freeze({
     connectionExtras: (input: Record<string, unknown>) => ({ filePath: typeof input.filePath === 'string' ? input.filePath.trim() : '' }),
     connectionFingerprintSuffix: (input: { filePath?: string }) => (input.filePath ? [String(input.filePath)] : []),
   },
-  namespaceLabel: '数据库', namespaceCaseInsensitive: false, identifierCase: 'preserve',
-  supportsShowIndex: true, supportsColumnComment: false, inlineColumnComment: false,
+  namespaceLabel: '数据库', namespaceCaseInsensitive: false,
   defaultColumnType: 'TEXT', defaultPrimaryKeyType: 'INTEGER', identifierQuote: '"',
   pageClause: (limit: number, offset: number) => `LIMIT ${limit} OFFSET ${offset}`,
   formatterLanguage: 'mysql', supportsQQuote: false, supportsHashComment: false,

@@ -1,3 +1,4 @@
+import { sqlProviderCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { mysqlDialect } from './driver.mjs'
 import * as connection from './connection.mjs'
 import * as catalog from './catalog.mjs'
@@ -20,7 +21,7 @@ const isFatalCatalog = error => !error?.cancelled && isLost(error)
 export const mysqlProvider = Object.freeze({
   id: 'mysql', family: 'sql',
   runtime: mysqlRuntime,
-  capabilities: Object.freeze({ showIndex: true, showStatement: true, columnComment: false, dataMaintenance: true, structureMaintenance: true, batchInsert: true }),
+  capabilities: Object.freeze({ ...sqlProviderCapabilities('mysql'), showStatement: true }),
   connection,
   driver: mysqlDialect,
   catalog,

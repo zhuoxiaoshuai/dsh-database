@@ -1,3 +1,4 @@
+import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { formatFetchedValue } from '../../cell-value.mjs'
 import { appendManualRow, MANUAL_READ_MAX_BYTES, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
@@ -99,17 +100,13 @@ function isSingleRead(statement) {
 
 export const sql = Object.freeze({
   id: 'sqlserver',
-  supportsBatchInsert: true,
-  batchParameterLimit: 2000,
-  identifierCase: 'preserve',
+  ...sqlDriverCapabilities('sqlserver'),
   quote: sqlserverQuote,
   bindPlaceholder: position => '@p' + position,
   limitClause: (limit, offset = 0) => `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
   equality: (left, placeholder) => `${left} = ${placeholder}`,
   columnTypePattern: /^(?:BIGINT|INT|SMALLINT|TINYINT|BIT|DECIMAL(?:\(\d{1,2}(?:,\d{1,2})?\))?|NUMERIC(?:\(\d{1,2}(?:,\d{1,2})?\))?|MONEY|SMALLMONEY|FLOAT(?:\(\d{1,2}\))?|REAL|DATE|TIME(?:\(\d\))?|DATETIME|DATETIME2(?:\(\d\))?|DATETIMEOFFSET(?:\(\d\))?|SMALLDATETIME|CHAR(?:\(\d{1,4}\))?|VARCHAR(?:\(\d{1,4}\)|\(MAX\))?|NCHAR(?:\(\d{1,4}\))?|NVARCHAR(?:\(\d{1,4}\)|\(MAX\))?|TEXT|NTEXT|BINARY(?:\(\d{1,4}\))?|VARBINARY(?:\(\d{1,4}\)|\(MAX\))?|IMAGE|UNIQUEIDENTIFIER|XML|SQL_VARIANT|ROWVERSION|TIMESTAMP)$/i,
   identityClause: ' IDENTITY(1,1)',
-  inlineColumnComment: false,
-  supportsColumnComment: true,
   writableObjectStatement: (schema, name) => ({
     sql: `SELECT o.type AS type FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
 WHERE s.name = @p1 AND o.name = @p2 AND o.is_ms_shipped = 0`,

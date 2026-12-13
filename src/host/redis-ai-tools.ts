@@ -3,32 +3,8 @@ import type { AiToolContext } from './ai-tool-registration.ts'
 import {toolOwner, type ToolExecution} from './ai-tool-context.ts'
 import type { RedisAiPort } from './ai-service-ports.ts'
 import type { ExecutionStore } from './execution-store.ts'
-import { authorizeRedisCommand } from './redis-policy.ts'
-import { nativeErrorText } from './connect-error.mjs'
 import { resolveAiConnection } from './ai-connection-resolve.ts'
-import { displayBytes, isBytesString } from '../shared/redis-bytes.ts'
-import { appendAudit, type AuditEvent } from './audit-log.ts'
-
-/** 取命令第一个 token 作为语句类型；绝不把完整命令或参数写进审计。 */
-function redisCommandName(command: unknown): string | undefined {
-  const name = String(command || '').trim().split(/\s+/, 1)[0]?.toUpperCase()
-  return name ? name : undefined
-}
-
-/** Key 在 host 内部是 latin1 字节串；给模型看的一律转成 \xNN 展示串，便于其原样回传。 */
-function readableKeys(value: unknown): unknown {
-  if (!value || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map(readableKeys)
-  const record = value as Record<string, unknown>
-  const next: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(record)) {
-    if ((key === 'keys' && Array.isArray(item))) next[key] = item.map(name => typeof name === 'string' ? displayBytes(name) : name)
-    else if (key === 'key' && typeof item === 'string') next[key] = isBytesString(item) ? displayBytes(item) : item
-    else next[key] = readableKeys(item)
-  }
-  return next
-}
-
+import { runRedisAiOperation, type RedisAiOperation } from './data-sources/redis/ai-actions.ts'
 
 export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _executions: ExecutionStore, validOwner: (id: string) => boolean): void {
   const owner = (execution:ToolExecution) => toolOwner(execution,validOwner)
@@ -43,67 +19,12 @@ export function registerRedisAiTools(ctx: AiToolContext, service: RedisAiPort, _
     connectionId: { type: 'string' as const, description: '来自 redis_status.connections。唯一已登录连接可省略。' },
     generation: { type: 'string' as const, description: '来自 redis_status.connections。省略则用当前 generation。' },
   }
-  const run = async (operation: 'redis_keys' | 'redis_value' | 'redis_execute', args: Record<string, unknown>, execution: ToolExecution, input: Record<string, unknown>) => {
+  const run = async (operation: RedisAiOperation, args: Record<string, unknown>, execution: ToolExecution, input: Record<string, unknown>) => {
     const session = owner(execution)
     const resolved = selected(args.connectionId, args.generation)
     if (!resolved.ok) return JSON.stringify(resolved)
-    const connection = resolved.connection
-    const document = service.getExecutionDocument(connection.id)
-    if (document.controller !== 'ai') throw new Error('用户已接管 AI Query，无法继续操作 Redis。')
-    if (operation === 'redis_execute' && connection.readOnly === true) throw new Error('该连接已开启只读锁，不能执行 Redis 命令。')
-    if (operation === 'redis_execute' && connection.environment !== 'sit') throw new Error('UAT／PVT 的 AI 不开放任意 Redis 命令。')
-    if (operation === 'redis_execute') {
-      const commandName = redisCommandName(input.command)
-      // 开关关闭时工厂返回 undefined，行为与以前一致。
-      const confirmWrite = ctx.writeApproval?.(execution)
-      if (confirmWrite) {
-        await confirmWrite({
-          action: '执行 Redis 命令',
-          target: `SIT · ${String((connection as { name?: string }).name ?? connection.id)}`,
-          detail: String(input.command || '').replace(/\s+/g, ' ').slice(0, 160),
-          source: 'redis',
-        })
-      }
-      authorizeRedisCommand(String(input.command || ''))
-      const published = service.updateExecutionDocument(connection.id, String(input.command || ''), 'ai', document.revision, connection.generation)
-      try {
-        const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: published.text, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, context: published.context, options: { type: 'tool' } })
-        appendAudit(ctx.audit, {
-          kind: 'write-allowed',
-          source: 'redis',
-          action: '执行 Redis 命令',
-          outcome: 'allowed',
-          connectionId: connection.id,
-          connectionName: connection.name,
-          environment: connection.environment,
-          sessionId: session,
-          ...(commandName ? { statementKind: commandName } : {}),
-        } satisfies AuditEvent)
-        return JSON.stringify(result)
-      } catch (error) {
-        appendAudit(ctx.audit, {
-          kind: 'write-error',
-          source: 'redis',
-          action: '执行 Redis 命令',
-          outcome: 'failed',
-          connectionId: connection.id,
-          connectionName: connection.name,
-          environment: connection.environment,
-          sessionId: session,
-          ...(commandName ? { statementKind: commandName } : {}),
-          errorCode: 'redis-execute-failed',
-        } satisfies AuditEvent)
-        if (error instanceof Error) throw error
-        throw new Error(nativeErrorText(error, 'Redis 命令失败。'))
-      }
-    }
-    try {
-      return JSON.stringify(readableKeys(await service.executeRedisReadTool(session, connection.id, connection.generation, operation, input,
-        execution.signal, execution.callId, execution.rootCallId)))
-    } catch (error) {
-      if (error instanceof Error) throw error
-      throw new Error(nativeErrorText(error, 'Redis 操作失败。'))
-    }
+    // 执行体与 v2 公共工具共用：控制权、只读锁、环境分级、审批、审计、展示往返都在那里。
+    return JSON.stringify(await runRedisAiOperation({ ctx, service, execution, session, connection: resolved.connection, operation, args: input }))
   }
 
   ctx.tools.register(defineTool({

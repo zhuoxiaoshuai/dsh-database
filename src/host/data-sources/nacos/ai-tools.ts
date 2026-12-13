@@ -4,15 +4,9 @@ import type { NacosAiPort } from '../../ai-service-ports.ts'
 import type { ExecutionStore } from '../../execution-store.ts'
 import { toolOwner, type ToolExecution } from '../../ai-tool-context.ts'
 import { resolveAiConnection } from '../../ai-connection-resolve.ts'
+import { runNacosAiOperation } from './ai-actions.ts'
 import {nacosConfigTypeValues} from '../../../shared/nacos-config-types.mjs'
-import { appendAudit, type AuditEvent } from '../../audit-log.ts'
 
-/** 只拼接定位字段，配置正文绝不进入审计。 */
-function nacosTarget(input: Record<string, unknown>): string | undefined {
-  const parts = [input.dataId, input.group, input.namespaceId]
-    .filter(value => typeof value === 'string' && value !== '')
-  return parts.length > 0 ? parts.join(' / ') : undefined
-}
 const output = {schema: {type: 'string' as const}, render: (_: unknown, value: string) => [{type: 'text' as const, text: value}]}
 const string = (description = '') => ({type: 'string' as const, required: true as const, description})
 const handle = {
@@ -29,45 +23,8 @@ export function registerNacosAiTools(ctx: AiToolContext, service: NacosAiPort, _
       generation: args.generation,
     })
     if (!resolved.ok) return JSON.stringify(resolved)
-    const connection = resolved.connection
-    // 只读锁优先于环境分级：写入工具在改文档或下发前直接拒绝，读取工具不受影响。
-    if ((operation === 'nacos-write' || operation === 'nacos-instance-write') && connection.readOnly === true) throw new Error('该连接已开启只读锁，不能执行 Nacos 写操作。')
-    const kind = typeof input.kind === 'string' ? input.kind : (operation === 'nacos-instance-write' ? 'instance' : 'write')
-    // preview 只生成差异不落盘：只有 publish/delete 与实例上下线才进审计。
-    const auditedWrite = (operation === 'nacos-write' || operation === 'nacos-instance-write') && kind !== 'preview'
-    // 开关关闭时工厂返回 undefined，行为与以前一致；只拦真正的写入，preview 不打扰。
-    if (operation === 'nacos-write') {
-      const confirmWrite = ctx.writeApproval?.(execution)
-      if (confirmWrite) {
-        await confirmWrite({
-          action: `写入 Nacos 配置（${kind}）`,
-          target: `SIT · ${String((connection as { name?: string }).name ?? connection.id)}`,
-          detail: [input.dataId, input.group, input.namespace].filter(value => typeof value === 'string' && value).join(' / '),
-          source: 'nacos',
-        })
-      }
-    }
-    const auditEvent = (): Omit<AuditEvent, 'kind' | 'outcome'> => {
-      const target = nacosTarget(input)
-      return {
-        source: 'nacos',
-        action: operation === 'nacos-instance-write' ? 'Nacos 实例上下线' : `写入 Nacos 配置（${kind}）`,
-        connectionId: connection.id,
-        connectionName: connection.name,
-        environment: connection.environment,
-        statementKind: kind,
-        ...(target ? { target } : {}),
-      } satisfies Omit<AuditEvent, 'kind' | 'outcome'>
-    }
-    let payload: unknown
-    try {
-      payload = await service.sourceNative({ owner, connectionId: connection.id, generation: connection.generation, action: operation, input, actor: 'ai', signal: execution.signal, callId: execution.callId, rootCallId: execution.rootCallId })
-    } catch (error) {
-      if (auditedWrite) appendAudit(ctx.audit, { ...auditEvent(), kind: 'write-error', outcome: 'failed', errorCode: 'nacos-write-failed' })
-      throw error
-    }
-    if (auditedWrite) appendAudit(ctx.audit, { ...auditEvent(), kind: 'write-allowed', outcome: 'allowed' })
-    return JSON.stringify(payload)
+    // 执行体与 v2 公共工具共用：只读锁、写审批、审计都在那里。
+    return JSON.stringify(await runNacosAiOperation({ ctx, service, execution, session: owner, connection: resolved.connection, operation, args: input }))
   }
   ctx.tools.register(defineTool({name: 'nacos_status', description: '先调本工具取 connectionId。配置中心用 nacos_*。', parameters: {}, output,
     isConcurrencySafe: () => true,

@@ -1,3 +1,4 @@
+import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { canonicalizeOracleTemporal, classifyOracleTemporal, oracleTemporalExpression } from '../../../shared/oracle-temporal.mjs'
 import { ORACLE_MAX_IDENTIFIER_BYTES, oracleLimitClause, oracleQuote, oracleWritableObjectStatement } from '../oracle/sql-shared.mjs'
 export function columnCapabilities(column={}) {
@@ -12,7 +13,7 @@ function bindValue(column,value,placeholder) {
   return temporal?{value:canonicalizeOracleTemporal(column,value),expression:oracleTemporalExpression(temporal,placeholder)}:{value,expression:placeholder}
 }
 export const sql=Object.freeze({
-  id:'oceanbase-oracle',supportsBatchInsert:false,identifierCase:'upper',quote:oracleQuote,bindPlaceholder:()=>'?',supportsLobWrite:false,columnCapabilities,
+  id:'oceanbase-oracle', ...sqlDriverCapabilities('oceanbase-oracle'), quote:oracleQuote,bindPlaceholder:()=>'?',supportsLobWrite:false,columnCapabilities,
   limitClause: oracleLimitClause,
   equality:(left,placeholder)=>`${left}=${placeholder}`,
   writableObjectStatement: oracleWritableObjectStatement,

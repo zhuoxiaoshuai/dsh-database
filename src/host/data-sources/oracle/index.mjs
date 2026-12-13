@@ -1,3 +1,4 @@
+import { sqlProviderCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { oracleDialect } from './driver.mjs'
 import * as connection from './connection.mjs'
 import * as catalog from './catalog.mjs'
@@ -19,7 +20,7 @@ const isFatalCatalog = error => {
 export const oracleProvider = Object.freeze({
   id: 'oracle', family: 'sql',
   runtime: oracleRuntime,
-  capabilities: Object.freeze({ showIndex: false, showStatement: false, columnComment: true, dataMaintenance: true, structureMaintenance: true }),
+  capabilities: Object.freeze({ ...sqlProviderCapabilities('oracle'), showStatement: false }),
   connection,
   driver: oracleDialect,
   catalog,

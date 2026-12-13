@@ -24,6 +24,9 @@ export function createHostModuleRegistry(entries: readonly HostSourceModule[], e
       || typeof module.connection?.normalizeStoredSettings !== 'function'
       || (module.execution !== undefined && !['sql','command'].includes(module.runtime.documentKind || ''))
       || (module.explorer !== undefined && (typeof module.explorer.list !== 'function' || typeof module.explorer.read !== 'function'))
+      || (module.native !== undefined && typeof module.native !== 'function')
+      || (module.explorer?.nativeActions !== undefined && (!module.native || !Array.isArray(module.explorer.nativeActions)
+        || module.explorer.nativeActions.some(action => !module.runtime.actions.includes(action))))
       || (module.knowledge !== undefined && typeof module.knowledge.dispatch !== 'function')
       || (module.execution !== undefined && (module.execution.mode !== 'standard-text' || typeof module.execution.prepareText !== 'function'
       || typeof module.execution.normalizeContext !== 'function' || typeof module.execution.authorize !== 'function'))) throw new Error(`Host 数据源模块不完整或重复：${String(module?.id)}`)
