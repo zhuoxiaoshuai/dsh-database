@@ -1,16 +1,17 @@
 import {ResourceReadState} from './workspace/parts/feedback/resource-read-state.tsx'
 import {ResourceHeading} from './workspace/parts/layout/resource-list.tsx'
-import {ResourceActions} from './workspace/parts/controls/resource-actions.tsx'
-import {ResourceFilter,ResourceFilters} from './workspace/parts/layout/resource-filters.tsx'
 import {useWorkspaceMemory,useWorkspaceUsage,useWorkspaceVisible} from './workspace/parts/retained-workspace.tsx'
 import {MenuSurface} from './workspace/parts/overlay/menu.tsx'
 import type {MenuAnchor} from './workspace/parts/overlay/floating-surface.tsx'
 import {copyText} from './workspace/parts/feedback/clipboard.ts'
+import {Copy, Hash, KeyRound, RefreshCw, Table2} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ResourceError } from './workspace/parts/feedback/resource-error.tsx'
 import { isBinaryCell, type DataGridHandle } from './data-grid.tsx'
 import { UnknownGridNotice } from './sql/unknown-grid-notice.tsx'
-import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
+import { QueryResultFrame } from './workspace/parts/layout/query-result-frame.tsx'
+import { ObjectFilterBar, type ObjectFilterColumn } from './object-filter-bar.tsx'
+import { filterableColumns, toBrowseFilters, type BrowseFilter, type ObjectFilterCondition } from '../shared/object-filters.ts'
 import { QueryResultGrid } from './query-result-grid.tsx'
 import { ResultRowDeleteButton } from './row-delete-button.tsx'
 import { ConfirmWriteDialog } from './confirm-write-dialog.tsx'
@@ -34,10 +35,11 @@ import { DEFAULT_QUERY_PAGE_SIZE } from '../shared/limits.ts'
 import { useNavigationGuard } from './workspace/parts/navigation-guard.ts'
 import { useWorkbenchConfirm } from './workspace/parts/overlay/confirm.tsx'
 
-export const objectWorkspaceMemoryKey = (schema: string, table: string) => 'object:' + JSON.stringify([schema, table])
+/** 对象页的页签内记忆（子页签、面板尺寸）按「连接 + 库 + 表」分区：不同连接的同名表不能共用一份。 */
+export const objectWorkspaceMemoryKey = (connectionId: string, schema: string, table: string) => 'object:' + JSON.stringify([connectionId, schema, table])
 
-/** 对象页子页签：数据 / 字段 / 索引 / 结构（字段+主键+索引合到一屏，表右键「查看表结构」直达）。 */
-export type ObjectSub = 'data' | 'columns' | 'indexes' | 'structure'
+/** 对象页子页签：数据 / 字段 / 索引。表结构的维护入口在字段页卡头，不再单独占一个页签。 */
+export type ObjectSub = 'data' | 'columns' | 'indexes'
 
 export function ObjectWorkspace({
   bridge, connection, schema, table, isView, sub, cache, active = true, onSub, onStatus, onDirty, navigationId,
@@ -56,9 +58,11 @@ export function ObjectWorkspace({
   navigationId?: string
 }) {
   const workspaceVisible=useWorkspaceVisible();active=active&&workspaceVisible
-  const memory=useWorkspaceMemory<{identity:string}>(objectWorkspaceMemoryKey(schema, table))
-  const [filter, setFilter] = useState('')
-  const [applied, setApplied] = useState({ filter: '', sortField: '', sortOrder: null as 'ASC' | 'DESC' | null, page: 1 })
+  const memory=useWorkspaceMemory<{identity:string}>(objectWorkspaceMemoryKey(connection.id, schema, table))
+  const [conditions, setConditions] = useState<ObjectFilterCondition[]>([])
+  const [sqlMode, setSqlMode] = useState(false)
+  const [filterSqlDraft, setFilterSqlDraft] = useState('')
+  const [applied, setApplied] = useState({ filters: [] as BrowseFilter[], filterSql: '', sortField: '', sortOrder: null as 'ASC' | 'DESC' | null, page: 1 })
   const [result, setResult] = useState<Result>()
   const [detail, setDetail] = useState<CatalogResult>()
   const catalogView = (cache?.tablesSnapshot(connection, schema) || []).some(item => item.name.toLowerCase() === table.toLowerCase() && (item.kind === 'view' || isCatalogView(item.record.kind)))
@@ -87,7 +91,6 @@ export function ObjectWorkspace({
   const [editing, setEditing] = useState<{ row: number; col: number }>()
   // 编辑框里已改但还没提交的值：让页脚保存/撤销在输入过程中就可用，不必先点出单元格。
   const [editingDirty, setEditingDirty] = useState(false)
-  const [dataPane, setDataPane] = useState<QueryResultPane>('result')
   const running = useRef<AbortController | null>(null)
   const requestSequence = useRef(0)
   // Visibility changes do not change the owner of a result or an in-flight read.
@@ -174,14 +177,7 @@ export function ObjectWorkspace({
     catch (e) { if (mounted.current && epoch === viewEpoch.current) setMetaError(e instanceof Error ? e.message : '无法读取索引') }
     finally { if (mounted.current && epoch === viewEpoch.current) setMetaBusy(false) }
   }
-  // 结构页 = 字段 + 索引一屏。串行加载：两个 load 各自控制 metaBusy 并整体覆盖 detail，
-  // 并行会互相盖掉对方（loadIndexes 落盘时用的是闭包里旧的 detail）。
-  const loadStructure = async (refresh = false) => {
-    const epoch = viewEpoch.current, identity = viewIdentity
-    await loadMeta(refresh, true)
-    if (!mounted.current || epoch !== viewEpoch.current || identity !== viewRef.current) return
-    if (!viewOnly) await loadIndexes(refresh)
-  }
+  // 结构页并入字段页后不再需要「字段 + 索引」串行加载；保留单页加载入口。
   // 与宿主共用同一份可编辑列判定：数据加载后即检查能力，界面据此禁用不可编辑列并给出原因。
   const checkCapability = async (epoch = resultEpoch.current) => {
     if (!writable || !bridge.maintenance) return undefined
@@ -214,8 +210,10 @@ export function ObjectWorkspace({
     const controller = new AbortController(); running.current = controller; setBusy(true); setError('')
     try {
       if (!bridge.browse) throw new Error('表格读取通道不可用。')
+      // 结构化条件走 filters（宿主按列名校验 + 参数化）；没有条件时退回原来的轻量 filterSql 路径，避免每次翻页都读元数据。
       const next = await bridge.browse(connection, {
-        schema, table, page:state.page-1, filterSql:state.filter,
+        schema, table, page: state.page - 1,
+        ...(state.filters.length ? { filters: state.filters } : { filterSql: state.filterSql }),
         ...(state.sortField && state.sortOrder ? {sort:{column:state.sortField,direction:state.sortOrder}} : {}),
       }, controller.signal)
       if (request !== requestSequence.current) return
@@ -225,14 +223,12 @@ export function ObjectWorkspace({
       setResult(next)
       memory.save({identity:loadIdentity})
       gridSave.verifiedRead()
-      setDataPane('result')
       onStatus({ rows: next.rows.length, elapsedMs: next.elapsedMs, failed: false, message: table })
       if (writable && bridge.maintenance) void checkCapability(version)
     } catch (e) {
       if (request !== requestSequence.current) return
       const message = e instanceof Error ? e.message : '查询失败'
       setError(message)
-      setDataPane('result')
       onStatus({ failed: true, message })
     } finally {
       if (request === requestSequence.current) {
@@ -273,19 +269,29 @@ export function ObjectWorkspace({
   }, [connection.id, connection.generation, schema, table])
   useEffect(() => {
     if (!active || !connection.live) return
-    // 结构页 = 字段 + 索引一屏。
-    if (sub === 'structure') void loadStructure()
-    else if (sub === 'indexes') void loadIndexes()
+    if (sub === 'indexes') void loadIndexes()
     else if (sub === 'columns') void loadMeta(false, true)
-  }, [active, connection.id, connection.generation, connection.live, schema, table, sub, viewOnly])
+    // 数据页的筛选下拉要列清单；命中缓存时 loadColumns 不再发请求。
+    else if (sub === 'data' && !detail?.columns?.length) void loadMeta(false, true)
+  }, [active, connection.id, connection.generation, connection.live, schema, table, sub, viewOnly, detail?.columns?.length])
   useEffect(() => {
     const pos = restoreScroll.current
     if (!pos || !result) return
     restoreScroll.current = null
     requestAnimationFrame(() => gridRef.current?.setScroll(pos))
   }, [result])
-  const query = () => { if (guardUnsaved()) return; void loadData({ ...applied, filter, page: 1 }) }
-  const clearQuery = () => { if (guardUnsaved()) return; setFilter(''); void loadData({ filter: '', sortField: '', sortOrder: null, page: 1 }) }
+  const query = () => {
+    if (guardUnsaved()) return
+    if (sqlMode) { void loadData({ ...applied, filters: [], filterSql: filterSqlDraft, page: 1 }); return }
+    void loadData({ ...applied, filters: toBrowseFilters(conditions), filterSql: '', page: 1 })
+  }
+  const clearQuery = () => {
+    if (guardUnsaved()) return
+    setConditions([])
+    setFilterSqlDraft('')
+    setError('')
+    void loadData({ filters: [], filterSql: '', sortField: '', sortOrder: null, page: 1 })
+  }
   const sortBy = (column: string) => {
     if (guardUnsaved()) return
     const nextOrder: 'ASC' | 'DESC' | null = applied.sortField !== column ? 'ASC' : applied.sortOrder === 'ASC' ? 'DESC' : applied.sortOrder === 'DESC' ? null : 'ASC'
@@ -405,6 +411,7 @@ export function ObjectWorkspace({
   // CSV 导入只在可写、可新增、且方言支持单条多行 INSERT 时出现；Oracle 两族保持关闭。
   const canImportCsv = writable && !!bridge.maintenance && !!capability?.canInsert
     && dialectCapabilities(connection.dialect).supportsBatchInsert === true
+  const csvEpoch = resultEpoch.current
   const csvColumns = useMemo<CsvImportColumn[]>(() => {
     const catalog = new Map((detail?.columns || []).map(column => [String(column.name), column]))
     const allowed = new Set(capability?.insertColumns || [])
@@ -427,10 +434,10 @@ export function ObjectWorkspace({
     }
     return list
   }, [capability, detail])
-  // 宽表在 SQL Server 上会先撞 2100 个绑定参数上限：批次按可导入列数缩小，仍不超过 100 行。
+  // 宽表可能先达到绑定参数上限，按可导入列数缩小批次。
   const csvBatchSize = useMemo(() => batchSizeFor(
     csvColumns.filter(column => column.allowed !== false).length,
-    dialectCapabilities(connection.dialect).batchParameterLimit ?? 65535,
+    dialectCapabilities(connection.dialect).batchParameterLimit,
   ), [csvColumns, connection.dialect])
   const openCsv = async () => {
     if (!ownsResult() || uncertainSave.current) { setHint('原结果已失效或上次写入结果未知，请先刷新。'); return }
@@ -477,6 +484,20 @@ export function ObjectWorkspace({
   for (const column of detail?.columns || []) {
     if (typeof column.name === 'string' && !catalogColumns.has(column.name)) catalogColumns.set(column.name, column)
   }
+  // 筛选下拉的列来源：表元数据列 + 结果列下发的操作符白名单（没有白名单时按类型推断）。
+  const filterColumns = useMemo<ObjectFilterColumn[]>(() => {
+    const allowed = new Map<string, readonly string[] | undefined>()
+    for (const item of result?.columnMeta || []) {
+      if (item?.name) allowed.set(String(item.name).toLowerCase(), item.capabilities?.filters)
+    }
+    return filterableColumns(detail?.columns).map(column => ({ name: column.name, type: column.type, operators: allowed.get(column.name.toLowerCase()) }))
+  }, [detail, result])
+  const appliedFilterSignature = applied.filters.length
+    ? JSON.stringify(applied.filters)
+    : applied.filterSql ? 'sql:' + applied.filterSql : ''
+  const currentFilterSignature = sqlMode
+    ? (filterSqlDraft.trim() ? 'sql:' + filterSqlDraft : '')
+    : (conditions.length ? JSON.stringify(toBrowseFilters(conditions)) : '')
   return <div className="db-object-tab">
     {confirmation}
     {fieldMenu&&<MenuSurface anchor={fieldMenu} close={()=>setFieldMenu(undefined)} label="字段操作"><button role="menuitem" onClick={()=>void copy(fieldMenu.name)}>复制字段名</button></MenuSurface>}
@@ -484,56 +505,72 @@ export function ObjectWorkspace({
     <ResourceHeading title={table} summary={schema}/><div className="db-object-subnav">
       <div className="db-result-tabs">
         <button className={sub === 'data' ? 'is-active' : ''} onClick={() => onSub('data')}>数据</button>
-        <button className={sub === 'structure' ? 'is-active' : ''} onClick={() => onSub('structure')}>结构</button>
         <button className={sub === 'columns' ? 'is-active' : ''} onClick={() => onSub('columns')}>字段</button>
         {!viewOnly && <button className={sub === 'indexes' ? 'is-active' : ''} onClick={() => onSub('indexes')}>索引</button>}
       </div>
-      {/* 可发现性补充（设计稿无此提示）：只在真正可编辑时露出，不新增开关。 */}
-      {writable && !maintenanceReason && capability?.canUpdate && <span className="db-grid-edit-tip">双击单元格可编辑</span>}
+      {!!(detail?.columns?.length || indexes.length) && <span className="db-object-subnav-count">
+        {detail?.columns?.length ? `${detail.columns.length} 字段` : ''}
+        {!!detail?.columns?.length && !!indexes.length && ' · '}
+        {indexes.length ? `${indexes.length} 索引` : ''}
+      </span>}
     </div>
     {error && sub !== 'data' && <ResourceError message={error}/>}
     {hint && sub !== 'data' && <p className="db-info-note" role="status">{hint}</p>}
-    <div hidden={sub !== 'data'} style={sub === 'data' ? {display:'contents'} : undefined}>
-      <ResourceFilters onSubmit={e => { e.preventDefault(); query() }}>
-        <ResourceFilter label="Filter"><input aria-label="Filter" value={filter} onChange={e => setFilter(e.target.value)} placeholder="status = 1 AND username LIKE '%test%'" /></ResourceFilter>
-        <ResourceActions items={[
-          {id:'query',label:'查询',priority:'primary',disabled:busy||!connection.live,onClick:()=>query()},
-          {id:'clear',label:'清空',disabled:busy,onClick:clearQuery},
-        ]}/>
-      </ResourceFilters>
+    <div className="db-object-canvas" hidden={sub !== 'data'}>
       {!writable && <p className="db-info-note">{normalizeEnvironment(connection.environment) === 'unset'
         ? '该连接未设置环境，当前只读；请在连接设置中显式选择 SIT 或 UAT 后再编辑。'
         : `当前连接权限为 ${environmentLabel[normalizeEnvironment(connection.environment)]}，对象页数据只读；如需编辑请在连接设置中改用 SIT 或 UAT 连接。`}</p>}
-      <ResourceReadState busy={busy} error={error} hasContent={!!result}/>
-      {result && resultIdentity.current !== viewIdentity && !busy && <p className="db-info-note">历史结果，刷新后可恢复维护。</p>}
-      <QueryResultFrame
-        pane={dataPane}
-        onPaneChange={setDataPane}
-        summary={<span>本页 {result?.rows.length || 0} 行{result ? ` · ${result.elapsedMs} ms` : ''} · 第 {applied.page} 页{result?.timings && ` · 排队 ${result.timings.queueMs ?? 0} ms · 会话 ${result.timings.acquireMs ?? 0} ms · 执行 ${result.timings.executeMs ?? 0} ms`}</span>}
-        footClassName="db-object-result-foot"
-        exportActions={result ? <ResultExportButtons result={result}/> : undefined}
-        actions={<>
-          <span className="db-result-pager">
-            <button type="button" className="db-maintenance-small" disabled={busy || !connection.live || applied.page <= 1} onClick={() => turnPage(-1)}>上一页</button>
-            <button type="button" className="db-maintenance-small" disabled={busy || !connection.live || !result || result.rows.length < DEFAULT_QUERY_PAGE_SIZE} onClick={() => turnPage(1)}>下一页</button>
-            <button type="button" className="db-maintenance-small" disabled={busy || !connection.live} onClick={refreshData}>刷新</button>
-            {hint && <span className="db-muted db-query-result-hint" role="status" title={hint}>{hint}</span>}
-          </span>
-          <span className="db-result-tools">
-            {writable && (capabilityBusy
-              ? <span className="db-muted">正在检查维护能力…</span>
-              : maintenanceReason ? <span title={maintenanceReason}>不可维护<span className="db-maintenance-reason">：{maintenanceReason}</span></span> : null)}
-            {writable && <button type="button" className="db-maintenance-small" title={capability?.insertReason} disabled={busy || !capability?.canInsert} onClick={() => void addRow()}>新增</button>}
-            {writable && canImportCsv && <button type="button" className="db-maintenance-small" title={`每批最多 ${csvBatchSize} 行，失败即停`} disabled={busy || saving} onClick={() => void openCsv()}>导入 CSV</button>}
-            {writable && <ResultRowDeleteButton variant="text" extraDisabled={busy || !capability?.canDelete} hint={capability?.deleteReason} />}
-            {writable && <button type="button" className="db-maintenance-small" disabled={busy || saving || !hasUnsaved()} onClick={() => void save()}>保存</button>}
-            {writable && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={busy || !hasUnsaved()} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销修改'}</button>}
-          </span>
-        </>}
-        message={<pre className="db-cell-detail">{error || (busy ? '正在读取数据…' : '没有消息。')}</pre>}
-        empty={<p className="db-muted db-query-result-empty">{busy ? '正在读取数据…' : '没有返回行。'}</p>}
-      >
-        {result ? <QueryResultGrid valueContext={connection.dialect==='oracle' && ownsResult()?{bridge,connection,schema,table,capability,onApplied:refreshData}:undefined} ref={gridRef} result={result} readOnly={!ownsResult() || uncertainSave.current || !writable || !capability?.canUpdate} allowInsert={ownsResult() && !uncertainSave.current && writable && !!capability?.canInsert} primaryKeys={keys} changed={changed} draftRows={draftRows}
+      <div className="db-object-panel">
+        {/* 卡头：筛选条件的唯一入口。列与操作符是选择，只有值要输入；条件多了换行，右侧动作组不挪位。 */}
+        <ObjectFilterBar
+          columns={filterColumns}
+          conditions={conditions}
+          sqlMode={sqlMode}
+          sql={filterSqlDraft}
+          busy={busy}
+          appliedSignature={appliedFilterSignature}
+          currentSignature={currentFilterSignature}
+          onConditionsChange={setConditions}
+          onSqlChange={setFilterSqlDraft}
+          onSqlModeChange={setSqlMode}
+          onApply={query}
+          onClear={clearQuery}
+          onRefresh={refreshData}
+        />
+        <QueryResultFrame
+          summary={<span className="db-object-summary">
+            第 <b>{applied.page}</b> 页 · {result?.rows.length || 0} 行{result ? ` · ${result.elapsedMs} ms` : ''}
+            {dirty && <span className="db-object-dirty">未保存 {Object.keys(changed).length + draftRows.length + (editingDirty ? 1 : 0)} 处</span>}
+            {hint && <span className="db-object-hint" role="status" title={hint}>{hint}</span>}
+            {writable && !maintenanceReason && capability?.canUpdate && <span className="db-object-hint">双击单元格可编辑</span>}
+          </span>}
+          footClassName="db-object-card-foot"
+          secondaryHeader={(error && result) || (result && resultIdentity.current !== viewIdentity && !busy)
+            ? <div className="db-object-notes">
+                {error && <p className="db-object-alert" role="alert">{error}</p>}
+                {result && resultIdentity.current !== viewIdentity && !busy && <p className="db-object-note">历史结果，刷新后可恢复维护。</p>}
+              </div>
+            : undefined}
+          actions={<>
+            <span className="db-object-pager">
+              <button type="button" className="db-maintenance-small" disabled={busy || !connection.live || applied.page <= 1} onClick={() => turnPage(-1)}>上一页</button>
+              <button type="button" className="db-maintenance-small" disabled={busy || !connection.live || !result || result.rows.length < DEFAULT_QUERY_PAGE_SIZE} onClick={() => turnPage(1)}>下一页</button>
+            </span>
+            <span className="db-object-edits">
+              {result && <ResultExportButtons result={result}/>}
+              {writable && (capabilityBusy
+                ? <span className="db-muted">正在检查维护能力…</span>
+                : maintenanceReason ? <span className="db-muted" title={maintenanceReason}>不可维护</span> : null)}
+              {writable && <button type="button" className="db-maintenance-small" title={capability?.insertReason} disabled={busy || !capability?.canInsert} onClick={() => void addRow()}>新增</button>}
+              {writable && canImportCsv && <button type="button" className="db-maintenance-small" title={`每批最多 ${csvBatchSize} 行，失败即停`} disabled={busy || saving} onClick={() => void openCsv()}>导入 CSV</button>}
+              {writable && <ResultRowDeleteButton variant="text" extraDisabled={busy || !capability?.canDelete} hint={capability?.deleteReason} />}
+              {writable && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={busy || !hasUnsaved()} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销'}</button>}
+              {writable && <button type="button" className="db-maintenance-small db-object-save" disabled={busy || saving || !hasUnsaved()} onClick={() => void save()}>保存</button>}
+            </span>
+          </>}
+          empty={<p className="db-object-empty">{busy ? '正在读取数据…' : error || '没有返回行。'}</p>}
+        >
+          {result ? <QueryResultGrid valueContext={connection.dialect==='oracle' && ownsResult()?{bridge,connection,schema,table,capability,onApplied:refreshData}:undefined} ref={gridRef} result={result} readOnly={!ownsResult() || uncertainSave.current || !writable || !capability?.canUpdate} allowInsert={ownsResult() && !uncertainSave.current && writable && !!capability?.canInsert} primaryKeys={keys} changed={changed} draftRows={draftRows}
           autoIncrement={identityColumns} editableColumns={editableColumns} insertableColumns={insertableColumns} selected={selected} editing={editing} sortField={applied.sortField} sortOrder={applied.sortOrder} onSort={sortBy} onSelect={setSelected}
           onEditStart={pos => { void ensureMaintenance().then(gate => { if (!gate.ok) { setHint(gate.reason); return } setEditing(pos); setSelected(pos) }) }}
           onEditBlocked={blockedEditHint}
@@ -574,59 +611,60 @@ export function ObjectWorkspace({
             commitCell(selected, text)
           }} /> : null}
       </QueryResultFrame>
+      </div>
     </div>
     {sub === 'columns' && <div className="db-meta-pane">
-      <ResourceActions items={[
-        ...(canMaintainStructure?[{id:'structure',label:'维护表结构',onClick:()=>setStructureOpen(true)}]:[]),
-        {id:'refresh',label:'刷新',disabled:metaBusy||!connection.live,onClick:()=>void loadMeta(true, true)},
-        {id:'copy',label:'复制表结构',onClick:()=>void copy(structureText)},
-      ]}/>
-      {!writable && <p className="db-info-note">{viewOnly ? '视图结构只允许查看。' : '只读权限连接不能修改表结构；需改用 SIT 或 UAT 连接。'}</p>}
-      <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!detail?.columns?.length}/>
-      <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th><th>注释</th></tr></thead>
-        <tbody>{(detail?.columns || []).map(column => <tr key={String(column.name)}>
-          <td><button className="db-text-button" title={String(column.name)} onContextMenu={event=>{event.preventDefault();setFieldMenu({element:event.currentTarget,...(event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:{}),name:String(column.name)})}} onKeyDown={event=>{if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();setFieldMenu({element:event.currentTarget,name:String(column.name)})}}}>{String(column.name)}</button></td>
-          <td>{String(column.type || '')}</td><td>{String(column.nullable ?? '')}</td><td>{String(column.key || column.columnKey || '')}</td>
-          <td>{column.defaultValue === undefined || column.defaultValue === null ? 'NULL' : String(column.defaultValue)}</td>
-          <td>{String(column.extra || '')}</td>
-          <td>{String(column.comment ?? '')}</td>
-        </tr>)}</tbody></table></div>
+      <div className="db-object-panel">
+        <div className="db-object-panel-head">
+          <span className="db-object-panel-title"><Table2 size={14} strokeWidth={1.7} aria-hidden="true" />字段</span>
+          {!!detail?.columns?.length && <span className="db-object-count">{detail.columns.length}</span>}
+          {!writable && <span className="db-object-panel-note">{viewOnly ? '视图结构只允许查看。' : '只读连接不能修改表结构。'}</span>}
+          <span className="db-object-panel-actions">
+            {canMaintainStructure && <button type="button" className="db-object-panel-action" title="维护表结构" onClick={() => setStructureOpen(true)}>
+              <KeyRound size={13} strokeWidth={1.7} aria-hidden="true" /><span>维护表结构</span>
+            </button>}
+            <button type="button" className="db-object-icon-button" title="复制表结构" aria-label="复制表结构" onClick={() => void copy(structureText)}>
+              <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
+            </button>
+            <button type="button" className="db-object-icon-button" title="刷新" aria-label="刷新" disabled={metaBusy || !connection.live} onClick={() => void loadMeta(true, true)}>
+              <RefreshCw size={13} strokeWidth={1.7} className={metaBusy ? 'db-spin' : undefined} aria-hidden="true" />
+            </button>
+          </span>
+        </div>
+        <div className="db-object-panel-body">
+          <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!detail?.columns?.length}/>
+          <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th><th>注释</th></tr></thead>
+            <tbody>{(detail?.columns || []).map(column => <tr key={String(column.name)}>
+              <td><button className="db-text-button" title={String(column.name)} onContextMenu={event=>{event.preventDefault();setFieldMenu({element:event.currentTarget,...(event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:{}),name:String(column.name)})}} onKeyDown={event=>{if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();setFieldMenu({element:event.currentTarget,name:String(column.name)})}}}>{String(column.name)}</button></td>
+              <td>{String(column.type || '')}</td><td>{String(column.nullable ?? '')}</td><td>{String(column.key || column.columnKey || '')}</td>
+              <td>{column.defaultValue === undefined || column.defaultValue === null ? 'NULL' : String(column.defaultValue)}</td>
+              <td>{String(column.extra || '')}</td>
+              <td>{String(column.comment ?? '')}</td>
+            </tr>)}</tbody></table></div>
+        </div>
+        <div className="db-object-panel-foot"><span>{detail?.columns?.length || 0} 字段</span></div>
+      </div>
     </div>}
     {sub === 'indexes' && <div className="db-meta-pane">
-      <ResourceActions items={[{id:'refresh',label:'刷新',disabled:metaBusy||!connection.live,onClick:()=>void loadIndexes(true)}]}/>
-      <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!indexes.length}/>
-      {indexSection?.status === 'unavailable'
-        ? <p className="db-warning-note">{indexSection.reason}</p>
-        : <>{partialIndexWarning && <p className="db-warning-note">{partialIndexWarning}</p>}
-          <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>索引名</th><th>类型</th><th>是否唯一</th><th>字段</th></tr></thead>
-          <tbody>{indexes.map(item => <tr key={item.name}><td>{item.name}</td><td>{item.type}</td><td>{item.unique}</td><td>{item.columns}</td></tr>)}</tbody></table></div></>}
-    </div>}
-    {sub === 'structure' && <div className="db-meta-pane">
-      <ResourceActions items={[
-        ...(canMaintainStructure?[{id:'structure',label:'维护表结构',onClick:()=>setStructureOpen(true)}]:[]),
-        {id:'refresh',label:'刷新',disabled:metaBusy||!connection.live,onClick:()=>void loadStructure(true)},
-        {id:'copy',label:'复制表结构',onClick:()=>void copy(structureText)},
-      ]}/>
-      {!writable && <p className="db-info-note">{viewOnly ? '视图结构只允许查看。' : '只读权限连接不能修改表结构；需改用 SIT 或 UAT 连接。'}</p>}
-      <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!detail?.columns?.length}/>
-      {/* 一个滚动口装两张表：结构页要整页滚动，否则第二张表会被 .db-meta-pane 的 overflow:hidden 裁掉。 */}
-      <div className="db-grid-scroll">
-        <table className="db-grid"><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>KEY</th><th>默认值</th><th>Extra</th><th>注释</th></tr></thead>
-          <tbody>{(detail?.columns || []).map(column => <tr key={String(column.name)}>
-            <td><button className="db-text-button" title={String(column.name)} onContextMenu={event=>{event.preventDefault();setFieldMenu({element:event.currentTarget,...(event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:{}),name:String(column.name)})}} onKeyDown={event=>{if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();setFieldMenu({element:event.currentTarget,name:String(column.name)})}}}>{String(column.name)}</button></td>
-            <td>{String(column.type || '')}</td><td>{String(column.nullable ?? '')}</td><td>{String(column.key || column.columnKey || '')}</td>
-            <td>{column.defaultValue === undefined || column.defaultValue === null ? 'NULL' : String(column.defaultValue)}</td>
-            <td>{String(column.extra || '')}</td>
-            <td>{String(column.comment ?? '')}</td>
-          </tr>)}</tbody></table>
-        {!viewOnly && <>
-          <p className="db-info-note">索引</p>
+      <div className="db-object-panel">
+        <div className="db-object-panel-head">
+          <span className="db-object-panel-title"><Hash size={14} strokeWidth={1.7} aria-hidden="true" />索引</span>
+          {!!indexes.length && <span className="db-object-count">{indexes.length}</span>}
+          <span className="db-object-panel-actions">
+            <button type="button" className="db-object-icon-button" title="刷新" aria-label="刷新" disabled={metaBusy || !connection.live} onClick={() => void loadIndexes(true)}>
+              <RefreshCw size={13} strokeWidth={1.7} className={metaBusy ? 'db-spin' : undefined} aria-hidden="true" />
+            </button>
+          </span>
+        </div>
+        <div className="db-object-panel-body">
+          <ResourceReadState busy={metaBusy} error={metaError} hasContent={!!indexes.length}/>
           {indexSection?.status === 'unavailable'
             ? <p className="db-warning-note">{indexSection.reason}</p>
             : <>{partialIndexWarning && <p className="db-warning-note">{partialIndexWarning}</p>}
-              <table className="db-grid"><thead><tr><th>索引名</th><th>类型</th><th>是否唯一</th><th>字段</th></tr></thead>
-              <tbody>{indexes.map(item => <tr key={item.name}><td>{item.name}</td><td>{item.type}</td><td>{item.unique}</td><td>{item.columns}</td></tr>)}</tbody></table></>}
-        </>}
+              <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>索引名</th><th>类型</th><th>是否唯一</th><th>字段</th></tr></thead>
+              <tbody>{indexes.map(item => <tr key={item.name}><td>{item.name}</td><td>{item.type}</td><td>{item.unique}</td><td>{item.columns}</td></tr>)}</tbody></table></div></>}
+        </div>
+        <div className="db-object-panel-foot"><span>{indexes.length} 索引</span></div>
       </div>
     </div>}
     {csvOpen && canImportCsv && <CsvImportDialog
@@ -637,9 +675,11 @@ export function ObjectWorkspace({
       columns={csvColumns}
       batchSize={csvBatchSize}
       ensure={ensureMaintenance}
+      isCurrent={() => ownsResult(csvEpoch)}
       onClose={() => setCsvOpen(false)}
       onImported={() => {
         cache?.invalidateTable(connection, schema, table)
+        if (!ownsResult(csvEpoch)) return
         setChanged({})
         setDraftRows([])
         setEditing(undefined)

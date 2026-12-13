@@ -7,6 +7,11 @@ import { useWorkbenchTheme } from '../theme/use-workbench-theme.ts'
 
 export type SearchSelectFieldProps = Pick<React.InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-describedby' | 'aria-invalid'>
 
+/** 候选项：字符串按「值 = 文案」处理；对象用于值≠文案的场景（如连接按 id 选中、按名称显示）。 */
+export type SearchOption = string | { value: string; label: string }
+
+const optionOf = (item: SearchOption) => (typeof item === 'string' ? { value: item, label: item } : item)
+
 export function SearchSelect({
   value,
   options,
@@ -30,9 +35,11 @@ export function SearchSelect({
   trailingIcon,
   menuWidth = 280,
   keysHint,
+  openOnHover = false,
+  selectedKey,
 }: {
   value: string
-  options: string[]
+  options: readonly SearchOption[]
   onPick(value: string): void
   placeholder: string
   ariaLabel: string
@@ -53,17 +60,27 @@ export function SearchSelect({
   /** 浮层底部键盘页脚文案（main-v2 L386 .pm-key）。文案由调用方给，组件不判断选择器类型；
       不传则不渲染，Kafka 命令构造器复用本组件时保持原样。 */
   keysHint?: string
+  /** 悬停即展开候选（SQL 命令条作用域胶囊用）：桌面端不给焦点，只把名单摊开供直接点选。
+      默认 false——其它场景仍需点击，避免鼠标扫过工具栏时连环弹层。 */
+  openOnHover?: boolean
+  /** 选中判据的键：默认等于 value。候选项用对象时，value 是显示文案、这里给真实 id，
+      否则同名的两条候选会同时呈现选中态。 */
+  selectedKey?: string
 } & SearchSelectFieldProps) {
   const box = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const skipOpen = useRef(false)
+  const hoverTimer = useRef(0)
+  useEffect(() => () => { if (hoverTimer.current) window.clearTimeout(hoverTimer.current) }, [])
   const theme = useWorkbenchTheme(box.current)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState(value)
   useEffect(() => { if (!open) setQuery(value) }, [value, open])
   const needle = query.trim().toLocaleLowerCase()
-  const filtered = options.filter(name => !needle || name.toLocaleLowerCase().includes(needle))
+  const items = options.map(optionOf)
+  const currentKey = selectedKey ?? value
+  const filtered = items.filter(item => !needle || item.label.toLocaleLowerCase().includes(needle))
   const restoreFocus = () => {
     // 关闭后把焦点还给输入框；skipOpen 防止 focus 触发 onFocus 又立刻打开面板。
     skipOpen.current = true
@@ -86,9 +103,10 @@ export function SearchSelect({
   // swallowDismissClick：点浮层外只关闭、不把这次 click 传给下层按钮（m04-I3）。
   const {position:pos}=useFloatingSurface({open,anchor:box,surface:menu,width:menuWidth,align:'start',close,swallowDismissClick:true})
 
-  const pick = (name: string) => {
-    onPick(name)
-    setQuery(name)
+  const pick = (next: string) => {
+    onPick(next)
+    // 输入框始终回显文案，不回显 value（连接是 id，回显 id 会露出内部标识）。
+    setQuery(items.find(item => item.value === next)?.label ?? next)
     setOpen(false)
     restoreFocus()
   }
@@ -103,8 +121,8 @@ export function SearchSelect({
       onKeyDown={event=>listboxKeyDown(event,menu.current,()=>close(true))}
     >
       {emptyLabel && value ? <button type="button" onClick={() => pick('')}>{emptyLabel}</button> : null}
-      {(onMore ? filtered : filtered.slice(0, 40)).map(name => <button key={name} type="button" role="option" aria-selected={name===value} tabIndex={-1} className={name === value ? 'is-active' : ''} title={name} onClick={() => pick(name)}>{name}</button>)}
-      {allowCustom && query && !filtered.includes(query) && <button type="button" role="option" tabIndex={-1} onClick={() => pick(query)}>使用输入值：{query}</button>}
+      {(onMore ? filtered : filtered.slice(0, 40)).map(item => <button key={item.value} type="button" role="option" aria-selected={item.value===currentKey} tabIndex={-1} className={item.value === currentKey ? 'is-active' : ''} title={item.label} onClick={() => pick(item.value)}>{item.label}</button>)}
+      {allowCustom && query && !items.some(item => item.value === query) && <button type="button" role="option" tabIndex={-1} onClick={() => pick(query)}>使用输入值：{query}</button>}
       {error && <div className="db-resource-error" role="status">{error}{onRetry && <button type="button" onClick={onRetry}>重试加载</button>}</div>}
       {hasMore && <button type="button" disabled={loading} onClick={onMore}>加载更多候选</button>}
       {loading && !filtered.length && <div className="db-muted" role="status" aria-live="polite">正在加载…</div>}
@@ -113,7 +131,14 @@ export function SearchSelect({
     </div>,
     document.body,
   ) : null
-  return <div className={`db-menu-owner db-search-select ${className}`.trim()} ref={box}>
+  return <div className={`db-menu-owner db-search-select ${className}`.trim()} ref={box}
+    onMouseEnter={openOnHover ? () => {
+      if (open || hoverTimer.current) return
+      // 停留 260ms 才摊开：鼠标横向扫过工具条时不会连环弹层。
+      hoverTimer.current = window.setTimeout(() => { hoverTimer.current = 0; openList() }, 260)
+    } : undefined}
+    onMouseLeave={openOnHover ? () => { if (hoverTimer.current) { window.clearTimeout(hoverTimer.current); hoverTimer.current = 0 } } : undefined}
+  >
     {leadingIcon}
     <input
       ref={input}
@@ -124,6 +149,7 @@ export function SearchSelect({
       aria-label={ariaLabel}
       aria-expanded={open}
       placeholder={placeholder}
+      title={open ? undefined : (value || placeholder)}
       value={open ? query : value}
       onKeyDown={event=>{
         if (allowCustom && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); pick(query); return }
