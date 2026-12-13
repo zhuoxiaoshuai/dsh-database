@@ -23,7 +23,8 @@ import {clientModules} from './src/client/data-sources/registry.ts';
 import {useWorkbenchTheme} from './src/client/workspace/parts/theme/use-workbench-theme.ts';
 import {setWorkbenchTheme} from './src/client/workspace/parts/theme/workbench-theme.ts';
 import './src/client/style.css';
-const bridge={testConnection:async body=>{window.fixture.lastBody=body;return {version:'8.0.36',elapsedMs:12}},startConnection:async()=>({kind:'starting',telemetry:[]}),connect:async()=>({id:'x'}),catalog:async()=>({items:[]}),browse:async()=>({columns:[],rows:[]}),pickSqliteFile:async({mode})=>({path:mode==='new'?'D:\\\\data\\\\created.db':'D:\\\\data\\\\picked.db'})};
+const versions={mysql:'8.0.36-0ubuntu0.22.04.1',oracle:'Oracle Database 19c Enterprise Edition Release 19.0.0.0.0 - Production','oceanbase-oracle':'Oracle Database 19c Enterprise Edition Release 19.0.0.0.0 - Production','oceanbase-mysql':'5.7.25-OceanBase_CE-v4.2.1.4',postgresql:'PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.2.0, 64-bit',sqlserver:'Microsoft SQL Server 2022 (RTM-CU12) (KB5033663) - 16.0.4085.2 (X64)\\n\\tDec  4 2023 14:19:16\\n\\tCopyright (C) 2020 Microsoft Corporation\\n\\tStandard Edition (64-bit) on Linux',sqlite:'3.45.1',redis:'Redis 7.2.4',kafka:'Kafka',nacos:'2.4.3 API'};
+const bridge={testConnection:async body=>{window.fixture.lastBody=body;return {version:versions[body.dialect]??'1.0.0',elapsedMs:12}},startConnection:async()=>({kind:'starting',telemetry:[]}),connect:async()=>({id:'x'}),catalog:async()=>({items:[]}),browse:async()=>({columns:[],rows:[]}),pickSqliteFile:async({mode})=>({path:mode==='new'?'D:\\\\data\\\\created.db':'D:\\\\data\\\\picked.db'})};
 const editingConnection={id:'edit-1',name:'订单库',dialect:'sqlserver',environment:'sit',live:false,health:'idle',hasPassword:true,hasCa:false,settings:{dialect:'sqlserver',host:'10.0.0.8',port:1433,database:'app',username:'sa',encrypt:true,trustServerCertificate:true}};
 function App(){
   const theme=useWorkbenchTheme();const [form,setForm]=useState(false);const [editing,setEditing]=useState(null);const [epoch,setEpoch]=useState(0);
@@ -186,6 +187,10 @@ try {
   await dialog.locator('.db-form-grid input[type=password]').fill('secret')
   await dialog.getByRole('button', { name: '测试连接', exact: true }).click()
   await dialog.getByText(/^连接成功 · .+ · \d+ ms$/).waitFor()
+  // 驱动原文（SQL Server 的四行 @@VERSION）必须被压成一行版本号：文案固定三段，总长 ≤ 40。
+  const successText = (await dialog.locator('.db-connection-result').innerText()).trim()
+  assert.equal(successText, '连接成功 · 16.0.4085.2 · 12 ms', `成功文案不含驱动原文（实际：${successText}）`)
+  assert.ok(successText.length <= 40, `成功文案 ≤ 40 字符（实际 ${successText.length}）`)
   const test = dialog.getByRole('button', { name: '测试连接', exact: true })
   const result = dialog.locator('.db-connection-result')
   assert.equal(await dialog.locator('.db-dialog-body .db-connection-result').count(), 0, '测试结果不写在表单末尾')
@@ -193,7 +198,7 @@ try {
   assert.ok((await result.boundingBox()).x > (await test.boundingBox()).x, '测试结果排在「测试连接」右侧')
   const mid = async locator => { const box = await locator.boundingBox(); return box ? box.y + box.height / 2 : NaN }
   assert.ok(Math.abs((await mid(test)) - (await mid(result))) < 2, '测试结果与按钮垂直居中同排')
-  checks.push('测试连接结果紧跟按钮、位于底栏、同排不折行')
+  checks.push('测试连接结果紧跟按钮、位于底栏、同排不折行；版本归一为一行（SQL Server 四行 @@VERSION → 16.0.4085.2）')
 
   // 折叠区必须汇报已配置条数：收起也要看得见动过什么。展开只向下延伸，弹窗顶边不许跳。
   const topBefore = (await dialog.boundingBox()).y

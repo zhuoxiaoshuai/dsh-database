@@ -150,8 +150,10 @@ try {
   const body = page.locator('.db-query-result-body')
   assert.ok((await body.boundingBox()).height > 0)
   const messageBody = await body.boundingBox()
-  const messageFoot = await page.locator('.db-query-result-foot').boundingBox()
-  assert.ok(Math.abs((messageBody.y + messageBody.height) - messageFoot.y) <= 1, 'message content must fill the result track above its footer')
+  // 底栏只在结果网格存在；消息页不渲染轨道，正文直接填满结果卡剩余高度。
+  assert.equal(await page.locator('.db-query-result-foot').count(), 0, 'message pane must not keep the grid footer')
+  const frame = await page.locator('.db-query-result-frame').boundingBox()
+  assert.ok(Math.abs((messageBody.y + messageBody.height) - (frame.y + frame.height)) <= 1, 'message content must fill the result track')
 
   for (const width of [420, 768, 1200]) {
     await page.setViewportSize({ width, height: 600 })

@@ -43,8 +43,8 @@ const VIEWPORTS = [
 const THEMES = ['light', 'dark']
 const REGIONS = ['R-M25', 'R-M56']
 
-/** 动作组白名单：设计 main-v2#L873-880 只有 收起结果 / 复制 / 导出（无删除项）。 */
-const ACTIONS = ['收起结果', '复制', 'CSV', 'JSON', '更多导出']
+/** 动作组白名单：收起结果 / 查找 / 导出（复制已并入导出下拉，2026-12-13 裁决；无删除项）。 */
+const ACTIONS = ['收起结果', '查找', '导出', '复制', 'CSV', 'JSON', '更多导出']
 const HEAD = '.db-query-result-head'
 const HEAD_TABS = `${HEAD} .db-query-result-tabs`
 const HEAD_ACTIONS = `${HEAD} .db-query-result-head-actions`
@@ -559,20 +559,21 @@ async function run() {
         replace: '{exportActions}<button type="button" className="db-icon-button" aria-label="删除结果" title="删除结果"><span className="db-result-action-label">删除结果</span></button>',
         description: '动作组末尾加回「删除结果」（设计 L873-880 不含该入口，断言应红）',
       },
-      designRef: '设计 main-v2 L875-878（收起结果 / 复制 / 导出 CSV / 导出 JSON，动作组无删除项）',
-      expected: `动作组只含 ${ACTIONS.join(' / ')}（窄档导出收成「更多导出」），按「收起/复制 → 导出」定序，且不含「删除结果」`,
+      designRef: '设计 main-v2 L875-878（收起结果 / 导出）；复制并入导出下拉 = 2026-12-13 用户裁决',
+      expected: `动作组只含 ${ACTIONS.join(' / ')}，按「收起结果 → 查找 → 导出」定序，且不含「删除结果」`,
       run: async ({ page }) => {
         const snapshot = await measure(page)
         if (!snapshot?.actions) return { pass: false, actual: '未找到结果头动作组' }
         const labels = snapshot.actions.buttons.map((button) => button.label)
-        // 窄栏导出会收成「更多导出」单键（results.tsx 响应式行为），只判相对次序。
-        const copyAt = labels.indexOf('复制')
-        const exportAt = labels.findIndex((label) => label === 'CSV' || label === '更多导出')
+        const exportAt = labels.findIndex((label) => label === '导出' || label === 'CSV' || label === '更多导出')
+        const searchAt = labels.indexOf('查找')
         const hasDelete = labels.includes('删除结果')
         const known = labels.length > 0 && labels.every((label) => ACTIONS.includes(label))
-        const orderOk = (labels[0] === '收起结果' || labels[0] === '复制') && copyAt >= 0 && exportAt > copyAt &&
-          (labels.includes('CSV') ? labels.indexOf('JSON') === labels.indexOf('CSV') + 1 : true)
-        return { pass: known && orderOk && !hasDelete, actual: `顺序=[${labels.join(' → ')}] 含删除=${hasDelete}` }
+        // 复制不再是头部按钮；若出现说明并项被回退。
+        const copyBack = labels.includes('复制')
+        const orderOk = labels[0] === '收起结果' && exportAt === labels.length - 1 &&
+          (searchAt === -1 || searchAt < exportAt)
+        return { pass: known && orderOk && !hasDelete && !copyBack, actual: `顺序=[${labels.join(' → ')}] 含删除=${hasDelete} 头部复制=${copyBack}` }
       },
     },
     {

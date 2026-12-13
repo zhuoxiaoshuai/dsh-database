@@ -442,6 +442,8 @@ export const FONT_SIZE_EXEMPTIONS = Object.freeze([
   // 连接行副标题：2026-12-12 用户裁决改为「只留类型名（≤10 字）」，不再带 IP / 库名；
   // 字号 11px 元信息档，与 13px 名称拉开层级；只放行 .db-tree-conn-type 这一处，正文仍按 ≥12 判。
   Object.freeze({ scope: '.db-tree-conn-type', maxWidth: Number.POSITIVE_INFINITY, size: 11, design: '2026-12-12 用户裁决：行内只留类型名（≤10 字，11px），地址不再进树' }),
+  // 连接名称后的环境角标：9px 徽标（用户 2026-12-12 裁决：名称后标注环境，不同环境不同颜色）。
+  Object.freeze({ scope: '.db-tree-env', maxWidth: Number.POSITIVE_INFINITY, size: 9, design: '2026-12-12 用户裁决：名称后环境角标（9px，SIT/UAT/PVT/未设置）' }),
   // 状态栏读数：2026-12-11 视觉改版定为 11px 元信息档（等宽数字、右对齐）。
   Object.freeze({ scope: '.db-shell-status', maxWidth: Number.POSITIVE_INFINITY, size: 11, design: 'design/mockup-2026-12-10/workbench.html#.status（11px）' }),
   // 缺口说明（2026-11-15 裁决）：main-v2#L141 `.tree-row .side-tag{font-size:9px}` 目前实现未引入 .side-tag，

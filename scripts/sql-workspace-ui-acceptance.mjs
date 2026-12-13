@@ -220,7 +220,7 @@ const errors = [], checks = []
 try {
   for (const source of ['mysql', 'oracle']) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
-    page.on('pageerror', error => errors.push(error.message))
+    page.on('pageerror', error => { errors.push(error.message); console.error(`[pageerror:${source}]`, error.message) })
     try {
       await page.goto(`http://127.0.0.1:${server.address().port}/?source=${source}${focus ? '&focus=' + focus : ''}`)
       await page.getByRole('tab', { name: '原查询', exact: true }).waitFor()
@@ -976,15 +976,15 @@ try {
         await pagedBody.getByRole('button', { name: '运行', exact: true }).first().click()
         await pagedBody.getByRole('button', { name: '下一页', exact: true }).waitFor()
         assert.match(await pagedBody.locator('.db-sql-result-foot').innerText(), /本页 1 行/, 'paged summary reports the current page row count, not a total')
-        assert.match(await pagedBody.innerText(), /第 1 页 · 每页 500 行/, 'pager states the page size in the footer')
+        assert.match(await pagedBody.locator('.db-pager-index').getAttribute('title'), /每页 500 行/, 'page size lives in the pager index title after icon-only pager')
         assert.equal(await pagedBody.getByRole('button', { name: '上一页', exact: true }).isDisabled(), true, 'first page cannot go back')
         await pagedBody.getByRole('button', { name: '下一页', exact: true }).click()
         await page.waitForFunction(() => (window.manualPageCalls || []).includes(1))
-        await page.waitForFunction(() => document.querySelector('.db-tab-body:not([hidden]) .db-sql-result-foot')?.textContent?.includes('第 2 页'))
+        await page.waitForFunction(() => document.querySelector('.db-tab-body:not([hidden]) .db-sql-result-foot .db-pager-index')?.textContent?.trim() === '2')
         await page.evaluate(() => { window.manualPaging = 'last' })
         await pagedBody.getByRole('button', { name: '下一页', exact: true }).click()
         await page.waitForFunction(() => (window.manualPageCalls || []).includes(2))
-        await page.waitForFunction(() => document.querySelector('.db-tab-body:not([hidden]) .db-sql-result-foot')?.textContent?.includes('第 3 页'))
+        await page.waitForFunction(() => document.querySelector('.db-tab-body:not([hidden]) .db-sql-result-foot .db-pager-index')?.textContent?.trim() === '3')
         assert.equal(await pagedBody.getByRole('button', { name: '下一页', exact: true }).isDisabled(), true, 'last page disables next')
         await pagedBody.getByRole('button', { name: '上一页', exact: true }).click()
         await page.waitForFunction(() => (window.manualPageCalls || []).filter(page => page === 1).length === 2)

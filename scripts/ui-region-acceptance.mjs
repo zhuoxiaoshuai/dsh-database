@@ -838,19 +838,21 @@ const PROBES = {
       const count = await page.locator(`.db-query-result-foot .db-query-result-actions [data-db-action="${action}"]`).count()
       if (count === 0) footerMissing.push(action)
     }
-    const csv = await page.locator('.db-query-result-head [aria-label="CSV"]').count()
-    const json = await page.locator('.db-query-result-head [aria-label="JSON"]').count()
+    const exportBtn = await page.locator('.db-query-result-head [aria-label="导出"]').count()
     return {
-      pass: footerMissing.length === 0 && csv > 0 && json > 0,
-      measured: `页脚缺失=${footerMissing.join('/') || '无'}；头部 CSV=${csv} JSON=${json}`,
-      design: '页脚编辑动作 + 头部导出动作齐备',
+      pass: footerMissing.length === 0 && exportBtn > 0,
+      measured: `页脚缺失=${footerMissing.join('/') || '无'}；头部导出入口=${exportBtn}`,
+      design: '页脚编辑动作 + 头部单一导出入口齐备',
     }
   },
   async footerExport() {
-    const csv = page.locator('.db-query-result-head [aria-label="CSV"]').first()
-    if (!await csv.count()) return { pass: false, measured: '未找到头部 CSV 入口', design: '触发下载' }
+    const trigger = page.locator('.db-query-result-head [aria-label="导出"]').first()
+    if (!await trigger.count()) return { pass: false, measured: '未找到头部导出入口', design: '触发下载' }
+    await trigger.click()
+    const item = page.locator('[role="menuitem"]', { hasText: '导出 CSV' }).first()
+    if (!await item.count()) return { pass: false, measured: '导出菜单未展开', design: '触发下载' }
     const download = page.waitForEvent('download', { timeout: 3000 }).catch(() => null)
-    await csv.click()
+    await item.click()
     const file = await download
     return { pass: !!file, measured: file ? `download=${file.suggestedFilename()}` : '未触发下载', design: 'download 事件' }
   },

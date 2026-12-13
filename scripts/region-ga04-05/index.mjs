@@ -227,7 +227,8 @@ async function snapshot() {
       pickers: {
         schema: picker('.db-schema-picker'),
         table: picker('.db-table-picker'),
-        template: picker('.db-template-toolbar-picker'),
+        // 模板/查询 picker 已于 2026-12-13 由用户裁决撤出命令条（编辑器右下角已有查找入口）。
+        template: null,
       },
       editor: {
         rect: editorRect,
@@ -516,13 +517,9 @@ async function ga04Function(width, height) {
   const structure = await page.locator('[aria-label="records 表结构"]').count()
   out.tablePicker = { pass: tableValue === 'records' && structure === 1, detail: `值 ${tableValue}，结构面板 ${structure}` }
 
-  // 模板/查询 picker：选择后把 SQL 插入编辑器。
-  await page.locator('.db-sql-toolbar .db-template-toolbar-picker input').click()
-  await page.locator('[role="listbox"]').waitFor()
-  await page.locator('[role="listbox"] [role="option"]').first().click()
-  await page.waitForTimeout(600)
-  const inserted = await editorText()
-  out.templatePicker = { pass: /COUNT\(\*\)/.test(inserted), detail: `编辑器含模板 SQL：${inserted.includes('COUNT(*)')}` }
+  // 模板/查询 picker 已撤（2026-12-13 裁决）：本条改判「命令条不再保留该入口」。
+  const templatePickerCount = await page.locator('.db-sql-toolbar .db-template-toolbar-picker').count()
+  out.templatePicker = { pass: templatePickerCount === 0, detail: `命令条模板 picker 数=${templatePickerCount}（裁决移除）` }
 
   return out
 }
@@ -945,7 +942,7 @@ function buildGa04(base, fn, interaction) {
   fnItems.push(boolItem({ id: 'GA-04-F05', item: '清空清空正文与结果', design: '点击「清空」后编辑器为空、结果收起', source: 'main-v2.html#L728（清空按钮）', measured: fnAt('clear'), details: fnDetail('clear') }))
   fnItems.push(boolItem({ id: 'GA-04-F06', item: '库 picker 可切换并生效', design: '选择数据库后 picker 值与上下文同步', source: 'main-v2.html#L733–735', measured: fnAt('schemaPicker'), details: fnDetail('schemaPicker') }))
   fnItems.push(boolItem({ id: 'GA-04-F07', item: '表结构 picker 拉起结构面板', design: '选择表后显示表结构', source: 'main-v2.html#L736–738', measured: fnAt('tablePicker'), details: fnDetail('tablePicker') }))
-  fnItems.push(boolItem({ id: 'GA-04-F08', item: '模板/查询 picker 插入 SQL', design: '选择模板后 SQL 插入编辑器', source: 'main-v2.html#L157–164（picker 语义）', measured: fnAt('templatePicker'), details: fnDetail('templatePicker') }))
+  fnItems.push(boolItem({ id: 'GA-04-F08', item: '命令条不再有模板/查询 picker', design: '2026-12-13 用户裁决：撤销命令条模板选择器（编辑器右下角已有查找入口）', source: '用户裁决（取代 main-v2.html#L157–164 picker 语义）', measured: fnAt('templatePicker'), details: fnDetail('templatePicker') }))
   fnItems.push(boolItem({ id: 'GA-04-F09', item: '溢出/更多项', design: '设计稿命令条无溢出入口（五动作平铺）', source: 'main-v2.html#L722–731', measured: Object.fromEntries(WIDTHS.map(width => [width, (snapshots[width].light?.overflow?.menu ?? 0) === 0])), note: '实测无「更多」入口，与设计一致；五动作在 640 仍需保持可命中（见 I07）。' }))
 
   const iaItems = []

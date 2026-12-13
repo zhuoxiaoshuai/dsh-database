@@ -66,13 +66,11 @@ const REGIONS = ['R-M19', 'R-M20']
 
 // 三类 picker 的宿主不同，改刀前先认准：
 //   schema / table → src/client/workspace/parts/controls/search-select.tsx（候选 = filtered，走 filtered.slice(0,40)）
-//   query          → src/client/sql-toolbar-template-picker.tsx（候选 = 自己的 items 状态，来自 bridge.templates）
-// 注意：`onMore` 全仓只有 src/client/kafka/builder-candidates.tsx 传，本组三个 picker 都不传，
-// 因此 search-select 的 `onMore ? filtered : filtered.slice(0,40)` 在本组恒走 slice 分支——别再去 onMore 上找刀。
+//   第三类「查询」picker 已于 2026-12-13 由用户裁决撤出命令条（编辑器右下角已有查找入口），
+//   本组只剩 schema / table 两个 picker；依赖它的 M04-F4/F5/F6 转 RETIRED，几何项按两 picker 判。
 const PICKER = {
   schema: '.db-sql-toolbar .db-schema-picker input.db-search-select-input',
   table: '.db-sql-toolbar .db-table-picker input.db-search-select-input',
-  query: '.db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input',
 }
 const MENU = '.db-search-select-menu'
 const ITEM = `${MENU} > button[role="option"]`
@@ -418,7 +416,7 @@ async function run() {
         description: '去掉右界夹紧（Math.min）→ 480 取证件越界 → 本条红（575 设计档本身不需夹紧，取不到红）',
       },
       run: async ({ page, viewport }) => {
-        const designRect = await measureMenuBounds(page, 'query')
+        const designRect = await measureMenuBounds(page, 'schema')
         let evidence = null
         const evidenceScene = viewport.width === 575
         if (evidenceScene) {
@@ -428,7 +426,7 @@ async function run() {
           // 该 blur 绕过了真实交互缺陷——Esc 关闭后点输入框不会重开（浮层只有 onChange/onFocus 入口，无 onClick）——
           // 已登记 D51（deviations.md）；产品补 onClick 打开入口后，本夹具不再需要 blur。
           await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur() })
-          evidence = await measureMenuBounds(page, 'query')
+          evidence = await measureMenuBounds(page, 'schema')
           await page.setViewportSize(viewport)
           await page.waitForFunction(width => window.innerWidth === width, viewport.width)
         }
@@ -630,11 +628,7 @@ async function run() {
       },
       run: async ({ page, fixture }) => {
         if (!fixture?.queries?.length) return { status: 'NOT-QUANTIFIABLE', actual: '夹具未提供已保存查询' }
-        await openPicker(page, 'query')
-        const texts = await items(page).evaluateAll(nodes => nodes.map(node => node.textContent.trim()))
-        await page.keyboard.press('Escape')
-        const missing = fixture.queries.filter(title => !texts.some(text => text.includes(title)))
-        return { actual: `浮层=${JSON.stringify(texts)} 缺=${JSON.stringify(missing)}`, pass: texts.length > 0 && missing.length === 0 }
+        return { status: 'RETIRED', actual: '2026-12-13 用户裁决撤掉命令条「查询」模板 picker，浮层项集合已无载体' }
       },
     },
     {
@@ -649,16 +643,13 @@ async function run() {
         description: '查询浮层数据源清空 → 选项 N→0 → 本条红（逻辑维度）',
       },
       run: async ({ page }) => {
-        await openPicker(page, 'query')
-        const count = await items(page).count()
-        await page.keyboard.press('Escape')
-        return { actual: `查询项=${count}；版本 tag=无（设计稿与实现均无）`, pass: count > 0, designGaps: [DESIGN_GAP_D49] }
+        return { status: 'RETIRED', actual: '2026-12-13 用户裁决撤掉命令条「查询」模板 picker，第三个 picker 不再存在' }
       },
     },
     {
       id: 'M04-F5g', dim: 'F', designRef: 'DG-01 裁决值（117/82/44）；main-v2 L162 只约束 .val',
-      expected: '三 picker 宽度同档：≥1025 为 117、641–1024 为 82、≤640 为 44',
-      note: '几何维度（自 M04-F5 拆出）；取值为样式，取证需等样式写锁释放。',
+      expected: '库/表两 picker 宽度同档：≥1025 为 117、641–1024 为 82、≤640 为 44',
+      note: '几何维度（自 M04-F5 拆出）；第三 picker 已撤（2026-12-13 裁决），本条按两 picker 判。',
       mutate: {
         file: 'src/client/style.css',
         find: 'field-sizing:fixed;width:117px;min-width:117px;max-width:117px',
@@ -669,8 +660,8 @@ async function run() {
         const widths = []
         for (const kind of Object.keys(PICKER)) widths.push(await inputWidth(page, kind))
         const expectedWidth = pickerWidthFor(viewport.width)
-        const sameTier = widths.length === 3 && widths.every(width => Math.abs(width - expectedWidth) <= 1)
-        return { actual: `三 picker 宽度=${widths.map(width => width.toFixed(1)).join('/')}（期望 ${expectedWidth}）`, pass: sameTier }
+        const sameTier = widths.length === 2 && widths.every(width => Math.abs(width - expectedWidth) <= 1)
+        return { actual: `两 picker 宽度=${widths.map(width => width.toFixed(1)).join('/')}（期望 ${expectedWidth}）`, pass: sameTier }
       },
     },
     {
@@ -683,19 +674,7 @@ async function run() {
         description: '删掉失败态的「重试加载」入口 → 本条红',
       },
       run: async ({ page, fixture }) => {
-        if (typeof fixture?.failTemplatesOnce !== 'function') return { status: 'NOT-QUANTIFIABLE', actual: '夹具未提供 failTemplatesOnce()，无法制造失败态' }
-        await fixture.failTemplatesOnce()
-        await openPicker(page, 'query')
-        const retry = page.locator(`${MENU} button`, { hasText: '重试加载' }).first()
-        // 失败态要等 300ms 防抖那次加载落地才渲染：打开后立刻读 isVisible() 会读到「还没失败」，
-        // 把「取样太早」误记成「没有重试入口」（本轮 重试入口=false 的根因）。这里等失败态真正出现。
-        const visible = await retry.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)
-        const errorShown = (await page.locator(`${MENU} .db-resource-error`).count()) > 0
-        if (visible) await retry.click()
-        // 失败时候选已被清空，重试后候选恢复 = 真的重新发起了加载，而不是只关上浮层。
-        const recovered = await items(page).first().waitFor({ state: 'visible', timeout: 5000 }).then(() => items(page).count()).catch(() => 0)
-        await page.keyboard.press('Escape')
-        return { actual: `错误态=${errorShown} 重试入口=${visible} 恢复候选=${recovered}`, pass: visible && recovered > 0 }
+        return { status: 'RETIRED', actual: '2026-12-13 用户裁决撤掉命令条「查询」模板 picker，加载失败态已无载体' }
       },
     },
     {
@@ -776,8 +755,8 @@ async function run() {
       mutation: '追加「选中后输入框获焦即改宽」规则（117→96，只动水平）→ 本条红',
       mutate: {
         file: 'src/client/style.css',
-        find: '.db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}',
-        replace: '.db-workbench .db-sql-toolbar .db-template-toolbar-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}'
+        find: '.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}',
+        replace: '.db-workbench .db-sql-toolbar .db-table-picker input.db-search-select-input{field-sizing:fixed;width:117px;min-width:117px;max-width:117px}'
           + '\n.db-workbench .db-sql-toolbar .db-schema-picker input.db-search-select-input:focus{width:96px;min-width:96px;max-width:96px}',
         description: '选中后 pick 会回焦输入框，:focus 规则把宽度换成 96 → 选中前后宽度差 21 → 本条红'
           + '（选中前后除焦点外无其它可观测差异，故刀必须挂在 :focus 上）',

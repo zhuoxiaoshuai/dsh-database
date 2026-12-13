@@ -20,8 +20,11 @@ const input = {
   database: '2', oracleMode: 'service', username: '', password: '', environment: 'sit', tls: false,
 }
 const owner = 'redis-accept'
-const command = (connection, text) => service.redisRequest(connection.id, connection.generation, 'redis-command', { command: text }, undefined, 'user', { owner })
-const key = (connection, keyName, operation = 'read', more = {}) => service.redisRequest(connection.id, connection.generation, 'redis-key', { key: keyName, operation, ...more }, undefined, 'user', { owner })
+const command = (connection, text, signal) => service.executeRedisCommand(connection.id, connection.generation, { command: text }, signal, 'user', { owner })
+const native = (connection, action, input, signal, generation = connection.generation) => service.sourceNative({
+  owner, sourceId: 'redis', connectionId: connection.id, generation, action, input, actor: 'user', signal,
+})
+const key = (connection, keyName, operation = 'read', more = {}) => native(connection, 'redis-key', { key: keyName, operation, ...more })
 let stage = 'plain test open'
 try {
   const tested = await service.open(input, true)
@@ -48,7 +51,7 @@ try {
   } finally { raw.destroy() }
   assert.equal((await key(connected, 'dsh:test:binary')).value.result.type, 'binary')
   assert.equal((await key(connected, 'dsh:test:large')).value.truncated, true)
-  const scan = await service.redisRequest(connected.id, connected.generation, 'redis-scan', { cursor: '0', match: 'dsh:test:*' }, undefined, 'user', { owner })
+  const scan = await native(connected, 'redis-scan', { cursor: '0', match: 'dsh:test:*' })
   assert.ok(Array.isArray(scan.keys))
   assert.equal(service.list()[0]?.generation, connected.generation)
   const explorerPage = await service.explorerList(connected.id, connected.generation, { search: 'dsh:test:*' })
@@ -59,7 +62,7 @@ try {
   await assert.rejects(async () => service.explorerList(connected.id, 'old-generation', {}), /变化/)
   await command(connected, 'SET "dsh:test:literal*?[" special')
   const beforeSuggestions = executions.list(owner).map(item => item.executionId).sort()
-  const suggest = (prefix, signal, generation = connected.generation) => service.redisRequest(connected.id, generation, 'redis-key-suggest', { prefix }, signal, 'user', { owner })
+  const suggest = (prefix, signal, generation = connected.generation) => native(connected, 'redis-key-suggest', { prefix }, signal, generation)
   const found = await suggest('dsh:test:literal*?[')
   assert.deepEqual(found.keys, ['dsh:test:literal*?['])
   assert.ok(found.scannedPages >= 1 && found.scannedPages <= 5)
@@ -85,7 +88,7 @@ try {
   await command(connected, 'SELECT 3')
   assert.equal((await key(connected, 'dsh:test:string')).keyType, 'string')
   const aborted = new AbortController()
-  const blocked = service.redisRequest(connected.id, connected.generation, 'redis-command', { command: 'BLPOP dsh:test:never 0' }, aborted.signal, 'user', { owner })
+  const blocked = command(connected, 'BLPOP dsh:test:never 0', aborted.signal)
   setTimeout(() => aborted.abort(), 100)
   await assert.rejects(blocked, /未知/)
   assert.equal(executions.list(owner).find(item => item.title === 'Redis BLPOP')?.status, 'unknown')
@@ -161,7 +164,7 @@ try {
       hold = false
       for (const reply of buffered.splice(0)) if (!reply.front.destroyed) reply.front.write(reply.data)
       assert.equal(JSON.parse(await pendingValue).keyType, 'string', 'cancelling one read does not close shared browsing')
-      assert.ok(Array.isArray((await service.redisRequest(proxy.id, proxy.generation, 'redis-scan', { cursor: '0' }, undefined, 'user', { owner })).keys))
+      assert.ok(Array.isArray((await native(proxy, 'redis-scan', { cursor: '0' })).keys))
       const beforeQueue = new Set(executions.list(owner).map(item => item.executionId))
       hold = true
       const blockers = Array.from({ length: 3 }, () => ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation }))
@@ -228,7 +231,7 @@ try {
   try {
     stage = 'restricted open'
     const restricted = await service.open({ ...input, name: 'Restricted Redis', username: 'dsh_scan_denied', password: 'scan-denied' }, false)
-    await assert.rejects(service.redisRequest(restricted.id, restricted.generation, 'redis-key-suggest', { prefix: 'dsh:test:' }, undefined, 'user', { owner }), /NOPERM|permission|允许|权限/i)
+    await assert.rejects(native(restricted, 'redis-key-suggest', { prefix: 'dsh:test:' }), /NOPERM|permission|允许|权限/i)
     for (const [action, extra] of [['scan', {}], ['read', { key: 'dsh:test:string' }]]) {
       const before = new Set(executions.list(owner).map(item => item.executionId))
       await assert.rejects(ai('redis_key', { action, connectionId: restricted.id, generation: restricted.generation, ...extra }), /NOPERM|permission|允许|权限/i)
