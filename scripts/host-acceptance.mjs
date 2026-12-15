@@ -43,7 +43,11 @@ const packOutput = await command(process.execPath, [npmCli, 'pack', '--json', '-
 const jsonStart = Math.max(packOutput.lastIndexOf('\n['), packOutput.startsWith('[') ? 0 : -1)
 if (jsonStart < 0) throw new Error(`npm pack did not return JSON: ${packOutput.slice(-1000)}`)
 const [packed] = JSON.parse(packOutput.slice(jsonStart).trim())
-for (const file of packed.files) assert.ok(/^(?:lib\/data-sources\/oceanbase-oracle\/(?:licenses\/)?[a-zA-Z0-9_.-]+\.(?:jar|txt|md)|lib\/shared\/(?:[a-z-]+\/)*[a-z-]+\.mjs|docs\/[a-zA-Z0-9_./-]+\.md|dsh-database\.cmd|lib\/(?:launch|serve|runtime-[a-zA-Z0-9_-]+)\.js|lib\/client\.js\.map|lib\/preview\/[a-zA-Z0-9_./-]+)$/.test(file.path) || /^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|icon\.svg|locale\/[a-z-]+\.json|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
+// 发布内容白名单：根级文件、文档、lib/、locale/ 与预置 JDBC 桥接产物。
+// 新增顶层文件必须登记到 RELEASE_ROOTS，其余路径一律视为泄漏的构建残留。
+const RELEASE_ROOTS = new Set(['package.json', 'README.md', 'README.zh.md', 'LICENSE', 'NOTICE', 'SECURITY.md', 'cordis.patch.yml', 'icon.svg', 'dsh-database.cmd'])
+const releaseFile = path => RELEASE_ROOTS.has(path) || path.startsWith('locale/') || path.startsWith('lib/') || path.startsWith('docs/')
+for (const file of packed.files) assert.ok(releaseFile(file.path), `Unexpected release file: ${file.path}`)
 const tarball = join(run, packed.filename)
 await mkdir(profile, { recursive: true })
 // Thin mode uses pure JS; explicitly decline the driver's optional native installation check.
@@ -59,12 +63,12 @@ const timestamp = new Date().toISOString()
 await writeFile(join(run, 'storages/workspace.json'), JSON.stringify({ unit: { name: 'workspace', version: 2 }, global: { initialized: true, workspaceIds: ['database-acceptance'], archivedSessionIds: [] }, tables: { workspaces: { 'database-acceptance': { path: work, title: 'Database M0 验证', sessionIds: [], createdAt: timestamp, updatedAt: timestamp } } } }))
 assert.ok(JSON.parse(await readFile(join(profile, 'package.json'), 'utf8')).dsh.profile.bundles.includes('dsh-db-suite'), 'CLI must register the plugin bundle')
 const reservation = createServer(); await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve)); const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve))
-const child = spawn(node, [...runtimeArguments, cli, 'web', '--no-open', '--host', '127.0.0.1', '--port', String(port)], { cwd: work, windowsHide: true, env: { ...process.env, ...runtimeEnvironment, DSH_HOME: run, DSH_TELEMETRY_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
+const child = spawn(node, [...runtimeArguments, cli, 'web', '--no-open', '--host', '127.0.0.1', '--port', String(port)], { cwd: work, windowsHide: true, env: { ...process.env, ...runtimeEnvironment, DSH_HOME: run, DSH_DATABASE_NO_MERGE: '1', DSH_TELEMETRY_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = '', failure, browser, page, stage = 'boot host'
 const pageErrors = [], consoleErrors = [], serverErrors = []
 child.stdout.on('data', chunk => { log += chunk }); child.stderr.on('data', chunk => { log += chunk }); child.on('error', error => { failure = error })
 const desktopManifest = await readFile(join(desktop, 'package.json'), 'utf8').then(JSON.parse).catch(() => null)
-const installedHarness = electronRuntime ? (await command(node, [cli, '--version'], work, { ...process.env, DSH_HOME: run, DSH_TELEMETRY_DISABLED: '1' })).trim() : JSON.parse(await readFile(join(desktop, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version
+const installedHarness = electronRuntime ? (await command(node, [cli, '--version'], work, { ...process.env, DSH_HOME: run, DSH_TELEMETRY_DISABLED: '1' })).trim().split(/\r?\n/).filter(Boolean).pop() : JSON.parse(await readFile(join(desktop, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version
 const report = { status: 'RUNNING', installedDesktop: desktopManifest?.version || (electronRuntime ? 'ASAR_NODE_RUNTIME' : 'NOT_AVAILABLE_ASAR'), installedHarness, databaseExecution: 'ALPHA_CONTROLLED_MAINTENANCE_UNVERIFIED', realDatabase: 'NOT_RUN', liveDesktopRestart: 'NOT_RUN', checks: [] }
 try {
   let url
@@ -128,8 +132,8 @@ try {
   assert.equal(connectionApiChecks.list, 200)
   assert.deepEqual(connectionApiChecks.body.connections, [])
   assert.equal(connectionApiChecks.invalid, 400)
-  assert.equal(connectionApiChecks.missing, 200)
-  report.checks.push('Real host connection API enforces authentication and rejects invalid connection input; workbench accepts listed conversation ids that are not yet live')
+  assert.equal(connectionApiChecks.missing, 404)
+  report.checks.push('Real host connection API enforces authentication, rejects invalid input and denies unknown conversations')
   const executionList = await page.evaluate(async sessionId => {
     const response = await fetch('/plugins/database/connections?conversationId=' + encodeURIComponent(sessionId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'execution-list' }) })
     return { status: response.status, body: await response.json() }

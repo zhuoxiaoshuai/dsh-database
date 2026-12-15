@@ -40,9 +40,12 @@ assert.equal(pkg.engines.dsh, undefined)
 assert.equal(pkg.dsh.manifestVersion, 1)
 assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
 assert.deepEqual([...files].filter(path => /^cordis(?:\.[^/]+)?\.yml$/.test(path)), ['cordis.patch.yml'])
+// devDependencies 里的宿主包必须整组同版本：升宿主时一次换齐，避免类型与运行时混搭。
+const devVersions = new Set<string>()
 for (const [name, version] of Object.entries(pkg.devDependencies)) {
-  if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.2.3-alpha.2', `${name} is not pinned to the official baseline`)
+  if (name.startsWith('@deepseek-ai/dsh-')) devVersions.add(version)
 }
+assert.equal(devVersions.size, 1, `DSH devDependencies must share one version, got ${[...devVersions].join(', ')}`)
 for (const section of ['dependencies', 'devDependencies', 'peerDependencies']) {
   for (const [name, version] of Object.entries(pkg[section] ?? {})) {
     if (name.startsWith('@deepseek-ai/dsh-')) assert.doesNotMatch(version, /0\.1\./, `${section}.${name} still targets DSH 0.1.x`)

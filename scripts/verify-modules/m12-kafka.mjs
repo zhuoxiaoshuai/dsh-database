@@ -279,7 +279,7 @@ const checks = [
       await page.locator(GROUP_TABS).getByRole('button', { name: '成员', exact: true }).click()
       await waitReq(page, `read:group:${GROUPS.stable}`)
       // b9a9555 起状态徽章与成员数并入表格工具栏摘要（KafkaTableToolbar summary），不再有独立 section 标题。
-      const summaryNode = page.locator(`${DETAIL} .db-kafka-group-detail .db-kafka-table-toolbar .db-kafka-toolbar-summary`).first()
+      const summaryNode = page.locator(`${DETAIL} .db-kfk-status[aria-label="成员概览"]`).first()
       await summaryNode.waitFor({ state: 'visible', timeout: 15000 })
       const summary = (await summaryNode.textContent() ?? '').trim()
       const orphan = await page.evaluate(() => {
@@ -291,7 +291,7 @@ const checks = [
       })
       return {
         actual: { summary, orphanLines: orphan },
-        pass: orphan != null && !!summary && /Stable|Empty|Dead/.test(summary) && /\d+ 个成员/.test(summary) && orphan.length === 0,
+        pass: orphan != null && !!summary && /稳定|空|异常|Stable|Empty|Dead/.test(summary) && /\d+ 个成员/.test(summary) && orphan.length === 0,
       }
     },
   },
@@ -420,11 +420,11 @@ const checks = [
       await selectGroup(page, GROUPS.dead)
       await waitReq(page, `read:group-summary:${GROUPS.dead}`)
       await page.locator(GROUP_TABS).getByRole('button', { name: 'Topic 汇总', exact: true }).click()
-      const heroNode = page.locator(`${DETAIL} .db-kafka-tab-body:not([hidden]) .db-resource-metric.is-hero`).first()
+      const heroNode = page.locator(`${DETAIL} .db-kfk-hero`).first()
       await heroNode.waitFor({ state: 'visible', timeout: 15000 })
       const hero = (await heroNode.textContent() ?? '').trim()
       const error = await probeColor(page, '--db-error')
-      return { expected: error, actual: { color, hero }, pass: color === error && /总积压|Total Lag/.test(hero) }
+      return { expected: error, actual: { color, hero }, pass: color === error && /积压|Total Lag/.test(hero) }
     },
   },
   {
@@ -475,16 +475,16 @@ const checks = [
     // 只能证明「实现被改坏后该断言会红」，不能给出改坏后的指标读数，复核时按较低强度采信。
     mutate: {
       file: 'src/client/kafka/catalog-list.tsx',
-      find: "return stat.lag !== '0' && stat.lag !== ''",
-      replace: 'return true',
-      description: 'Lag 标签恒显示（不判 Lag>0）→ 3 个组都出 chip → F3 必须红',
+      find: "if (text === '0') return <span className=\"db-kafka-lag-zero\">0</span>",
+      replace: "if (false) return <span className=\"db-kafka-lag-zero\">0</span>",
+      description: 'Lag 标签恒显示（零积压也出数字）→ 3 个组都出积压单元格 → F3 必须红',
     },
     async run({ page }) {
       await ensureGroupsRoot(page)
       await ensureListMode(page)
       // 目录统计与列表同源，进列表即自动拉取各组汇总，无需额外的「刷新本页消费汇总」按钮。
       await waitReq(page, `read:group-summary:${GROUPS.dead}`)
-      const chips = await page.locator(`${CATALOG_ROWS} .db-kafka-lag-chip`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+      const chips = await page.locator(`${CATALOG_ROWS} .db-kfk-lag`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
       return { actual: chips, pass: chips.length === 1 && chips[0].includes('12') }
     },
   },
@@ -514,16 +514,16 @@ const checks = [
       await page.waitForFunction(name => [...document.querySelectorAll('.db-shell-status-name')]
         .some(node => node.getClientRects().length > 0 && (node.textContent || '').trim() === name), 'Kafka Prod', { timeout: 15000 })
       await page.locator('.db-task-actions.is-new button:visible').first().click()
-      const trigger = page.getByRole('button', { name: '生成命令', exact: true })
+      const trigger = page.getByRole('tab', { name: '构建模式', exact: true })
       await trigger.waitFor({ state: 'visible', timeout: 15000 })
       await trigger.click()
-      await page.locator('.db-kafka-builder').waitFor({ state: 'visible', timeout: 10000 })
-      const options = await page.locator('.db-kafka-builder select[aria-label="Kafka 命令操作"] option')
+      await page.locator('.db-kfk-build').waitFor({ state: 'visible', timeout: 10000 })
+      const options = await page.locator('.db-kfk-build select[aria-label="Kafka 命令操作"] option')
         .evaluateAll(nodes => nodes.map(node => ({ disabled: node.disabled, text: (node.textContent || '').trim() })))
       // 写类型在选项文案里带「仅 SIT」标记；其余为读类型。
       const writeOptions = options.filter(item => item.text.includes('仅 SIT'))
       const readOptions = options.filter(item => !item.text.includes('仅 SIT'))
-      const submitDisabled = await page.locator('.db-kafka-builder button[type="submit"]').isDisabled()
+      const submitDisabled = await page.locator('.db-kfk-build').getByRole('button', { name: '生成草稿', exact: true }).isDisabled()
       const readsUsable = readOptions.length > 0 && readOptions.some(item => !item.disabled)
       return {
         actual: { writeOptions, readOptions, submitDisabled },
@@ -584,11 +584,11 @@ const checks = [
       // 指标条在两个页签都常驻挂载：先切到 Topic 汇总，保证指标与刷新按钮来自同一实例。
       await page.locator(GROUP_TABS).getByRole('button', { name: 'Topic 汇总', exact: true }).click()
       const scope = `${DETAIL} .db-kafka-tab-body:not([hidden])`
-      const read = () => page.locator(`${scope} .db-resource-metric`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
-      await page.locator(`${scope} .db-resource-metric.is-hero`).first().waitFor({ state: 'visible', timeout: 15000 })
+      const read = () => page.locator(`${scope} .db-kfk-status`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+      await page.locator(`${scope} .db-kfk-status`).first().waitFor({ state: 'visible', timeout: 15000 })
       const before = await read()
       const beforeCount = (await reqLog(page)).length
-      await page.getByRole('button', { name: '刷新 Topic 消费汇总', exact: true }).click()
+      await page.locator(`${scope} .db-kafka-table-toolbar`).getByRole('button', { name: '刷新', exact: true }).click()
       await page.waitForFunction(count => (window.__reqLog || []).length > count, beforeCount, { timeout: 10000 })
       await page.waitForTimeout(250)
       const after = await read()

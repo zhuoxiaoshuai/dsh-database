@@ -3,6 +3,13 @@ import { mkdir, copyFile, stat, cp, readdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 const jar = 'jdbc/target/oceanbase-bridge.jar'
+// --optional / DSH_SKIP_OB_JDBC=1：缺 JDK、Maven 或预置依赖时跳过而不是让整条 npm test 失败。
+// OceanBase Oracle 是候选数据源，只有它的用例需要这份桥接产物。
+const optional = process.argv.includes('--optional') || process.env.DSH_SKIP_OB_JDBC === '1'
+const skip = reason => {
+  console.warn(`[build-ob-jdbc] 跳过 OceanBase JDBC 桥接：${reason}。仅 OB 相关用例受影响；需要时安装 JDK + Maven 后运行 npm run build:ob-jdbc。`)
+  process.exit(0)
+}
 
 async function newestMtime (target) {
   const info = await stat(target).catch(() => null)
@@ -26,9 +33,22 @@ if (!built || built < sources) {
   const result = process.platform === 'win32'
     ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(windowsCommand, 'utf16le').toString('base64')], { stdio: 'inherit', windowsHide: true })
     : spawnSync('mvn', args, { stdio: 'inherit', windowsHide: true })
-  if (result.error || result.status !== 0) throw new Error('JDBC bridge build failed; install a JDK and Maven for development. ' + (result.error?.message || ''))
+  if (result.error || result.status !== 0) {
+    const reason = '未找到可用的 JDK/Maven 或 Maven 构建失败'
+    if (optional) skip(reason)
+    throw new Error('JDBC bridge build failed; install a JDK and Maven for development. ' + (result.error?.message || ''))
+  }
 }
-if (!(await stat(jar)).size) throw new Error('Empty JDBC bridge artifact')
+const builtJar = await stat(jar).catch(() => null)
+if (!builtJar?.size) {
+  if (optional) skip('桥接产物缺失或为空')
+  throw new Error('Empty JDBC bridge artifact')
+}
+const driver = await stat('artifacts/maven/com/oceanbase/oceanbase-client/2.4.11/oceanbase-client-2.4.11.jar').catch(() => null)
+if (!driver?.size) {
+  if (optional) skip('缺少 artifacts/maven 中的 oceanbase-client 依赖')
+  throw new Error('Missing oceanbase-client dependency in artifacts/maven; run npm run build:ob-jdbc with network access')
+}
 await mkdir('lib/data-sources/oceanbase-oracle', { recursive: true })
 await copyFile(jar, 'lib/data-sources/oceanbase-oracle/oceanbase-bridge.jar')
 await copyFile('artifacts/maven/com/oceanbase/oceanbase-client/2.4.11/oceanbase-client-2.4.11.jar', 'lib/data-sources/oceanbase-oracle/oceanbase-client-2.4.11.jar')

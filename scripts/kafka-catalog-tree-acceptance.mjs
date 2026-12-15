@@ -109,18 +109,21 @@ try {
   await page.locator('.db-kafka-catalog-list').filter({ visible: true }).getByRole('row').filter({ hasText: 'orders' }).first().dblclick()
   // 详情页两个页签共用一套骨架：默认落在「分区」，切到「消费概览」才挂关联组表。
   await page.getByRole('group', { name: 'Topic 详情页签' }).waitFor()
-  await page.getByRole('columnheader', { name: '副本', exact: true }).waitFor()
+  for (const name of ['分区', '积压', '消费方 IP', '位点水位']) await page.getByRole('columnheader', { name, exact: true }).waitFor()
   await page.getByText('副本因子 2').waitFor()
-  // 分区表默认只看有积压/有消费者；取消筛选后空分区与无 Leader 才会出现。
-  for (const label of ['有积压分区', '有消费者分区']) {
+  // 分区表默认只看有积压/有消费方；取消筛选后空分区与无 Leader 才会出现。
+  for (const label of ['有积压分区', '有消费方分区']) {
     const box = page.getByLabel(label, { exact: true })
     if (await box.isChecked()) await box.uncheck()
   }
-  // End 列空分区以「空」pill 呈现
-  await page.getByRole('cell', { name: '空', exact: true }).waitFor()
-  await page.getByRole('cell', { name: '无', exact: true }).waitFor()
   await page.screenshot({path:resolve(outdir,'topic.png')})
-  await page.getByRole('group', { name: 'Topic 详情页签' }).getByRole('button', { name: '消费概览', exact: true }).click()
+  // 刷新失败必须保留已有分区表，而不是清空成错误页。
+  await page.evaluate(()=>window.kafkaTreeFixture.failDetails=true)
+  await page.getByRole('button',{name:'刷新',exact:true}).first().click()
+  await page.getByText(/读取失败/).first().waitFor()
+  await page.getByText('#0',{exact:true}).waitFor()
+  await page.evaluate(()=>window.kafkaTreeFixture.failDetails=false)
+  await page.getByRole('group', { name: 'Topic 详情页签' }).getByRole('button', { name: /^消费概览/ }).click()
   await page.getByRole('button',{name:'查看消费组 billing 的消费明细',exact:true}).first().waitFor()
   await page.screenshot({path:resolve(outdir,'topic-consumption.png')})
   await page.getByRole('button',{name:'查看消费组 billing 的消费明细',exact:true}).first().click()
@@ -129,21 +132,11 @@ try {
   // 截图前把指针移开，避免残留的 title 悬浮提示遮挡钻取标题。
   await page.mouse.move(1,1); await page.waitForTimeout(120)
   await page.screenshot({path:resolve(outdir,'partition-consumption.png')})
-  await page.evaluate(()=>window.kafkaTreeFixture.failDetails=true)
-  // 刷新属于操作，收在“更多 Kafka 操作”菜单内。
-  await page.getByRole('button',{name:'更多 Kafka 操作'}).click()
-  await page.getByRole('menuitem',{name:'刷新当前详情',exact:true}).click()
-  await page.getByText(/FIXTURE_REFRESH_DENIED/).waitFor()
-  await page.getByRole('cell',{name:'/10.10.1.11',exact:true}).first().waitFor()
-  await page.evaluate(()=>window.kafkaTreeFixture.failDetails=false)
-  await page.getByRole('button',{name:'更多 Kafka 操作'}).click()
-  await page.getByRole('menuitem',{name:'刷新当前详情',exact:true}).click()
-  await page.getByText(/FIXTURE_REFRESH_DENIED/).waitFor({state:'detached'})
   // 消费组在新对象模型里只更新列表选中：Topic 详情内的组行双击不跳转，仍停在来源 Topic。
   await page.getByRole('row').filter({ hasText: 'billing' }).first().dblclick()
   await page.getByRole('heading', { name: 'orders', exact: true }).waitFor()
   await page.getByRole('group', { name: 'Topic 详情页签' }).getByRole('button', { name: '分区', exact: true }).click()
-  await page.getByRole('columnheader',{name:'副本',exact:true}).waitFor()
+  await page.getByRole('columnheader',{name:'分区',exact:true}).waitFor()
   assert.equal(await page.getByRole('columnheader',{name:'已分配分区',exact:true}).count(), 0)
   await page.locator('.db-workbench').evaluate(el=>el.classList.add('db-dark'))
   await page.screenshot({path:resolve(outdir,'topic-dark.png')})
@@ -156,7 +149,8 @@ try {
   await groupRow.dblclick()
   await page.waitForFunction(() => [...document.querySelectorAll('.db-kafka-catalog-list tbody tr.is-active')]
     .some(row => (row.textContent || '').includes('billing')))
-  assert.equal(await page.getByRole('group', { name: '消费组详情页签' }).count(), 0, '消费组不再开详情页签')
+  assert.equal(await page.getByRole('group', { name: '消费组详情页签' }).count(), 1, '消费组详情页签')
+  await page.getByText('稳定 · roundrobin · 4 个成员 · 2 个分区', { exact: true }).waitFor()
   await page.screenshot({path:resolve(outdir,'group.png')})
   const showOnly = async (connectionName, menuLabel, keepLabels, goneLabel) => {
     await page.getByRole('button', { name: `更多 ${connectionName} 操作`, exact: true }).click()
