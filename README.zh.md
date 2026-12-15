@@ -44,15 +44,23 @@
 
 - **十类数据源，一套工作台。** MySQL、OceanBase MySQL、OceanBase Oracle（候选）、Oracle、PostgreSQL、SQL Server、SQLite、Redis、Kafka 和 Nacos 共用侧栏、页签、编辑器、列表和历史。
 - **AI 和你在同一份文档上。** 在 AI Query 里输入，或点「接管」，文本归你，AI 不能覆盖；点「归还 AI」再交回去。每个查询页签各存各的文本。
-- **写入按环境分级。** SIT 让 AI 读写；UAT 和 PVT 里 AI 只读。人工写入始终走数据库账号权限，真正的刹车是只读账号或 Redis ACL。
+- **写入按环境分级。** 新建连接默认「未设置」，与 UAT／PVT 一样 AI 只读；要让 AI 写入必须显式选 SIT。人工写入始终走数据库账号权限，真正的刹车是只读账号或 Redis ACL。
 - **连接互不阻塞。** 一条在连接、失败或恢复，不影响另一条。恢复从 0.5 秒退到 60 秒；未知写入绝不重放。
 - **改数和 DDL 要确认两次。** 先预览，再确认，然后按原主键行核对。冲突会回滚并留下草稿；DDL 第一步出错就停。
 - **由 AI 编写，也由 AI 自检。** 整个仓库是 AI 写的；`npm run check` 可复跑类型检查、单元测试、文档真实性、样式和构建。
 
 ## 本次更新
 
-`1.0.27`：当前版本。以下是相对 `0.1.0-alpha` 的近期变更。
+`1.0.57`：当前版本。以下是相对 `0.1.0-alpha` 的近期变更。
 
+- **只读判定补齐 fail-closed（2026-12-15）**：PostgreSQL 的 `SELECT ... INTO <表>` 与数据修改 CTE 现在一律按写入处理，AI 在 UAT／PVT／未设置和连接只读锁下都会被拒绝；只读 CTE 里的基表也会进入表锁判定。
+- **表锁收表补齐（2026-12-15）**：PostgreSQL 的 `FROM` 子查询、SQLite 的读写语句、Oracle 的多目标写入都参与表锁判定；配置了数据锁却定位不到表时直接拒绝，不再当成「未命中」放行。
+- **新连接默认「未设置」**：与 UAT／PVT 一样 AI 只读，AI 写入必须显式选 SIT；导入时 `prod` 与未知标签同样归为未设置。
+- **主题跟随宿主**：语义色改为优先取宿主 `--dsw-alias-*`，宿主自定义主题能生效，独立预览页仍回落到内置色板。
+
+- **AI 工具默认切到 v2 工具面**：15 个工具（`db_*` 公共入口加六个专属写入入口）。在插件配置里设 `aiToolSurface: 'v1'` 可回退到 24 个旧名称；`v2-preview` 仍作为 v2 的旧别名接受。
+- `GET /plugins/database/status` 返回实际注册的工具面：`aiToolSurface: 'v1' | 'v2'`。
+- 对话结果卡同时接管 `db_execute`（v2）与 `database_execute_sql`（v1），旧会话里的卡片照常显示。
 - 表级维护补上新建、重命名、清空和删除入口；破坏性操作需要输入目标表名。
 - CSV 导入按表头映射可写字段，每批最多 100 行、单批单事务提交。
 - 网格多行删除每次最多选择 100 行。
@@ -135,7 +143,7 @@ dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/r
 需要一个能登录的数据库账号。每一步做完都能看到结果。
 
 1. **打开页签。** 重启你安装时选择的 profile，然后打开会话右侧的「数据库」页签。
-2. **添加连接。** 点击「我的连接」旁的 **＋**，选择数据源，填写地址、账号及目标库／Service Name／DB 或 Broker 列表，并选择 SIT、UAT 或 PVT。
+2. **添加连接。** 点击「我的连接」旁的 **＋**，选择数据源，填写地址、账号及目标库／Service Name／DB 或 Broker 列表，并显式选择权限：SIT、UAT、PVT。不选则为「未设置」，AI 只读。
    > 提示：「测试连接」只校验表单，不会保存连接。
 3. **建立连接。** 点击「连接」。窗口关闭后，连接行显示进度，可取消，失败后可直接改配置。
 4. **跑一条语句。** SQL 先选目标库／Schema，再执行 MySQL 的 `SELECT 1;`、Oracle 的 `SELECT 1 FROM DUAL;`；Redis 执行 `PING`；Kafka 执行 `TOPICS`。
@@ -169,7 +177,7 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 
 在 AI Query 中输入，或点击「接管」，会切换为用户控制；此时 AI 不能覆盖文本。编辑完成后点击「归还 AI」，让模型继续协作。普通查询页与 AI Query 是不同入口。
 
-| 操作 | SIT | UAT／PVT |
+| 操作 | SIT | UAT／PVT／未设置 |
 | --- | --- | --- |
 | 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
 | AI SQL | 读取与写入直接执行，回执带结果与 verdict | 只读 |
@@ -179,15 +187,15 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 | Kafka 读取 | 支持 | 支持 |
 | Kafka 写操作 | 人工确认或 AI 工具执行，仍受 Broker 权限限制 | 禁用 |
 
-**UAT／PVT 不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。
+**UAT／PVT／未设置不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。SIT 同时也会跳过下面的敏感列脱敏（含结果文件），这是唯一会绕过脱敏的环境，判断依据是连接的环境标签。
 
-每条连接可在表单的「敏感列」区配置有序脱敏规则：按列名匹配，可选限定表与 Schema，动作为 `allow`（原样返回）、`mask`（单元格替换为掩码对象）或 `omit`（整列删除）。优先级为 `Schema + 表 + 列` > `表 + 列` > `列`，同优先级取靠前的一条。规则保存后下一次 AI 读取结果立即生效，无需重启或重连。`password`、`token`、`secret` 等内置凭证列，以及命中凭证格式的单元格始终按掩码处理，显式配置 `allow` 也无法绕过。
+每条连接可在表单的「敏感列」区配置有序脱敏规则：按列名匹配，可选限定表与 Schema，动作为 `allow`（原样返回）、`mask`（单元格替换为掩码对象）或 `omit`（整列删除）。优先级为 `Schema + 表 + 列` > `表 + 列` > `列`，同优先级取靠前的一条。规则保存后下一次 AI 读取结果立即生效，无需重启或重连。`password`、`token`、`secret` 等内置凭证列，以及命中凭证格式的单元格，在 SIT 之外的 AI 结果里始终按掩码处理，显式配置 `allow` 也无法绕过（SIT 例外见上）。
 
-每条连接还可配置表级**数据锁**：`只读` 让 AI 只能读该表，`禁止访问` 让 AI 读写都被拒绝；可选限定 Schema，表名大小写不敏感，同一张表同时命中时「禁止访问」优先。数据锁只约束 AI，人工 SQL、网格改数和结构维护仍按数据库账号权限执行。多语句执行逐句判定，任一句命中即整批拒绝；无法解析出表名的语句不参与表锁判定，由环境分级与只读锁兜底。
+每条连接还可配置表级**数据锁**：`只读` 让 AI 只能读该表，`禁止访问` 让 AI 读写都被拒绝；可选限定 Schema，表名大小写不敏感，同一张表同时命中时「禁止访问」优先。数据锁只约束 AI，人工 SQL、网格改数和结构维护仍按数据库账号权限执行。多语句执行逐句判定，任一句命中即整批拒绝。配置了数据锁时，无法解析出表名的 AI 语句直接拒绝（不再当成「未命中」放行）；读语句同样要能定位表，否则按拒绝处理。
 
 「表释义」可为表补一句话业务含义（可选限定 Schema）。AI 调用 `database_catalog` 时，表详情回执带 `note`，表列表回执带 `notes`（仅命中的表）。释义只作为上下文，不参与权限、锁与脱敏判定。
 
-导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 归为 PVT，其他未知写法按 UAT 处理。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。密码只在 Host 内存或 Windows DPAPI 密文中，不作为 AI 工具参数；CA 私钥材料同理。详见 [SECURITY.md](SECURITY.md)。
+导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 与其他未知写法一律归为**未设置**（AI 只读，人工 SQL 仍按账号权限）。新建连接同样默认未设置，需要 AI 写入时请显式选 SIT；AI 工具批量登记的连接固定为未设置，且不接受调用方自带的环境标签。把 SIT 的 AI 写入改成逐次人工确认，可在插件配置里打开 `confirmSitWrites`（默认关闭）。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。密码只在 Host 内存或 Windows DPAPI 密文中，不作为 AI 工具参数；CA 私钥材料同理。详见 [SECURITY.md](SECURITY.md)。
 
 AI 写操作的审批与结果（待确认、批准、拒绝、结果未知、异常）会追加到 `<DSH home>/database/audit/audit.jsonl`，该目录跨 profile 共享。每条记录只含结构化摘要：动作、连接、环境、目标、语句类型、涉及表、语句 SHA-256 和执行 ID；不写入 SQL 原文、绑定参数、密码、CA 材料或连接串。文件达到 5MB 时轮转，保留 3 份历史。审计只覆盖 AI 通道，人工写入不在本轮范围；审计写入失败不影响审批与执行结果。另外，AI 交付的大结果 CSV 现在带 UTF-8 BOM，用 Excel 直接打开中文不再乱码。
 
@@ -257,6 +265,8 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 ## AI 工具
 
+**工具面。** 默认是 v2：`db_status`、`db_list`、`db_describe`、`db_read`、`db_execute`、`db_editor`、`db_history`、`db_templates`、`db_import`，外加专属的 `kafka_scan`、`kafka_produce`、`kafka_tombstone`、`kafka_create_topic`、`kafka_set_group_offsets` 和 `nacos_config_write`。在插件配置里设 `aiToolSurface: 'v1'` 改为注册 24 个旧名称；`v2-preview` 是 v2 的旧别名。`GET /plugins/database/status` 返回实际注册的工具面。下面的正文和参考表仍按 v1 名称书写，本节末尾的迁移表逐条对应。
+
 `database_status` 不传 topic 时返回已登录的 SQL 连接，以及带 `connectionId`、`generation` 的下一步参数。Redis、Kafka、Nacos 用各自的 `*_status`。传 topic 才加载某一节用法。缺连接或 generation 过期时，工具返回当前连接列表。该数据源只有一条已登录连接时，可以省略 `connectionId` 和 `generation`。`database_execute_sql` 传入 `sql` 就会执行，即使同时带了 `action=read`。`action=read` 且没有 `sql` 时读取最近活动的 SQL 连接的当前语句；工作台没有语句时返回 `empty`，不回空 `sql`。列表和结构用 `database_catalog`，不要 `SHOW TABLES`。
 
 `kafka_scan` 的 `offsets`/`timestamp`、`kafka_produce` 的 `headers` 是对象，`kafka_produce_batch` 的 `messages` 是数组；`kafka_produce` 的 `value`/`key` 可传文本或 `{base64}`。`kafka_peek` 的 `from` 取 `BEGINNING`、`LATEST` 或 `OFFSET`。
@@ -286,6 +296,39 @@ AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入�
 
 </details>
 
+### v1 → v2 名称迁移
+
+24 个旧名称全部列出。原来用一个工具切换多个动作的，v2 里改成同一个工具上的 `kind`。
+
+| 旧名称 | v2 调用 |
+| --- | --- |
+| `database_status` | `db_status` |
+| `database_catalog` | `db_list` / `db_describe` |
+| `database_execute_sql` | `db_execute` / `db_read` |
+| `database_history` | `db_history` |
+| `database_templates` | `db_templates` |
+| `database_import_connections` | `db_import` |
+| `redis_status` | `db_status` |
+| `redis_key` | `db_list kind=key` / `db_read kind=key` |
+| `redis_execute` | `db_execute kind=redis` |
+| `kafka_status` | `db_status` |
+| `kafka_topics` | `db_list kind=topic` / `db_describe kind=topic` |
+| `kafka_groups` | `db_list kind=group` / `db_describe kind=group` |
+| `kafka_peek` | `db_read kind=topic` |
+| `kafka_scan` | `kafka_scan` |
+| `kafka_produce` | `kafka_produce` |
+| `kafka_produce_batch` | `kafka_produce`（`messages` 批量） |
+| `kafka_tombstone` | `kafka_tombstone` |
+| `kafka_create_topic` | `kafka_create_topic` |
+| `kafka_set_group_offsets` | `kafka_set_group_offsets` |
+| `nacos_status` | `db_status` |
+| `nacos_namespaces` | `db_list kind=namespace` |
+| `nacos_config` | `db_list` / `db_read kind=config` |
+| `nacos_services` | `db_list` / `db_describe kind=service` |
+| `nacos_config_write` | `nacos_config_write` |
+
+`db_editor`（读当前 SQL 或查询页页签）在 v1 没有对应名称。
+
 ## 常见问题
 
 | 现象 | 处理方法 |
@@ -313,7 +356,7 @@ npm run test:package-closure
 
 `check` 包含 Host／Client 类型检查、单元测试及构建；包闭包检查另行验证运行时文件。
 
-构建 OceanBase 桥接另需 JDK（CI 用 21）和 Maven。`npm run build` 在 `jdbc/target/` 比 `jdbc/pom.xml`、`jdbc/src` 新时直接复用，Maven 产物从 `artifacts/maven/` 解析；干净克隆没有 `jdbc/target/`，首次构建会跑 Maven。
+构建 OceanBase 桥接另需 JDK（CI 用 21）和 Maven。`npm run build` 在 `jdbc/target/` 比 `jdbc/pom.xml`、`jdbc/src` 新时直接复用，Maven 产物从 `artifacts/maven/` 解析；干净克隆没有 `jdbc/target/`，首次构建会跑 Maven。`npm test` 的前置构建是可选的：缺 JDK/Maven 时跳过 OceanBase 桥接用例并打印原因，其余测试照常；需要覆盖 OB 时显式运行 `npm run build:ob-jdbc` 与 `npm run test:ob`。
 
 数据库实连与浏览器验收单独运行：
 
@@ -347,15 +390,16 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 
 ## 兼容与验收记录
 
-当前依赖：mysql2 3.24.4、oracledb 7.0.1、redis 6.2.1、kafkajs 2.2.4。历史验证涉及 Harness `0.1.2-rc.1`、`0.1.7-rc.2`、`0.2.0-rc.2`，MySQL 8.4／8.0.32、Oracle Free 23／19c Service、Redis 8.10.2 及 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
+当前依赖：mysql2 3.24.4、oracledb 7.0.1、redis 6.2.1、kafkajs 2.2.4。历史验证涉及 Harness `0.1.2-rc.1`、`0.1.7-rc.2`、`0.2.0-rc.2`，当前已验证到 `0.3.0-rc.1`（2026-12-15，一次性 Web profile 启动与侧栏冒烟 PASS）；MySQL 8.4／8.0.32、Oracle Free 23／19c Service、Redis 8.10.2 及 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
 
 | 记录 | 验证范围与边界 |
 | --- | --- |
+| [DSH 0.3.0-rc.1 冒烟（2026-12-15）](docs/compatibility.md) | 一次性 profile 安装后 Host、Loader、认证准入、侧栏挂载、状态与连接接口、执行列表通过；真实数据库、真实模型与 Desktop 窗口 `NOT_RUN` |
 | [执行边界修复（2026-10-05）](docs/plans/execution-boundary-implementation.md) | 记录当时通过类型检查、768 项单测、受控浏览器、构建与包闭包；最终四源实连重跑、Oracle 19c／SID、安装版 Desktop、真实模型为 `NOT_RUN` |
 | [Kafka 排障扩展（2026-10-04～05）](docs/plans/kafka-repair-implementation.md) | 记录受控回归与阶段隔离实连；最终代码实连重跑及安装／模型验收为 `NOT_RUN` |
 | [历史安装与数据源验收](docs/data-source-foundation-progress.md) | 查看当时安装版本、环境与覆盖范围 |
 
-以上是按日期保存的证据。按 DSH 版本、Node、界面与启动结果整理的证据见[兼容性证据](docs/compatibility.md)，本表不重复。本次 README 整理没有重跑数据库、Desktop 或模型验收；当前源码的验证状态须结合对应构建和实际报告确认。
+以上是按日期保存的证据。按 DSH 版本、Node、界面与启动结果整理的证据见[兼容性证据](docs/compatibility.md)，本表不重复。安装不做版本门禁：宿主版本不在已验证范围内时，以 `docs/compatibility.md` 的最新记录为准，升级前先跑 `npm run test:host`。
 
 ## 文档与反馈
 

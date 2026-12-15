@@ -1,5 +1,7 @@
 # 数据库插件 AI 工具与工作集接入开发计划
 
+> 2026-12-14 起：工作集方案不再限定连接（方案条目只有 `plugin + hint + fields`，默认 schema/limit/publish/Redis DB/Nacos namespace/Kafka topic 直接取自 `fields`，取不到用插件兜底），下文凡涉及「方案内目标」的描述均已作废。
+
 **交接给 DeepSeek 4.1 Flash 开发，完成后由 Codex 独立核验。** 本文只规划 `dsh-database`。方案日期 2026-12-12，尚未实施。下文的 v1 指现有 AI 接口，v2 指本方案，和 DSH 宿主版本无关。
 
 ## 1. 开始前先读

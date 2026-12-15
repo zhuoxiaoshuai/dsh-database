@@ -44,15 +44,23 @@ Names in the screenshots are test data.
 
 - **Ten sources, one workbench.** MySQL, OceanBase MySQL, OceanBase Oracle (candidate), Oracle, PostgreSQL, SQL Server, SQLite, Redis, Kafka and Nacos share the sidebar, tabs, editor, lists and history.
 - **AI and you share one document.** Typing in AI Query, or clicking **接管** (take over), gives you the text; AI cannot overwrite it. **归还 AI** (return to AI) hands it back. Each query tab keeps its own text.
-- **Writes follow the environment.** SIT lets AI read and write. UAT and PVT keep AI read-only. Human writes always run under the database account, so a read-only account or Redis ACL is the real brake.
+- **Writes follow the environment.** New connections start at **unset**, which keeps AI read-only just like UAT and PVT; AI may write only after you explicitly pick SIT. Human writes always run under the database account, so a read-only account or Redis ACL is the real brake.
 - **Connections do not block each other.** A connecting, failing or recovering connection never blocks another. Recovery backs off from 0.5 to 60 seconds; unknown writes are never replayed.
 - **Grid edits and DDL ask twice.** Preview, confirm, then match the original primary-key row. A conflict rolls back and keeps the draft. DDL stops on the first error.
 - **Written and checked by AI.** The whole repository is AI-written; `npm run check` reruns type checks, unit tests, doc truth, style and build.
 
 ## What's new
 
-`1.0.27`: current release. The following are recent changes since `0.1.0-alpha`.
+`1.0.57`: current release. The following are recent changes since `0.1.0-alpha`.
 
+- **Read-only proof is fail-closed (2026-12-15)**: PostgreSQL `SELECT ... INTO <table>` and data-modifying CTEs now count as writes, so AI is denied on UAT/PVT/unset and under the connection read-only lock; base tables inside read-only CTEs now reach table-lock checks.
+- **Table-lock coverage completed (2026-12-15)**: PostgreSQL `FROM` subqueries, SQLite reads and writes, and multi-target Oracle writes now reach table-lock checks; with any lock configured, a statement whose tables cannot be resolved is rejected instead of treated as a miss.
+- **New connections default to unset**: AI stays read-only exactly like UAT/PVT until you explicitly pick SIT; imported `prod` and unknown labels also map to unset.
+- **Theme follows the host**: semantic colors prefer the host `--dsw-alias-*` tokens, so host theme customization applies; standalone previews still fall back to the built-in palette.
+
+- **AI tools default to surface v2**: 15 tools (`db_*` plus the six dedicated write entries). Set `aiToolSurface: 'v1'` to register the 24 legacy names instead; `v2-preview` is accepted as an old alias for v2.
+- `GET /plugins/database/status` reports the surface actually registered, as `aiToolSurface: 'v1' | 'v2'`.
+- The conversation result card renders both `db_execute` (v2) and `database_execute_sql` (v1), so a card in an old conversation still appears.
 - Table-level maintenance adds create, rename, truncate and drop entries; destructive actions require typing the target table name.
 - CSV import maps headers to writable columns and commits in batches of at most 100 rows, one transaction per batch.
 - Grid multi-row delete is capped at 100 selected rows per request.
@@ -136,7 +144,7 @@ The download URL above always resolves to the latest published release. The loca
 You need a database account that can log in. Each step ends with something you can see.
 
 1. **Open the sidebar.** Restart the profile you installed into, then open the **Database** tab in the conversation's right sidebar.
-2. **Add a connection.** Click **＋** beside **我的连接**, select a source, and fill in its address, credentials and database / Service Name / DB / brokers. Choose SIT, UAT or PVT.
+2. **Add a connection.** Click **＋** beside **我的连接**, select a source, and fill in its address, credentials and database / Service Name / DB / brokers. Pick a permission explicitly: SIT, UAT or PVT. Leaving it unselected means **unset**, which keeps AI read-only.
    > Tip: **测试连接** only checks the form; it does not save the connection.
 3. **Connect.** Click **连接**. The dialog closes, and the row shows progress, cancellation and editable failures.
 4. **Run one statement.** Select a database/schema for SQL, then run `SELECT 1;` (MySQL), `SELECT 1 FROM DUAL;` (Oracle), `PING` (Redis) or `TOPICS` (Kafka).
@@ -170,7 +178,7 @@ Controlled lifecycle regressions and real workbench component acceptance use sim
 
 Typing in AI Query or clicking **接管** takes control of the document. AI cannot overwrite the text while you control it. Finish editing and click **归还 AI** to let the model continue. The ordinary query page and AI Query are separate entry points.
 
-| Operation | SIT | UAT / PVT |
+| Operation | SIT | UAT / PVT / unset |
 | --- | --- | --- |
 | Human SQL, ordinary or taken-over coedit | Native SQL under database account privileges | Native SQL under database account privileges |
 | AI SQL | Reads and DML | Read-only |
@@ -180,15 +188,15 @@ Typing in AI Query or clicking **接管** takes control of the document. AI cann
 | Kafka reads | Allowed | Allowed |
 | Kafka writes | Human confirmation or AI tools; broker permissions still apply | Disabled |
 
-**UAT/PVT do not prevent human SQL or human Redis writes.** Use a read-only database account or Redis ACL to prohibit writes. AI SQL results on SIT return unredacted cells to the model; ordinary human queries do not automatically send their results to it.
+**UAT/PVT/unset do not prevent human SQL or human Redis writes.** Use a read-only database account or Redis ACL to prohibit writes. AI SQL results on SIT return unredacted cells to the model; ordinary human queries do not automatically send their results to it. SIT also skips the sensitive-column rules below, including delivered result files: it is the only environment that bypasses redaction, and the environment tag is the only switch.
 
-Each connection can define ordered sensitive-column rules in the **敏感列** section of its form: match a column name, optionally scoped by table and schema, with action `allow` (return as-is), `mask` (replace the cell with a mask object), or `omit` (drop the column). Precedence is `schema + table + column` > `table + column` > `column`, and the first rule at the highest matching level wins. Saved rules take effect on the next AI read without restart or reconnect. Built-in credential columns such as `password`, `token`, and `secret`, and any cell matching a credential pattern, are always masked; an explicit `allow` cannot override that floor.
+Each connection can define ordered sensitive-column rules in the **敏感列** section of its form: match a column name, optionally scoped by table and schema, with action `allow` (return as-is), `mask` (replace the cell with a mask object), or `omit` (drop the column). Precedence is `schema + table + column` > `table + column` > `column`, and the first rule at the highest matching level wins. Saved rules take effect on the next AI read without restart or reconnect. Built-in credential columns such as `password`, `token`, and `secret`, and any cell matching a credential pattern, are always masked outside SIT; an explicit `allow` cannot override that floor.
 
-Each connection can also define table-level **data locks**: `readonly` lets AI read the table but not write it, `deny` blocks both; an optional schema scopes the rule, names compare case-insensitively, and `deny` wins when both match. Locks constrain AI only; human SQL, grid edits and structure maintenance still run under the database account. Batches are checked statement by statement, and any hit rejects the whole batch. Statements whose tables cannot be resolved are not covered by table locks and fall back to environment grading and the connection read-only lock.
+Each connection can also define table-level **data locks**: `readonly` lets AI read the table but not write it, `deny` blocks both; an optional schema scopes the rule, names compare case-insensitively, and `deny` wins when both match. Locks constrain AI only; human SQL, grid edits and structure maintenance still run under the database account. Batches are checked statement by statement, and any hit rejects the whole batch. Once any lock is configured, AI statements whose tables cannot be resolved are rejected instead of being treated as a miss; reads must resolve tables too.
 
 **Table notes** add one line of business meaning per table (optionally scoped by schema). When AI calls `database_catalog`, a table detail receipt carries `note`, and a table list receipt carries `notes` for matched tables only. Notes are context only and never affect permissions, locks or redaction.
 
-Imported `dev`/`test` labels map to SIT, `staging` to UAT, `prod` to PVT, and unknown labels to UAT. Passwords remain in memory during the current login by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. Passwords live only in Host memory or Windows DPAPI ciphertext and are never AI tool arguments; the same applies to CA private-key material. See [SECURITY.md](SECURITY.md).
+Imported `dev`/`test` labels map to SIT, `staging` to UAT, and `prod` or any unknown label to **unset** (AI read-only; human SQL still runs under the account). New connections also start unset, so AI can write only after you explicitly pick SIT; connections registered by AI tools are always unset and reject a caller-supplied environment label. To require a human approval for every SIT AI write, enable `confirmSitWrites` in the plugin config (off by default). Passwords remain in memory during the current login by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. Passwords live only in Host memory or Windows DPAPI ciphertext and are never AI tool arguments; the same applies to CA private-key material. See [SECURITY.md](SECURITY.md).
 
 AI write approvals and outcomes (pending, approved, denied, unknown, failed) are appended to `<DSH home>/database/audit/audit.jsonl`, a directory shared across profiles. Each line contains only structured summary fields: action, connection, environment, target, statement kind, affected tables, statement SHA-256 and execution ID; raw SQL text, bound parameters, passwords, CA material and connection strings are never written. The file rotates at 5 MB and keeps three historical files. This audit covers the AI channel only; human-initiated writes are out of scope for this release, and audit failures never change approval or execution results. AI-delivered CSV result files now include a UTF-8 BOM, so Chinese text opens correctly in Excel.
 
@@ -258,6 +266,8 @@ Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos
 
 ## AI tools
 
+**Surface.** The default surface is v2: `db_status`, `db_list`, `db_describe`, `db_read`, `db_execute`, `db_editor`, `db_history`, `db_templates` and `db_import`, plus the dedicated `kafka_scan`, `kafka_produce`, `kafka_tombstone`, `kafka_create_topic`, `kafka_set_group_offsets` and `nacos_config_write`. Set `aiToolSurface: 'v1'` in the plugin config to register the 24 legacy names instead; `v2-preview` is accepted as an old alias for v2. `GET /plugins/database/status` reports the surface actually registered. The paragraphs and the reference below use v1 names; the migration table at the end of this section maps every one of them.
+
 `database_status` without a topic returns the live SQL connections and the next call's `connectionId` and `generation`. Redis, Kafka, and Nacos use their own `*_status` tools. A topic loads one usage section. A missing connection or a stale generation returns the current connection list. When that source has exactly one live connection, `connectionId` and `generation` can be omitted. `database_execute_sql` runs when `sql` is present, even if `action=read` is also set. `action=read` without `sql` reads the current statement of the last active SQL connection. An empty workbench returns `empty` instead of a blank `sql`. Use `database_catalog` for tables and columns, not `SHOW TABLES`.
 
 `kafka_scan` takes `offsets`/`timestamp` and `kafka_produce` takes `headers` as objects, and `kafka_produce_batch` takes `messages` as an array; `kafka_produce` `value`/`key` accept text or `{base64}`. `kafka_peek` `from` is `BEGINNING`, `LATEST`, or `OFFSET`. Nacos uses `nacos_config` (search/get/history/listeners), `nacos_config_write` (SIT-only preview/publish/delete), and `nacos_services` (search/detail); see the [Nacos guide](docs/datasource/nacos.en.md).
@@ -287,6 +297,39 @@ AI single-statement SQL results that reach 500 rows or exceed 64 KiB are written
 
 </details>
 
+### v1 to v2 name migration
+
+All 24 v1 names are listed. A v1 tool that served several actions becomes `kind` on one v2 tool.
+
+| v1 name | v2 call |
+| --- | --- |
+| `database_status` | `db_status` |
+| `database_catalog` | `db_list` / `db_describe` |
+| `database_execute_sql` | `db_execute` / `db_read` |
+| `database_history` | `db_history` |
+| `database_templates` | `db_templates` |
+| `database_import_connections` | `db_import` |
+| `redis_status` | `db_status` |
+| `redis_key` | `db_list kind=key` / `db_read kind=key` |
+| `redis_execute` | `db_execute kind=redis` |
+| `kafka_status` | `db_status` |
+| `kafka_topics` | `db_list kind=topic` / `db_describe kind=topic` |
+| `kafka_groups` | `db_list kind=group` / `db_describe kind=group` |
+| `kafka_peek` | `db_read kind=topic` |
+| `kafka_scan` | `kafka_scan` |
+| `kafka_produce` | `kafka_produce` |
+| `kafka_produce_batch` | `kafka_produce` (`messages` batch) |
+| `kafka_tombstone` | `kafka_tombstone` |
+| `kafka_create_topic` | `kafka_create_topic` |
+| `kafka_set_group_offsets` | `kafka_set_group_offsets` |
+| `nacos_status` | `db_status` |
+| `nacos_namespaces` | `db_list kind=namespace` |
+| `nacos_config` | `db_list` / `db_read kind=config` |
+| `nacos_services` | `db_list` / `db_describe kind=service` |
+| `nacos_config_write` | `nacos_config_write` |
+
+`db_editor` (read the current SQL or open query tabs) has no v1 counterpart.
+
 ## Troubleshooting
 
 | Problem | What to do |
@@ -312,7 +355,7 @@ npm run check
 npm run test:package-closure
 ```
 
-Building the OceanBase bridge additionally requires a JDK (21 in CI) and Maven. `npm run build` reuses `jdbc/target/` when it is newer than `jdbc/pom.xml` and `jdbc/src`, and resolves Maven artifacts from `artifacts/maven/`. A clean clone has no `jdbc/target/`, so the first build runs Maven.
+Building the OceanBase bridge additionally requires a JDK (21 in CI) and Maven. `npm run build` reuses `jdbc/target/` when it is newer than `jdbc/pom.xml` and `jdbc/src`, and resolves Maven artifacts from `artifacts/maven/`. A clean clone has no `jdbc/target/`, so the first build runs Maven. The build that `npm test` runs is optional: without a JDK/Maven it skips the OceanBase bridge tests and prints why, while everything else still runs. Run `npm run build:ob-jdbc` and `npm run test:ob` explicitly when you need that coverage.
 
 `check` runs Host/client type checking, unit tests and builds. Package closure separately checks shipped runtime files. Run browser and live-source acceptance separately:
 
@@ -346,15 +389,16 @@ Source capabilities, shared limits, environment permissions and acceptance entri
 
 ## Compatibility and acceptance records
 
-Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. Historical validation includes Harness `0.1.2-rc.1`, `0.1.7-rc.2` and `0.2.0-rc.2`, MySQL 8.4/8.0.32, Oracle Free 23/19c Service, Redis 8.10.2 and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
+Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. Historical validation includes Harness `0.1.2-rc.1`, `0.1.7-rc.2` and `0.2.0-rc.2`; the latest verified host is `0.3.0-rc.1` (2026-12-15, disposable Web profile startup and sidebar smoke PASS). It also includes MySQL 8.4/8.0.32, Oracle Free 23/19c Service, Redis 8.10.2 and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
 
 | Record | Coverage and limits |
 | --- | --- |
+| [DSH 0.3.0-rc.1 smoke (2026-12-15)](docs/compatibility.md) | Disposable profile install; Host, Loader, authentication admission, sidebar mount, status and connection APIs, execution list pass. Real databases, real model calls and the Desktop window remain `NOT_RUN` |
 | [Execution-boundary repair (2026-10-05)](docs/plans/execution-boundary-implementation.md) | Records passing type checks, 768 unit tests at that time, controlled browser checks, build and package closure. Final four-source live reruns, Oracle 19c/SID, installed Desktop and real model calls remain `NOT_RUN` |
 | [Kafka repair extension (2026-10-04–05)](docs/plans/kafka-repair-implementation.md) | Controlled regressions and stage-specific isolated broker runs; final-code live rerun and installed/model acceptance remain `NOT_RUN` |
 | [Historical installation/source acceptance](docs/data-source-foundation-progress.md) | Consult for the versions, environments and scope tested at that time |
 
-These are dated records. Evidence grouped by DSH version, Node, UI and startup result is in [Compatibility evidence](docs/compatibility.md); this table does not repeat it. This README update did not rerun database, Desktop or model acceptance. Establish the validation status of current source using its build and actual reports.
+These are dated records. Evidence grouped by DSH version, Node, UI and startup result is in [Compatibility evidence](docs/compatibility.md); this table does not repeat it. Installation is deliberately not version-gated: when your host is outside the verified set, treat the latest row in `docs/compatibility.md` as the contract and run `npm run test:host` before upgrading.
 
 ## Documentation and feedback
 
