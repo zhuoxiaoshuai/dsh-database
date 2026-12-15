@@ -264,11 +264,14 @@ async function deliverResultFile(input: {
   const written = await writeResultFile({
     fs: input.context.fs?.(),
     cwd: input.context.sessionCwd?.(input.owner),
+    conversationId: input.owner,
     executionId: input.executionId,
     columns: input.columns,
     rows: input.rows,
   })
   if (written.ok) {
+    // 清理失败只记四字段告警（conversationId / executionId / path / reason），不置 storageDegraded。
+    for (const warning of written.warnings ?? []) input.context.resultFileWarnings?.(warning)
     return { file: { path: written.path, format: written.format, rowCount: written.rowCount, bytes: written.bytes } }
   }
   return { warning: `完整结果未能写入：${written.reason}` }

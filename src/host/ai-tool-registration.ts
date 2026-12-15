@@ -20,6 +20,8 @@ export type AiToolContext = {
   fs?: () => ResultFileFs | undefined
   /** 会话工作区绝对路径；取不到时返回 undefined，交付降级为内联。 */
   sessionCwd?: (sessionId: string) => string | undefined
+  /** 结果文件清理失败告警 sink；缺省时不记录。结果文件不进 storageDegraded。 */
+  resultFileWarnings?: (warning: import('./result-file.ts').ResultFileWarning) => void
 }
 
 /** 保留各工具原有的 schema/render，只加呈现投影。 */

@@ -15,7 +15,7 @@ import { createWriteApprover } from './write-approval.ts'
 import { createAuditLog } from './audit-log.ts'
 import { sharedDatabaseRoot } from './dsh-home.ts'
 import { normalizePaneId } from './pane-store.ts'
-import { removeResultFiles, type ResultFileFs } from './result-file.ts'
+import { removeResultFiles, type ResultFileFs, type ResultFileWarning } from './result-file.ts'
 import { defaultAssetsDir } from './assets.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,6 +44,8 @@ export interface DatabaseRegistration {
   targets?(): readonly DatabaseTarget[]
   /** 已注册且接受 connectionId 的插件工具。 */
   worksetTools?: readonly string[]
+  /** 结果文件清理失败告警（按会话过滤）；结果文件属会话工作区，不计入 storageDegraded。 */
+  resultFileWarnings?(conversationId?: string): readonly ResultFileWarning[]
   dispose(): Promise<void>
 }
 
@@ -181,6 +183,8 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
   // 捕获每个工具的 disposer：注册中途失败回滚或插件释放时逐一卸载，避免悬空工具指向已释放服务。
   const toolDisposers: Array<() => void> = []
   const worksetTools: string[] = []
+  // 结果文件清理失败告警：结果文件属会话工作区，只在这里留痕，不并入 storageDegraded。
+  const resultFileWarnings: ResultFileWarning[] = []
   const unregisterTools = (): void => { for (const dispose of toolDisposers.splice(0)) { try { dispose() } catch { /* 宿主可能已随 ctx 卸载 */ } } }
   const disposeStep = async (label: string, run: () => unknown): Promise<void> => {
     try { await run() }
@@ -480,9 +484,11 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
         await service.releaseOwner(conversationId)
         // 会话删除只清 AI 侧执行记录：页签布局与连接定义不参与清理。
         const removed = service.purgeConversation(conversationId)
-        const files = await removeResultFiles({ fs: hostFs(), cwd, executionIds })
+        const files = await removeResultFiles({ fs: hostFs(), cwd, conversationId, executionIds })
         if (files.failed.length) {
-          console.warn(`[database] 会话 ${conversationId} 的结果文件清理失败 ${files.failed.length} 个：${files.failed.join(', ')}`)
+          // 四字段告警：会话、执行、文件路径、原因，残留可按任一维度定位。
+          const detail = files.failed.map(file => `${file.executionId} ${file.path} ${file.reason}`).join('；')
+          console.warn(`[database] 会话 ${conversationId} 结果文件清理失败 ${files.failed.length} 个：${detail}`)
         } else if (executionIds.length && (!cwd || !hostFs())) {
           // 只有「定位不到工作区」才是异常；文件本来就不存在是正常跳过，不能误报。
           console.warn(`[database] 会话 ${conversationId} 的工作区或文件服务不可用，${files.skipped} 个结果文件未清理（.dsh/database-results）`)
@@ -499,6 +505,11 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
       directory: join(sharedDatabaseRoot(), 'audit'),
       onError: message => { console.warn(`[database] ${message}`) },
     })
+    // 告警只留最近 50 条，防止长会话无限增长。
+    const recordResultFileWarning = (warning: ResultFileWarning) => {
+      if (resultFileWarnings.length >= 50) resultFileWarnings.shift()
+      resultFileWarnings.push(warning)
+    }
     const gatedContext={
       defineTool,
       tools: { register: aiToolRegistration(tool => {
@@ -518,6 +529,7 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
       resultFiles: { enabled: options?.resultFilesEnabled !== false, maxRows: normalizeResultFileMaxRows(options?.resultFileMaxRows) },
       fs: hostFs,
       sessionCwd: sessionCwdOf,
+      resultFileWarnings: recordResultFileWarning,
     }
     for (const id of sourceAiModules.ids()) {
       const ai = sourceAiModules.get(id)
@@ -538,6 +550,10 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
     available: true,
     worksetTools,
     storageDegraded: () => executions.storageDegraded || service.storageDegraded,
+    // 诊断用：结果文件清理失败告警，按会话过滤；不影响 storageDegraded。
+    resultFileWarnings: (conversationId?: string) => resultFileWarnings
+      .filter(warning => conversationId === undefined || warning.conversationId === conversationId)
+      .map(warning => ({ ...warning })),
     targets: () => {
       try {
         return service.list().map(connection => ({

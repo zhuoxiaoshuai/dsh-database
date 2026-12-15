@@ -232,7 +232,9 @@ test('should write the result file and delete the oldest files beyond the keep l
   assert.equal(outcome.path, '.dsh/database-results/run-1.csv')
   assert.equal(fake.deleted.length, 6)
   assert.deepEqual(fake.deleted, [0, 1, 2, 3, 4, 5].map(index => `${CWD}/.dsh/database-results/old-${String(index).padStart(2, '0')}.csv`))
-  assert.equal(fake.files.size, 20)
+  // 结果目录首次写入会顺带写一份自带 `.gitignore`，保留数量只数结果文件。
+  assert.equal([...fake.files.keys()].filter(path => path.endsWith('.csv')).length, 20)
+  assert.equal(fake.files.get(`${CWD}/.dsh/database-results/.gitignore`)?.content, '*\n')
   assert.equal(fake.files.has(`${CWD}/.dsh/database-results/run-1.csv`), true)
 })
 

@@ -21,7 +21,7 @@ export function statusForSession(sessions: HostContext['sessions'], sessionId: u
   return { ...readiness, conversationId: sessionId }
 }
 
-export function statusRoute(ctx: HostContext, req: IncomingMessage, res: ServerResponse, runtime?: { available: boolean; error?: string; storageDegraded(): boolean }): void {
+export function statusRoute(ctx: HostContext, req: IncomingMessage, res: ServerResponse, runtime?: { available: boolean; error?: string; storageDegraded(): boolean; resultFileWarnings?(conversationId?: string): readonly unknown[] }): void {
   // dsh 0.2.x：路由默认 required，webServer 准入后才进 handler，认证检查由宿主承担。
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -34,6 +34,8 @@ export function statusRoute(ctx: HostContext, req: IncomingMessage, res: ServerR
   const status = runtime ? { ...baseline, stage: 'alpha', moduleAvailable: runtime.available,
     executionEnabled: runtime.available, connectionEnabled: runtime.available, maintenanceEnabled: runtime.available,
     storageDegraded: runtime.storageDegraded(), ...(runtime.error ? { moduleError: runtime.error } : {}),
+    // 结果文件清理失败告警：JSON 文件属会话工作区，单列一处，不并入 storageDegraded。
+    ...(runtime.resultFileWarnings ? { resultFileWarnings: runtime.resultFileWarnings(id ?? undefined) } : {}),
     capabilities: { sql: runtime.available, redis: runtime.available, kafkaReadonly: runtime.available },
     acceptance: { mysql: 'NOT_RUN', oracle: 'NOT_RUN', oceanbaseOracle: 'NOT_RUN', redis: 'NOT_RUN', kafka: 'NOT_RUN', desktop: 'NOT_RUN', model: 'NOT_RUN' } } : baseline
   res.writeHead(200); res.end(JSON.stringify(status))

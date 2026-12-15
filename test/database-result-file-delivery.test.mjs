@@ -96,7 +96,8 @@ test('should deliver a file when rows exactly equal the threshold', async () => 
   // 服务端硬封顶 500 行，等于默认阈值 500 时必须交付，否则默认配置从不触发。
   assert.equal(receipt.rows, undefined)
   assert.equal(receipt.file.rowCount, 500)
-  assert.equal(fake.writes.length, 1)
+  // 结果目录首次写入会顺带写一份自带 `.gitignore`，这里只数结果文件。
+  assert.equal(fake.writes.filter(write => write.path.endsWith('.csv')).length, 1)
 })
 
 test('should describe the file as truncated instead of complete when the result was truncated', async () => {
@@ -148,8 +149,8 @@ test('should write the full result to a CSV file and drop inline rows when the t
   assert.ok(receipt.file.bytes > 0)
   assert.deepEqual(receipt.columns, ['id'])
   assert.match(receipt.message, /已写入/)
-  assert.equal(fake.writes.length, 1)
-  const content = fake.writes[0].content
+  assert.equal(fake.writes.filter(write => write.path.endsWith('.csv')).length, 1)
+  const content = fake.writes.filter(write => write.path.endsWith('.csv'))[0].content
   assert.equal(content.split('\n').length, 26)
   assert.ok(content.startsWith('\uFEFFid\n1\n'))
 })
@@ -168,7 +169,7 @@ test('should redact the file exactly like the model-visible result outside SIT',
   assert.equal(receipt.rows, undefined)
   assert.deepEqual(receipt.redaction, ['allow', 'mask', 'omit'])
   assert.equal(receipt.file.rowCount, 25)
-  const content = fake.writes[0].content
+  const content = fake.writes.filter(write => write.path.endsWith('.csv'))[0].content
   assert.ok(content.startsWith('\uFEFFid,note\n1,[REDACTED]\n'))
   assert.equal(content.includes('secret-value'), false)
   assert.equal(content.includes('extra'), false)
@@ -285,8 +286,8 @@ test('should pass the host options through registerDatabase and use the session 
   assert.equal(receipt.rows, undefined)
   assert.equal(receipt.file.rowCount, 25)
   assert.match(receipt.file.path, /^\.dsh\/database-results\/.+\.csv$/)
-  assert.equal(fake.writes.length, 1)
-  assert.equal(fake.writes[0].path, `${WS}/${receipt.file.path}`)
+  assert.equal(fake.writes.filter(write => write.path.endsWith('.csv')).length, 1)
+  assert.equal(fake.writes.filter(write => write.path.endsWith('.csv'))[0].path, `${WS}/${receipt.file.path}`)
 })
 
 async function invoke(route, { method = 'GET', owner = 'conversation-a', body } = {}) {

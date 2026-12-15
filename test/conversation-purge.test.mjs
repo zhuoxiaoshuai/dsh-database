@@ -78,7 +78,11 @@ test('PURGEd 清理失败告警必须带 conversationId，不能只报「清理�
   // 结果文件清理必须在删记录之前取 id，且用会话工作区定位。
   assert.match(handler, /service\.executionIdsFor\(conversationId\)/)
   assert.match(handler, /const cwd = sessionCwdOf\(conversationId\)/)
-  assert.match(handler, /removeResultFiles\(\{ fs: hostFs\(\), cwd, executionIds \}\)/)
+  assert.match(handler, /removeResultFiles\(\{ fs: hostFs\(\), cwd, conversationId, executionIds \}\)/)
+  // 删除路径的失败项是四字段对象，告警必须把四个字段都打出来。
+  assert.match(handler, /file\.executionId/)
+  assert.match(handler, /file\.path/)
+  assert.match(handler, /file\.reason/)
 })
 
 /* ---------------- 结果文件（.dsh/database-results/<executionId>.csv） ---------------- */
@@ -114,18 +118,29 @@ test('PURGEe 删除会话结果文件：只删该会话执行 id 对应的 csv�
   assert.equal(files.has(`${cwd}/.dsh/database-results/exec-other.csv`), true, '别的会话结果文件不动')
 })
 
-test('PURGEf 结果文件清理的失败要按执行 id 报出来，路径越界直接失败', async () => {
+test('PURGEf 结果文件清理的失败按四字段报出来，路径越界直接失败', async () => {
   const cwd = '/workspace/app'
   const files = new Map([['/workspace/app/.dsh/database-results/exec-a.csv', 'a']])
   const denied = await removeResultFiles({
     fs: fakeFs({ files, failOn: [`${cwd}/.dsh/database-results/exec-a.csv`] }),
     cwd,
+    conversationId: 'conv-1',
     executionIds: ['exec-a'],
   })
-  assert.deepEqual(denied.failed, ['exec-a'], '删除失败必须回执行 id，供告警按会话定位残留')
+  assert.equal(denied.failed.length, 1)
+  assert.deepEqual(Object.keys(denied.failed[0]).sort(), ['conversationId', 'executionId', 'path', 'reason'])
+  assert.equal(denied.failed[0].conversationId, 'conv-1')
+  assert.equal(denied.failed[0].executionId, 'exec-a')
+  assert.equal(denied.failed[0].path, '.dsh/database-results/exec-a.csv')
+  assert.match(denied.failed[0].reason, /EPERM/)
 
-  const escaped = await removeResultFiles({ fs: fakeFs({ files: new Map(), escape: true }), cwd, executionIds: ['exec-a', 'exec-b'] })
-  assert.deepEqual(escaped.failed.sort(), ['exec-a', 'exec-b'], '路径越界按失败处理')
+  const escaped = await removeResultFiles({ fs: fakeFs({ files: new Map(), escape: true }), cwd, conversationId: 'conv-1', executionIds: ['exec-b', 'exec-a'] })
+  assert.deepEqual(escaped.failed.map(file => file.executionId).sort(), ['exec-a', 'exec-b'], '路径越界按失败处理')
+  for (const file of escaped.failed) {
+    assert.equal(file.conversationId, 'conv-1')
+    assert.equal(file.path, `.dsh/database-results/${file.executionId}.csv`)
+    assert.equal(file.reason, 'path-escape')
+  }
   assert.equal(escaped.removed, 0)
 })
 
