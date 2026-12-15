@@ -42,7 +42,7 @@ export function SqlWorkspaceTab({
   onSql(sql: string): void
   onSavedExperience(): void
   onSavedToLibrary?(templateId: string): void
-  onSchemaChange(schema: string): void
+  onSchemaChange?(schema: string): void
 }) {
   const [sql, setSql] = useState(initialSql)
   useEffect(() => { setSql(initialSql) }, [tabId])
@@ -374,7 +374,7 @@ export function SqlWorkspaceTab({
   }, [active, cache, connection, schema])
   return <div className="db-sql-tab" ref={tabRef}>
     {staleResult && <p role="status" className="db-muted">原目标 {resultSnapshot?.schema} 的结果仅供查看；网格草稿已冻结，请撤销修改并在当前目标重新查询。</p>}
-    {unknownWrite && <UnknownGridNotice snapshot={unknownWrite} connection={connection} onOpenTarget={() => onSchemaChange(unknownWrite.schema)} onRefresh={discardEdits} />}
+    {unknownWrite && <UnknownGridNotice snapshot={unknownWrite} connection={connection} onOpenTarget={() => onSchemaChange?.(unknownWrite.schema)} onRefresh={discardEdits} />}
     <SqlRunWorkspace
       className="db-sql-run-workspace"
       connection={connection}
@@ -404,7 +404,7 @@ export function SqlWorkspaceTab({
           schema={schema}
           schemas={schemas}
           cache={cache}
-          onSchemaChange={onSchemaChange}
+          onSchemaChange={schema => onSchemaChange?.(schema)}
           picked={picked}
           onPickTable={pickTable}
         /> : null}

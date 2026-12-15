@@ -65,13 +65,17 @@ export function useSqlWorkspaceBindings({
   const setTabs: React.Dispatch<React.SetStateAction<Tab[]>> = update => navigation.setTabs(previous => typeof update === 'function' ? update(previous as Tab[]) : update)
   const onClose = (item: { id: string }) => {
     const closing = item as Tab
+    dropStatus(closing.id)
     if (closing.kind !== 'sql') return
     const cached = sqlCacheRef.current.get(`${conversationId}:${connection.id}`) || []
     sqlCacheRef.current.set(`${conversationId}:${connection.id}`, [...cached.filter(item => item.id !== closing.id), { id: closing.id, name: closing.name, sql: closing.sql }])
   }
   const [menu, setMenu] = useState<{ x: number; y: number; schema: string; name: string; objectKind: ObjectKind }>()
   const [sqlSeq, setSqlSeq] = useState((connection.workbench?.queryTabs?.length || 0) + 1)
-  const [status, setStatus] = useState<{ rows?: number; elapsedMs?: number; failed?: boolean; message?: string }>({})
+  // 每个页签独占自己的执行状态：后台页签跑完不能覆盖当前页签的底栏读数。
+  const [tabStatus, setTabStatus] = useState<Record<string, { rows?: number; elapsedMs?: number; failed?: boolean; message?: string }>>({})
+  const reportStatus = (id: string, next: { rows?: number; elapsedMs?: number; failed?: boolean; message?: string }) => setTabStatus(old => ({ ...old, [id]: next }))
+  const dropStatus = (id: string) => setTabStatus(old => { if (!(id in old)) return old; const { [id]: _dropped, ...rest } = old; return rest })
   const collab = useExecutionDocument(host, connection)
   const collabQuery: SharedQuery = { sql: collab.text, schema: collab.document.context.schema || '', revision: collab.document.revision, controller: collab.document.controller, controllerReason: collab.document.controllerReason }
   const [focusTemplateId, setFocusTemplateId] = useState<string>()
@@ -271,6 +275,7 @@ export function useSqlWorkspaceBindings({
   }
 
   const activeTab = tabs.find(tab => tab.id === active)
+  const status = (activeTab && tabStatus[activeTab.id]) || {}
   return { sourceName: connection.dialect === 'oracle' ? 'Oracle' : 'MySQL', pages: {
     ...initialNavigation, onClose, keepMounted: true,
     describe: item => {
@@ -296,10 +301,10 @@ export function useSqlWorkspaceBindings({
       const tab = item as Tab
       return <>        {tab.kind === 'home' && <ObjectHome schema={schema} folder={folder} objects={objects} busy={treeBusy} highlight={highlight} connection={connection} cache={cache} treeFocus={treeFocus} onHighlight={pickHighlight} onOpen={(name, kind) => openObject(schema, name, kind)} onHint={setHint} />}
         {tab.kind === 'object' && (connection.live
-          ? <ObjectWorkspace bridge={host} connection={connection} schema={tab.schema} table={tab.name} isView={tab.objectKind === 'view'} sub={tab.sub} cache={cache} active={isActive} onSub={sub => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'object' ? { ...item, sub } : item))} onStatus={setStatus} />
+          ? <ObjectWorkspace bridge={host} connection={connection} schema={tab.schema} table={tab.name} isView={tab.objectKind === 'view'} sub={tab.sub} cache={cache} active={isActive} onSub={sub => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'object' ? { ...item, sub } : item))} onStatus={next => reportStatus(tab.id, next)} />
           : <p className="db-info-note">请先连接数据库后再打开表。</p>)}
         {tab.kind === 'sql' && (connection.live
-          ? <SqlWorkspaceTab key={tab.id} bridge={host} connection={connection} schema={schema} schemas={sqlSchemaNames} cache={cache} initialSql={tab.sql} tabId={tab.id} tabName={tab.name} savedExperience={tab.savedExperience} templateReloadKey={templateEpoch} active={isActive} onStatus={setStatus} onSql={sql => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, sql, savedExperience: item.sql === sql ? item.savedExperience : false } : item))} onSavedExperience={() => { setTemplateEpoch(n => n + 1); setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, savedExperience: true } : item)) }} onSavedToLibrary={id => { openTemplatesTab(id); closeTab(tab.id) }} onSchemaChange={setSchema} />
+          ? <SqlWorkspaceTab key={tab.id} bridge={host} connection={connection} schema={schema} schemas={sqlSchemaNames} cache={cache} initialSql={tab.sql} tabId={tab.id} tabName={tab.name} savedExperience={tab.savedExperience} templateReloadKey={templateEpoch} active={isActive} onStatus={next => reportStatus(tab.id, next)} onSql={sql => setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, sql, savedExperience: item.sql === sql ? item.savedExperience : false } : item))} onSavedExperience={() => { setTemplateEpoch(n => n + 1); setTabs(old => old.map(item => item.id === tab.id && item.kind === 'sql' ? { ...item, savedExperience: true } : item)) }} onSavedToLibrary={id => { openTemplatesTab(id); closeTab(tab.id) }} onSchemaChange={isActive ? setSchema : undefined} />
           : <p className="db-info-note">请先连接数据库后再编写或执行 SQL。</p>)}
         {tab.kind === 'ai' && <AiExecutions hidden={!isActive} bridge={host} connection={connection} schema={schema} schemas={sqlSchemaNames} cache={cache} documentController={collab} templateReloadKey={templateEpoch} onOpenTemplates={openTemplatesTab} onRestoreSchema={restoreSchema} items={queryBus.items} stale={queryBus.stale} display={queryBus.display} onRun={async text => { const reply = await collab.run(text); queryBus.accept(reply); return reply }} error={queryBus.error} onVerifyOriginal={record => { if (record.schema) restoreSchema(record.schema); openSql('', true) }} onWriteSql={(sql, schemaName) => {
           const nextSchema = schemaName?.trim() || collab.document.context.schema || ''
