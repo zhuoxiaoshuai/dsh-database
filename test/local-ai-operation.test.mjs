@@ -37,7 +37,7 @@ function recordFor(f, result) {
 }
 
 for (const dialect of ['mysql', 'oracle']) test(`${dialect} actual local tools preserve five branches, offline storage and output shapes`, async t => {
-  const f = fixture(t), { password: _password, ...input } = connectionInput({ dialect })
+  const f = fixture(t), { password: _password, environment: _environment, ...input } = connectionInput({ dialect })
   const imported = await f.run('database_import_connections', { connections: [input, input] })
   assert.deepEqual(Object.keys(imported).sort(), ['executionId', 'created', 'skipped', 'message'].sort())
   assert.equal(imported.created.length, 1); assert.equal(imported.skipped.length, 1)
@@ -155,13 +155,13 @@ for (const [message, status, event] of [['ordinary failure password=SECRET_CANAR
 
 for (const mechanism of ['none', 'plain', 'scram-sha-256', 'scram-sha-512']) test(`Kafka import schema and Host accept ${mechanism}, offline and credential free`, async t => {
   const f = fixture(t)
-  const input = { dialect: 'kafka', brokers: ['BROKER.test:9092', '[::1]:9093'], tls: true, saslMechanism: mechanism, username: 'user', environment: 'uat' }
+  const input = { dialect: 'kafka', brokers: ['BROKER.test:9092', '[::1]:9093'], tls: true, saslMechanism: mechanism, username: 'user' }
   const imported = await f.run('database_import_connections', { connections: [input, input] })
   assert.equal(imported.created.length, 1); assert.equal(imported.skipped[0].reason, 'duplicate')
   assert.deepEqual(imported.created[0].brokers, ['[::1]:9093', 'broker.test:9092'])
   assert.equal(imported.created[0].tls, true); assert.equal(imported.created[0].saslMechanism, mechanism)
   assert.equal(imported.created[0].username, mechanism === 'none' ? '' : 'user')
-  assert.equal(imported.created[0].environment, 'uat'); assert.equal(imported.created[0].live, false)
+  assert.equal(imported.created[0].environment, 'unset'); assert.equal(imported.created[0].live, false)
   recordFor(f, imported)
   const invalid = await f.run('database_import_connections', { connections: [
     { dialect: 'kafka', brokers: ['http://host:9092'] }, { dialect: 'kafka' },

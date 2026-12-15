@@ -18,6 +18,7 @@ import { aiToolRegistration } from '../../src/host/ai-tool-registration.ts'
 import { sourceAiModules } from '../../src/host/data-sources/ai-modules.ts'
 import { ExecutionStore } from '../../src/host/execution-store.ts'
 import { registerDatabase } from '../../src/host/register.ts'
+import { registerV2CandidateTools } from '../../src/host/ai-tools-v2.ts'
 
 const OWNER = 'conversation-a'
 
@@ -65,6 +66,8 @@ export function createControlledService(options = {}) {
     loginOutcome: options.loginOutcome,
     importResult: options.importResult,
     templates: options.templates ?? emptyTemplates(),
+    /** 连接文件夹树：只影响「列连接」的展示与筛选，不参与目标解析。 */
+    folders: options.folders,
   }
   const record = (method, entry) => {
     const call = { method, ...entry }
@@ -80,7 +83,7 @@ export function createControlledService(options = {}) {
     templates: state.templates,
     refs: () => connections.map(item => ({ ...item })),
     list: () => connections.map(item => ({ ...item })),
-    snapshot: () => ({ connections: connections.map(item => ({ ...item })), lastActiveId: connections.find(item => item.lastActive)?.id }),
+    snapshot: () => ({ connections: connections.map(item => ({ ...item })), ...(state.folders?.length ? { folders: state.folders.map(item => ({ ...item })) } : {}), lastActiveId: connections.find(item => item.lastActive)?.id }),
     ensureAiConnection: async (id) => { state.logins += 1; record('ensureAiConnection', { connectionId: id }); return state.loginOutcome?.(id) },
     getSharedQuery: (id) => state.sharedQueries.get(id) ?? { sql: '', schema: '', revision: 1, controller: 'ai' },
     importConnections: (items) => {
@@ -153,8 +156,12 @@ function emptyTemplates() {
  * 真实注册包装层：与 `register.ts` 的 gatedContext 同构，但把 route 一并记下来。
  * 每个 key 只注册一次（与生产去重规则一致）。
  * `extras` 用于候选工具（如 v2）：只在测试装配里注册，生产注册链不感知。
+ * `plans` 是模拟宿主下发的可信工作集方案：按 sessionId 读取，传入的是同一个对象，
+ * 测试可以在等待期间改 `revision` 验证「换版后不再派发」。
+ * `planFor` / `planSource` 用于接**真实**方案提供器与能力探测（`database-workset-plan.ts`）：
+ * 传 `plans` 是替身，传 `planFor` 才是生产形状；`planSource` 只影响 db_status 的状态来源。
  */
-export function createSurface({ service, executions, validOwner = id => id === OWNER, owner = OWNER, extras = [], approvals, audit, v1 = true } = {}) {
+export function createSurface({ service, executions, validOwner = id => id === OWNER, owner = OWNER, extras = [], approvals, audit, plans, planFor, planSource, v1 = true } = {}) {
   const tools = new Map()
   const routes = new Map()
   const store = executions ?? new ExecutionStore(undefined, 'async')
@@ -170,6 +177,11 @@ export function createSurface({ service, executions, validOwner = id => id === O
     ...(approvals ? { writeApproval: approvals } : {}),
     ...(audit ? { audit } : {}),
   }
+  const readPlan = planFor ?? (plans === undefined ? undefined : sessionId => plans[sessionId])
+  const extraOptions = {
+    ...(readPlan === undefined ? {} : { planFor: readPlan }),
+    ...(planSource === undefined ? {} : { planSource }),
+  }
   const seen = new Set()
   if (v1) for (const id of sourceAiModules.ids()) {
     const module = sourceAiModules.get(id)
@@ -177,7 +189,7 @@ export function createSurface({ service, executions, validOwner = id => id === O
     seen.add(module.key)
     module.register(ctx, service, store, validOwner, () => [])
   }
-  for (const registerExtra of extras) registerExtra(ctx, service, store, validOwner, () => [])
+  for (const registerExtra of extras) registerExtra(ctx, service, store, validOwner, () => [], extraOptions)
   // 供断言使用的最小执行上下文；owner 决定会话隔离。
   const execution = (extra = {}) => ({
     agent: { session: { id: extra.owner ?? owner } },
@@ -275,3 +287,104 @@ export function createRealHost({ workerUrl, options, extra = {} }) {
 }
 
 export { OWNER }
+
+/**
+ * F6-03 §3.1 的统一混合工作集：本地 sql-a/sql-b/redis-a/kafka-a/nacos-a 五个连接，
+ * 外加同样本地、同样可用的 sql-c。后续用例复用这一份，避免每个文件各造一套连接表。
+ *
+ * 方案不再限定连接：计划只带条目字段（方案级默认值），因此这里给的是
+ * 一组能同时作用在 SQL/Redis/Nacos 上的业务默认值；**没有** targets/instances/alias。
+ * sql-a 与 sql-b 同名（订单数据库），用来验证「同名歧义必须拒绝猜」。
+ */
+export function mixedWorksetFixture(overrides = {}) {
+  const connections = [
+    connectionOf({ id: 'sql-a', name: '订单数据库', generation: 'gen-sql-a', database: 'order_db', environment: 'sit' }),
+    connectionOf({ id: 'sql-b', name: '订单数据库', generation: 'gen-sql-b', database: 'order_uat', environment: 'uat' }),
+    connectionOf({ id: 'redis-a', name: '订单缓存', dialect: 'redis', generation: 'gen-redis-a', database: '2', environment: 'sit' }),
+    connectionOf({ id: 'kafka-a', name: '订单消息', dialect: 'kafka', generation: 'gen-kafka-a', environment: 'sit' }),
+    connectionOf({ id: 'nacos-a', name: '订单配置', dialect: 'nacos', generation: 'gen-nacos-a', environment: 'sit' }),
+    connectionOf({ id: 'sql-c', name: '订单历史库', generation: 'gen-sql-c', database: 'order_history', environment: 'sit' }),
+  ]
+  const plan = overrides.plan ?? {
+    sessionId: OWNER,
+    revision: 5,
+    fields: { limit: 50, database: '2', namespaceId: 'dev', group: 'ORDER_GROUP' },
+  }
+  return { plan, connections }
+}
+
+/** 用统一混合工作集装配候选注册面：真实注册包装 + 受控服务 + 模拟可信方案提供器。 */
+export function createMixedWorksetSurface(options = {}) {
+  const fixture = mixedWorksetFixture(options)
+  const control = createControlledService({
+    connections: fixture.connections,
+    catalog: options.catalog,
+    queryOutcome: options.queryOutcome,
+    textOutcome: options.textOutcome,
+    redisResult: options.redisResult,
+    nacosResult: options.nacosResult,
+    loginOutcome: options.loginOutcome,
+  })
+  const surface = createSurface({
+    service: control.service,
+    extras: [registerV2CandidateTools],
+    v1: false,
+    plans: { [OWNER]: fixture.plan },
+    ...(options.approvals ? { approvals: options.approvals } : {}),
+  })
+  return { control, surface, plan: fixture.plan, connections: fixture.connections }
+}
+
+/** 业务派发的「主请求」方法：一次调用里最接近真实业务的记录。 */
+const PRIMARY_METHODS = ['runSharedQuery', 'executeText', 'executeRedisReadTool', 'sourceNative', 'executeCatalogTool']
+
+/** PEEK 命令里的实际条数：Kafka 回执不返回 applied，只能从派发文本核对。 */
+function peekLimit(text) {
+  const match = typeof text === 'string' ? text.match(/LIMIT\s+(\d+)\s*$/i) : null
+  return match === null ? undefined : Number(match[1])
+}
+
+/** 实际请求参数：只挑与派发语义有关的字段，避免把整条记录塞进断言。 */
+function actualArgsOf(record) {
+  if (record === undefined) return undefined
+  const picked = {}
+  for (const key of ['connectionId', 'generation', 'schema', 'limit', 'text', 'operation', 'action', 'input']) {
+    if (record[key] !== undefined) picked[key] = record[key]
+  }
+  return { method: record.method, ...picked }
+}
+
+/**
+ * 门禁二/三共用的事实采集器：把一次调用收成一条完整记录，只旁听受控服务的 dispatch，
+ * 不改任何已有助手语义。字段与任务书 §门禁二 一一对应。
+ *
+ * `approvals` 传调用方自己的审批计数数组（由 `() => async () => { approvals.push(...) }` 填充）。
+ */
+export async function traceInvocation({ surface, control, plan, tool, args = {}, extra = {}, approvals } = {}) {
+  const beforeDispatch = control.dispatch.length
+  const beforeApprovals = approvals === undefined ? 0 : approvals.length
+  const receipt = await surface.invoke(tool, args, extra)
+  const dispatched = control.dispatch.slice(beforeDispatch)
+  const business = dispatched.filter(record => record.method !== 'ensureAiConnection')
+  const target = receipt !== null && typeof receipt === 'object' ? receipt.target : undefined
+  const primary = business.find(record => PRIMARY_METHODS.includes(record.method))
+  const sqlCall = business.find(record => record.method === 'runSharedQuery')
+  const textCall = business.find(record => record.method === 'executeText')
+  return {
+    request: { tool, args },
+    revision: plan === undefined ? undefined : plan.revision,
+    connectionId: target?.connectionId ?? business[0]?.connectionId,
+    generation: target?.generation ?? business[0]?.generation,
+    /** 生效上限：SQL 读来自 applied.limitCap，Kafka 只能从 PEEK 文本反推。 */
+    effectiveCap: receipt?.applied?.limitCap,
+    effectiveLimit: receipt?.applied?.effectiveLimit ?? sqlCall?.limit ?? peekLimit(textCall?.text),
+    logins: dispatched.filter(record => record.method === 'ensureAiConnection').length,
+    approvals: approvals === undefined ? 0 : approvals.length - beforeApprovals,
+    documentUpdates: business.filter(record => record.method === 'updateExecutionDocument').length,
+    businessCount: business.length,
+    /** 实际请求参数：主业务方法 + 与派发有关的字段。 */
+    actual: actualArgsOf(primary),
+    dispatched: business,
+    receipt,
+  }
+}

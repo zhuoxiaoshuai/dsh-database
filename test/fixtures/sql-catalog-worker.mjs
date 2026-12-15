@@ -17,6 +17,7 @@ parentPort.on('message', message => {
       : { items: [{ name: input.kind === 'schemas' ? 'app' : 'records', tables: 1, views: 0 }], more: false, source: 'live', collectedAt: 'fixture' }
     parentPort.postMessage({ requestId: message.requestId, result })
   }
-  if (input.search === 'BLOCK') held.set(message.requestId, send)
+  // 表详情用 table=BLOCK 挂起第一段（列）：用于验证列读回后、索引请求前换版不再派发。
+  if (input.search === 'BLOCK' || input.table === 'BLOCK') held.set(message.requestId, send)
   else send()
 })

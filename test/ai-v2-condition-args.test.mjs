@@ -62,11 +62,11 @@ test('should require topic before login when group detail is lag', async () => {
 test('should reject an overlong config name before login when it maps to dataId', async () => {
   const { control, surface } = surfaceOf('nacos')
 
-  const receipt = await surface.invoke('db_describe', { kind: 'config', name: 'a'.repeat(256), namespaceId: 'public', group: 'DEFAULT_GROUP' })
+  const receipt = await surface.invoke('db_describe', { kind: 'config', name: 'a'.repeat(257), namespaceId: 'public', group: 'DEFAULT_GROUP' })
 
   assert.equal(receipt.ok, false)
   assert.equal(receipt.code, 'INVALID_ARGUMENTS')
-  assert.equal(receipt.maxLength, 255)
+  assert.equal(receipt.maxLength, 256)
   assert.deepEqual(control.dispatch, [])
 })
 
@@ -84,7 +84,7 @@ test('should reject an illegal service name before login when it maps to service
 test('should apply the same config name rule when listing by dataId', async () => {
   const { control, surface } = surfaceOf('nacos')
 
-  const receipt = await surface.invoke('db_list', { kind: 'config', namespaceId: 'public', group: 'DEFAULT_GROUP', dataId: 'a'.repeat(256) })
+  const receipt = await surface.invoke('db_list', { kind: 'config', namespaceId: 'public', group: 'DEFAULT_GROUP', dataId: 'a'.repeat(257) })
 
   assert.equal(receipt.ok, false)
   assert.equal(receipt.code, 'INVALID_ARGUMENTS')

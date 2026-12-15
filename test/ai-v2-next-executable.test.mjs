@@ -75,7 +75,9 @@ test('should treat a discarded late result as unknown outcome instead of retryab
 
   assert.equal(envelope.category, 'unknown-outcome')
   assert.equal(envelope.retryable, false)
-  assert.equal(envelope.next[0].tool, 'database_status')
+  // F6-04.1 起：没有 executionId/taskId 就无法定位执行记录，一律不给可执行建议（旧契约给 status 属于假建议）。
+  assert.deepEqual(envelope.next, [], '缺少执行标识时不得生成任何可执行建议')
+  assert.match(String(envelope.help), /无法定位本次执行记录/)
 })
 
 test('should read the second database name from SHOW COLUMNS when suggesting the catalog call', async () => {

@@ -146,12 +146,13 @@ test('1045 归为权限问题，明确说重试无效', () => {
   assert.match(parsed.next[0].note, /重试同一条一定还是失败/)
 })
 
-test('语句超时可重试，且不向不接受 limit 的工具追加参数', () => {
-  const parsed = failure(sqlError('Query inactivity timeout', { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }), { sql: 'select 1' })
+test('语句超时先回看执行记录，不重放写命令', () => {
+  const parsed = failure(sqlError('Query inactivity timeout', { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }), { sql: 'select 1', taskId: 'task-1' })
   assert.equal(parsed.category, 'timeout')
-  assert.equal(parsed.retryable, true)
-  // database_execute_sql 不接受 limit：追加会被参数校验拒绝，等于给了一条照抄必失败的建议。
-  assert.equal('limit' in parsed.next[0].args, false)
+  // 建议是「先回看、不要重放」：信封必须同步标不可重试，否则与 next 自相矛盾。
+  assert.equal(parsed.retryable, false)
+  assert.equal(parsed.next[0].tool, 'database_history')
+  assert.equal(parsed.next[0].args.taskId, 'task-1')
 })
 
 test('查询超时按原行数收窄，不放大原请求', () => {
