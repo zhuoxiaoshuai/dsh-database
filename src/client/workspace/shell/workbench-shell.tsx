@@ -43,6 +43,7 @@ import { copyText } from '../parts/feedback/clipboard.ts'
 import { DialogFrame } from '../parts/overlay/dialog-frame.tsx'
 import { allowNavigation } from '../parts/navigation-guard.ts'
 import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, ensureHomeTab, newQueryTabId, patchHomeList, readHomeList, type ObjectListState } from '../source/object-list.ts'
+import { aiEntryNotice, disconnectedNotice } from './pane-notices.ts'
 
 
 export function WorkbenchShell({
@@ -403,9 +404,13 @@ export function WorkbenchShell({
   // 对象与 AI 都钉在页签条最左（pinned）：查询再多、滚到哪一段，它们都不动。
   const objectListTab: WorkspaceTab = { id: OBJECT_LIST_TAB_ID, kind: OBJECT_LIST_TAB_KIND, closable: false, pinned: true, label: '对象', title: connection.name }
   const aiTab = workbenchTabs.tabs.find(item => (item as { kind?: string; ownerConnectionId?: string }).kind === 'ai' && (item as { ownerConnectionId?: string }).ownerConnectionId === connection.id)
+  // 无会话归属时 AI 入口置灰：入口留着（布局稳定），但点不进编辑器，提示走 title。
+  const aiNotice = aiEntryNotice(bridge.conversationId)
   const aiStripTab: WorkspaceTab | undefined = aiTab
-    ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connection.name}${draftBehind ? ' •' : ''}` }
+    ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: aiNotice ? <span className="db-muted">AI</span> : 'AI', disabled: !!aiNotice, title: aiNotice ? aiNotice.text : `AI 查询 · ${connection.name}${draftBehind ? ' •' : ''}` }
     : undefined
+  // 断线提示：live=false 且不是「正在连」时，页签内容照旧保留，只加一条重连入口。
+  const connectionNotice = disconnectedNotice(connection)
   const stripTabs = [objectListTab, ...(aiStripTab ? [aiStripTab] : []), ...ownedStrip]
   // 拖拽排序只回填可见页签的槽位：钉住页签与其他未出条的页签位置不变，序号也不动。
   const reorderStripTabs = useCallback((orderedIds: string[]) => {
@@ -560,6 +565,10 @@ export function WorkbenchShell({
           onClose={id => { void requestCloseTab(id) }}
           onCloseMany={ids => { void requestCloseTabs(ids) }}
           actions={newTaskActions} />}
+        {connectionNotice && <div className="db-info-note" role="status">
+          <strong>{connectionNotice.text}</strong>：{connectionNotice.detail}
+          {onConnect && <button type="button" className="db-text-button" onClick={() => onConnect(connection.id)}>{connectionNotice.reconnect}</button>}
+        </div>}
         {targetIssue && <div className="db-info-note" role="status">
           {targetIssue.status === 'missing'
             ? <>页签的目标连接已删除，SQL 仍可复制或另存。

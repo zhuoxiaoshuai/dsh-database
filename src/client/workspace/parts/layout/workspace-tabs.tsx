@@ -11,7 +11,7 @@ const DRAG_THRESHOLD = 4
  */
 const RIGHT_RAIL_RESERVE = 40
 
-export type WorkspaceTab = { id: string; label: React.ReactNode; title?: string; closable?: boolean; dirty?: boolean; kind?: string; pinned?: boolean }
+export type WorkspaceTab = { id: string; label: React.ReactNode; title?: string; closable?: boolean; dirty?: boolean; kind?: string; pinned?: boolean; /** 置灰：入口仍在，但当前条件下不能进入（如无会话时的 AI）。 */ disabled?: boolean }
 export type WorkspaceTaskAction = { id: string; label: string; disabled?: boolean; /** 只保留位置不显示（如 Nacos 没有新建入口，切换连接时避免页签条跳动）。 */ hidden?: boolean; onOpen(): void }
 
 /**
@@ -216,7 +216,7 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   const canCloseTab = (tab: WorkspaceTab) => tab.closable === true && !tab.pinned
   const renderTab = (tab: WorkspaceTab) => <div key={tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind} className={`db-query-tab ${active === tab.id ? 'is-active' : ''} ${sorting?.sourceId === tab.id ? 'is-drag-source' : ''}`}
     onContextMenu={canCloseTab(tab) ? event => { event.preventDefault(); event.stopPropagation(); setTabMenu({ id: tab.id, x: event.clientX, y: event.clientY }) } : undefined}>
-    <button type="button" role="tab" tabIndex={active === tab.id ? 0 : -1} aria-selected={active === tab.id} aria-description={tab.dirty ? '未保存' : undefined} title={tab.title || (typeof tab.label === 'string' ? tab.label : undefined)} onClick={() => onActivate(tab.id)}><span className="db-task-label">{tab.label}</span>{tab.dirty && <span className="db-unsaved-dot" aria-hidden="true" title="未保存" />}</button>
+    <button type="button" role="tab" tabIndex={active === tab.id ? 0 : -1} aria-selected={active === tab.id} aria-disabled={tab.disabled || undefined} disabled={tab.disabled} aria-description={tab.dirty ? '未保存' : undefined} title={tab.title || (typeof tab.label === 'string' ? tab.label : undefined)} onClick={() => onActivate(tab.id)}><span className="db-task-label">{tab.label}</span>{tab.dirty && <span className="db-unsaved-dot" aria-hidden="true" title="未保存" />}</button>
     {tab.closable && <button type="button" className="db-icon-button" aria-label="关闭页签" title={`关闭 ${tab.title || (typeof tab.label === 'string' ? tab.label : '页签')}`} onClick={() => close(tab)}><X size={14} /></button>}
   </div>
   // 新建入口只剩一个动作时直接执行：只有一个选项的菜单没有意义。

@@ -1,4 +1,6 @@
 import {EmptyState} from '../parts/feedback/empty-state.tsx'
+import {ResourceError} from '../parts/feedback/resource-error.tsx'
+import {loadFailureDiagnostic, loadFailureOf, type LoadFailure} from '../parts/feedback/load-failure.ts'
 import {WorkbenchTooltips} from '../parts/overlay/tooltip.tsx'
 import { allowNavigation } from '../parts/navigation-guard.ts'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -153,6 +155,8 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
   hasOperationsRef.current = busy.size > 0 || connections.some(row => row.lifecycle?.status === 'queued' || row.lifecycle?.status === 'running')
   const toastRef = useRef<(text: string, kind: ToastKind) => void>(() => {})
   const [toast, setToast] = useState<WorkspaceToast>()
+  /** 读取失败：连接列表为空时整块换成错误卡片，不能退化成「选择或添加连接」的空态。 */
+  const [loadFailure, setLoadFailure] = useState<LoadFailure>()
   const theme = useWorkbenchTheme()
   const dark = theme.dark
   const [passwordStorage, setPasswordStorage] = useState(() => typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent))
@@ -215,6 +219,7 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
     if (requestMutation !== mutationRef.current) return
     if (typeof snapshot.revision === 'number' && snapshot.revision < revisionRef.current) return
     if (typeof snapshot.structureRevision === 'number' && snapshot.structureRevision < structureRevisionRef.current) return
+    setLoadFailure(undefined)
     const listed = (Array.isArray(snapshot.connections) ? snapshot.connections : []).map(row => {
       if (!workbenchSaves.current.has(row.id)) return row
       const local = connectionsRef.current.find(item => item.id === row.id)
@@ -305,7 +310,12 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
       applySnapshot: (snapshot, mode, mutation) => applySnapshotRef.current(snapshot, mode, mutation),
       applyReceipt: (id, receipt) => applyReceiptRef.current(id, receipt),
       hasOperations: () => hasOperationsRef.current,
-      onError: error => toastRef.current(error instanceof Error ? error.message : '无法读取保存的数据库连接。', 'error'),
+      onError: error => {
+        // 有数据时只提示（保留当前树）；没有数据时才把整块工作台换成错误卡片。
+        const failure = loadFailureOf(error)
+        setLoadFailure(failure)
+        if (connectionsRef.current.length) toastRef.current(failure.message, 'error')
+      },
       // 旧宿主没有 visible：降频到 10s 而不是停轮询，避免「面板在但数据不刷新」。
       idleMs: () => visibilityRef.current === undefined ? IDLE_WITHOUT_VISIBILITY_MS : undefined,
     })
@@ -605,6 +615,7 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
       const receipt = await bridge.saveVisibleSchemas(id, visibleSchemas)
       if (alive.current) applyReceipt(id, receipt)
     }} onUnavailable={reportUnavailable} onWorkbench={(id, patch) => patchWorkbench(id, patch)} />
+      : loadFailure ? <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><ResourceError copyLabel="复制诊断" message={loadFailureDiagnostic(loadFailure)} actions={<button className="db-primary" onClick={() => { showToast('正在重新读取连接列表…', 'info'); syncRef.current?.pollNow() }}>重试</button>} /></div>
       : <EmptyState align="center" title="选择或添加数据库连接" icon={<Database size={24}/>} action={<button className="db-primary" onClick={()=>setForm({})}><Plus size={15}/>添加连接</button>}>连接登录在工作区共享，可在不同对话中使用。</EmptyState>}
     {form && <ConnectionForm bridge={bridge} editing={form.editing} passwordStorage={passwordStorage} recentDialects={recentDialects} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId, !!form.editing) }}     onStarted={started => {
       const folderId = form.folderId

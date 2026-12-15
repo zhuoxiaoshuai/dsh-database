@@ -3,6 +3,7 @@ import {DrawerBackdrop,DrawerClose} from './workspace/parts/layout/drawer-chrome
 import React, { useEffect, useRef, useState } from 'react'
 import { AiCollabEditorPane, AiCollabRoot } from './ai-collab-pane.tsx'
 import { PaneGutter, PANE_GUTTER } from './workspace/shell/pane-gutter.tsx'
+import { aiEntryNotice } from './workspace/shell/pane-notices.ts'
 import { SaveExperienceDialog } from './save-experience-dialog.tsx'
 import { publishExperienceFromSql } from '../shared/publish-experience.ts'
 import { AiStepChain } from './ai-step-chain.tsx'
@@ -317,7 +318,9 @@ export function AiExecutions({
   const chain = executionChain(listed, current)
   const stepChain = <AiStepChain chain={chain} selectedId={focus} onPick={id => { setFocus(id); onFocus?.(id) }} />
   const active = activeExecution(items || [], connection?.id)
-  const canRunCollab = connection?.live && cache && documentController
+  // 没有会话归属时 AI 查询没有落点：入口置灰、编辑器不挂载，浏览与只读查询继续可用。
+  const aiNotice = aiEntryNotice(bridge.conversationId)
+  const canRunCollab = !aiNotice && connection?.live && cache && documentController
   const center = canRunCollab ? (
     <AiCollabRoot key={`${connection.id}:${connection.generation || ''}`} bridge={bridge} connection={connection} schema={schema || ''} cache={cache} documentController={documentController} schemas={schemas} onSchemaChange={onRestoreSchema} templateReloadKey={templateReloadKey} stale={stale} display={display} onRun={onRun} activeExecutionId={active?.executionId} active={!hidden}>
       <div className="db-ai-split">
@@ -328,6 +331,7 @@ export function AiExecutions({
   ) : (
     <div className="db-ai-split db-ai-split-fallback">
       {stepChain}
+      {aiNotice && <p className="db-info-note" role="status">{aiNotice.text}</p>}
       {connection && !connection.live && <p className="db-info-note" role="status">当前连接未打开，请先双击连接后再运行 AI 查询。</p>}
       {connection?.live && !cache && <p className="db-info-note" role="status">正在准备编辑器。</p>}
     </div>

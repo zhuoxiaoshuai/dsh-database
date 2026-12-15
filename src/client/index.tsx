@@ -49,7 +49,7 @@ export function apply(ctx: Context): void {
       // 对应记录按独立页签处理，最差退回改造前的「一份共享布局」。
       const paneId = props.paneId || (uiKey ? `local-${uiKey}` : 'local-default')
       return h('div', { style: { height: '100%', minHeight: 0 } },
-        h(WorkspaceErrorBoundary, {resetKey: conversationId, children:
+        h(WorkspaceErrorBoundary, {resetKey: conversationId, paneId, children:
           h(DatabaseWorkspace, { conversationId, paneId, visible: props.visible, onActive: () => {}, onDialogChange: () => {}, onCloseSelf: props.onCloseSelf })}))
     }
     const NativeSidebarBody = (props: TabBodyProps) => {

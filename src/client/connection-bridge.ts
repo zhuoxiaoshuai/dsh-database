@@ -30,7 +30,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
   }
   // 知识库执行由 executeKnowledgeRequest 直接 fetch 这个地址：它属于执行侧，保留会话归属。
   const endpoint = href(true, false)
-  const request = async (body?: unknown, signal?: AbortSignal, compact = false) => {
+  const send = async (body: unknown, signal: AbortSignal | undefined, compact: boolean, requestId: string) => {
     const url = href(needsConversation(body), compact)
     const input = body && typeof body === 'object' ? body as { id?: string; action?: string; input?: { kind?: string; operation?:string } } : undefined
     const connectionId = typeof input?.id === 'string' ? input.id : undefined
@@ -45,7 +45,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     if (json && new TextEncoder().encode(json).byteLength > (sqlPayload ? SQL_PAYLOAD_MAX_BYTES : CONNECTION_REQUEST_MAX_BYTES)) throw new Error(sqlPayload ? '请求超过 16 MiB，不能提交。' : '请求超过 512 KiB，不能提交。')
     if (signal?.aborted) throw transportRequestError('未派发，请求已取消。', connectionId, 'before-fetch')
     let response: Response
-    try { response = await fetch(url, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
+    try { response = await fetch(url, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: { 'X-Request-Id': requestId, ...(body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : {}) }, body: json }) }
     catch { throw transportRequestError('未收到可信回执，请求结果未知；写入须先核验，不能重试原写入。', connectionId, 'fetch') }
     let parsed: unknown
     try { parsed = await response.json() } catch { throw transportRequestError('响应体不完整或不是有效 JSON，请求结果未知。', connectionId, 'response') }
@@ -60,7 +60,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
         if (!reported) throw transportRequestError('HTTP 错误缺少可信执行回执，请求结果未知。', connectionId, 'response')
         const code = value.code || inferConnectionErrorCode(reported)
         throw Object.assign(new ConnectionRequestError(reported, code, connectionId), {
-          trustedReceipt: false, requestPhase: 'response', effect: 'unknown', phase: 'receipt', category: value.category, databaseCode: value.databaseCode,
+          trustedReceipt: false, requestPhase: 'response', effect: 'unknown', phase: 'receipt', category: value.category, databaseCode: value.databaseCode, httpStatus: response.status,
           executionId: value.executionId, executionStatus: value.status, generation: value.generation, schema: value.schema, context: value.context,
           documentText: value.documentText, executedSql: value.executedSql, queryRevision: value.queryRevision, initiator: value.initiator,
         })
@@ -70,13 +70,26 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
         || (response.status === 404 ? '当前对话已失效，请刷新工作台。' : '')
         || `连接服务不可用（${response.status}），请刷新工作台。`
       const code = value.code || inferConnectionErrorCode(message)
-      throw Object.assign(new ConnectionRequestError(message, code, connectionId), { ...value, trustedReceipt, requestPhase: 'response', effect: value.effect, phase: value.phase, category: value.category, databaseCode: value.databaseCode, executionId: value.executionId, executionStatus: value.status, steps: value.steps, batch: value.batch, statementsComplete: value.statementsComplete,
+      throw Object.assign(new ConnectionRequestError(message, code, connectionId), { ...value, httpStatus: response.status, trustedReceipt, requestPhase: 'response', effect: value.effect, phase: value.phase, category: value.category, databaseCode: value.databaseCode, executionId: value.executionId, executionStatus: value.status, steps: value.steps, batch: value.batch, statementsComplete: value.statementsComplete,
         generation: value.generation, schema: value.schema, context: value.context, documentText: value.documentText, executedSql: value.executedSql, queryRevision: value.queryRevision, initiator: value.initiator })
     }
     const nacosReceipt=((nacosWrite && (value as any).saved===true) || (nacosInstanceWrite && typeof (value as any).ip==='string')) && (value as any).executionStatus==='succeeded'
     const maintenanceReceipt = input?.action === 'maintenance' && ['success', 'failed', 'unknown', 'cancelled'].includes(String(value.status))
     if (executing && !nacosReceipt && !maintenanceReceipt && !validExecutionReply(value, input?.action)) throw transportRequestError('成功响应缺少有效执行回执，请求结果未知。', connectionId, 'response')
     return value
+  }
+  // 本端追踪号：随请求头发给宿主；失败时挂回错误对象，读取失败卡片里的「请求 ID」就是它。
+  let traceSequence = 0
+  const nextRequestId = () => `db-${Date.now().toString(36)}-${(++traceSequence).toString(36)}`
+  const withTrace = (error: unknown, requestId: string): unknown => {
+    if (error && typeof error === 'object' && !(error as { requestId?: unknown }).requestId) Object.assign(error, { requestId })
+    return error
+  }
+  /** 唯一出站入口：每个请求分配追踪号，抛出的错误带上它，卡片才能给出可对账的 ID。 */
+  const request = async (body?: unknown, signal?: AbortSignal, compact = false) => {
+    const requestId = nextRequestId()
+    try { return await send(body, signal, compact, requestId) }
+    catch (error) { throw withTrace(error, requestId) }
   }
   const sourceRequest = (connection: Connection, action: string, input: object, signal?: AbortSignal) =>
     request({ action, id: connection.id, generation: connection.generation, input }, signal)
