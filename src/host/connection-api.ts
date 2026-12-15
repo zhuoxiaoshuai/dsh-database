@@ -47,7 +47,9 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       const message = error instanceof Error ? error.message : '工作区数据暂时不可用，请稍后重试。'
       // GET 只读取快照：能走到这里说明存储读失败或插件正在关闭，不是请求格式错误。
       // 404 只保留“会话失效”语义，其余统一 503，避免内部错误被浏览器显示成 400。
-      send(message.includes('已失效') ? 404 : 503, { error: message })
+      const status = message.includes('已失效') ? 404 : 503
+      console.warn(`[database] 请求失败 requestId=${requestIdOf(req) ?? '-'} action=snapshot status=${status}`)
+      send(status, { error: message })
     }
     return
   }
@@ -364,9 +366,13 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
     // 客户端切换对象/关闭页签会中止在途读取；此时不再回 400，避免浏览器 Network 里留下
     // 一条无意义的「Bad Request」。请求方已经取消，没有需要读取的响应。
     if (code === CONNECTION_ERROR_CODES.cancelled) { if (!res.writableEnded) res.destroy(); return }
+    const status = httpStatusForConnectionError(code)
+    const action = typeof body?.action === 'string' ? body.action.slice(0, 40) : '-'
+    // 失败日志带上客户端 X-Request-Id：排查时用同一个 id 对前端 Network 面板，不记 SQL 正文。
+    console.warn(`[database] 请求失败 requestId=${requestIdOf(req) ?? '-'} action=${action} status=${status} code=${code ?? '-'}`)
     const outcome = error as { stage?:string; queueMs?:number; operation?:string; errno?:unknown; vendorCode?:number; sqlState?:string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; steps?: unknown; batch?: unknown; sourceResult?: unknown; executionId?: string; executionStatus?: string;
       kind?: 'query' | 'write' | 'explain'; identity?: unknown; connectionId?: string; generation?: string; schema?: string; context?: Record<string, string>; documentText?: string; executedSql?: string; queryRevision?: number; initiator?: 'user' | 'ai'; statementsComplete?: boolean }
-    send(httpStatusForConnectionError(code), { error: message, stage:outcome.stage, queueMs:outcome.queueMs,
+    send(status, { error: message, stage:outcome.stage, queueMs:outcome.queueMs,
       ...(outcome.queueMs !== undefined || outcome.stage === 'execution' ? {connectionId:outcome.connectionId,generation:outcome.generation} : {}), operation:outcome.operation, vendorCode:outcome.vendorCode, sqlState:outcome.sqlState, ...(code ? { code } : {}),
       ...(outcome.effect ? { effect: outcome.effect } : {}), ...(outcome.phase ? { phase: outcome.phase } : {}),
       ...(outcome.category ? { category: outcome.category } : {}), ...(outcome.connectionCategory ? { connectionCategory: outcome.connectionCategory } : {}), ...(outcome.databaseCode ? { databaseCode: outcome.databaseCode } : {}), ...(outcome.errno !== undefined ? { errno: outcome.errno } : {}),
@@ -379,10 +385,24 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
   finally { if (body?.input && typeof body.input === 'object') { (body.input as Record<string, unknown>).password = ''; (body.input as Record<string, unknown>).caPem = '' } }
 }
 
+/**
+ * 客户端请求 id：把 `X-Request-Id` 只作为日志关联键。
+ * 只接受 ≤128 个无控制字符的可见值；缺失或不合法返回 undefined（日志记 `-`），不影响请求本身。
+ */
+export function requestIdOf(req: Pick<IncomingMessage, 'headers'>): string | undefined {
+  const header = req.headers['x-request-id']
+  const value = Array.isArray(header) ? header[0] : header
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  return trimmed && trimmed.length <= 128 && !/[\0-\x1f\x7f]/.test(trimmed) ? trimmed : undefined
+}
+
 /** Every HTTP/standalone caller gets a terminal outcome, including failures while serializing an error. */
 export async function connectionApi(service: ConnectionService, executions: ExecutionStore, executionOwner: string, req: IncomingMessage, res: ServerResponse, paneId?: string): Promise<void> {
   try { await dispatchConnectionApi(service, executions, executionOwner, req, res, paneId) }
   catch {
+    const requestId = requestIdOf(req) ?? '-'
+    // 失败日志与前端 Network 面板共用一个 id：即使在这里序列化响应失败，也能按 id 回查。
+    console.warn(`[database] 请求未完成 requestId=${requestId} path=${(req.url ?? '/').split('?')[0]}`)
     if (res.destroyed || res.writableEnded) return
     if (res.headersSent) { res.destroy(); return }
     res.writeHead(500, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
