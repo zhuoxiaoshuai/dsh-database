@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { WorkspaceAction } from '../workspace-action.ts'
 import type { WorkspaceSourceContext } from '../../workspace-sources.tsx'
 import { workspaceSources } from '../../workspace-sources.tsx'
@@ -6,6 +6,7 @@ import { useSqlCatalogController } from '../../sql/catalog-controller.ts'
 import type { SchemaCache } from '../../schema/schema-cache.ts'
 import { clientWorkspaceDescriptor } from '../../../shared/data-sources/registry.ts'
 import { listStateFromFocus } from '../source/object-list.ts'
+import { SourceErrorBoundary } from '../parts/feedback/source-boundary.tsx'
 
 export type SourceContentProps = {
   context: WorkspaceSourceContext & { cache: SchemaCache }
@@ -20,6 +21,11 @@ export function ConnectionContent(props: SourceContentProps) {
     : <SourceConnectionContent {...props}/>
 }
 
+/** source 区域的边界：单个数据源崩了只换这一块，左树、页签栏与其它页签不受影响。 */
+function SourceBoundary({ children, connection }: { children: ReactNode; connection: WorkspaceSourceContext['connection'] }) {
+  return <SourceErrorBoundary key={`${connection.id}:${connection.generation || ''}`} sourceId={connection.id} sourceName={connection.name}>{children}</SourceErrorBoundary>
+}
+
 function SourceConnectionContent({ context, action, acknowledge }: SourceContentProps) {
   useEffect(() => {
     if (!action) return
@@ -30,7 +36,7 @@ function SourceConnectionContent({ context, action, acknowledge }: SourceContent
     }
     acknowledge(action.connectionId, action.actionId)
   }, [action])
-  return workspaceSources.get(context.connection.dialect).render(context)
+  return <SourceBoundary connection={context.connection}>{workspaceSources.get(context.connection.dialect).render(context)}</SourceBoundary>
 }
 
 function SqlConnectionContent({ context, action, register, acknowledge }: SourceContentProps) {
@@ -55,5 +61,5 @@ function SqlConnectionContent({ context, action, register, acknowledge }: Source
     else if (payload.kind === 'knowledge') controller?.knowledge(payload.id, payload.action)
     acknowledge(action.connectionId, action.actionId)
   })
-  return workspaceSources.get(context.connection.dialect).render({ ...context, sql })
+  return <SourceBoundary connection={context.connection}>{workspaceSources.get(context.connection.dialect).render({ ...context, sql })}</SourceBoundary>
 }

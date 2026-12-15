@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { BOUNDARY_MESSAGE_LIMIT, boundaryDiagnostic } from '../src/client/workspace/parts/feedback/boundary-diagnostic.ts'
+import { BOUNDARY_MESSAGE_LIMIT, boundaryDiagnostic, sourceUnavailableDiagnostic } from '../src/client/workspace/parts/feedback/boundary-diagnostic.ts'
 import { NETWORK_LOAD_FAILURE, loadFailureDiagnostic, loadFailureOf } from '../src/client/workspace/parts/feedback/load-failure.ts'
 import { aiEntryNotice, disconnectedNotice } from '../src/client/workspace/shell/pane-notices.ts'
 
@@ -85,6 +85,34 @@ test('S-I9 / S-C8 无会话时 AI 入口置灰并提示，浏览与只读查询�
   const ai = source('../src/client/ai-executions.tsx')
   assert.match(ai, /const canRunCollab = !aiNotice &&/, '无会话不挂 AI 编辑器')
   assert.match(ai, /\{aiNotice && <p className="db-info-note" role="status">\{aiNotice\.text\}<\/p>\}/)
+})
+
+test('S-R2 单个 source 崩了只换该区域：暂不可用 + source 标识，左树与其它页签不受影响', () => {
+  const sql = "select * from app.orders where token='secret' and status in ('paid','refunded') order by created_at desc"
+  const diagnostic = sourceUnavailableDiagnostic('mysql-1', '订单库', `渲染失败：${sql}\n    at Orders (orders.tsx:12:3)`)
+  assert.match(diagnostic, /暂不可用/)
+  assert.match(diagnostic, /订单库（mysql-1）/, '诊断必须带 source 标识')
+  assert.equal(diagnostic.includes(sql), false, '不得把整段 SQL 贴进诊断')
+  assert.equal(diagnostic.includes('at Orders'), false, '不得带堆栈')
+  assert.match(diagnostic, /其它页签不受影响/)
+  assert.match(sourceUnavailableDiagnostic('redis-2', 'redis-2', undefined), /redis-2/)
+  assert.match(sourceUnavailableDiagnostic('redis-2', undefined, undefined), /未提供错误信息/)
+
+  const boundary = source('../src/client/workspace/parts/feedback/source-boundary.tsx')
+  assert.match(boundary, /class SourceErrorBoundary/)
+  assert.match(boundary, /sourceUnavailableDiagnostic\(this\.props\.sourceId, this\.props\.sourceName, this\.state\.error\.message\)/)
+  assert.match(boundary, /copyLabel="复制诊断"/)
+
+  // 边界只包 source 区域；页签栏与左树在 ConnectionContent 之外，source 崩了不会连它们一起消失。
+  const contentFile = source('../src/client/workspace/shell/workbench-source-content.tsx')
+  const wrapped = contentFile.match(/<SourceBoundary connection=\{context\.connection\}>\{workspaceSources\.get/g) || []
+  assert.equal(wrapped.length, 2, 'SQL 与非 SQL 两条 source 渲染都必须包边界')
+  const boundaryOpen = contentFile.indexOf('function SourceBoundary')
+  assert.ok(boundaryOpen > 0, 'SourceBoundary 必须存在')
+  assert.match(contentFile.slice(boundaryOpen, boundaryOpen + 400), /<SourceErrorBoundary[^>]*sourceId=\{connection\.id\}/)
+  const shell = source('../src/client/workspace/shell/workbench-shell.tsx')
+  assert.match(shell, /<ConnectionTreeList/, '左树是边界的兄弟节点')
+  assert.match(shell, /<WorkspaceTabs/, '页签栏是边界的兄弟节点')
 })
 
 test('S-C7 / S-C10 连接失效提示：登录已断开 + 重连入口，连接中与从未登录不提示', () => {
