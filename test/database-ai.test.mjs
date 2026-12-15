@@ -637,7 +637,11 @@ test('shared AI query CAS, busy, controlLost, and isolated workbenches', async t
   assert.equal(collab.sharedQuery.sql.includes('SELECT id, note FROM records'), true)
   assert.equal(collab.sharedQuery.controller, 'ai')
   const otherQuery = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-get', id: other.id } })).body)
-  assert.equal(otherQuery.sharedQuery.sql || '', '')
+  // S-I10 起会话 AI 文档只有一份（conversations/<hash>.json），同一会话里换个连接看到的是同一份文档；
+  // 「互不影响」改为按会话隔离：别的会话看不到本会话的文档。
+  assert.equal(otherQuery.sharedQuery.sql, collab.sharedQuery.sql, '同一会话内 AI 文档只有一份')
+  const otherConversation = JSON.parse((await invoke(route, { owner: 'conversation-b', method: 'POST', body: { action: 'shared-query-get', id: other.id } })).body)
+  assert.equal(otherConversation.sharedQuery.sql || '', '', 'AI 文档按会话隔离')
   await invoke(route, { method: 'POST', body: { action: 'shared-query-control', id: connected.id, controller: 'user' } })
   const userRun = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-run', id: connected.id, generation: connected.generation, schema: 'app', sql: collab.sharedQuery.sql, initiator: 'user' } })).body)
   assert.equal(userRun.status, 'succeeded')

@@ -58,8 +58,9 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} 执行页签草稿�
   assert.equal(record.identity.draftSnapshot.sqlDigest, digest(draft), '摘要对得上快照正文')
   assert.equal(record.identity.documentText, draft, '身份正文记快照正文（会话文档仍是旧正文）')
 
-  // 不触发额外同步：文档正文与修订都没变，也没有第二次文档写。
-  const after = f.service.getExecutionDocument(f.connection.id)
+  // 不触发额外同步：会话文档正文与修订都没变，也没有第二次文档写。
+  // S-I10 之后会话文档在 conversations 文件里：执行时按 API 会话归属（owner）读，工作区副本已被认领清掉。
+  const after = f.service.getExecutionDocument(f.connection.id, f.connection.generation, 'owner')
   assert.equal(after.text, document.text, '执行不得把草稿写回会话文档')
   assert.equal(after.revision, document.revision, '执行不得推进文档修订')
   assert.equal(after.controller, 'user')

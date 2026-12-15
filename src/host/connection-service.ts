@@ -29,6 +29,7 @@ import { canReuseSavedLogin } from '../shared/connection-input.ts'
 import { publicConnection, SavedDatabaseConnections, type StoredDatabaseConnection } from './saved-connections.ts'
 import { type ConnectionRef } from './connection-view.ts'
 import { ConversationWorkbenchStore, type ConversationLayout } from './conversation-workbench-store.ts'
+import { ConversationAiStore } from './conversation-ai-store.ts'
 import { PaneStore } from './pane-store.ts'
 import { SqlTemplateStore } from './sql-template-store.ts'
 import { normalizeSourceConnection } from './connection-import.ts'
@@ -118,6 +119,8 @@ export class ConnectionService {
   private readonly store: SavedDatabaseConnections
   private readonly conversations: ConversationWorkbenchStore
   private readonly panes: PaneStore
+  /** L2 会话 AI 数据：AI 文档与默认连接指针只按 conversationId 存这里。 */
+  private readonly aiDocuments: ConversationAiStore
   private readonly documents: ExecutionDocumentService
   private readonly workerUrl: URL
   #cleanups = new WeakMap<Worker, Map<string, Promise<void>>>()
@@ -145,7 +148,10 @@ export class ConnectionService {
     this.#catalogPersist = new CatalogPersistStore({ root: this.store.root })
     this.conversations = new ConversationWorkbenchStore(this.store.root)
     this.panes = new PaneStore(this.store.root)
+    this.aiDocuments = new ConversationAiStore(this.store.root)
     // 旧会话布局一次性导入成遗留页签记录；先把只存在于旧目录的 AI 文档并进工作区布局，再删旧目录。
+    // 旧文件名是会话 id 的哈希，无法反推 conversationId，所以这里不为旧文件新建 conversations 文件；
+    // 旧 AI 文档只并进工作区布局，由首次带会话 id 的文档读写转成 conversations/<hash>.json。
     this.panes.importLegacy(() => { this.conversations.load() })
     this.templates = options.templates || new SqlTemplateStore(this.store.root)
     this.knowledge = new KnowledgeService(this.templates)
@@ -198,7 +204,7 @@ export class ConnectionService {
       get executions() { return facade.#executions },
       get laneMetrics() { return facade.#laneMetrics },
       sessionValid: session => facade.sessionValid(session),
-      getExecutionDocument: (id, generation) => facade.getExecutionDocument(id, generation),
+      getExecutionDocument: (id, generation, conversationId) => facade.getExecutionDocument(id, generation, conversationId),
       entry: id => facade.#entry(id),
       record: id => facade.#record(id),
       idleGap: worker => facade.#idleGap(worker),
@@ -243,6 +249,8 @@ export class ConnectionService {
       project: (row, layout, records, include) => this.#projectConnection(row, layout, records, include),
       executions: this.#executions,
       conversations: this.conversations,
+      // 快照按会话回填 AI 文档：只读会话文件，不触发迁移、不回写工作区布局。
+      conversationDocument: (conversationId: string) => this.aiDocuments.read(conversationId)?.aiDocument,
       get folders() { return facade.#folders },
       passwordStorage: this.store.passwordStorage,
       get revision() { return facade.#revision },
@@ -262,6 +270,7 @@ export class ConnectionService {
       },
       layout: () => this.#layout(this.ensure()),
       save: layout => this.conversations.save(layout, new Set(this.ensure().keys())),
+      conversations: this.aiDocuments,
       // 工作区文档只有一份：变更必须广播给所有在场对话，否则其他对话看不到 AI 写入。
       changed: (id, document) => this.#executions?.emitWorkbench(undefined, { type: 'EXECUTION_DOCUMENT_CHANGED', connectionId: id, generation: this.#entry(id)?.connection.generation, document }),
     })
@@ -269,7 +278,7 @@ export class ConnectionService {
   }
   list(): Connection[] { return this.workspace.list() }
   refs(): ConnectionRef[] { return this.workspace.refs() }
-  snapshot(includeSharedQuery = true, paneId?: string) { return this.workspace.snapshot(includeSharedQuery, paneId) }
+  snapshot(includeSharedQuery = true, paneId?: string, conversationId?: string) { return this.workspace.snapshot(includeSharedQuery, paneId, conversationId) }
   state(id: string, paneId?: string) { return this.workspace.state(id, paneId) }
   connectionSettings(id:string) {
     if(this.#closed)throw new Error('插件已关闭。')
@@ -306,9 +315,9 @@ export class ConnectionService {
   saveVisibleSchemas(id: string, value: unknown, paneId?: string) { return this.workspace.saveVisibleSchemas(id, value, paneId) }
   savePaneDraft(paneId: string, input: unknown) { return this.workspace.savePaneDraft(paneId, input) }
   closePane(paneId: string) { return this.workspace.closePane(paneId) }
-  get storageDegraded(): boolean { return this.conversations.storageDegraded || this.panes.storageDegraded }
-  getSharedQuery(id: string): SharedQuery {
-    const d = this.getExecutionDocument(id)
+  get storageDegraded(): boolean { return this.conversations.storageDegraded || this.panes.storageDegraded || this.aiDocuments.storageDegraded }
+  getSharedQuery(id: string, conversationId?: string): SharedQuery {
+    const d = this.getExecutionDocument(id, undefined, conversationId)
     const run = this.#lastRun(id, d, this.#executions?.recordsFor(id) || [])
     return { sql: d.text, schema: d.context.schema || '', revision: d.revision, controller: d.controller, controllerReason: d.controllerReason,
       ...(run ? { lastExecutionId: run.lastExecutionId, lastRun: run.lastRun } : {}) }
@@ -320,22 +329,22 @@ export class ConnectionService {
   get #lastActiveId() { return this.stateStore.lastActiveId }
   #projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql = true) { return this.stateStore.projectConnection(row, layout, records, includeSharedQuerySql) }
   #lastRun(id: string, document: ExecutionDocument, records: readonly ExecutionRecord[]) { return this.stateStore.lastRun(id, document, records) }
-  getExecutionDocument(id: string, generation?: unknown): ExecutionDocument {
-    return this.documents.read(id, generation)
+  getExecutionDocument(id: string, generation?: unknown, conversationId?: string): ExecutionDocument {
+    return this.documents.read(id, generation, conversationId)
   }
-  updateExecutionDocument(id: string, text: string, source: 'ai' | 'user' | 'system', expectedRevision?: number, generation?: unknown, context?: unknown): ExecutionDocument {
-    return this.documents.update(id, text, source, expectedRevision, generation, context)
+  updateExecutionDocument(id: string, text: string, source: 'ai' | 'user' | 'system', expectedRevision?: number, generation?: unknown, context?: unknown, conversationId?: string): ExecutionDocument {
+    return this.documents.update(id, text, source, expectedRevision, generation, context, conversationId)
   }
-  assertBrowserDocumentRequest(id: string, generation: unknown, revision: unknown): void {
+  assertBrowserDocumentRequest(id: string, generation: unknown, revision: unknown, conversationId?: string): void {
     if (!isDocumentRevision(revision)) throw new Error('缺少有效文档修订，请刷新。')
-    const document = this.getExecutionDocument(id, generation)
+    const document = this.getExecutionDocument(id, generation, conversationId)
     assertDocumentRevision(document, revision, 'AI Query 已变化，请刷新后再试。')
     if (this.#hasEntry(id) && typeof generation !== 'string') throw new Error('缺少连接代次，请刷新。')
   }
-  updateExecutionDocumentFromBrowser(id: string, input: Record<string, unknown>): ExecutionDocument {
-    this.assertBrowserDocumentRequest(id, input.generation, input.revision)
+  updateExecutionDocumentFromBrowser(id: string, input: Record<string, unknown>, conversationId?: string): ExecutionDocument {
+    this.assertBrowserDocumentRequest(id, input.generation, input.revision, conversationId)
     if (typeof input.text !== 'string' || !['user', 'format'].includes(String(input.source ?? 'user'))) throw new Error('浏览器不能使用此文档更新来源。')
-    const previous = this.getExecutionDocument(id)
+    const previous = this.getExecutionDocument(id, undefined, conversationId)
     let source: 'system' | 'user' = 'user'
     if (input.source === 'format') {
       if (getSourceRuntime(previous.sourceId).documentKind !== 'sql') throw new Error('此数据源不支持 SQL 格式化。')
@@ -344,28 +353,28 @@ export class ConnectionService {
         const context = hostModules.get(previous.sourceId).execution!.normalizeContext(input.context, binding)
         if (!sameStringMap(context, previous.context)) throw new Error('格式化不能改变执行目标。')
       }
-      const kind = validateBrowserFormat(this.getSharedQuery(id), { sql: input.text }, previous.sourceId, input.revision as number, input.formatRange)
+      const kind = validateBrowserFormat(this.getSharedQuery(id, conversationId), { sql: input.text }, previous.sourceId, input.revision as number, input.formatRange)
       source = kind === 'values' ? 'user' : 'system'
     } else if (input.formatRange !== undefined) throw new Error('选区只能用于格式化请求。')
-    return this.updateExecutionDocument(id, input.text, source, input.revision as number, input.generation, input.context)
+    return this.updateExecutionDocument(id, input.text, source, input.revision as number, input.generation, input.context, conversationId)
   }
-  updateSharedQueryFromBrowser(id: string, input: Record<string, unknown>): SharedQuery {
+  updateSharedQueryFromBrowser(id: string, input: Record<string, unknown>, conversationId?: string): SharedQuery {
     const update = parseBrowserQueryUpdate(input)
-    const current = this.getSharedQuery(id)
+    const current = this.getSharedQuery(id, conversationId)
     // Old offline callers carry a revision without a live generation.
-    if (this.#hasEntry(id)) this.assertBrowserDocumentRequest(id, input.generation, update.revision)
-    const kind = update.source === 'format' ? validateBrowserFormat(current, update.patch, this.getExecutionDocument(id).sourceId, update.revision, update.formatRange) : undefined
-    return this.updateSharedQuery(id, update.patch, update.source === 'format' && kind !== 'values' ? 'system' : 'user', update.revision)
+    if (this.#hasEntry(id)) this.assertBrowserDocumentRequest(id, input.generation, update.revision, conversationId)
+    const kind = update.source === 'format' ? validateBrowserFormat(current, update.patch, this.getExecutionDocument(id, undefined, conversationId).sourceId, update.revision, update.formatRange) : undefined
+    return this.updateSharedQuery(id, update.patch, update.source === 'format' && kind !== 'values' ? 'system' : 'user', update.revision, conversationId)
   }
-  patchExecutionDocumentContext(id: string, context: string | Record<string, unknown>, generation?: unknown, expectedRevision?: number): ExecutionDocument {
-    return this.documents.context(id, typeof context === 'string' ? { database: context } : context, expectedRevision, generation)
+  patchExecutionDocumentContext(id: string, context: string | Record<string, unknown>, generation?: unknown, expectedRevision?: number, conversationId?: string): ExecutionDocument {
+    return this.documents.context(id, typeof context === 'string' ? { database: context } : context, expectedRevision, generation, conversationId)
   }
-  controlExecutionDocument(id: string, controller: 'ai' | 'user', reason = 'user-takeover', generation?: unknown, revision?: number): ExecutionDocument {
-    return this.documents.control(id, controller, reason, generation, revision)
+  controlExecutionDocument(id: string, controller: 'ai' | 'user', reason = 'user-takeover', generation?: unknown, revision?: number, conversationId?: string): ExecutionDocument {
+    return this.documents.control(id, controller, reason, generation, revision, conversationId)
   }
-  async runExecutionDocument(id: string, generation: unknown, revision: number, signal?: AbortSignal, text?: string, snapshotInput?: unknown): Promise<Record<string, unknown>> {
-    this.assertBrowserDocumentRequest(id, generation, revision)
-    const document = this.getExecutionDocument(id, generation)
+  async runExecutionDocument(id: string, generation: unknown, revision: number, signal?: AbortSignal, text?: string, snapshotInput?: unknown, conversationId?: string): Promise<Record<string, unknown>> {
+    this.assertBrowserDocumentRequest(id, generation, revision, conversationId)
+    const document = this.getExecutionDocument(id, generation, conversationId)
     if (document.controller !== 'user') throw new Error('请先接管 AI Query。')
     // 草稿快照（O3）：执行正文取页签草稿，锚点只落身份；会话文档保持原样，执行不触发同步。
     const snapshot = draftSnapshotOf(snapshotInput, { revision: document.revision, generation: this.#entry(id)?.connection.generation })
@@ -373,18 +382,22 @@ export class ConnectionService {
     if (getSourceRuntime(document.sourceId).documentKind === 'sql') return this.runSharedQuery({
       connectionId: id, generation, schema: document.context.schema || '', sql: snapshot?.text ?? text ?? document.text, revision, initiator: 'user', purpose: 'result',
       ...(snapshot ? { draftSnapshot: snapshot } : {}),
+      ...(conversationId ? { conversationId } : {}),
     }, signal)
     return this.executeText({ connectionId: id, generation, text: snapshot?.text ?? text ?? document.text, signal, initiator: 'user', queryRevision: revision, context: document.context,
-      ...(snapshot ? { draftSnapshot: snapshot } : {}) })
+      ...(snapshot ? { draftSnapshot: snapshot } : {}),
+      ...(conversationId ? { conversationId } : {}) })
   }
-  updateSharedQuery(id: string, patch: Partial<SharedQuery>, source: QueryEditSource, revision?: number): SharedQuery {
-    const previous = this.getExecutionDocument(id)
+  updateSharedQuery(id: string, patch: Partial<SharedQuery>, source: QueryEditSource, revision?: number, conversationId?: string): SharedQuery {
+    const previous = this.getExecutionDocument(id, undefined, conversationId)
     this.updateExecutionDocument(id, patch.sql ?? previous.text, source === 'format' ? 'system' : source, revision, undefined,
-      patch.schema === undefined ? undefined : { schema: patch.schema })
-    return this.getSharedQuery(id)
+      patch.schema === undefined ? undefined : { schema: patch.schema }, conversationId)
+    return this.getSharedQuery(id, conversationId)
   }
-  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; draftSnapshot?: DraftSnapshot; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    const id = input.connectionId, document = this.getExecutionDocument(id, input.generation)
+  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; draftSnapshot?: DraftSnapshot; conversationId?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    // AI 工具的 owner 就是会话 id：AI 读写会话文档；浏览器/人工执行不带会话归属，继续用工作区文档。
+    const conversationId = input.conversationId ?? input.owner
+    const id = input.connectionId, document = this.getExecutionDocument(id, input.generation, conversationId)
     const connection = this.#entry(id)?.connection
     if (!connection?.live || getSourceRuntime(document.sourceId).documentKind !== 'sql') throw new Error('请先连接数据库。')
     assertDocumentRevision(document, input.revision, 'AI Query 已变化，请重新读取后再试。')
@@ -400,18 +413,19 @@ export class ConnectionService {
     if (input.draftSnapshot && input.draftSnapshot.baseRevision > document.revision) throw new Error('草稿快照基线晚于当前文档，请刷新后重试。')
     if (input.initiator === 'ai' && splitStatements(sql, connection.dialect).length > MAX_AI_STATEMENTS) throw new Error(`一次最多执行 ${MAX_AI_STATEMENTS} 条 SQL。`)
     const surface = input.initiator === 'user' ? 'result' : sharedQuerySurface(sql, input.purpose)
-    if (input.initiator === 'ai' && surface === 'result') this.updateExecutionDocument(id, sql, 'ai', document.revision, input.generation, { schema })
+    if (input.initiator === 'ai' && surface === 'result') this.updateExecutionDocument(id, sql, 'ai', document.revision, input.generation, { schema }, conversationId)
     else if (input.initiator === 'user' && schema !== document.context.schema) throw new Error('AI Query 执行目标已变化。')
-    const published = this.getExecutionDocument(id)
-    return this.executeText({ owner: input.owner, taskId: input.taskId, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, context: { schema },
+    const published = this.getExecutionDocument(id, undefined, conversationId)
+    return this.executeText({ owner: input.owner, taskId: input.taskId, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, ...(conversationId ? { conversationId } : {}), context: { schema },
         ...(input.draftSnapshot ? { draftSnapshot: input.draftSnapshot } : {}),
         options: { type: inferExecutionType(input.initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query', surface),
         sql: { sourceKind: 'sql', entry: 'shared-query', input: { sql, schema, limit: input.limit ?? DEFAULT_QUERY_ROW_LIMIT }, ...(input.confirmWrite ? { confirmWrite: input.confirmWrite } : {}) } } })
   }
-  async explainPlan(id: string, generation: unknown, input: { schema: string; sql: string; revision?: number; initiator?: 'ai' | 'user'; callId?: string; rootCallId?: string; owner?: string }, signal?: AbortSignal): Promise<Result & { executionId?: string }> {
-    const d = this.getExecutionDocument(id, generation)
+  async explainPlan(id: string, generation: unknown, input: { schema: string; sql: string; revision?: number; initiator?: 'ai' | 'user'; callId?: string; rootCallId?: string; owner?: string; conversationId?: string }, signal?: AbortSignal): Promise<Result & { executionId?: string }> {
+    const conversationId = input.conversationId ?? input.owner
+    const d = this.getExecutionDocument(id, generation, conversationId)
     assertDocumentRevision(d, input.revision, 'AI Query 已变化，请刷新。')
-    const result = await this.executeText({ owner: input.owner, connectionId: id, generation, text: input.sql, signal, initiator: input.initiator || 'ai', callId: input.callId, queryRevision: d.revision, rootCallId: input.rootCallId, context: { schema: input.schema }, options: { type: 'explain', sql: { sourceKind: 'sql', entry: 'explain', input: { sql: input.sql, schema: input.schema, limit: DEFAULT_QUERY_PAGE_SIZE } } } })
+    const result = await this.executeText({ owner: input.owner, connectionId: id, generation, text: input.sql, signal, initiator: input.initiator || 'ai', callId: input.callId, queryRevision: d.revision, rootCallId: input.rootCallId, ...(conversationId ? { conversationId } : {}), context: { schema: input.schema }, options: { type: 'explain', sql: { sourceKind: 'sql', entry: 'explain', input: { sql: input.sql, schema: input.schema, limit: DEFAULT_QUERY_PAGE_SIZE } } } })
     return { ...(result.result as Result), executionId: result.executionId as string }
   }
   #acquireRun(connectionId: string): string {
@@ -462,7 +476,8 @@ export class ConnectionService {
     if (!port) { port = module.native({ executions: this.#executions }); this.nativePorts.set(module.id, port) }
     return port.request({
       owner, connection, generation, action, input, actor, signal, callId, rootCallId, validate,
-      readDocument: () => this.getExecutionDocument(id, generation),
+      // AI 结构化动作的 owner 是会话 id：文档核对读的就是该会话的 AI 文档。
+      readDocument: () => this.getExecutionDocument(id, generation, owner),
       dispatch: (operation, body, workSignal, hooks) => this.#withReadonly(id,
         () => this.catalogGateway.dispatch(owner, id, generation, operation, body as ServiceRequest, workSignal, undefined, {
           beforeDispatch: () => { validate(); hooks?.beforeDispatch?.() }, onDispatched: hooks?.onDispatched,
@@ -1035,10 +1050,16 @@ export class ConnectionService {
   }
 
   /**
-   * 会话删除只清 AI 侧执行记录，不碰页签布局、连接定义与实时会话。
-   * 返回被物理删除的记录条数；清理失败由 store 置 storageDegraded 并抛出，由调用方登记诊断。
+   * 会话删除只清 AI 侧数据（执行记录 + conversations/<hash>.json），不碰页签布局、连接定义与实时会话。
+   * 返回被物理删除的执行记录条数；会话文件删不掉时只置 storageDegraded 并留带会话 id 的告警，
+   * 不让一次残留挡住删除本身。
    */
   purgeConversation(conversationId: string): number {
+    try { this.aiDocuments.remove(conversationId) }
+    catch (error) {
+      console.warn(`[database] 会话 ${conversationId} 的 AI 文档未能删除，可能残留 conversations/ 下的文件。`,
+        error instanceof Error ? error.message : 'unknown')
+    }
     return this.#executions?.purgeConversation(conversationId) ?? 0
   }
 
@@ -1060,7 +1081,7 @@ export class ConnectionService {
   async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> { return this.catalogGateway.executeCatalogTool(owner, id, generation, input, signal, callId, rootCallId) }
   async executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> {
     if (this.#entry(id)?.connection.dialect !== 'redis') {
-      this.getExecutionDocument(id, generation)
+      this.getExecutionDocument(id, generation, owner)
       throw new Error('Redis 连接或控制权已变化。')
     }
     return this.sourceNative({ owner, sourceId: 'redis', connectionId: id, generation, action: operation, input, actor: 'ai', signal, callId, rootCallId })

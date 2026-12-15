@@ -47,12 +47,12 @@ export async function runKafkaAiOperation(input: {
     }
   }
   parseKafkaCommand(command)
-  const before = service.getExecutionDocument(connection.id, connection.generation)
+  const before = service.getExecutionDocument(connection.id, connection.generation, session)
   if (before.controller !== 'ai') {
     throw Object.assign(new Error('用户已接管 AI Query，无法继续操作 Kafka。'), { code: 'DOCUMENT_TAKEOVER', effect: 'none', phase: 'check' })
   }
-  const published = service.updateExecutionDocument(connection.id, command, 'ai', before.revision, connection.generation)
-  const current = service.getExecutionDocument(connection.id, connection.generation)
+  const published = service.updateExecutionDocument(connection.id, command, 'ai', before.revision, connection.generation, undefined, session)
+  const current = service.getExecutionDocument(connection.id, connection.generation, session)
   assertDocumentRevision(current, published.revision, 'AI Query 已被修改，操作没有执行。')
   if (current.controller !== 'ai' || current.text !== command) {
     throw Object.assign(new Error('AI Query 已被修改，操作没有执行。'), { code: 'DOCUMENT_CHANGED', effect: 'none', phase: 'check' })

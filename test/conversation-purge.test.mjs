@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PaneStore, paneFileName } from '../src/host/pane-store.ts'
+import { ConversationAiStore, conversationFileName } from '../src/host/conversation-ai-store.ts'
+import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { removeResultFiles } from '../src/host/result-file.ts'
 import { temporaryDirectory } from './helpers.mjs'
@@ -145,4 +147,65 @@ test('PURGEh 记录删完就没有可清理的执行 id', t => {
   assert.deepEqual(store.executionIds('conv-a'), [row.executionId])
   store.purgeConversation('conv-a')
   assert.deepEqual(store.executionIds('conv-a'), [], '记录删掉后不能再从 store 取 id')
+})
+
+/* ---------------- 会话 AI 文档（conversations/<hash>.json） ---------------- */
+
+const aiDocument = { sourceId: 'mysql', text: 'select 1', context: { schema: 'app' }, revision: 2, controller: 'ai' }
+
+async function purgeFixture(t) {
+  const root = temporaryDirectory(t, 'purge-ai-doc-')
+  const executions = new ExecutionStore(root)
+  const service = new ConnectionService({ sessionValid: () => true, storageDirectory: root, executions })
+  t.after(async () => { await service.dispose(); await executions.dispose() })
+  return { root, service, executions, ai: new ConversationAiStore(root) }
+}
+
+test('PURGEi 删除会话连带删除 conversations/<hash>.json，执行记录照常清理', async t => {
+  const { root, service, executions, ai } = await purgeFixture(t)
+  ai.writeDocument('conv-a', aiDocument)
+  const row = executions.create({ conversationId: 'conv-a', operation: 'query' })
+  const path = join(root, 'conversations', conversationFileName('conv-a'))
+  assert.ok(existsSync(path))
+
+  assert.equal(service.purgeConversation('conv-a'), 1)
+  assert.equal(executions.get(row.executionId), undefined)
+  assert.equal(existsSync(path), false, '会话文件必须整份删除，不留档')
+  assert.equal(ai.read('conv-a'), undefined)
+  assert.equal(service.storageDegraded, false)
+  assert.equal(service.purgeConversation('conv-a'), 0, '重复清理幂等')
+})
+
+test('PURGEj 会话清理不动页签布局：panes/* 字节不变', async t => {
+  const { root, service, executions, ai } = await purgeFixture(t)
+  const panes = new PaneStore(root)
+  panes.ensure('pane-keep')
+  panes.update('pane-keep', { schema: 'app', queryTabs: [tab('sql:1', 'c1')] })
+  const panePath = join(root, 'panes', paneFileName('pane-keep'))
+  const before = readFileSync(panePath, 'utf8')
+
+  ai.writeDocument('conv-a', aiDocument)
+  executions.create({ conversationId: 'conv-a', operation: 'query' })
+  service.purgeConversation('conv-a')
+
+  assert.equal(readFileSync(panePath, 'utf8'), before, '会话删除不碰 panes/*')
+})
+
+test('PURGEk 会话文件删不掉时仍完成删除：置降级、告警带 conversationId，执行记录照清', async t => {
+  const { root, service, executions } = await purgeFixture(t)
+  // 让目标路径变成一个目录：rmSync 非递归删目录必失败，用来演练「残留」而不是「不存在」。
+  const path = join(root, 'conversations', conversationFileName('conv-a'))
+  mkdirSync(path, { recursive: true })
+  executions.create({ conversationId: 'conv-a', operation: 'query' })
+
+  const warnings = []
+  const original = console.warn
+  console.warn = (...args) => { warnings.push(args.join(' ')) }
+  try { assert.equal(service.purgeConversation('conv-a'), 1, '清理失败不阻止执行记录清理') }
+  finally { console.warn = original }
+
+  assert.equal(service.storageDegraded, true, '残留要进 storageDegraded')
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /conversationId|conv-a/, '告警必须能按会话定位残留')
+  assert.equal(existsSync(path), true, '残留不回写、不假装删掉')
 })

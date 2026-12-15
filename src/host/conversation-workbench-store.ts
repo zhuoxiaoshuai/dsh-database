@@ -74,7 +74,9 @@ export function parseConversationLayoutText(text: string): ConversationLayout {
   return layout
 }
 
-/** 工作区只有一份布局；旧的会话布局文件只作一次性迁移输入。 */
+/** 工作区只有一份布局；旧的会话布局文件只作一次性迁移输入。
+ *  会话 AI 文档自 S-I10 起搬进 `conversations/<hash>.json`（见 conversation-ai-store.ts）：
+ *  这里的 `workbenches[id].aiDocument` 只剩过渡作用，首次带会话 id 的读写会把它迁走并清空。 */
 export class ConversationWorkbenchStore {
   private readonly root: string
   #cached?: ConversationLayout

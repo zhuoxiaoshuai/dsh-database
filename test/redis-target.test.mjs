@@ -128,9 +128,10 @@ for (const operation of ['redis_keys', 'redis_value']) for (const change of ['ta
 
 for (const environment of ['sit', 'uat', 'pvt']) test(`Redis read tools preserve ${environment} output, target, history and document`, async t => {
   const f = await readFixture(t, environment)
-  f.service.patchExecutionDocumentContext(f.connection.id, '2', f.connection.generation, f.service.getExecutionDocument(f.connection.id).revision)
+  // AI 工具的 owner 就是会话 id：文档只按会话读写（S-I10），测试也按同一作用域改文档。
+  f.service.patchExecutionDocumentContext(f.connection.id, '2', f.connection.generation, f.service.getExecutionDocument(f.connection.id, undefined, 'owner').revision, 'owner')
   f.events.length = 0
-  const document = f.service.getExecutionDocument(f.connection.id)
+  const document = f.service.getExecutionDocument(f.connection.id, undefined, 'owner')
   const scan = JSON.parse(await f.invoke('redis_keys', { cursor: '5', match: 'private:pattern:*' }))
   const value = JSON.parse(await f.invoke('redis_value', { key: 'private:key', offset: 7 }))
   assert.deepEqual(scan.keys, ['fixture:key']); assert.equal(value.keyType, 'string')
@@ -141,7 +142,7 @@ for (const environment of ['sit', 'uat', 'pvt']) test(`Redis read tools preserve
   assert.equal(records.length, 2)
   assert.ok(records.every(item => item.type === 'tool' && item.initiator === 'ai' && item.historyVisible && item.callId === 'read-call' && item.rootCallId === 'read-root' && item.status === 'succeeded' && item.events.filter(e => e.kind === 'dispatched').length === 1))
   assert.equal(records.find(item => item.operation === 'redis_value').title, `Redis READ · Key ${createHash('sha256').update('private:key').digest('hex').slice(0, 12)}`)
-  assert.deepEqual(f.service.getExecutionDocument(f.connection.id), document)
+  assert.deepEqual(f.service.getExecutionDocument(f.connection.id, undefined, 'owner'), document)
   assert.equal(f.events.length, 0)
   assert.ok(f.dispatched().every(item => item.input.database === '2'))
   assert.equal(f.dispatched()[0].input.cursor, '5'); assert.equal(f.dispatched()[1].input.offset, 7)

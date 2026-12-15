@@ -54,7 +54,8 @@ export async function runRedisAiOperation(input: {
   args: Record<string, unknown>
 }): Promise<Record<string, unknown>> {
   const { ctx, service, execution, session, connection, operation, args } = input
-  const document = service.getExecutionDocument(connection.id)
+  // 文档按会话读写：AI 只看得到本会话的 AI 文档。
+  const document = service.getExecutionDocument(connection.id, undefined, session)
   if (document.controller !== 'ai') {
     // 派发前拒绝：带 phase/effect，统一回执才能明确「命令没有发出去」。
     throw preDispatch('用户已接管 AI Query，无法继续操作 Redis。', 'DOCUMENT_TAKEOVER')
@@ -88,7 +89,7 @@ export async function runRedisAiOperation(input: {
     if (!currentRef || !currentRef.generation || currentRef.generation !== connection.generation) {
       throw preDispatch('连接已变化，命令未派发。', 'CONNECTION_STALE', { currentGeneration: currentRef?.generation })
     }
-    const latest = service.getExecutionDocument(connection.id)
+    const latest = service.getExecutionDocument(connection.id, undefined, session)
     if (latest.controller !== 'ai') throw preDispatch('用户已接管 AI Query，无法继续操作 Redis。', 'DOCUMENT_TAKEOVER')
     if (latest.revision !== document.revision) {
       throw preDispatch('AI Query 在等待审批期间已被修改，命令未派发。', 'DOCUMENT_CHANGED', { expectedRevision: document.revision, currentRevision: latest.revision })
@@ -99,7 +100,7 @@ export async function runRedisAiOperation(input: {
       throw preDispatch('Redis 逻辑 DB 在等待审批期间发生变化，命令未派发。', 'DOCUMENT_CHANGED', { expectedDatabase: snapshotDatabase, currentDatabase: latestDatabase })
     }
     // 用审批前的 revision 更新：拿最新 revision 强行续写会把并发修改覆盖掉。
-    const published = service.updateExecutionDocument(connection.id, String(args.command || ''), 'ai', document.revision, currentRef.generation)
+    const published = service.updateExecutionDocument(connection.id, String(args.command || ''), 'ai', document.revision, currentRef.generation, undefined, session)
     try {
       const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: published.text, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, context: published.context, options: { type: 'tool' } })
       appendAudit(ctx.audit, {

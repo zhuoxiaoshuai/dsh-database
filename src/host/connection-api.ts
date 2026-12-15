@@ -36,13 +36,16 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
     send(404, { error: '当前对话已失效。' })
     return
   }
+  // 会话 id 只在 AI/文档类动作上传给 service：不传（窗口模式、老客户端）继续读写工作区布局。
+  const conversation = executionOwner || undefined
   const storage = () => ({ executionHistory: { degraded: executions.storageDegraded, retrying: executions.persistenceRetrying }, workspace: { degraded: service.storageDegraded } })
     if (req.method === 'GET') {
     try {
       // 快照协商：新客户端带 compact=1 时省略 sharedQuery.sql；旧标签页不带仍拿全量。
       const compact = new URL(req.url ?? '/', 'http://x').searchParams.get('compact') === '1'
       // 带 paneId 时布局来自该页签记录（L3），不带时退回遗留工作区布局（AI 工具与窗口页）。
-      send(200, { ...service.snapshot(!compact, paneId), storage: storage() })
+      // 带会话 id 时 aiDocument 来自该会话文件（L2），不回写工作区布局。
+      send(200, { ...service.snapshot(!compact, paneId, conversation), storage: storage() })
     } catch (error) {
       const message = error instanceof Error ? error.message : '工作区数据暂时不可用，请稍后重试。'
       // GET 只读取快照：能走到这里说明存储读失败或插件正在关闭，不是请求格式错误。
@@ -182,54 +185,54 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       },
       'shared-query-get': async input => {
         const id = requireId(input)
-        if (id !== undefined) send(200, { sharedQuery: service.getSharedQuery(id) })
+        if (id !== undefined) send(200, { sharedQuery: service.getSharedQuery(id, conversation) })
       },
       'execution-document-get': async input => {
         const id = requireId(input)
-        if (id !== undefined) send(200, { document: service.getExecutionDocument(id, input.generation) })
+        if (id !== undefined) send(200, { document: service.getExecutionDocument(id, input.generation, conversation) })
       },
       'execution-document-update': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        const document = service.updateExecutionDocumentFromBrowser(id, input)
-        send(200, { document, ...(input.source === 'format' ? { sharedQuery: service.getSharedQuery(id) } : {}) })
+        const document = service.updateExecutionDocumentFromBrowser(id, input, conversation)
+        send(200, { document, ...(input.source === 'format' ? { sharedQuery: service.getSharedQuery(id, conversation) } : {}) })
       },
       'execution-document-context': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        service.assertBrowserDocumentRequest(id, input.generation, input.revision)
+        service.assertBrowserDocumentRequest(id, input.generation, input.revision, conversation)
         const context = input.context ?? (typeof input.database === 'string' ? { database: input.database } : undefined)
         if (!context || typeof context !== 'object' || Array.isArray(context)) { unsupported(); return }
-        send(200, { document: service.patchExecutionDocumentContext(id, context as Record<string, unknown>, input.generation, typeof input.revision === 'number' ? input.revision : undefined) })
+        send(200, { document: service.patchExecutionDocumentContext(id, context as Record<string, unknown>, input.generation, typeof input.revision === 'number' ? input.revision : undefined, conversation) })
       },
       'execution-document-control': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        service.assertBrowserDocumentRequest(id, input.generation, input.revision)
-        send(200, { document: service.controlExecutionDocument(id, input.controller === 'ai' ? 'ai' : 'user', typeof input.reason === 'string' ? input.reason : 'user-takeover', input.generation, input.revision as number) })
+        service.assertBrowserDocumentRequest(id, input.generation, input.revision, conversation)
+        send(200, { document: service.controlExecutionDocument(id, input.controller === 'ai' ? 'ai' : 'user', typeof input.reason === 'string' ? input.reason : 'user-takeover', input.generation, input.revision as number, conversation) })
       },
       'execution-document-run': async input => {
         const id = requireId(input)
         if (id === undefined) return
         if (typeof input.revision !== 'number') { unsupported(); return }
-        send(200, await withResponseAbort(res, signal => service.runExecutionDocument(id, input.generation, input.revision as number, signal, typeof input.text === 'string' ? input.text : undefined, input.snapshot)))
+        send(200, await withResponseAbort(res, signal => service.runExecutionDocument(id, input.generation, input.revision as number, signal, typeof input.text === 'string' ? input.text : undefined, input.snapshot, conversation)))
       },
       'shared-query-update': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        send(200, { sharedQuery: service.updateSharedQueryFromBrowser(id, input) })
+        send(200, { sharedQuery: service.updateSharedQueryFromBrowser(id, input, conversation) })
       },
       'shared-query-control': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        service.assertBrowserDocumentRequest(id, input.generation, input.revision)
-        service.controlExecutionDocument(id, input.controller === 'ai' ? 'ai' : 'user', typeof input.reason === 'string' ? input.reason : 'user-takeover', input.generation, input.revision as number)
-        send(200, { sharedQuery: service.getSharedQuery(id) })
+        service.assertBrowserDocumentRequest(id, input.generation, input.revision, conversation)
+        service.controlExecutionDocument(id, input.controller === 'ai' ? 'ai' : 'user', typeof input.reason === 'string' ? input.reason : 'user-takeover', input.generation, input.revision as number, conversation)
+        send(200, { sharedQuery: service.getSharedQuery(id, conversation) })
       },
       'shared-query-run': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        service.assertBrowserDocumentRequest(id, input.generation, input.revision)
+        service.assertBrowserDocumentRequest(id, input.generation, input.revision, conversation)
         const request = {
           connectionId: id,
           generation: input.generation,
@@ -238,6 +241,8 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
           revision: typeof input.revision === 'number' ? input.revision : undefined,
           initiator: parseBrowserQueryInitiator(input.initiator),
           purpose: input.purpose === 'verify' || input.purpose === 'result' ? input.purpose : undefined,
+          // 只指定文档作用域：人工执行的身份里仍不写会话归属（记录可见性保持原样）。
+          ...(conversation ? { conversationId: conversation } : {}),
         }
         send(200, await withResponseAbort(res, signal => service.runSharedQuery(request, signal)))
       },
@@ -245,7 +250,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         const id = requireId(input)
         if (id === undefined) return
         if (typeof input.revision !== 'number') { send(400, { error: '缺少文档修订，请刷新。' }); return }
-        const explainInput = { schema: String(input.schema || ''), sql: String(input.sql || ''), revision: input.revision, initiator: 'user' as const }
+        const explainInput = { schema: String(input.schema || ''), sql: String(input.sql || ''), revision: input.revision, initiator: 'user' as const, ...(conversation ? { conversationId: conversation } : {}) }
         send(200, await withResponseAbort(res, signal => service.explainPlan(id, input.generation, explainInput, signal)))
       },
       activate: async input => {

@@ -14,6 +14,8 @@ const fail = (message: string, code: typeof CONNECTION_ERROR_CODES[keyof typeof 
 export type TextExecutionRequest = {
   owner?: string
   taskId?: string
+  /** 文档作用域（L2 会话）：只用来核对修订，不参与执行身份，也不落执行记录。 */
+  conversationId?: string
   connectionId: string
   generation: unknown
   text: unknown
@@ -32,7 +34,7 @@ export interface TextOperationPort {
   executions?: ExecutionStore
   valid(owner?: string): boolean
   connection(id: string): Connection | undefined
-  document(id: string, generation?: unknown): ExecutionDocument
+  document(id: string, generation?: unknown, conversationId?: string): ExecutionDocument
   acquireRun(id: string): string
   releaseRun(id: string, lease: string): void
   send(owner: string | undefined, id: string, generation: unknown, prepared: AuthorizedTextOperation, signal?: AbortSignal, hooks?: { beforeDispatch?(): void; onDispatched?(): void }): Promise<Record<string, unknown>>
@@ -51,7 +53,9 @@ export class TextOperationRunner {
     const execution = hostModules.get(entry.connection.dialect).execution
     if (!execution) throw new Error('此数据源不支持此能力。')
     const normalized = execution.normalizeContext(rawContext, entry.connection)
-    const document = queryRevision === undefined ? undefined : this.port.document(id, generation)
+    // 文档作用域：AI 执行带 owner（会话 id），全程以它定位会话文档，不随执行归属变化。
+    const conversationId = request.conversationId ?? session
+    const document = queryRevision === undefined ? undefined : this.port.document(id, generation, conversationId)
     const prepared = await prepareTextOperation(execution, text, normalized, options?.sql, signal)
     const snapshot = request.draftSnapshot
     // 只有 AI 执行携带会话归属；人工执行的身份里不出现 conversationId 键，落盘/回读保持同形。
@@ -65,7 +69,7 @@ export class TextOperationRunner {
       // 载体断开或代次已退出后不允许再发布结果：迟到的回执不能落到新连接的工作台上。
       const live=this.port.connection(id)
       if(!live||live.generation!==generation)throw new Error('连接已变化，请刷新。')
-      const now=this.port.document(id,generation)
+      const now=this.port.document(id,generation,conversationId)
       if(now.revision!==queryRevision||now.controller!==initiator||now.text!==document.text||!sameStringMap(now.context,document.context))throw new Error('AI Query 已被修改、接管或切换目标，操作没有发出。')
     }
     const context={port:this.port,request,connection:entry.connection,execution,normalized,document,identity,validate}

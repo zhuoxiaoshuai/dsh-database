@@ -90,8 +90,10 @@ for (const [tool, args, operation] of cases) for (const change of ['takeover', '
   const pending = f.invoke(tool, args, abort.signal)
   const rejected = assert.rejects(pending)
   await waitFor(() => f.executions.list('owner').some(record => record.operation === operation))
-  if (change === 'takeover') f.service.controlExecutionDocument(f.connection.id, 'user', undefined, f.connection.generation, f.service.getExecutionDocument(f.connection.id).revision)
-  if (change === 'text') f.service.updateExecutionDocument(f.connection.id, 'TOPICS', 'ai', f.service.getExecutionDocument(f.connection.id).revision, f.connection.generation)
+  // AI 工具的 owner 就是会话 id：排队中的动作核对的是会话文档，测试也按同一作用域改文档。
+  const scopedRevision = () => f.service.getExecutionDocument(f.connection.id, undefined, 'owner').revision
+  if (change === 'takeover') f.service.controlExecutionDocument(f.connection.id, 'user', undefined, f.connection.generation, scopedRevision(), 'owner')
+  if (change === 'text') f.service.updateExecutionDocument(f.connection.id, 'TOPICS', 'ai', scopedRevision(), f.connection.generation, undefined, 'owner')
   const updating = change === 'generation' ? f.service.open(f.input, false, f.connection.id) : undefined
   if (change === 'cancel') abort.abort()
   f.release(); await Promise.allSettled(blockers); await updating; await rejected

@@ -282,9 +282,11 @@ for (const change of ['takeover', 'text', 'schema', 'cancel']) test(`actual SQL 
     { agent: { session: { id: 'owner' } }, callId: 'real-call', rootCallId: 'real-root', signal: external.signal })
   const rejected = assert.rejects(pending)
   await waitFor(() => f.executions.list('owner').some(r => r.events.some(e => e.kind === 'check-passed')))
-  if (change === 'takeover') f.service.controlExecutionDocument(f.connection.id, 'user', 'user-takeover', undefined, f.service.getExecutionDocument(f.connection.id).revision)
-  if (change === 'text') f.service.updateSharedQuery(f.connection.id, { sql: 'SELECT 99' }, 'ai', f.service.getExecutionDocument(f.connection.id).revision)
-  if (change === 'schema') f.service.updateSharedQuery(f.connection.id, { schema: 'other' }, 'ai', f.service.getExecutionDocument(f.connection.id).revision)
+  // AI 工具的 owner 就是会话 id：排队中的动作核对的是会话文档，测试也按同一作用域改文档。
+  const scopedRevision = () => f.service.getExecutionDocument(f.connection.id, undefined, 'owner').revision
+  if (change === 'takeover') f.service.controlExecutionDocument(f.connection.id, 'user', 'user-takeover', undefined, scopedRevision(), 'owner')
+  if (change === 'text') f.service.updateSharedQuery(f.connection.id, { sql: 'SELECT 99' }, 'ai', scopedRevision(), 'owner')
+  if (change === 'schema') f.service.updateSharedQuery(f.connection.id, { schema: 'other' }, 'ai', scopedRevision(), 'owner')
   if (change === 'cancel') external.abort()
   f.release(); await lock.pending; await rejected
   const records = f.executions.list('owner')

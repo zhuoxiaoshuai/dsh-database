@@ -439,15 +439,16 @@ export async function readEditorTabs(deps: SqlCommandDeps, execution: ToolExecut
 
 /**
  * action=read：读工作台当前语句。空文档明确返回 empty，不触发执行或登录。
+ * session 是 toolOwner 会话：读的是该会话的 AI 文档（L2），不是工作区里的副本。
  */
-export async function readEditorCurrent(deps: SqlCommandDeps, args: SqlToolArgs): Promise<string> {
+export async function readEditorCurrent(deps: SqlCommandDeps, args: SqlToolArgs, session?: string): Promise<string> {
   const service = deps.service
   const taskId = resolveTaskId(args.taskId)
   const lastActiveId = lastActiveIdOf(service)
   const resolved = resolveSql(service, args.connectionId, args.generation, true, lastActiveId)
   if (!resolved.ok) return json({ ...resolved, taskId })
   const item = resolved.connection
-  const current = service.getSharedQuery(item.id)
+  const current = service.getSharedQuery(item.id, session)
   const text = typeof current.sql === 'string' ? current.sql.trim() : ''
   if (!text) {
     return json({
@@ -491,7 +492,7 @@ export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecuti
   const sql = typeof args.sql === 'string' ? args.sql.trim() : ''
   // 只读意图先分流：与抽取前同一判断顺序，v1 行为不变。
   if (args.action === 'read' && args.scope === 'tabs') return await readEditorTabs(deps, execution)
-  if (args.action === 'read' && !sql) return await readEditorCurrent(deps, args)
+  if (args.action === 'read' && !sql) return await readEditorCurrent(deps, args, session)
   if (!sql) throw new Error('看当前 SQL 请传 action=read；执行请提供 sql。')
   assertDataExpectShape(args.expect)
   const resolved = resolveSql(service, args.connectionId, args.generation)
@@ -526,7 +527,7 @@ export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecuti
       }],
     })
   }
-  const current = service.getSharedQuery(connection.id)
+  const current = service.getSharedQuery(connection.id, session)
   const publish = args.publish === 'workbench' || args.publish === 'model' ? args.publish : undefined
   const published = publish ? publish === 'workbench' : sharedQuerySurface(sql) === 'result'
   let outcome: Record<string, unknown>

@@ -271,6 +271,10 @@ export class PaneStore {
    * 旧会话布局一次性导入成遗留页签记录（`adoptedBy: null`）。
    * 全部文件导入成功才删除旧目录；任一文件失败则回滚本次写入并保留原目录。
    * `beforeDelete` 用来先把只存在于旧目录的 AI 文档并进工作区布局。
+   *
+   * 已知限制：旧文件名是 `sha256(conversationId)` 的前 32 位，无法反推 conversationId，
+   * 所以这里**不**为旧数据新建 `conversations/<hash>.json`；旧 AI 文档只并进工作区布局，
+   * 再由首次带会话 id 的文档读写一次性转成会话文件（见 ExecutionDocumentService）。
    */
   importLegacy(beforeDelete?: () => void): LegacyImportReport {
     const report: LegacyImportReport = { migrated: 0, skipped: 0, discarded: [], failed: false }

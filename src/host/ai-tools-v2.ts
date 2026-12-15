@@ -997,7 +997,7 @@ export function registerV2CandidateTools(
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     isConcurrencySafe: () => true,
     async execute(args, execution) {
-      toolOwner(execution, validOwner)
+      const session = toolOwner(execution, validOwner)
       const scope = args.scope === 'tabs' ? 'tabs' : 'current'
       const raw = args as Record<string, unknown>
       // 「看当前 SQL」不能被混进来的 sql/command 变成执行意图：先于通用参数校验拒绝，且零派发。
@@ -1028,7 +1028,7 @@ export function registerV2CandidateTools(
           help: '请用户在工作台登录该连接，或改用在线目标。',
         }))
       }
-      const result = await readEditorCurrent(deps, { connectionId: target.connection.id, generation: target.connection.generation })
+      const result = await readEditorCurrent(deps, { connectionId: target.connection.id, generation: target.connection.generation }, session)
       let record: Record<string, unknown>
       try { record = JSON.parse(result) as Record<string, unknown> } catch { return result }
       record.target = v2TargetMeta(target.connection)

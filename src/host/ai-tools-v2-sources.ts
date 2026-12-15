@@ -517,7 +517,7 @@ function redisDatabaseArgs(database: unknown): Record<string, unknown> {
 }
 
 function redisScope(call: SourceCall): { database?: unknown } {
-  const document = call.service.getExecutionDocument(call.connection.id) as { context?: { database?: unknown } }
+  const document = call.service.getExecutionDocument(call.connection.id, undefined, call.session) as { context?: { database?: unknown } }
   const database = document?.context?.database ?? call.connection.database
   return database === undefined || database === null || database === '' ? {} : { database }
 }

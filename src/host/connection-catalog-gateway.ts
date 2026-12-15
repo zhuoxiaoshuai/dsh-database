@@ -26,7 +26,7 @@ export interface CatalogGatewayHost extends CatalogCacheHost, WorkerRequestHost 
   closed: boolean
   maintenanceReads: Set<string>
   executions?: ExecutionStore
-  getExecutionDocument(id: string, generation?: unknown): ExecutionDocument
+  getExecutionDocument(id: string, generation?: unknown, conversationId?: string): ExecutionDocument
   record(id: string): ConnectionRuntimeState
   isChanging(id: string): boolean
   acquireRun(connectionId: string): string
@@ -70,7 +70,7 @@ export class ConnectionCatalogGateway {
     return new TextOperationRunner({
       executions: this.host.executions, valid: owner => !this.host.closed && (owner === undefined || this.host.sessionValid(owner)),
       connection: key => this.host.entry(key)?.connection,
-      document: (key, gen) => this.host.getExecutionDocument(key, gen),
+      document: (key, gen, owner) => this.host.getExecutionDocument(key, gen, owner),
       acquireRun: key => this.host.acquireRun(key), releaseRun: (key, lease) => this.host.releaseRun(key, lease),
       send: (owner, key, gen, authorized, workSignal, hooks) => this.host.withReadonly(key,
         () => this.dispatch(owner, key, gen, authorized.action, authorized.input, workSignal,

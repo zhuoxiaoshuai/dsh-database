@@ -33,9 +33,10 @@ async function fixture(t, dialect = 'mysql', receipt) {
     await connectionApi(service, store, 'owner', req, res)
     return res
   }
+  /** HTTP 侧带 conversationId=owner，直接改文档也走同一会话作用域，两边才是同一份文档。 */
   const edit = sql => {
-    const document = service.getExecutionDocument(connection.id)
-    return service.updateExecutionDocument(connection.id, sql, 'user', document.revision, connection.generation, { schema: 'app' })
+    const document = service.getExecutionDocument(connection.id, undefined, 'owner')
+    return service.updateExecutionDocument(connection.id, sql, 'user', document.revision, connection.generation, { schema: 'app' }, 'owner')
   }
   return { directory, service, store, connection, sent, api, edit, release: () => worker.postMessage({ fixtureRelease: true }) }
 }
@@ -45,15 +46,15 @@ const waitFor = check => waitForCondition(check, { timeoutMs: 5000, message: 'ho
 for (const dialect of ['mysql', 'oracle']) test(`${dialect} AI verification preserves canonical document and does not publish a display result`, async t => {
   const f = await fixture(t, dialect)
   let document = f.edit('SELECT id FROM records')
-  document = f.service.controlExecutionDocument(f.connection.id, 'ai', undefined, f.connection.generation, document.revision)
+  document = f.service.controlExecutionDocument(f.connection.id, 'ai', undefined, f.connection.generation, document.revision, 'owner')
   const receipt = await f.service.runSharedQuery({ connectionId: f.connection.id, generation: f.connection.generation,
-    sql: 'SELECT 1', schema: 'app', revision: document.revision, initiator: 'ai' })
-  assert.deepEqual(f.service.getExecutionDocument(f.connection.id), document)
+    sql: 'SELECT 1', schema: 'app', revision: document.revision, initiator: 'ai', conversationId: 'owner' })
+  assert.deepEqual(f.service.getExecutionDocument(f.connection.id, undefined, 'owner'), document)
   assert.equal(f.store.get(receipt.executionId).type, 'verify')
   assert.equal(f.store.latestDisplay(f.connection.id), undefined)
   const explicit = await f.service.runSharedQuery({ connectionId: f.connection.id, generation: f.connection.generation,
-    sql: 'SELECT 1', schema: 'app', revision: document.revision, initiator: 'ai', purpose: 'result' })
-  assert.equal(f.service.getExecutionDocument(f.connection.id).text, 'SELECT 1')
+    sql: 'SELECT 1', schema: 'app', revision: document.revision, initiator: 'ai', purpose: 'result', conversationId: 'owner' })
+  assert.equal(f.service.getExecutionDocument(f.connection.id, undefined, 'owner').text, 'SELECT 1')
   assert.equal(f.store.latestDisplay(f.connection.id).executionId, explicit.executionId)
 })
 
@@ -77,7 +78,7 @@ for (const action of ['execution-document-run', 'shared-query-run']) test(`${act
   for (const change of [{ revision: undefined }, { generation: 'old', revision: document.revision }, { revision: document.revision - 1 }]) {
     assert.notEqual((await f.api({ action, ...change })).status, 200)
   }
-  const controlled = f.service.controlExecutionDocument(f.connection.id, 'ai', 'return-ai', f.connection.generation, document.revision)
+  const controlled = f.service.controlExecutionDocument(f.connection.id, 'ai', 'return-ai', f.connection.generation, document.revision, 'owner')
   assert.notEqual((await f.api({ action, revision: controlled.revision, initiator: 'ai' })).status, 200)
   assert.equal(f.sent().length, 0)
 })
@@ -86,7 +87,7 @@ test('late SQL receipt retains its original identity after the document changes'
   const f = await fixture(t), document = f.edit('SELECT id FROM records /* FIXTURE_BLOCK */')
   const finished = [], emit = f.store.emitWorkbench.bind(f.store)
   f.store.emitWorkbench = (owner, event) => { if (event.type === 'EXECUTION_FINISHED') finished.push(event); return emit(owner, event) }
-  const running = f.service.runExecutionDocument(f.connection.id, f.connection.generation, document.revision)
+  const running = f.service.runExecutionDocument(f.connection.id, f.connection.generation, document.revision, undefined, undefined, undefined, 'owner')
   await waitFor(() => f.sent().length === 1)
   f.edit('SELECT id FROM newer_records')
   f.release()
@@ -95,7 +96,7 @@ test('late SQL receipt retains its original identity after the document changes'
   assert.equal(result.identity.queryRevision, document.revision)
   assert.equal(finished.length, 0)
   assert.deepEqual(f.store.get(result.executionId).identity, result.identity)
-  assert.notEqual(f.service.getExecutionDocument(f.connection.id).text, result.identity.documentText)
+  assert.notEqual(f.service.getExecutionDocument(f.connection.id, undefined, 'owner').text, result.identity.documentText)
 })
 
 test('SQL failure HTTP response carries the captured identity and execution record', async t => {
@@ -137,7 +138,7 @@ test('manual SQL authorization hands the text straight to the driver without a s
 
 test('SQL recovery retains the captured identity without inventing current toolbar fields', async t => {
   const f = await fixture(t), document = f.edit('SELECT id FROM records')
-  const result = await f.service.runExecutionDocument(f.connection.id, f.connection.generation, document.revision)
+  const result = await f.service.runExecutionDocument(f.connection.id, f.connection.generation, document.revision, undefined, undefined, undefined, 'owner')
   const restarted = new ExecutionStore(f.directory)
   t.after(() => restarted.dispose())
   const recovered = restarted.latestDisplay(f.connection.id)

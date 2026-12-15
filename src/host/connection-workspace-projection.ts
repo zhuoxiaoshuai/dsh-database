@@ -1,6 +1,7 @@
 import type { Connection, ConnectionFolder, ConnectionStateReceipt, ConnectionWorkbench, DatabaseWorkspaceSnapshot } from '../shared/workbench.ts'
 import { coerceVisibleSchemas } from '../shared/workbench.ts'
 import type { ExecutionRecord } from '../shared/execution.ts'
+import type { ExecutionDocument } from '../shared/execution-document.ts'
 import { toConnectionRef, type ConnectionRef } from './connection-view.ts'
 import { publicConnection, type StoredDatabaseConnection } from './saved-connections.ts'
 import type { ConversationLayout } from './conversation-workbench-store.ts'
@@ -21,6 +22,8 @@ export interface ConnectionWorkspaceHost {
   project(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql?: boolean): Connection
   executions?: ExecutionStore
   conversations: { save(layout: ConversationLayout, ids: Set<string>): void; peekLastActiveId?(): string | undefined }
+  /** L2 会话文档（只读）：快照按 conversationId 回填 aiDocument，不回写工作区布局。 */
+  conversationDocument?(conversationId: string): ExecutionDocument | undefined
   folders: ConnectionFolder[]
   passwordStorage: boolean
   revision: number
@@ -49,13 +52,16 @@ export class ConnectionWorkspaceProjection {
     return [...rows.values()].map(row => toConnectionRef(row, this.host.liveConnection(row.id), row.id === lastActiveId))
   }
 
-  snapshot(includeSharedQuery = true, paneId?: string): DatabaseWorkspaceSnapshot {
+  snapshot(includeSharedQuery = true, paneId?: string, conversationId?: string): DatabaseWorkspaceSnapshot {
     if (this.host.closed()) throw new Error('插件已关闭。')
     const rows = this.host.ensure()
     const layout = this.host.layout(rows)
     const pane = this.#pane(paneId)
     const byConnection = this.host.executions?.recordsByConnection() || new Map()
-    const connections = [...rows.values()].map(row => withPaneWorkbench(this.host.project(row, layout, byConnection.get(row.id) || [], includeSharedQuery), pane))
+    // 带会话 id 时 aiDocument 只来自该会话文件：工作区里的副本不回填，也不触发迁移。
+    const scopedDocument = conversationId ? this.host.conversationDocument?.(conversationId) : undefined
+    const connections = [...rows.values()].map(row =>
+      withScopedDocument(withPaneWorkbench(this.host.project(row, layout, byConnection.get(row.id) || [], includeSharedQuery), pane), conversationId !== undefined, scopedDocument))
     return {
       connections,
       ...(this.host.folders.length ? { folders: this.host.folders.map(folder => ({ ...folder })) } : {}),
@@ -65,7 +71,7 @@ export class ConnectionWorkspaceProjection {
         : (layout.lastActiveId && rows.has(layout.lastActiveId) ? layout.lastActiveId : undefined),
       ...(pane ? (pane.queryTabs.length ? { tabs: pane.queryTabs } : {}) : (layout.tabs?.length ? { tabs: layout.tabs } : {})),
       ...(pane ? (pane.activeTabId ? { activeTabId: pane.activeTabId } : {}) : (layout.activeTabId ? { activeTabId: layout.activeTabId } : {})),
-      ...(pane ? { pane: paneSummary(pane, layout) } : {}),
+      ...(pane ? { pane: paneSummary(pane, layout, scopedDocument) } : {}),
       passwordStorage: this.host.passwordStorage,
       revision: this.host.revision,
       structureRevision: this.host.structureRevision,
@@ -185,9 +191,10 @@ export class ConnectionWorkspaceProjection {
 /**
  * 页签摘要：草稿锚点 + 是否落后于会话文档（O3 的分层在页签侧只做「不互相覆盖」的最小保护）。
  * 回写文档仍走原路径，这里只回答「本页签草稿基于哪一版、文档是不是已经往前走了」。
+ * 带会话 id 的快照按会话文档算，不带时仍是工作区布局里的那份。
  */
-function paneSummary(pane: PaneRecord, layout: ConversationLayout): { paneId: string; draft?: PaneRecord['draft']; draftBehind?: boolean; documentRevision?: number } {
-  const document = pane.connectionId ? layout.workbenches[pane.connectionId]?.aiDocument : undefined
+function paneSummary(pane: PaneRecord, layout: ConversationLayout, scoped?: ExecutionDocument): { paneId: string; draft?: PaneRecord['draft']; draftBehind?: boolean; documentRevision?: number } {
+  const document = scoped ?? (pane.connectionId ? layout.workbenches[pane.connectionId]?.aiDocument : undefined)
   const documentRevision = document && typeof document.revision === 'number' ? document.revision : undefined
   return {
     paneId: pane.paneId,
@@ -195,6 +202,17 @@ function paneSummary(pane: PaneRecord, layout: ConversationLayout): { paneId: st
     ...(documentRevision === undefined ? {} : { documentRevision }),
     ...(pane.draft && documentRevision !== undefined ? { draftBehind: documentRevision > pane.draft.baseRevision } : {}),
   }
+}
+
+/**
+ * 会话文档回填：带会话 id 的快照里 aiDocument 只来自会话文件，工作区里的副本一律不展示。
+ * 会话文件只有一份文档，所以只回填方言一致的那条连接。
+ */
+function withScopedDocument(connection: Connection, scoped: boolean, document: ExecutionDocument | undefined): Connection {
+  if (!scoped || !connection.workbench) return connection
+  const { aiDocument: _workspace, ...rest } = connection.workbench
+  const workbench: ConnectionWorkbench = document && document.sourceId === connection.dialect ? { ...rest, aiDocument: document } : rest
+  return { ...connection, workbench }
 }
 
 function withPaneWorkbench(connection: Connection, pane: PaneRecord | undefined): Connection {
