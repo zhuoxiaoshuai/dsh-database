@@ -14,11 +14,15 @@ import { atomicWriteFileSync } from './json-file.ts'
 export const PANE_FILE_LIMIT = 64
 export const PANE_TAB_LIMIT = 8
 export const PANE_ID_MAX = 200
+/** 关闭墓碑上限：只用于拒绝重启后的晚到写，不需要无限增长。 */
+export const PANE_CLOSED_LIMIT = 256
 const PANE_SCHEMA_MAX = 128
 const PANE_CONNECTION_MAX = 160
 const PANE_TEXT_MAX = 1024 * 1024
 const PANE_FILE_MAX_BYTES = 4 * 1024 * 1024
 const PANE_VERSION = 1
+const PANE_CLOSED_VERSION = 1
+const PANE_CLOSED_FILE = 'pane-closed.json'
 /** 页签记录里不允许出现的会话键：除 AI 侧数据外一切按页签存。 */
 export const PANE_FORBIDDEN_KEYS = ['conversationId', 'sessionId'] as const
 const PANE_VIEWS = ['objects', 'query', 'browse', 'ai'] as const
@@ -126,18 +130,26 @@ export function sanitizePaneRecord(value: unknown, paneId: string): PaneRecord {
  * 不做目录索引，按需枚举（正常文件数等于当前打开的页签数）。
  */
 export class PaneStore {
+  private readonly base: string
   private readonly root: string
   /** 内存缓存只用于避免每次快照都读盘；文件仍是唯一真相。 */
   #cached = new Map<string, PaneRecord>()
-  /** 本进程已关闭的页签：晚到的写入必须被拒，不能靠「文件不存在」重建。 */
-  #closed = new Set<string>()
+  /** 已关闭页签的墓碑（paneId → 关闭时间）。落盘后重启仍能拒绝晚到写，不靠文件是否存在推断。 */
+  #closed = new Map<string, string>()
   storageDegraded = false
   constructor(root: string) {
+    this.base = root
     this.root = join(root, 'panes')
+    this.#loadClosed()
+    this.#filterClosedRecords()
   }
 
   private path(paneId: string): string {
     return join(this.root, paneFileName(paneId))
+  }
+
+  private get closedPath(): string {
+    return join(this.base, PANE_CLOSED_FILE)
   }
 
   /** 磁盘上的页签文件数（用于上限判断；读失败按 0 处理，不阻止打开）。 */
@@ -170,7 +182,7 @@ export class PaneStore {
 
   /** 挂载时惰性建记录：已有就复用，没有且未超上限才新建空记录。重开页签即新记录。 */
   ensure(paneId: string): PaneRecord {
-    this.#closed.delete(paneId)
+    this.#reopen(paneId)
     const existing = this.read(paneId)
     if (existing) return existing
     if (this.count() >= PANE_FILE_LIMIT) throw new PaneLimitError()
@@ -187,11 +199,12 @@ export class PaneStore {
     return this.#write(paneId, sanitizePaneRecord({ ...current, ...patch, paneId }, paneId))
   }
 
-  /** 关闭即删除：连同挂起状态一起丢弃，没有事后回写。 */
+  /** 关闭即删除：先落墓碑再删记录，进程重启后晚到的写仍按「已关闭」拒绝。 */
   remove(paneId: string): void {
     const path = this.path(paneId)
     this.#cached.delete(paneId)
-    this.#closed.add(paneId)
+    this.#closed.set(paneId, new Date().toISOString())
+    this.#persistClosed()
     try {
       rmSync(path, { force: true })
       this.storageDegraded = false
@@ -199,6 +212,12 @@ export class PaneStore {
       this.storageDegraded = true
       throw new Error('页签记录未能删除，请检查存储后重试。')
     }
+  }
+
+  /** 重开：同一 paneId 再次挂载就是新页签，清掉墓碑允许新建空记录。 */
+  #reopen(paneId: string): void {
+    if (!this.#closed.delete(paneId)) return
+    this.#persistClosed()
   }
 
   #write(paneId: string, record: PaneRecord): PaneRecord {
@@ -214,6 +233,49 @@ export class PaneStore {
     }
     this.#cached.set(paneId, next)
     return structuredClone(next)
+  }
+
+  #deleteRecord(paneId: string): void {
+    this.#cached.delete(paneId)
+    try { rmSync(this.path(paneId), { force: true }) } catch { this.storageDegraded = true }
+  }
+
+  #loadClosed(): void {
+    const path = this.closedPath
+    if (!existsSync(path)) return
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8')) as { version?: number; closed?: unknown }
+      if (parsed.version !== PANE_CLOSED_VERSION || !parsed.closed || typeof parsed.closed !== 'object' || Array.isArray(parsed.closed)) throw new Error('墓碑格式不正确。')
+      for (const [key, at] of Object.entries(parsed.closed as Record<string, unknown>)) {
+        const paneId = normalizePaneId(key)
+        if (paneId) this.#closed.set(paneId, typeof at === 'string' ? at.slice(0, 40) : new Date().toISOString())
+      }
+    } catch {
+      // 墓碑坏了按「没有墓碑」处理并降级：不能因为读不懂墓碑就让页签打不开。
+      this.storageDegraded = true
+      this.#closed.clear()
+    }
+  }
+
+  /** 启动过滤：墓碑对应的记录即使还在（关闭与删文件之间被杀）也不恢复。 */
+  #filterClosedRecords(): void {
+    for (const paneId of this.#closed.keys()) {
+      if (existsSync(this.path(paneId))) this.#deleteRecord(paneId)
+    }
+  }
+
+  #persistClosed(): void {
+    const entries = [...this.#closed.entries()]
+      .sort((left, right) => right[1].localeCompare(left[1]))
+      .slice(0, PANE_CLOSED_LIMIT)
+    const closed: Record<string, string> = {}
+    for (const [paneId, at] of entries) closed[paneId] = at
+    try {
+      atomicWriteFileSync(this.closedPath, JSON.stringify({ version: PANE_CLOSED_VERSION, closed }))
+    } catch {
+      // 墓碑落盘失败只影响重启后的拦截能力，关闭本身仍要完成。
+      this.storageDegraded = true
+    }
   }
 
   #quarantine(path: string): void {
