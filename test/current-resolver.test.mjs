@@ -20,3 +20,18 @@ test('getUiSession returns undefined when ctx access throws', () => {
   }
   assert.equal(getUiSession(ctx), undefined)
 })
+
+const feed = { subscribe: () => () => {}, getSnapshot: () => ({ key: 'conversation-a' }) }
+const uiSession = { adapter: { current: feed } }
+
+test('getUiSession reads the service through reflect while it is not injected', () => {
+  assert.equal(getUiSession({ reflect: { get: name => name === 'uiSession' ? uiSession : undefined } }), uiSession)
+  assert.equal(getUiSession({ reflect: { get: () => undefined } }), undefined)
+})
+
+test('getUiSession falls back to property access and rejects a foreign shape', () => {
+  assert.equal(getUiSession({ uiSession }), uiSession)
+  assert.equal(getUiSession({ uiSession: { adapter: {} } }), undefined)
+  assert.equal(getUiSession({ reflect: { get() { throw new Error('disposed') } } }), undefined)
+  assert.equal(getUiSession({}), undefined)
+})
