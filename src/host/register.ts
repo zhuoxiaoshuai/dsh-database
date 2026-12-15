@@ -15,6 +15,7 @@ import { createWriteApprover } from './write-approval.ts'
 import { createAuditLog } from './audit-log.ts'
 import { sharedDatabaseRoot } from './dsh-home.ts'
 import { normalizePaneId } from './pane-store.ts'
+import { removeResultFiles, type ResultFileFs } from './result-file.ts'
 import { defaultAssetsDir } from './assets.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -456,12 +457,39 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
         })()
       },
     }))
-    stopRemoved = ctx.on('api-session/removed', (id: SessionId) => { void (async () => {
-      await service.releaseOwner(id)
-      // 会话删除只清 AI 侧执行记录：页签布局与连接定义不参与清理。
-      const removed = service.purgeConversation(id)
-      if (removed) console.info(`[database] 已清理会话执行记录 ${removed} 条。`)
-    })().catch(error => { console.warn('[database] 释放并清理会话执行记录失败。', error instanceof Error ? error.message : 'unknown') }) })
+    // 结果文件写在会话工作区：会话删除时先取 cwd 与 fs，删完执行记录再清 `<cwd>/.dsh/database-results/<executionId>.csv`。
+    const hostFs = (): ResultFileFs | undefined => {
+      try {
+        // ctx.get 不走 inject 校验：宿主没有 fs 服务时返回 undefined，不影响工具加载。
+        const fs = ctx.get('fs', false)
+        return fs && typeof fs.resolve === 'function' ? fs as ResultFileFs : undefined
+      } catch { return undefined }
+    }
+    const sessionCwdOf = (id: string): string | undefined => {
+      try {
+        const cwd = ctx.sessions.get(SessionId(id))?.header?.cwd
+        return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
+      } catch { return undefined }
+    }
+    stopRemoved = ctx.on('api-session/removed', (id: SessionId) => {
+      // 告警必须带 conversationId：残留只能按会话定位，不能只报「清理失败」。
+      const conversationId = String(id)
+      void (async () => {
+        const executionIds = service.executionIdsFor(conversationId)
+        const cwd = sessionCwdOf(conversationId)
+        await service.releaseOwner(conversationId)
+        // 会话删除只清 AI 侧执行记录：页签布局与连接定义不参与清理。
+        const removed = service.purgeConversation(conversationId)
+        const files = await removeResultFiles({ fs: hostFs(), cwd, executionIds })
+        if (files.failed.length) {
+          console.warn(`[database] 会话 ${conversationId} 的结果文件清理失败 ${files.failed.length} 个：${files.failed.join(', ')}`)
+        } else if (executionIds.length && (!cwd || !hostFs())) {
+          // 只有「定位不到工作区」才是异常；文件本来就不存在是正常跳过，不能误报。
+          console.warn(`[database] 会话 ${conversationId} 的工作区或文件服务不可用，${files.skipped} 个结果文件未清理（.dsh/database-results）`)
+        }
+        if (removed) console.info(`[database] 已清理会话 ${conversationId} 执行记录 ${removed} 条、结果文件 ${files.removed} 个。`)
+      })().catch(error => { console.warn(`[database] 会话 ${conversationId} 清理失败，可能残留执行记录或结果文件。`, error instanceof Error ? error.message : 'unknown') })
+    })
     const registered = new Map<string, unknown>()
     const confirmSitWrites = options?.confirmSitWrites === true
     // 每次结果脱敏现读连接设置，规则保存后立即生效；注册时不再冻结数组。
@@ -488,19 +516,8 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
       writeApproval: (execution: Parameters<typeof createWriteApprover>[1]) => createWriteApprover(ctx, execution, { enabled: confirmSitWrites, toolName: 'database_execute_sql', audit, source: 'sql' }),
       // 大结果文件交付：阈值与开关来自插件配置，fs/cwd 按调用现取，缺失时降级为内联。
       resultFiles: { enabled: options?.resultFilesEnabled !== false, maxRows: normalizeResultFileMaxRows(options?.resultFileMaxRows) },
-      fs: () => {
-        try {
-          // ctx.get 不走 inject 校验：宿主没有 fs 服务时返回 undefined，不影响工具加载。
-          const fs = ctx.get('fs', false)
-          return fs && typeof fs.resolve === 'function' ? fs : undefined
-        } catch { return undefined }
-      },
-      sessionCwd: (id: string) => {
-        try {
-          const cwd = ctx.sessions.get(SessionId(id))?.header?.cwd
-          return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined
-        } catch { return undefined }
-      },
+      fs: hostFs,
+      sessionCwd: sessionCwdOf,
     }
     for (const id of sourceAiModules.ids()) {
       const ai = sourceAiModules.get(id)

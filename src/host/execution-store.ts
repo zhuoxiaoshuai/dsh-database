@@ -192,6 +192,11 @@ export class ExecutionStore {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(row => publicExecution(row))
   }
+
+  /** 该会话的执行 id：删记录前先取，用来定位 `.dsh/database-results` 下的结果文件。 */
+  executionIds(conversationId: string): string[] {
+    return [...this.#records.values()].filter(row => row.conversationId === conversationId).map(row => row.executionId)
+  }
   get(executionId: string, includeResult = false): ExecutionReceipt | undefined {
     const record = this.#records.get(executionId)
     if (!record) return undefined

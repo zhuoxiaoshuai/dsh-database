@@ -273,3 +273,63 @@ export async function writeResultFile(input: ResultFileInput): Promise<ResultFil
     return failure('write-failed', errorText(error))
   }
 }
+
+export interface ResultFilePurgeInput {
+  /** 宿主文件系统服务；缺失时全部记为跳过。 */
+  fs?: ResultFileFs
+  /** 会话工作区绝对路径；会话已删或取不到时为空。 */
+  cwd?: string
+  /** 待清理的执行 id（来自该会话的执行记录）。 */
+  executionIds: readonly string[]
+}
+
+export interface ResultFilePurgeOutcome {
+  removed: number
+  /** 没有文件、id 非法或 fs/cwd 不可用：不算失败，但确实没清。 */
+  skipped: number
+  /** 删除抛错或路径越界的执行 id，供告警按会话定位残留。 */
+  failed: string[]
+}
+
+/**
+ * 删除会话执行记录对应的结果文件。只按 `<cwd>/.dsh/database-results/<executionId>.csv` 定位，
+ * 不做目录级删除；fs/cwd 不可用、路径越界、删除失败都汇总返回，绝不抛异常。
+ */
+export async function removeResultFiles(input: ResultFilePurgeInput): Promise<ResultFilePurgeOutcome> {
+  const outcome: ResultFilePurgeOutcome = { removed: 0, skipped: 0, failed: [] }
+  const candidates = input.executionIds.filter(validExecutionId)
+  outcome.skipped += input.executionIds.length - candidates.length
+  if (!candidates.length) return outcome
+  const fs = input.fs
+  const cwd = input.cwd
+  if (!fs || typeof cwd !== 'string' || cwd.length === 0) {
+    outcome.skipped += candidates.length
+    return outcome
+  }
+  let cwdTarget: ResultFileTarget
+  let directory: ResultFileTarget
+  try {
+    cwdTarget = await fs.resolve(cwd)
+    directory = await fs.resolve(RESULT_DIR, { cwd })
+  } catch {
+    outcome.skipped += candidates.length
+    return outcome
+  }
+  if (!fs.contains(cwdTarget, directory)) {
+    outcome.failed.push(...candidates)
+    return outcome
+  }
+  for (const executionId of candidates) {
+    try {
+      const file = await fs.resolve(`${RESULT_DIR}/${executionId}.csv`, { cwd })
+      if (!fs.contains(cwdTarget, file)) { outcome.failed.push(executionId); continue }
+      const info = await fs.stat(file).catch(() => undefined)
+      if (!info || info.type !== 'file') { outcome.skipped += 1; continue }
+      await fs.deleteFile(file)
+      outcome.removed += 1
+    } catch {
+      outcome.failed.push(executionId)
+    }
+  }
+  return outcome
+}

@@ -1041,6 +1041,11 @@ export class ConnectionService {
   purgeConversation(conversationId: string): number {
     return this.#executions?.purgeConversation(conversationId) ?? 0
   }
+
+  /** 删记录前先取执行 id：结果文件在会话工作区，需由持有 fs 的一层清理。 */
+  executionIdsFor(conversationId: string): string[] {
+    return this.#executions?.executionIds(conversationId) ?? []
+  }
   async catalog(id: string, generation: unknown, input: CatalogRequest, signal?: AbortSignal, hooks?: { onDispatched?(): void }): Promise<CatalogResult> { return this.catalogGateway.catalog(id, generation, input, signal, hooks) }
   /** 原 Redis 命令 HTTP 动作仍把文本交给标准执行器。 */
   async executeRedisCommand(id: string, generation: unknown, raw: unknown, signal?: AbortSignal, initiator: 'user' | 'ai' = 'user', options?: { queryRevision?: number; owner?: string }): Promise<Record<string, unknown>> {
