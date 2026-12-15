@@ -1,68 +1,123 @@
 /**
- * F4-09 · 工作集方案级解析。
+ * F4-09 · 方案条目字段落地（纯函数）。
  *
- * 方案给出目标范围、上限与默认值；范围外目标必须明确拒绝，
- * 行数上限既不能放大也不能静默忽略，Redis 执行 kind 声明必须与实际路由一致。
+ * 方案不限定连接：`applyPlanFields` 只把条目 `fields` 里的业务参数补成派发参数，
+ * 行数上限既不能放大也不能静默忽略；Redis 执行 kind 声明必须与实际路由一致。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createControlledService, connectionOf } from './helpers/ai-tool-harness.mjs'
-import { describeWorksetTarget, resolvePlannedTarget } from '../src/host/workset-capabilities.ts'
+import { applyPlanFields, describeWorksetTarget, planFieldDefaults } from '../src/host/workset-capabilities.ts'
 
-function refsOf() {
+function serviceOf() {
   return createControlledService({
     connections: [
       connectionOf({ id: 'sql-a', name: '订单库', generation: 'gen-a', database: 'order_db' }),
       connectionOf({ id: 'sql-b', name: '报表库', generation: 'gen-b' }),
     ],
-  }).service.refs()
+  })
 }
 
-const plan = {
-  sessionId: 'session-1',
-  revision: 7,
-  targets: [{ id: 'sql-a', family: 'sql', schema: 'shop', defaults: { limit: 50 }, limits: { readRows: 200 } }],
-  limits: { readRows: 200 },
+function connectionById(id) {
+  const found = serviceOf().service.refs().find(item => item.id === id)
+  assert.ok(found !== undefined, `夹具缺少连接 ${id}`)
+  return found
 }
 
-test('should apply the plan limit to an unspecified db_read', () => {
-  const result = resolvePlannedTarget({ refs: refsOf(), plan, tool: 'db_read', args: { kind: 'table', name: 'orders' } })
+const plan = { sessionId: 'session-1', revision: 7, fields: { schema: 'shop', limit: 50 } }
+
+test('should fill the plan schema and keep the plan limit on an unspecified db_read', () => {
+  const result = applyPlanFields({
+    plan,
+    tool: 'db_read',
+    kind: 'table',
+    family: 'sql',
+    args: { kind: 'table', name: 'orders' },
+    connection: connectionById('sql-a'),
+  })
 
   assert.equal(result.ok, true)
-  assert.equal(result.args.limit, 50, '未指定时用方案默认值')
-  assert.equal(result.args.connectionId, 'sql-a')
-  assert.equal(result.args.schema, 'shop')
-  assert.ok(result.notes.some(note => /默认值/.test(note)))
+  assert.equal(result.args.limit, 50, '未指定时用方案上限')
+  assert.equal(result.args.schema, 'shop', '方案字段补默认库')
+  assert.equal(result.schemaFromPlan, true)
+  assert.ok(result.notes.some(note => /默认/.test(note)))
 })
 
 test('should keep a smaller requested limit unchanged', () => {
-  const result = resolvePlannedTarget({ refs: refsOf(), plan, tool: 'db_read', args: { kind: 'table', name: 'orders', limit: 10 } })
+  const result = applyPlanFields({
+    plan,
+    tool: 'db_read',
+    kind: 'table',
+    family: 'sql',
+    args: { kind: 'table', name: 'orders', limit: 10 },
+    connection: connectionById('sql-a'),
+  })
 
   assert.equal(result.args.limit, 10)
+  assert.equal(result.limitFromPlan, undefined, '没有真的改变生效值时不算「来自方案」')
 })
 
-test('should narrow an oversized request to the plan cap and explain it', () => {
-  const result = resolvePlannedTarget({ refs: refsOf(), plan, tool: 'db_read', args: { kind: 'table', name: 'orders', limit: 500 } })
+test('should narrow an oversized request to the plan limit and explain it', () => {
+  const result = applyPlanFields({
+    plan,
+    tool: 'db_read',
+    kind: 'table',
+    family: 'sql',
+    args: { kind: 'table', name: 'orders', limit: 500 },
+    connection: connectionById('sql-a'),
+  })
 
-  assert.equal(result.args.limit, 200)
-  assert.ok(result.notes.some(note => /收窄到方案上限 200/.test(note)))
+  assert.equal(result.args.limit, 50)
+  assert.ok(result.notes.some(note => /收窄到方案上限 50/.test(note)))
 })
 
-test('should reject a target outside the plan before any dispatch', () => {
-  const result = resolvePlannedTarget({ refs: refsOf(), plan, tool: 'db_read', args: { kind: 'table', name: 'orders', connectionId: 'sql-b' } })
-
-  assert.equal(result.ok, false)
-  assert.equal(result.receipt.code, 'TARGET_OUT_OF_PLAN')
-  assert.deepEqual(result.receipt.allowed, ['sql-a'])
+test('should not touch the connection of the caller', () => {
+  // 方案里没有任何连接信息，落地只改参数：解析到的连接原样返回。
+  for (const id of ['sql-a', 'sql-b']) {
+    const result = applyPlanFields({
+      plan,
+      tool: 'db_read',
+      kind: 'table',
+      family: 'sql',
+      args: { kind: 'table', name: 'orders' },
+      connection: connectionById(id),
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.args.connectionId, undefined, '不得替调用方写 connectionId')
+  }
 })
 
-test('should require connectionId when the plan has several targets', () => {
-  const multi = { ...plan, targets: [{ id: 'sql-a', family: 'sql' }, { id: 'sql-b', family: 'sql' }] }
+test('should reject a conflicting publish and never rewrite an explicit schema', () => {
+  const planWithPublish = { sessionId: 's', revision: 1, fields: { publish: 'model', schema: 'shop' } }
+  const conflict = applyPlanFields({
+    plan: planWithPublish,
+    tool: 'db_execute',
+    kind: 'command',
+    family: 'sql',
+    args: { command: 'UPDATE orders SET a = 1', publish: 'workbench' },
+    connection: connectionById('sql-a'),
+  })
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.receipt.code, 'TARGET_CONFLICT')
 
-  const result = resolvePlannedTarget({ refs: refsOf(), plan: multi, tool: 'db_read', args: { kind: 'table', name: 'orders' } })
+  const explicit = applyPlanFields({
+    plan: planWithPublish,
+    tool: 'db_execute',
+    kind: 'command',
+    family: 'sql',
+    args: { command: 'UPDATE orders SET a = 1', schema: 'app' },
+    connection: connectionById('sql-a'),
+  })
+  assert.equal(explicit.ok, true)
+  assert.equal(explicit.args.schema, 'app', '显式 schema 不被方案默认覆盖')
+  assert.equal(explicit.schemaFromPlan, undefined)
+})
 
-  assert.equal(result.ok, false)
-  assert.equal(result.receipt.code, 'TARGET_REQUIRED')
+test('should ignore invalid field values instead of widening any limit', () => {
+  assert.deepEqual(planFieldDefaults({ schema: '  ', limit: 0, publish: 'editor', database: 1.5 }), {})
+  assert.deepEqual(planFieldDefaults({ schema: ' shop ', limit: 12.9, publish: 'model', database: '2' }), {
+    schema: 'shop', publish: 'model', limit: 12, database: '2',
+  })
 })
 
 test('should only declare the redis execute kind that the router accepts', () => {

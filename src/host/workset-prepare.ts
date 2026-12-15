@@ -1,5 +1,6 @@
 import type { ConnectionRef } from './connection-view.ts'
 import { describeWorksetTarget } from './workset-capabilities.ts'
+import { executionTargetSchema, type Connection } from '../shared/workbench.ts'
 
 /**
  * 工作集准备（方案 §6.2，F4-08）。
@@ -18,6 +19,8 @@ const PREPARE_CONCURRENCY = 2
 
 type PrepareService = {
   refs(): readonly ConnectionRef[]
+  /** 连接全量视图：仅用于取 settings.username 推导 Oracle 等方言的默认 schema。 */
+  list?(): readonly Connection[]
   executeCatalogTool(
     owner: string,
     connectionId: string,
@@ -77,12 +80,16 @@ export type PrepareResult = {
 
 type Snapshot = Record<string, { generation?: string; live: boolean }>
 type Entry = {
+  sessionId: string
   revision: number
   fingerprint: string
   snapshot: Snapshot
   controller: AbortController
   promise: Promise<PrepareResult>
 }
+
+/** 单张表的预热结果：取消与换代都要能和业务失败区分开。 */
+type TableOutcome = { kind: 'ok' } | { kind: 'failed'; message: string } | { kind: 'cancelled' } | { kind: 'stale' }
 
 const budgetLabel = () => ({ maxObjects: PREPARE_MAX_OBJECTS, concurrency: PREPARE_CONCURRENCY, perConnection: 1 })
 
@@ -125,6 +132,7 @@ function snapshotOf(refs: readonly ConnectionRef[]): Snapshot {
 
 /**
  * 预热器按会话保存最近一次修订：重复确认合并，换版则取消旧任务。
+ * 同一会话同一时刻只有一个有效任务；等待到的任务失效时只交回取消结果，不自行重启（F6-05）。
  * 不持久化任何结果，卸载后自然清空。
  */
 export class WorksetPreparer {
@@ -138,25 +146,49 @@ export class WorksetPreparer {
   }
 
   prepare(input: PrepareInput, external?: AbortSignal): Promise<PrepareResult> {
-    if (this.disposed) return Promise.resolve(this.empty(input, false))
+    // 已卸载或确认前就被取消：不登记任务，也不会派发。
+    if (this.disposed || external?.aborted === true) return Promise.resolve(this.empty(input, false))
     const current = this.entries.get(input.sessionId)
     const fingerprint = fingerprintOf(input)
-    if (current !== undefined && current.revision === input.revision) {
-      if (current.fingerprint === fingerprint && this.sameSnapshot(current.snapshot)) {
-        return current.promise.then(result => ({ ...result, reused: true }))
-      }
-      // 同修订但目标参数或 generation 变了：旧结果不能复用，按新请求重跑。
-      current.controller.abort()
-    } else if (current !== undefined && input.revision < current.revision) {
+    if (current !== undefined && input.revision < current.revision) {
       // 迟到的旧修订不能取消或替换新修订。
       return Promise.resolve({ ...this.empty(input, true), stale: true })
-    } else {
-      current?.controller.abort()
     }
+    if (current !== undefined && this.reusable(current, input, fingerprint)) return this.reuse(current, input)
+    current?.controller.abort()
+    return this.start(input, fingerprint, external)
+  }
+
+  /** 复用条件：同修订、同参数、未被取消、选中目标的连接快照未变。 */
+  private reusable(entry: Entry, input: PrepareInput, fingerprint: string): boolean {
+    return entry.revision === input.revision && !entry.controller.signal.aborted && entry.fingerprint === fingerprint
+      && this.sameSnapshot(entry.snapshot, input.targets.map(item => item.id))
+  }
+
+  /**
+   * 等待已登记的任务（F6-05 §5.3）：等到的不再是原任务就只交回失效结果。
+   * 这里绝不能自行 `start()`：旧等待者会把已登记的新修订覆盖回旧修订，也会复活已取消的会话。
+   * 重新准备只能由后续新的明确确认触发。
+   */
+  private async reuse(entry: Entry, input: PrepareInput): Promise<PrepareResult> {
+    const selected = input.targets.map(item => item.id)
+    // 等待前取快照：等待期间重连只有和旧值对比才能发现。
+    const before = snapshotOf(this.service.refs())
+    const result = await entry.promise
+    const cancelled = result.results.some(item => item.status === 'cancelled')
+    if (!cancelled && this.stillCurrent(entry) && this.sameSnapshot(before, selected)) return { ...result, reused: true }
+    // 已登记的修订更新时，这个等待者拿到的只能是过期的失效结果。
+    const registered = this.entries.get(input.sessionId)
+    return this.empty(input, registered !== undefined && registered.revision > input.revision)
+  }
+
+  /** 登记并启动一轮准备；同会话的旧任务已由调用方中止。 */
+  private start(input: PrepareInput, fingerprint: string, external?: AbortSignal): Promise<PrepareResult> {
     const controller = new AbortController()
     if (external?.aborted) controller.abort()
     else external?.addEventListener('abort', () => controller.abort(), { once: true })
     const entry: Entry = {
+      sessionId: input.sessionId,
       revision: input.revision,
       fingerprint,
       snapshot: snapshotOf(this.service.refs()),
@@ -164,7 +196,7 @@ export class WorksetPreparer {
       promise: Promise.resolve(this.empty(input, false)),
     }
     this.entries.set(input.sessionId, entry)
-    entry.promise = this.run(input, controller.signal)
+    entry.promise = this.run(input, entry)
     return entry.promise
   }
 
@@ -182,10 +214,9 @@ export class WorksetPreparer {
     this.chains.clear()
   }
 
-  /** 当前连接快照是否仍与登记时一致：重连（generation 变）或离线都不能复用旧结果。 */
-  private sameSnapshot(snapshot: Snapshot): boolean {
+  /** 只比较方案选中的目标：无关连接重连不应让本方案的准备结果失效。 */
+  private sameSnapshot(snapshot: Snapshot, ids: readonly string[]): boolean {
     const now = snapshotOf(this.service.refs())
-    const ids = new Set([...Object.keys(snapshot), ...Object.keys(now)])
     for (const id of ids) {
       const before = snapshot[id]
       const after = now[id]
@@ -214,10 +245,10 @@ export class WorksetPreparer {
     return next
   }
 
-  private async run(input: PrepareInput, signal: AbortSignal): Promise<PrepareResult> {
+  private async run(input: PrepareInput, entry: Entry): Promise<PrepareResult> {
     const refs = this.service.refs()
     const remaining = { objects: PREPARE_MAX_OBJECTS }
-    const tasks = input.targets.map(target => () => this.prepareTarget(input, target, refs, remaining, signal))
+    const tasks = input.targets.map(target => () => this.prepareTarget(input, entry, target, refs, remaining))
     const results: PrepareTargetResult[] = []
     let cursor = 0
     // 小并发池：保持返回顺序与输入一致，最多 2 个目标同时准备。
@@ -229,12 +260,65 @@ export class WorksetPreparer {
       }
     }
     await Promise.all(Array.from({ length: Math.min(PREPARE_CONCURRENCY, tasks.length) }, worker))
-    return { sessionId: input.sessionId, revision: input.revision, results, budget: budgetLabel(), reused: false, stale: false }
+    return this.summarize(input, entry, refs, results)
   }
 
-  /** 当前修订是否仍是这个会话的最新值：换版后旧任务不再写任何东西。 */
-  private current(input: PrepareInput): boolean {
-    return !this.disposed && this.entries.get(input.sessionId)?.revision === input.revision
+  /**
+   * 汇总前复核（F6-05 §5.4）：任务身份、方案修订、每个已选目标的代次与在线状态。
+   * 只失效受影响的目标，其它正常目标结果必须保留。
+   */
+  private summarize(input: PrepareInput, entry: Entry, started: readonly ConnectionRef[], results: readonly PrepareTargetResult[]): PrepareResult {
+    const alive = this.stillCurrent(entry)
+    const now = this.service.refs()
+    const final = input.targets.map((target, index) => {
+      const result = results[index]
+      // 已取消的结果保留累计的 warmed 数，只是不再报告为就绪。
+      if (alive && result !== undefined && result.status !== 'cancelled' && !this.targetChanged(target, started, now)) return result
+      return this.cancelledResult(target, now.find(item => item.id === target.id), result?.tools ?? [], result?.warmed ?? 0,
+        result?.requested ?? target.tables?.length ?? 0)
+    })
+    return { sessionId: input.sessionId, revision: input.revision, results: final, budget: budgetLabel(), reused: false, stale: false }
+  }
+
+  /** 目标在整轮准备期间是否被移除、离线或换代；开始时就不存在的目标由 prepareTarget 报 failed。 */
+  private targetChanged(target: PrepareTargetInput, started: readonly ConnectionRef[], now: readonly ConnectionRef[]): boolean {
+    const before = started.find(item => item.id === target.id)
+    if (before === undefined) return false
+    const after = now.find(item => item.id === target.id)
+    return after === undefined || after.live !== before.live || after.generation !== before.generation
+  }
+
+  /**
+   * 是否仍是这个会话的唯一有效准备任务：同一 entry + 未取消 + 未卸载。
+   * 只比修订不够：同修订换参数会换掉 entry，旧任务仍然修订相同。
+   */
+  private stillCurrent(entry: Entry): boolean {
+    return !this.disposed && !entry.controller.signal.aborted && this.entries.get(entry.sessionId) === entry
+  }
+
+  /** 预热期间连接换代的统一判定：`refs` 只是开始时的快照，感知不到中途重连。 */
+  private targetStale(targetRef: ConnectionRef): boolean {
+    const now = this.service.refs().find(item => item.id === targetRef.id)
+    return now === undefined || !now.live || now.generation !== targetRef.generation
+  }
+
+  /** 取消、换版、卸载、换代任一成立都必须中止本轮预热。 */
+  private interrupted(entry: Entry, targetRef: ConnectionRef): boolean {
+    return !this.stillCurrent(entry) || this.targetStale(targetRef)
+  }
+
+  /**
+   * 方言默认 schema 复用共享解析：与 AI 读表、人工执行同一入口，
+   * 不在预热器里另写一份 MySQL/Oracle/SQLite 的分支。
+   */
+  private schemaOf(targetRef: ConnectionRef, target: PrepareTargetInput): string | undefined {
+    const view = this.service.list?.().find(item => item.id === targetRef.id)
+    const schema = executionTargetSchema({
+      dialect: targetRef.dialect,
+      database: view?.database || targetRef.database,
+      ...(view?.settings ? { settings: view.settings } : {}),
+    }, target.schema)
+    return schema || undefined
   }
 
   private cancelledResult(target: PrepareTargetInput, targetRef: ConnectionRef | undefined, tools: readonly string[], warmed: number, requested: number, reason: PrepareTargetResult['reason'] = 'TARGET_CANCELLED'): PrepareTargetResult {
@@ -255,10 +339,10 @@ export class WorksetPreparer {
 
   private async prepareTarget(
     input: PrepareInput,
+    entry: Entry,
     target: PrepareTargetInput,
     refs: readonly ConnectionRef[],
     remaining: { objects: number },
-    signal: AbortSignal,
   ): Promise<PrepareTargetResult> {
     const targetRef = refs.find(item => item.id === target.id)
     const description = describeWorksetTarget(this.service, target.id)
@@ -293,42 +377,19 @@ export class WorksetPreparer {
     const taken = wanted.slice(0, Math.max(0, remaining.objects))
     remaining.objects -= taken.length
     const skipped = wanted.length - taken.length
-    // schema 未给时用连接默认；再拿不到就不传，交给目录的真实默认规则。
-    const effectiveSchema = target.schema ?? (description.ok === true && description.defaults.schemaSource === 'connection-default' ? description.defaults.schema : undefined)
+    // schema 未给时按方言默认解析：Oracle 用登录用户，SQLite/SQL Server 用方言常量。
+    const effectiveSchema = this.schemaOf(targetRef, target)
     const errors: { table: string; message: string }[] = []
     let warmed = 0
-    // 预热期间连接换代：旧代次的预热结果不能继续写回本次方案。
-    const staleTarget = (): boolean => {
-      // 必须读当前引用：`refs` 只是本次开始的快照，感知不到中途重连。
-      const now = this.service.refs().find(item => item.id === targetRef.id)
-      return now === undefined || !now.live || now.generation !== targetRef.generation
-    }
     for (const table of taken) {
-      if (signal.aborted || !this.current(input) || staleTarget()) return this.cancelledResult(target, targetRef, tools, warmed, requested)
-      const ran = await this.serialize(targetRef.id, async (): Promise<'ok' | 'failed' | 'cancelled'> => {
-        // 排队期间可能已取消或换版：真正执行前再检查一次。
-        if (signal.aborted || !this.current(input)) return 'cancelled'
-        try {
-          await this.service.executeCatalogTool(
-            input.sessionId,
-            targetRef.id,
-            targetRef.generation ?? '',
-            { kind: 'table', table, ...(effectiveSchema ? { schema: effectiveSchema } : {}) },
-            signal,
-            `prepare-${table}`,
-            `prepare-${input.sessionId}`,
-          )
-          return 'ok'
-        } catch (error) {
-          if (signal.aborted || !this.current(input)) return 'cancelled'
-          errors.push({ table, message: errorText(error) })
-          return 'failed'
-        }
-      })
-      if (ran === 'cancelled') return this.cancelledResult(target, targetRef, tools, warmed, requested)
-      if (ran === 'ok') warmed += 1
+      if (this.interrupted(entry, targetRef)) return this.cancelledResult(target, targetRef, tools, warmed, requested)
+      const outcome = await this.warmTable(input, entry, targetRef, table, effectiveSchema)
+      if (outcome.kind === 'cancelled' || outcome.kind === 'stale') return this.cancelledResult(target, targetRef, tools, warmed, requested)
+      if (outcome.kind === 'ok') warmed += 1
+      else errors.push({ table, message: outcome.message })
     }
-    if (signal.aborted || !this.current(input)) return this.cancelledResult(target, targetRef, tools, warmed, requested)
+    // 汇总前最后校验：等待期间换代/换版都不能返回 ready + verified。
+    if (this.interrupted(entry, targetRef)) return this.cancelledResult(target, targetRef, tools, warmed, requested)
     const failed = errors.length > 0
     const status: PrepareTargetStatus = warmed === 0 && failed ? 'failed' : failed || skipped > 0 ? 'partial' : 'ready'
     return {
@@ -344,5 +405,37 @@ export class WorksetPreparer {
       ...(skipped > 0 ? { reason: 'OBJECT_BUDGET_EXHAUSTED' as const } : {}),
       errors,
     }
+  }
+
+  /** 单表预热：排队前后与执行返回后都要复核取消/换版/换代。 */
+  private async warmTable(
+    input: PrepareInput,
+    entry: Entry,
+    targetRef: ConnectionRef,
+    table: string,
+    schema: string | undefined,
+  ): Promise<TableOutcome> {
+    return this.serialize(targetRef.id, async (): Promise<TableOutcome> => {
+      // 排队期间可能已取消或换版：真正执行前再检查一次。
+      if (!this.stillCurrent(entry)) return { kind: 'cancelled' }
+      if (this.targetStale(targetRef)) return { kind: 'stale' }
+      try {
+        await this.service.executeCatalogTool(
+          input.sessionId,
+          targetRef.id,
+          targetRef.generation ?? '',
+          { kind: 'table', table, ...(schema ? { schema } : {}) },
+          entry.controller.signal,
+          `prepare-${table}`,
+          `prepare-${input.sessionId}`,
+        )
+        // 执行返回后再查一次：最后一张表等待期间换代不会被下一轮循环发现。
+        return this.targetStale(targetRef) ? { kind: 'stale' } : { kind: 'ok' }
+      } catch (error) {
+        if (!this.stillCurrent(entry)) return { kind: 'cancelled' }
+        if (this.targetStale(targetRef)) return { kind: 'stale' }
+        return { kind: 'failed', message: errorText(error) }
+      }
+    })
   }
 }

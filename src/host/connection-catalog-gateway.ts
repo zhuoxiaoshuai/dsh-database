@@ -45,10 +45,10 @@ export class ConnectionCatalogGateway {
     this.directory = new CatalogCache(host)
   }
 
-  async catalog(id: string, generation: unknown, input: CatalogRequest, signal?: AbortSignal, hooks?: { onDispatched?(): void }): Promise<CatalogResult> {
+  async catalog(id: string, generation: unknown, input: CatalogRequest, signal?: AbortSignal, hooks?: DispatchHooks): Promise<CatalogResult> {
     return this.request(id, generation, 'catalog', input, signal, undefined, hooks)
   }
-  async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> {
+  async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string, hooks?: DispatchHooks): Promise<Record<string, unknown>> {
     const connection = this.host.entry(id)?.connection
     if (!connection || connection.generation !== generation || (!isSqlDataSourceId(connection.dialect))) throw new Error('连接已变化，请刷新。')
     // 表释义只存在于连接设置里；公开 Connection 视图已带 settings，按 in 收窄到 SQL 连接设置分支。
@@ -57,7 +57,7 @@ export class ConnectionCatalogGateway {
     const prepared = prepareCatalogTool(connection as Connection & {dialect: 'mysql' | 'oracle' | 'oceanbase-oracle'}, input, tableNotes)
     let result
     try { result = await runOperation(this.host.executions, sqlOperationBinding(owner, connection), { ...prepared.metadata, callId, rootCallId },
-      async (workSignal, onDispatched, context) => prepared.read(args => this.catalog(id, generation, args, workSignal, { onDispatched }),
+      async (workSignal, onDispatched, context) => prepared.read(args => this.catalog(id, generation, args, workSignal, { ...hooks, onDispatched }),
         patch => { if (context.executionId) this.host.executions?.annotate(context.executionId, patch) }),
       result => result.conclusion, signal, result => result.status, { classifyInterruption: (error, lifecycle) => classifyOperationFailure(error, lifecycle).status,
         projectCompletion: result => ({ message: result.message, conclusion: result.conclusion }), summarizeFailure: (error, lifecycle, status) => status === 'unknown' ? `目录读取结果未知。${error instanceof Error ? error.message : ''}` : classifyOperationFailure(error, lifecycle).message }) } catch (error) {

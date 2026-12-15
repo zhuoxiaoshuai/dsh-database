@@ -370,7 +370,7 @@ export class ConnectionService {
       patch.schema === undefined ? undefined : { schema: patch.schema })
     return this.getSharedQuery(id)
   }
-  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void>; beforeDispatch?: () => void }, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const id = input.connectionId, document = this.getExecutionDocument(id, input.generation)
     const connection = this.#entry(id)?.connection
     if (!connection?.live || getSourceRuntime(document.sourceId).documentKind !== 'sql') throw new Error('请先连接数据库。')
@@ -389,7 +389,9 @@ export class ConnectionService {
     else if (input.initiator === 'user' && schema !== document.context.schema) throw new Error('AI Query 执行目标已变化。')
     const published = this.getExecutionDocument(id)
     return this.executeText({ owner: input.owner, taskId: input.taskId, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, context: { schema }, options: { type: inferExecutionType(input.initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query', surface),
-        sql: { sourceKind: 'sql', entry: 'shared-query', input: { sql, schema, limit: input.limit ?? DEFAULT_QUERY_ROW_LIMIT }, ...(input.confirmWrite ? { confirmWrite: input.confirmWrite } : {}) } } })
+        sql: { sourceKind: 'sql', entry: 'shared-query', input: { sql, schema, limit: input.limit ?? DEFAULT_QUERY_ROW_LIMIT }, ...(input.confirmWrite ? { confirmWrite: input.confirmWrite } : {}) },
+        // 派发前复核由工具按本次调用显式下传：不传即不复核，v1 与人工执行行为不变。
+        ...(input.beforeDispatch === undefined ? {} : { beforeDispatch: input.beforeDispatch }) } })
   }
   async explainPlan(id: string, generation: unknown, input: { schema: string; sql: string; revision?: number; initiator?: 'ai' | 'user'; callId?: string; rootCallId?: string; owner?: string }, signal?: AbortSignal): Promise<Result & { executionId?: string }> {
     const d = this.getExecutionDocument(id, generation)
@@ -433,7 +435,9 @@ export class ConnectionService {
   /** 结构化专属请求的统一入口：按连接方言找到源端口，公共层只做准入与记录。 */
   sourceNative(request: SourceNativeTargetRequest) {
     const { owner, sourceId, connectionId: id, generation, action, input, actor, signal, callId, rootCallId } = request
-    const validate = () => { this.explorerTarget(id, generation) }
+    // 连接代次复核与调用方的额外复核（工作集方案版本）组合成同一个 validate：
+    // 源内部的每次 validate() 都会同时核对两者，提交前那次因此也覆盖方案有效性。
+    const validate = () => { this.explorerTarget(id, generation); request.validateExtra?.() }
     if (sourceId === undefined) validate()
     else if (this.#entry(id)?.connection.dialect !== sourceId) {
       throw fail(`请选择有效的 ${clientWorkspaceDescriptor(sourceId).displayName} 连接。`, CONNECTION_ERROR_CODES.offline)
@@ -1027,13 +1031,17 @@ export class ConnectionService {
     return this.executeText({ owner: options?.owner, connectionId: id, generation, text: input.command, signal, initiator,
       queryRevision: options?.queryRevision, context: { database: database ?? connection.database } })
   }
-  async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> { return this.catalogGateway.executeCatalogTool(owner, id, generation, input, signal, callId, rootCallId) }
-  async executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>> {
+  async executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string, hooks?: { beforeDispatch?(): void }): Promise<Record<string, unknown>> { return this.catalogGateway.executeCatalogTool(owner, id, generation, input, signal, callId, rootCallId, hooks) }
+  async executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string, hooks?: { beforeDispatch?(): void }): Promise<Record<string, unknown>> {
     if (this.#entry(id)?.connection.dialect !== 'redis') {
       this.getExecutionDocument(id, generation)
       throw new Error('Redis 连接或控制权已变化。')
     }
-    return this.sourceNative({ owner, sourceId: 'redis', connectionId: id, generation, action: operation, input, actor: 'ai', signal, callId, rootCallId })
+    // 复核交给 sourceNative 的 validate：Nacos 的「读基线 → 预览 → 提交」与 Redis 读取共用同一条链。
+    return this.sourceNative({
+      owner, sourceId: 'redis', connectionId: id, generation, action: operation, input, actor: 'ai', signal, callId, rootCallId,
+      ...(hooks?.beforeDispatch === undefined ? {} : { validateExtra: hooks.beforeDispatch }),
+    })
   }
   async executeText(request: TextExecutionRequest): Promise<Record<string, unknown>> { return this.catalogGateway.executeText(request) }
   async request(id: string, generation: unknown, action: ServiceRequestAction, input: ServiceRequest, signal?: AbortSignal, authorized?: TrustedAuthorization, hooks?: { beforeDispatch?(): void; onDispatched?(): void }): Promise<CatalogResult> { return this.catalogGateway.request(id, generation, action, input, signal, authorized, hooks) }
