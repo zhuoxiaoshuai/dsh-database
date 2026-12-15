@@ -90,16 +90,11 @@ export function useSqlWorkspaceBindings({
   useEffect(() => cache.subscribe(() => setCacheTick(n => n + 1)), [cache])
 
   const sqlCacheKey = `${conversationId}:${connection.id}`
-  const sqlTabsFor = (open: Tab[]) => {
-    const seen = new Set<string>()
-    const rows: { id: string; name: string; sql: string }[] = []
-    for (const tab of [...open.filter((item): item is Tab & { kind: 'sql' } => item.kind === 'sql'), ...sqlCacheRef.current.get(sqlCacheKey) || []]) {
-      if (seen.has(tab.id)) continue
-      seen.add(tab.id)
-      rows.push({ id: tab.id, name: tab.name, sql: tab.sql })
-    }
-    return rows
-  }
+  // 只持久化打开的页签：关掉的页签留在内存草稿缓存里供“新建查询”恢复，不能写回 queryTabs，
+  // 否则重挂载（切连接、重开工作台）会把已删除的页签当成打开页签复活。
+  const sqlTabsFor = (open: Tab[]) =>
+    open.filter((item): item is Tab & { kind: 'sql' } => item.kind === 'sql')
+      .map(tab => ({ id: tab.id, name: tab.name, sql: tab.sql }))
   const workbenchPatch = (): ConnectionWorkbench => ({
     schema,
     queryTabs: sqlTabsFor(tabs),

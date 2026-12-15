@@ -74,7 +74,7 @@ await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
       if (action === 'template-search') return { items: items.filter(item => !body.query || item.title.includes(body.query)) }
       if (action === 'template-get') return items.find(item => item.id === body.id)
       if (action === 'template-preview') return { draft: { features: { parseOk: true } }, similar: [{ id: 'template-a', title: '经验 A', version: 1, score: .6, reasons: ['fixture similarity'] }] }
-      if (action === 'template-publish') { publications.push(body); const item = { id: body.targetId || 'saved-template', title: body.title, summary: body.summary, tags: body.tags, dialect: sourceId, version: (body.expectedVersion || 0) + 1, originalSql: body.sql }; items = [...items.filter(old => old.id !== item.id), item]; return item }
+      if (action === 'template-publish') { publications.push(body); const item = { id: body.targetId || 'saved-template', title: body.title, summary: body.summary || '', tags: body.tags || [], dialect: sourceId, version: (body.expectedVersion || 0) + 1, originalSql: body.sql }; items = [...items.filter(old => old.id !== item.id), item]; return item }
       if (action === 'template-archive') { items = items.filter(item => item.id !== body.id); return { ok: true } }
       throw new Error('unexpected template action ' + action)
     },
@@ -353,11 +353,43 @@ try {
         assert.ok(bounds && bounds.width > 20 && bounds.x >= 0 && bounds.x + bounds.width <= width + 1)
         await page.screenshot({ path: join(run, `${source}-${width}-${dark ? 'dark' : 'light'}.png`) })
       }
+      // 回归：保存到经验库后（同一拍内“开经验库 + 关当前页签”）页面不得空白。
+      await page.getByLabel('新建查询', { exact: true }).click()
+      await fillEditor('SELECT 303')
+      await editor().click()
+      await page.keyboard.press('Control+s')
+      await page.getByRole('dialog', { name: '保存到经验库' }).getByRole('button', { name: '保存', exact: true }).click()
+      await page.getByRole('tab', { name: '经验库', exact: true }).waitFor()
+      assert.equal(await page.locator('.db-tab-body:not([hidden])').count(), 1, 'saving to the library keeps exactly one visible body')
+      assert.equal(await page.locator('.db-tab-body:not([hidden]) .db-template-list').count(), 1, 'the library tab is the visible body')
+      await page.locator('.db-query-tab').filter({ has: page.getByRole('tab', { name: '经验库', exact: true }) }).getByLabel('关闭页签', { exact: true }).click()
+      await page.getByRole('tab', { name: '原查询', exact: true }).waitFor()
+      // 回归：删除“当前且不在末尾”的查询页签后，页签、持久化与重挂载都要一致。
+      await page.getByLabel('新建查询', { exact: true }).click()
+      await fillEditor('SELECT 301')
+      await page.getByLabel('新建查询', { exact: true }).click()
+      const sqlTabs = page.getByRole('tab', { name: /^SQL-/ })
+      const lastSqlTab = await sqlTabs.last().innerText()
+      const middleSqlTab = await sqlTabs.nth((await sqlTabs.count()) - 2).innerText()
+      await page.getByRole('tab', { name: middleSqlTab, exact: true }).click()
+      await page.locator('.db-query-tab').filter({ has: page.getByRole('tab', { name: middleSqlTab, exact: true }) }).getByLabel('关闭页签', { exact: true }).click()
+      assert.equal(await page.getByRole('tab', { name: middleSqlTab, exact: true }).count(), 0, 'closed tab leaves the bar immediately')
+      assert.equal(await page.locator('.db-tab-body:not([hidden])').count(), 1, 'exactly one tab body stays visible after closing the active tab')
+      assert.equal((await editor().innerText()).trim(), '', 'closing the active tab activates the last tab')
+      await fillEditor('SELECT 302')
+      await page.waitForFunction(() => window.fixture.patches.some(patch => (patch.queryTabs || []).some(tab => tab.sql === 'SELECT 302')))
+      const persisted = await page.evaluate(name => (window.fixture.patches.filter(patch => patch.queryTabs).at(-1).queryTabs || []).some(tab => tab.name === name), middleSqlTab)
+      assert.equal(persisted, false, 'closed tab must not stay in the persisted queryTabs')
+      await page.evaluate(() => window.fixture.remount())
+      await page.getByRole('tab', { name: lastSqlTab, exact: true }).waitFor()
+      assert.equal(await page.getByRole('tab', { name: middleSqlTab, exact: true }).count(), 0, 'closed tab must not come back after remount')
+      assert.equal(await editor().innerText(), 'SELECT 302', 'surviving tab keeps its SQL across remount')
+      await page.locator('.db-query-tab').filter({ has: page.getByRole('tab', { name: lastSqlTab, exact: true }) }).getByLabel('关闭页签', { exact: true }).click()
       await page.waitForFunction(() => window.fixture.patches.some(patch => patch.queryTabs?.some(tab => tab.sql === 'SELECT 100')))
       await page.evaluate(() => window.fixture.remount())
       await page.getByRole('tab', { name: '原查询', exact: true }).click()
       assert.equal(await editor().innerText(), 'SELECT 100')
-      checks.push(`${source}: production standard mount, restored/dynamic tabs, close/reopen draft, batch failure/retry/continue, stop, object identity, AI control and late replies; verified history apply while pending/failing save, missing target fallback, unknown navigation/no replay, partial receipts and storage retry without execution; canonical document protocol, format preserving control, pending/failed saves, explicit retry, late format reply and atomic schema/text; SQL knowledge sessions/variant and late failure, single active subscription, widths/themes`)
+      checks.push(`${source}: production standard mount, restored/dynamic tabs, close/reopen draft, batch failure/retry/continue, stop, object identity, AI control and late replies; verified history apply while pending/failing save, missing target fallback, unknown navigation/no replay, partial receipts and storage retry without execution; canonical document protocol, format preserving control, pending/failed saves, explicit retry, late format reply and atomic schema/text; SQL knowledge sessions/variant and late failure, single active subscription, widths/themes; tab close/persist/remount and library save without a blank pane`)
     } catch (error) {
       await page.screenshot({ path: join(run, `${source}-failed.png`) })
       await writeFile(join(run, 'failure.json'), JSON.stringify({ status: 'FAIL', source, message: error.message, pageErrors: errors, visible: await page.locator('body').innerText() }, null, 2))

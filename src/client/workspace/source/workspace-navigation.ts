@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 
 /** Source payloads stay opaque; the shared controller only uses page identity. */
 export type NavigationItem = { id: string }
@@ -15,7 +16,16 @@ export function useWorkspaceNavigation() {
   const config = useRef<NavigationConfig>()
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
+  const updateTabs = useCallback<Dispatch<SetStateAction<NavigationItem[]>>>(update => {
+    setTabs(previous => {
+      const next = typeof update === 'function' ? update(previous) : update
+      tabsRef.current = next
+      return next
+    })
+  }, [])
   const open = useCallback((item: NavigationItem) => {
+    // ref 与 state 同一拍更新：紧跟着的 close 不能把刚打开的页签一起丢掉。
+    if (!tabsRef.current.some(tab => tab.id === item.id)) tabsRef.current = [...tabsRef.current, item]
     setTabs(previous => previous.some(tab => tab.id === item.id) ? previous : [...previous, item])
     setActive(item.id)
   }, [])
@@ -37,7 +47,7 @@ export function useWorkspaceNavigation() {
     setTabs(initial.initialItems)
     setActive(initial.initialActive)
   }, [])
-  return { tabs, setTabs, active, setActive, open, close, configure, initialize }
+  return { tabs, setTabs: updateTabs, active, setActive, open, close, configure, initialize }
 }
 
 export type WorkspaceNavigation = ReturnType<typeof useWorkspaceNavigation>

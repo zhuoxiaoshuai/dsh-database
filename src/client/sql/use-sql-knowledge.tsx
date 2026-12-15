@@ -339,7 +339,7 @@ export function useSqlKnowledge({
 
   return {
     sourceName: 'SQL', embedded, onClose, error, busy,
-    items: items.map(item => ({ id: item.id, title: item.title, subtitle: item.tags.join(' · ') || item.dialect, summary: item.summary })),
+    items: items.map(item => ({ id: item.id, title: item.title, subtitle: (item.tags || []).join(' · ') || item.dialect, summary: item.summary })),
     selectedId, search: query, onSearch: setQuery, onSearchSubmit: () => { void loadList(query) }, searchLabel: '检索经验',
     draftLabel: '草稿', archiveLabel: '删除', empty: '还没有已发布模板。',
     onSelect: id => { setError(''); setSelectedId(id || undefined); if (!id) setActive(sessions.current.get('__draft__') || emptySession()) },
@@ -350,7 +350,7 @@ export function useSqlKnowledge({
     onRun: run, onSave: () => { void saveToDisk() }, onUse: () => { if (onApply && selectedId) onApply(active.sql) },
     onArchive: (id, event) => { void archiveItem(id, event) },
     analysis: <>        {active.parseNote && <p className="db-info-note">{active.parseNote}</p>}
-        {!!active.similar.length && <div className="db-template-similar db-info-note"><strong>相似模板</strong>{active.similar.filter(hit => hit.score < 0.97).map(hit => <p key={hit.id}>{hit.title} · {(hit.score * 100).toFixed(0)}% · {hit.reasons.join('；')}
+        {!!active.similar.length && <div className="db-template-similar db-info-note"><strong>相似模板</strong>{active.similar.filter(hit => hit.score < 0.97).map(hit => <p key={hit.id}>{hit.title} · {(hit.score * 100).toFixed(0)}% · {(hit.reasons || []).join('；')}
           <button type="button" disabled={busy} onClick={() => void publishSimilar('mergeMeta', hit.id, hit.version)}>合并元数据</button>
           <button type="button" disabled={busy} onClick={() => void publishSimilar('newVersion', hit.id, hit.version)}>新版本</button>
           <button type="button" disabled={busy} onClick={() => void publishSimilar('variant', hit.id, hit.version)}>变体</button>
