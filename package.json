@@ -80,7 +80,7 @@
     "prepack": "npm run build",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.host.json && tsc -p tsconfig.client.json",
-    "test": "node --experimental-strip-types --test --test-concurrency=4 test/*.test.mjs",
+    "test": "node --experimental-strip-types --test --test-concurrency=2 test/*.test.mjs",
     "check": "npm run typecheck && npm test && npm run build",
     "preview": "node scripts/preview.mjs",
     "probe": "node scripts/probe.mjs",
