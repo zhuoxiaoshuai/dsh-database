@@ -14,7 +14,7 @@ function fixture(t, rejection) {
   const routes = new Map(), tools = new Map(), listeners = new Map()
   const ctx = {
     sessions: { get: id => id === 'conversation-a' ? { id } : undefined },
-    connection: { requestRejection: () => rejection },
+    connection: { admit: () => rejection === undefined ? { peer: {} } : { rejection } },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name) },
@@ -169,7 +169,7 @@ test('database API prefers structured connection codes over message inference', 
 test('database registration failure is isolated and still disposable', async () => {
   const registration = tryRegisterDatabase({
     sessions: { get: () => ({}) },
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: {} }) },
     webServer: { register() { throw new Error('webServer unavailable') } },
     tools: { register() {} },
     on() { return () => {} },

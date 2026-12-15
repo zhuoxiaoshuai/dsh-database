@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 
 export const name = 'database'
-export const inject = ['slots', 'sessions', 'sidebarRightTabs', 'sidebarRight']
+export const inject = ['slots', 'sessions', 'uiSession', 'sidebarRightTabs', 'sidebarRight']
 
 type TabBodyProps = {
   sessionId: string
@@ -45,13 +45,12 @@ export function apply(ctx: unknown): void {
       h('path', { d: 'M2.8 8c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8', stroke: 'currentColor', strokeWidth: 1.2, fill: 'none' }))
     const uiCurrent = getUiSession(ctx)?.adapter.current
     const LiveWorkspaceBody = (props: { fallbackSessionId?: string; visible?: boolean }) => {
-      const sessions = useSyncExternalStore(fn => context.sessions.list.subscribe(fn), () => context.sessions.list.getSnapshot())
       const uiSnapshot = useSyncExternalStore(
         fn => uiCurrent?.subscribe(fn) ?? (() => {}),
         () => uiCurrent?.getSnapshot() ?? EMPTY_UI_SNAPSHOT)
       const rawUiKey = uiSnapshot.key
       const uiKey = typeof rawUiKey === 'string' && rawUiKey.trim() ? rawUiKey.trim() : ''
-      const conversationId = sessions.current || props.fallbackSessionId || uiKey || ''
+      const conversationId = props.fallbackSessionId || uiKey || ''
       if (!conversationId) return h('div', { style: { padding: 16, color: 'var(--dsw-alias-label-secondary, var(--db-muted, #91a2ba))' } }, '请先选择或开始一个 DSH 对话')
       return h('div', { style: { height: '100%', minHeight: 0 } },
         h(DatabaseWorkspace, { conversationId, visible: props.visible !== false, onActive: () => {}, onDialogChange: () => {} }))

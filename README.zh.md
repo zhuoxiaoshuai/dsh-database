@@ -201,7 +201,7 @@ npm run check
 npm run test:package-closure
 ```
 
-`check` 包含 Host／Client 类型检查、单元测试及构建；包闭包检查另行验证运行时文件。数据库实连与浏览器验收单独运行：
+`--legacy-peer-deps` 仍需要：`cordis@4.2.0-alpha.1` 依赖的 `cordis-plugin-loader` 的 peer 区间是稳定版 `~4.2.0`，npm 10 会把这对预发布版本判为冲突。`check` 包含 Host／Client 类型检查、单元测试及构建；包闭包检查另行验证运行时文件。数据库实连与浏览器验收单独运行：
 
 | 命令 | 前提与范围 |
 | --- | --- |
@@ -229,7 +229,7 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 
 ## 兼容与验收记录
 
-当前依赖：mysql2 3.24.4、oracledb 7.0.1、redis 6.2.1、kafkajs 2.2.4。历史验证涉及 Harness `0.1.2-rc.1`、`0.1.7-rc.2`、`0.2.0-rc.2`，MySQL 8.4／8.0.32、Oracle Free 23／19c Service、Redis 8.10.2 及 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
+宿主基线：DSH `>=0.2.2-rc.2 <0.3.0`（开发包 `0.2.3-alpha.2`、cordis `4.2.0-alpha.1`），与兄弟插件同一基线。当前依赖：mysql2 3.24.4、oracledb 7.0.1、redis 6.2.1、kafkajs 2.2.4。历史验证涉及 Harness `0.1.2-rc.1`、`0.1.7-rc.2`、`0.2.0-rc.2`，MySQL 8.4／8.0.32、Oracle Free 23／19c Service、Redis 8.10.2 及 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
 
 | 记录 | 验证范围与边界 |
 | --- | --- |

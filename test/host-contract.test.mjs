@@ -10,12 +10,12 @@ function response() { return { code: undefined, body: undefined, setHeader() {},
 test('browser status uses actual host authentication, not Origin alone', () => {
   for (const status of [401, 403]) {
     const res = response()
-    statusRoute({ connection: { requestRejection: () => status }, sessions: { get() { throw new Error('must not inspect session before authentication') } } }, { method: 'GET', url: '/?conversationId=valid' }, res)
+    statusRoute({ connection: { admit: () => ({ rejection: status }) }, sessions: { get() { throw new Error('must not inspect session before authentication') } } }, { method: 'GET', url: '/?conversationId=valid' }, res)
     assert.equal(res.code, status)
   }
 })
 test('status route rejects mutations and nonexisting sessions', () => {
-  const ctx = { connection: { requestRejection: () => undefined }, sessions: { get: id => id === 'valid' ? {} : undefined } }
+  const ctx = { connection: { admit: () => ({ peer: {} }) }, sessions: { get: id => id === 'valid' ? {} : undefined } }
   for (const [method, id, code] of [['POST', 'valid', 405], ['GET', 'other', 404], ['GET', 'valid', 200]]) {
     const res = response(); statusRoute(ctx, { method, url: '/?conversationId=' + id }, res); assert.equal(res.code, code)
     if (code === 200) assert.equal(res.body.maintenanceEnabled, false)

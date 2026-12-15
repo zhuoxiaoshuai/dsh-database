@@ -20,10 +20,10 @@ export function statusForSession(sessions: HostContext['sessions'], sessionId: u
 }
 
 export function statusRoute(ctx: HostContext, req: IncomingMessage, res: ServerResponse, runtime?: { available: boolean; error?: string; storageDegraded(): boolean }): void {
-  const reject = ctx.connection.requestRejection(req)
+  const admission = ctx.connection.admit(req)
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
-  if (reject !== undefined) { res.writeHead(reject); res.end(JSON.stringify({ error: '需要通过 DSH 认证访问。' })); return }
+  if ('rejection' in admission) { res.writeHead(admission.rejection); res.end(JSON.stringify({ error: '需要通过 DSH 认证访问。' })); return }
   if (req.method !== 'GET') { res.writeHead(405); res.end(JSON.stringify({ error: '不支持此操作。' })); return }
   try {
     const id = new URL(req.url || '', 'http://localhost').searchParams.get('conversationId')

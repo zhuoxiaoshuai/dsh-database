@@ -201,7 +201,7 @@ npm run check
 npm run test:package-closure
 ```
 
-`check` runs Host/client type checking, unit tests and builds. Package closure separately checks shipped runtime files. Run browser and live-source acceptance separately:
+`--legacy-peer-deps` is still required: `cordis@4.2.0-alpha.1` depends on `cordis-plugin-loader`, whose peer range is the stable `~4.2.0`, so npm 10 reports a conflict for the pre-release pair. `check` runs Host/client type checking, unit tests and builds. Package closure separately checks shipped runtime files. Run browser and live-source acceptance separately:
 
 | Command | Requirements and scope |
 | --- | --- |
@@ -229,7 +229,7 @@ In a POSIX shell, use `DSH_DESKTOP_APP="/path/to/install" npm run test:host`. Re
 
 ## Compatibility and acceptance records
 
-Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. Historical validation includes Harness `0.1.2-rc.1`, `0.1.7-rc.2` and `0.2.0-rc.2`, MySQL 8.4/8.0.32, Oracle Free 23/19c Service, Redis 8.10.2 and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
+Host baseline: DSH `>=0.2.2-rc.2 <0.3.0` (development packages `0.2.3-alpha.2`, cordis `4.2.0-alpha.1`), the same baseline as the sibling plugins. Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. Historical validation includes Harness `0.1.2-rc.1`, `0.1.7-rc.2` and `0.2.0-rc.2`, MySQL 8.4/8.0.32, Oracle Free 23/19c Service, Redis 8.10.2 and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
 
 | Record | Coverage and limits |
 | --- | --- |

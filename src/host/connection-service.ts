@@ -156,6 +156,10 @@ export class ConnectionService {
   list(session: string): Connection[] {
     return this.snapshot(session).connections
   }
+  /** 已保存连接的全局清单（不含会话布局），供工作集目标声明使用。 */
+  savedConnections(): Connection[] {
+    return [...this.ensure().values()].map(row => publicConnection(row))
+  }
   snapshot(session: string): DatabaseWorkspaceSnapshot {
     if (this.#closed || !this.sessionValid(session)) throw new Error('当前对话已失效。')
     const rows = this.ensure()
