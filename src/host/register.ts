@@ -456,7 +456,12 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
         })()
       },
     }))
-    stopRemoved = ctx.on('api-session/removed', (id: SessionId) => { void (async () => service.releaseOwner(id))().catch(error => { console.warn('[database] 释放会话执行记录失败。', error instanceof Error ? error.message : 'unknown') }) })
+    stopRemoved = ctx.on('api-session/removed', (id: SessionId) => { void (async () => {
+      await service.releaseOwner(id)
+      // 会话删除只清 AI 侧执行记录：页签布局与连接定义不参与清理。
+      const removed = service.purgeConversation(id)
+      if (removed) console.info(`[database] 已清理会话执行记录 ${removed} 条。`)
+    })().catch(error => { console.warn('[database] 释放并清理会话执行记录失败。', error instanceof Error ? error.message : 'unknown') }) })
     const registered = new Map<string, unknown>()
     const confirmSitWrites = options?.confirmSitWrites === true
     // 每次结果脱敏现读连接设置，规则保存后立即生效；注册时不再冻结数组。

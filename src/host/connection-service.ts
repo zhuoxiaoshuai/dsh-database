@@ -1033,6 +1033,14 @@ export class ConnectionService {
     // Accepted connection lifecycles belong to the Host; conversation removal only releases its documents.
     this.#executions?.releaseConversation(session)
   }
+
+  /**
+   * 会话删除只清 AI 侧执行记录，不碰页签布局、连接定义与实时会话。
+   * 返回被物理删除的记录条数；清理失败由 store 置 storageDegraded 并抛出，由调用方登记诊断。
+   */
+  purgeConversation(conversationId: string): number {
+    return this.#executions?.purgeConversation(conversationId) ?? 0
+  }
   async catalog(id: string, generation: unknown, input: CatalogRequest, signal?: AbortSignal, hooks?: { onDispatched?(): void }): Promise<CatalogResult> { return this.catalogGateway.catalog(id, generation, input, signal, hooks) }
   /** 原 Redis 命令 HTTP 动作仍把文本交给标准执行器。 */
   async executeRedisCommand(id: string, generation: unknown, raw: unknown, signal?: AbortSignal, initiator: 'user' | 'ai' = 'user', options?: { queryRevision?: number; owner?: string }): Promise<Record<string, unknown>> {

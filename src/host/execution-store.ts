@@ -399,6 +399,31 @@ export class ExecutionStore {
     this.#persist()
   }
 
+  /**
+   * 会话删除后的物理清理：只删该会话的执行记录与内存结果，不碰页签布局与连接。
+   * 返回删除条数；落盘失败由 #persist 置 storageDegraded 并抛出，记录已在内存里删掉。
+   */
+  purgeConversation(conversationId: string): number {
+    if (this.#closed) throw new Error('插件已释放。')
+    this.cancelConversation(conversationId, '对话已删除。')
+    let removed = 0
+    for (const [id, record] of [...this.#records]) {
+      if (record.conversationId !== conversationId) continue
+      this.#controllers.get(id)?.abort()
+      this.#controllers.delete(id)
+      this.#results.delete(id); this.#nativeResults.delete(id); this.#resultBytes.delete(id)
+      this.#releasedExecutions.delete(id)
+      this.#records.delete(id)
+      removed += 1
+    }
+    this.#liveOwners.delete(conversationId)
+    for (const [finish, owner] of this.#waiters) if (owner === conversationId) finish()
+    this.#clock.delete(conversationId)
+    this.#eventLog.delete(conversationId)
+    if (removed) this.#persist()
+    return removed
+  }
+
   dispatched(executionId: string): boolean {
     const record = this.#records.get(executionId)
     return !!record?.events.some(event => event.kind === 'dispatched')
