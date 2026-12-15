@@ -4,6 +4,7 @@ import { createElement as h, useSyncExternalStore } from 'react'
 import { Database } from 'lucide-react'
 import { DatabaseWorkspace } from './workspace/shell/database-workspace.tsx'
 import { AiResultCard } from './ai-result-card.tsx'
+import { RESULT_CARD_TOOLS } from './ai-result-tools.ts'
 import {WorkspaceErrorBoundary} from './workspace/parts/feedback/workspace-boundary.tsx'
 import { getUiSession, type UiCurrentSnapshot } from './current-resolver.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -94,12 +95,19 @@ export function apply(ctx: Context): void {
     disposes.push(ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
       name: 'conversation.input.left', id: 'database-entry', order: 95,
     }, entryChip)))
-    // 对话内的查询结果卡片：只接管 database_execute_sql，其余工具仍走宿主通用行。
+    // 对话内的查询结果卡片：同时接管 v2（db_execute）与 v1（database_execute_sql）两个 key，
+    // 其余工具仍走宿主通用行。key 必须与 wire 工具名逐字一致，写错会静默不渲染。
     const toolViewSlots = ctx.slots as unknown as ToolViewSlots
-    disposes.push(toolViewSlots.inject('tool.call.toolview', () => toolViewSlots.register(
-      { name: 'tool.call.toolview', key: 'database_execute_sql' },
-      props => <AiResultCard {...(props as { block?: unknown })} />,
-    )))
+    disposes.push(toolViewSlots.inject('tool.call.toolview', () => {
+      const registrations: (() => void)[] = []
+      for (const key of RESULT_CARD_TOOLS) {
+        registrations.push(toolViewSlots.register(
+          { name: 'tool.call.toolview', key },
+          props => <AiResultCard {...(props as { block?: unknown })} />,
+        ))
+      }
+      return () => { for (const dispose of registrations) dispose() }
+    }))
     disposes.push(ctx.sidebarRightTabs.register({
       id: 'database', kind: 'database', title: () => '数据库',
       guide: [{ id: 'database', order: 95, title: () => '数据库', description: () => 'MySQL、Oracle、Redis 与 Kafka 工作台', icon: nativeGlyph }],

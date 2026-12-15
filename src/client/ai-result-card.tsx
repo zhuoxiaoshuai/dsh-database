@@ -1,5 +1,8 @@
 /**
- * `database_execute_sql` 的对话内结果卡片：复用主面板的只读表格。
+ * 对话内 SQL 执行结果卡片：复用主面板的只读表格。
+ *
+ * 同时服务两个工具名（见 `ai-result-tools.ts`）：v2 的 `db_execute`，以及回退保留的 v1
+ * `database_execute_sql`。两者共用一个组件，所以下面约束对任一 key 都成立。
  *
  * 三条硬约束（踩过就知道）：
  * 1. keyed toolview 命中即替换宿主通用行，**组件不能返回 null**——那等于把这一行删掉；
