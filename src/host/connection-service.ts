@@ -145,6 +145,8 @@ export class ConnectionService {
     this.#catalogPersist = new CatalogPersistStore({ root: this.store.root })
     this.conversations = new ConversationWorkbenchStore(this.store.root)
     this.panes = new PaneStore(this.store.root)
+    // 旧会话布局一次性导入成遗留页签记录；先把只存在于旧目录的 AI 文档并进工作区布局，再删旧目录。
+    this.panes.importLegacy(() => { this.conversations.load() })
     this.templates = options.templates || new SqlTemplateStore(this.store.root)
     this.knowledge = new KnowledgeService(this.templates)
     this.stateStore = new ConnectionStateStore({

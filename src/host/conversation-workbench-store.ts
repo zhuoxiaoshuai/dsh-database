@@ -41,6 +41,39 @@ function diskDocument(value: ConnectionWorkbench['aiDocument']): ConnectionWorkb
   return { ...value, text }
 }
 
+/**
+ * 解析一份会话布局文本（v1/v2/v3）。页签 store 的旧数据迁移也走这里，
+ * 保证「读工作区」与「导入遗留页签」对同一份旧文件的理解一致。
+ */
+export function parseConversationLayoutText(text: string): ConversationLayout {
+  const parsed = JSON.parse(text) as { version?: number; workbenches?: unknown; tabs?: unknown; activeTabId?: unknown; lastActiveId?: unknown }
+  if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) throw new Error('Unsupported conversation workbench layout.')
+  const workbenches: Record<string, ConnectionWorkbench> = {}
+  if (parsed.workbenches && typeof parsed.workbenches === 'object' && !Array.isArray(parsed.workbenches)) {
+    for (const [id, value] of Object.entries(parsed.workbenches as Record<string, unknown>)) {
+      if (typeof id !== 'string' || !id || id.length > 160) continue
+      try {
+        const sanitized = sanitizeConversationWorkbench(value)
+        workbenches[id] = { ...sanitized, sharedQuery: resetSessionScopedFields(sanitized.sharedQuery), ...(sanitized.aiDocument ? { aiDocument: diskDocument(sanitized.aiDocument) } : {}) }
+      } catch { /* skip one broken tab */ }
+    }
+  }
+  const lastActiveId = Object.hasOwn(parsed, 'lastActiveId') && typeof parsed.lastActiveId === 'string' ? parsed.lastActiveId.slice(0, 160) : null
+  // v1/v2：页签还挂在各自连接下，一次性提到工作区级，目标取原连接与该连接保存时的库。
+  const layout: ConversationLayout = parsed.version === 3
+    ? { workbenches: Object.fromEntries(Object.entries(workbenches).map(([id, workbench]) => [id, stripLegacyTabs(workbench)])) }
+    : migrateLegacyWorkbenchTabs(workbenches, lastActiveId)
+  if (parsed.version === 3) {
+    const tabs = sanitizeWorkbenchTabs(parsed.tabs)
+    if (tabs.length) layout.tabs = tabs
+    const activeTabId = typeof parsed.activeTabId === 'string' && tabs.some(tab => tab.id === parsed.activeTabId) ? parsed.activeTabId : null
+    if (activeTabId) layout.activeTabId = activeTabId
+  }
+  // 未记录时保持 undefined，交给 ConnectionService 按当前连接回填。
+  if (parsed.lastActiveId !== undefined) layout.lastActiveId = lastActiveId
+  return layout
+}
+
 /** 工作区只有一份布局；旧的会话布局文件只作一次性迁移输入。 */
 export class ConversationWorkbenchStore {
   private readonly root: string
@@ -103,32 +136,7 @@ export class ConversationWorkbenchStore {
   }
 
   private parseLayoutText(text: string): ConversationLayout {
-    const parsed = JSON.parse(text) as { version?: number; workbenches?: unknown; tabs?: unknown; activeTabId?: unknown; lastActiveId?: unknown }
-    if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) throw new Error('Unsupported conversation workbench layout.')
-    const workbenches: Record<string, ConnectionWorkbench> = {}
-    if (parsed.workbenches && typeof parsed.workbenches === 'object' && !Array.isArray(parsed.workbenches)) {
-      for (const [id, value] of Object.entries(parsed.workbenches as Record<string, unknown>)) {
-        if (typeof id !== 'string' || !id || id.length > 160) continue
-        try {
-          const sanitized = sanitizeConversationWorkbench(value)
-          workbenches[id] = { ...sanitized, sharedQuery: resetSessionScopedFields(sanitized.sharedQuery), ...(sanitized.aiDocument ? { aiDocument: diskDocument(sanitized.aiDocument) } : {}) }
-        } catch { /* skip one broken tab */ }
-      }
-    }
-    const lastActiveId = Object.hasOwn(parsed, 'lastActiveId') && typeof parsed.lastActiveId === 'string' ? parsed.lastActiveId.slice(0, 160) : null
-    // v1/v2：页签还挂在各自连接下，一次性提到工作区级，目标取原连接与该连接保存时的库。
-    const layout: ConversationLayout = parsed.version === 3
-      ? { workbenches: Object.fromEntries(Object.entries(workbenches).map(([id, workbench]) => [id, stripLegacyTabs(workbench)])) }
-      : migrateLegacyWorkbenchTabs(workbenches, lastActiveId)
-    if (parsed.version === 3) {
-      const tabs = sanitizeWorkbenchTabs(parsed.tabs)
-      if (tabs.length) layout.tabs = tabs
-      const activeTabId = typeof parsed.activeTabId === 'string' && tabs.some(tab => tab.id === parsed.activeTabId) ? parsed.activeTabId : null
-      if (activeTabId) layout.activeTabId = activeTabId
-    }
-    // 未记录时保持 undefined，交给 ConnectionService 按当前连接回填。
-    if (parsed.lastActiveId !== undefined) layout.lastActiveId = lastActiveId
-    return layout
+    return parseConversationLayoutText(text)
   }
 
   load(): ConversationLayout {
