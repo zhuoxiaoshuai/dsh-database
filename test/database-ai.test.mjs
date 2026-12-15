@@ -16,7 +16,7 @@ function fixture(t) {
   const routes = new Map(), tools = new Map()
   const ctx = {
     sessions: { get: id => id === 'conversation-a' || id === 'conversation-b' ? { id } : undefined },
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: {} }) },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on() { return () => {} },
@@ -442,7 +442,7 @@ test('SIT query returns raw cell values without redaction', async t => {
   const routes = new Map(), tools = new Map()
   const ctx = {
     sessions: { get: id => id === 'conversation-a' ? { id } : undefined },
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: {} }) },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on() { return () => {} },

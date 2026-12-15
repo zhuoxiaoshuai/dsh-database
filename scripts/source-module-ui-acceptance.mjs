@@ -30,7 +30,7 @@ const routes = new Map(), tools = new Map()
 const { registerDatabase } = await import(pathToFileURL(join(run, 'host.mjs')).href)
 const registration = registerDatabase({
   sessions: { get: id => id === 'owner' ? { id } : undefined },
-  connection: { requestRejection: req => req.headers.cookie === 'dsh-fixture=1' ? undefined : 401 },
+  connection: { admit: req => req.headers.cookie === 'dsh-fixture=1' ? { peer: {} } : { rejection: 401 } },
   webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
   tools: { register: tool => tools.set(tool.name, tool) }, on: () => () => {},
 }, pathToFileURL(resolve('test/fixtures/source-module-worker.mjs')))

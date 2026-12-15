@@ -36,7 +36,7 @@ Restart `dsh web` afterwards. Node.js 24 or newer is required. The git repositor
 From a clone you can also pack it locally:
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
 npm pack
 dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.18.tgz
 ```
@@ -196,7 +196,7 @@ Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos
 Use Node.js 24 or newer. Install dependencies and check from the repository directory:
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
 npm run check
 npm run test:package-closure
 ```
@@ -230,6 +230,8 @@ In a POSIX shell, use `DSH_DESKTOP_APP="/path/to/install" npm run test:host`. Re
 ## Compatibility and acceptance records
 
 Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. Historical validation includes Harness `0.1.2-rc.1`, `0.1.7-rc.2` and `0.2.0-rc.2`, MySQL 8.4/8.0.32, Oracle Free 23/19c Service, Redis 8.10.2 and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
+
+Current source declares Harness `0.2.3-alpha.2`: the `@deepseek-ai/dsh-*` development dependencies, the host HTTP authentication adapter (`connection.admit`, replacing the removed `connection.requestRejection`) and the connection stubs follow that baseline. Unit tests, type checks and builds pass against it; installed-host and four-source reruns on `0.2.3-alpha.2` are `NOT_RUN`.
 
 | Record | Coverage and limits |
 | --- | --- |

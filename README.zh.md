@@ -36,7 +36,7 @@ dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/relea
 如果已经克隆了仓库，也可以在本地打包：
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
 npm pack
 dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.18.tgz
 ```
@@ -196,7 +196,7 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 需要 Node.js 24 或以上。在仓库目录安装依赖并检查：
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
 npm run check
 npm run test:package-closure
 ```
@@ -230,6 +230,8 @@ POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测�
 ## 兼容与验收记录
 
 当前依赖：mysql2 3.24.4、oracledb 7.0.1、redis 6.2.1、kafkajs 2.2.4。历史验证涉及 Harness `0.1.2-rc.1`、`0.1.7-rc.2`、`0.2.0-rc.2`，MySQL 8.4／8.0.32、Oracle Free 23／19c Service、Redis 8.10.2 及 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
+
+当前源码声明 Harness `0.2.3-alpha.2`：`@deepseek-ai/dsh-*` 开发依赖、宿主 HTTP 认证适配（`connection.admit`，替代已删除的 `connection.requestRejection`）与连接桩均按该基线调整。类型检查、单元测试与构建在该基线上通过；`0.2.3-alpha.2` 的安装宿主与四源实连重跑为 `NOT_RUN`。
 
 | 记录 | 验证范围与边界 |
 | --- | --- |

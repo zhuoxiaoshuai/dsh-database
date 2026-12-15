@@ -14,7 +14,7 @@ function fixture(t, rejection) {
   const routes = new Map(), tools = new Map(), listeners = new Map()
   const ctx = {
     sessions: { get: id => id === 'conversation-a' ? { id } : undefined },
-    connection: { requestRejection: () => rejection },
+    connection: { admit: () => rejection === undefined ? { peer: {} } : { rejection } },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name) },
