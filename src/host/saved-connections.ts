@@ -67,6 +67,11 @@ export class SavedDatabaseConnections {
 
   load(): WorkspaceFile {
     const existed = existsSync(this.path)
+    // 验收／隔离运行：DSH_DATABASE_NO_MERGE=1 时不从本机其它数据根导入连接，
+    // 保证一次性 profile 看到的是真正空白的连接库。
+    if (process.env.DSH_DATABASE_NO_MERGE === '1') {
+      return existed ? this.parseExisting() : { connections: [] }
+    }
     // 文件被删后重新建库时，允许再次从其他本机数据根导入。
     if (!existed) rmSync(join(this.root, MERGE_MARKER), { force: true })
     const file = existed ? this.parseExisting() : this.migrateLegacy()
