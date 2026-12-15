@@ -1,4 +1,5 @@
 import {ResourceActions} from '../parts/controls/resource-actions.tsx'
+import {DocumentConflictNotice} from './document-conflict-notice.tsx'
 import {useWorkspaceMemory,useWorkspaceUsage,useWorkspaceVisible} from '../parts/retained-workspace.tsx'
 import {WorkbenchTooltips} from '../parts/overlay/tooltip.tsx'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -296,7 +297,10 @@ export function CommandWorkspace({ navigation, bridge, connection, sourceName, o
           Result={Result} Editor={Editor} runText={runText} hint={hint} queryFooter={queryFooter} editorContext={editorContext} executionContextKey={executionContextKey} resetVersion={0} />)}
       {kind === 'ai' && <AiQueryFrame bridge={bridge} connection={connection} subject="ai">
         <div className="db-catalog-tools db-sql-toolbar"><AiControlBar saveState={document.saveState} pending={document.controlling} controller={document.confirmedController} connectionName={connection.name} target={sourceName}
-          onTakeover={() => void document.takeOver().catch(() => {})} onReturnAi={() => void document.returnToAi().catch(() => {})} />{document.saveFailed && <button type="button" onClick={document.retrySave}>重试保存</button>}</div>
+          onTakeover={() => void document.takeOver().catch(() => {})} onReturnAi={() => void document.returnToAi().catch(() => {})} />
+          {document.conflict && <DocumentConflictNotice message={document.error || ''} onReload={() => void document.reload().catch(() => {})} onKeep={document.keepDraft} />}
+          {document.conflictKept && <DocumentConflictNotice kept message={document.error || ''} onReload={() => void document.reload().catch(() => {})} onKeep={document.keepDraft} />}
+          {document.saveFailed && !document.conflict && !document.conflictKept && <button type="button" onClick={document.retrySave}>重试保存</button>}</div>
         <ExecutionWorkbench className="db-sql-run-workspace db-command-console" resultKey={results.current?.executionId} resultOpen={aiResultOpen} onResultOpenChange={setAiResultOpen}
            toolbar={<div className="db-catalog-tools db-sql-toolbar"><ResourceActions items={[{id:'run',label:'执行当前内容',icon:<Play size={14}/>,priority:'primary',disabled:document.busy||!connection.live,onClick:runDocument}]}/></div>}
            editor={editor(document.text, document.edit, runDocument)}

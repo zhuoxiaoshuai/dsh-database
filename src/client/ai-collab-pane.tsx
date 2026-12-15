@@ -170,7 +170,9 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       onReturnAi: () => void returnAi(),
     }}
     resultFrame={<QueryResultFrame
-      secondaryHeader={<>{stale && display && <details className="db-result-snapshot"><summary>上次执行结果 · {display.identity?.context.schema || display.schema}</summary><pre>{display.executedSql}</pre></details>}{messageError && message && <ResourceError message={message} actions={documentController.saveFailed&&<Button variant="text" onClick={retrySave}>重试保存</Button>}/>}</>}
+      secondaryHeader={<>{stale && display && <details className="db-result-snapshot"><summary>上次执行结果 · {display.identity?.context.schema || display.schema}</summary><pre>{display.executedSql}</pre></details>}{messageError && message && <ResourceError message={message} actions={documentController.conflict
+        ? <><Button variant="text" onClick={() => void documentController.reload().catch(() => {})}>重新载入</Button><Button variant="text" onClick={documentController.keepDraft}>保留本地草稿</Button></>
+        : documentController.saveFailed && <Button variant="text" onClick={retrySave}>重试保存</Button>} />}</>}
       pane={shown ? pane : (message ? 'message' : 'result')}
       onPaneChange={shown ? setPane : undefined}
       resultTabs={batch ? batch.map((_, index) => ({ key: String(index), label: resultTabLabel(index, batch.length) })) : undefined}

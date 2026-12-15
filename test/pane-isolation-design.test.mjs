@@ -14,6 +14,9 @@ import { ConversationWorkbenchStore } from '../src/host/conversation-workbench-s
 import { connectionBridge } from '../src/client/connection-bridge.ts'
 import { createWorkspaceSync } from '../src/client/workspace/shell/workspace-sync.ts'
 import { updateExecutionDocument } from '../src/shared/execution-document.ts'
+import {
+  executionDocumentBlocked, executionDocumentReducer, initialExecutionDocumentState, isDocumentConflict,
+} from '../src/client/workspace/source/document-conflict.ts'
 import { historyItemsForConnection } from '../src/shared/execution.ts'
 import { draftSnapshotOf } from '../src/host/execution-draft-snapshot.ts'
 import { removeResultFiles } from '../src/host/result-file.ts'
@@ -1395,4 +1398,54 @@ test('S-A5-5 AI 写入｜提示命中「AI 已修改〈页签名〉，当前第 
   const shell = source('../src/client/workspace/shell/workbench-shell.tsx')
   assert.match(shell, /AI 已修改〈\{connection\.name\}〉，当前第 \{aiModified\.revision\} 版/)
   assert.match(shell, /workbenchTabs\.setActive\(aiTabId\(connection\.id\)\)/, '提示必须能跳到 AI')
+})
+
+test('S-A5-6 写冲突（视线落后）｜文案可见、两个恢复动作可点；重新载入拿最新 revision；保留本地草稿不覆盖 AI 版本', t => {
+  const message = 'AI 已修改当前文档，现为第 5 版，请刷新后再写。'
+  // 分类：服务端冲突文案走冲突分支，普通网络失败仍走「重试保存」。
+  assert.equal(isDocumentConflict(message), true)
+  assert.equal(isDocumentConflict('网络中断'), false)
+
+  const doc4 = { sourceId: 'mysql', text: 'select ai r4', context: { schema: 'app' }, revision: 4, controller: 'user' }
+  const conflicted = executionDocumentReducer({ ...initialExecutionDocumentState('mysql'), confirmed: doc4,
+    draft: { ...doc4, text: 'select mine' }, version: 2, acknowledged: 1 }, { type: 'save-failed', error: message })
+  assert.equal(conflicted.save.status, 'conflict', '冲突文案必须分类成 conflict')
+  assert.equal(executionDocumentBlocked(conflicted), true, '冲突后不得再自动保存')
+
+  // ① 重新载入：草稿整份换成服务端最新版本，脏标记清零，自动保存恢复。
+  const doc5 = { ...doc4, text: 'select ai r5', revision: 5 }
+  const reloaded = executionDocumentReducer(conflicted, { type: 'reload', document: doc5 })
+  assert.equal(reloaded.draft.revision, 5, '重新载入后拿到最新 revision')
+  assert.equal(reloaded.draft.text, 'select ai r5')
+  assert.equal(reloaded.confirmed.revision, 5)
+  assert.equal(reloaded.acknowledged, reloaded.version, '重新载入后不再脏')
+  assert.equal(executionDocumentBlocked(reloaded), false)
+
+  // ② 保留本地草稿：正文不动、AI 版本不被覆盖，而且仍然 blocked（下次编辑不会偷偷发写请求）。
+  const kept = executionDocumentReducer(conflicted, { type: 'keep-draft' })
+  assert.equal(kept.draft.text, 'select mine', '本地草稿保留')
+  assert.equal(kept.confirmed.text, 'select ai r4', 'AI 的版本原样保留，没有被本地覆盖')
+  assert.equal(kept.save.kept, true)
+  const edited = executionDocumentReducer(kept, { type: 'edit', text: 'select mine 2', context: { schema: 'app' }, takeControl: true })
+  assert.equal(edited.save.status, 'conflict', '保留草稿后再编辑也不会自动写会话文档')
+  assert.equal(edited.confirmed.text, 'select ai r4')
+
+  // 界面：文案 + 两个可点动作，两处入口都接上。
+  const notice = source('../src/client/workspace/source/document-conflict-notice.tsx')
+  assert.match(notice, /重新载入/)
+  assert.match(notice, /保留本地草稿/)
+  assert.match(notice, /本地草稿已保留，未写入会话文档/, '保留草稿后要有明确状态文案')
+  const frame = source('../src/client/workspace/source/source-workspace.tsx')
+  assert.match(frame, /document\.conflict && <DocumentConflictNotice message=\{document\.error \|\| ''\} onReload=\{\(\) => void document\.reload\(\)/, 'AI 面板冲突时给「重新载入」')
+  assert.match(frame, /onKeep=\{document\.keepDraft\}/, 'AI 面板冲突时给「保留本地草稿」')
+  const collab = source('../src/client/ai-collab-pane.tsx')
+  assert.match(collab, /documentController\.conflict\s*\n?\s*\? <><Button variant="text" onClick=\{\(\) => void documentController\.reload\(\)/, '协作面板同样给「重新载入」')
+  assert.match(collab, /<Button variant="text" onClick=\{documentController\.keepDraft\}>保留本地草稿<\/Button>/, '协作面板同样给「保留本地草稿」')
+
+  // 实现路径：重新载入重新读文档（读的时候服务端记 seenRevision），保留草稿停掉保存。
+  const hook = source('../src/client/workspace/source/use-execution-document.ts')
+  assert.match(hook, /const reload = async[\s\S]{0,600}execution-document-get/, '重新载入必须重新读文档')
+  assert.match(hook, /commit\(\{ type: 'reload', document: response\.document \}\)/)
+  assert.match(hook, /const keepDraft = \(\): void => \{\s*scheduler\.current\.cancel\(\)/, '保留草稿先停掉自动保存')
+  assert.match(hook, /if \(text !== current\.current\.draft\.text\) return/, '重新载入后晚到的保存要作废，不能把旧正文写回去')
 })

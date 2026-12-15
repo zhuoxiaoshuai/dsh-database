@@ -3,60 +3,17 @@ import { useNavigationGuard } from '../parts/navigation-guard.ts'
 import { useWorkspaceUsage } from '../parts/retained-workspace.tsx'
 import { useEffect, useReducer, useRef } from 'react'
 import type { Connection, WorkspaceBridge } from '../../../shared/workbench.ts'
-import { emptyExecutionDocument, sameStringMap, type ExecutionDocument } from '../../../shared/execution-document.ts'
+import { sameStringMap, type ExecutionDocument } from '../../../shared/execution-document.ts'
 import type { WorkbenchEvent } from '../../../shared/execution.ts'
 import { matchesResultOwner, type ResultIdentity } from '../../../shared/query-sync.ts'
 import { useExecutionItems } from '../../ai-query-bus.ts'
 import { createRequestScope } from '../parts/request-scope.ts'
 import { prepareSqlFormat, type SqlFormatRange } from '../../../shared/sql-format.ts'
 import type { SqlEditorFormatRequest } from '../../sql/editor-format.ts'
-
-type State = {
-  confirmed?: ExecutionDocument; draft: ExecutionDocument; version: number; acknowledged: number; pending: number
-  save: { status: 'idle' | 'saving' | 'failed' | 'conflict'; error?: string }
-  readError: string; operationError: string; busy: boolean; controlling?: 'ai' | 'user'
-}
-type Action =
-  | { type: 'edit'; text: string; context: Record<string, string>; takeControl: boolean }
-  | { type: 'snapshot'; document: ExecutionDocument; version?: number; acknowledged?: number; preserveDraft?: boolean }
-  | { type: 'settled' | 'retry' | 'reconnect' }
-  | { type: 'save-failed' | 'read-failed'; error: string }
-  | { type: 'reset'; source: Connection['dialect'] }
-  | { type: 'operation'; busy?: boolean; error?: string; controlling?: 'ai' | 'user' | null }
-const initial = (source: Connection['dialect']): State => ({ draft: emptyExecutionDocument(source), version: 0,
-  acknowledged: 0, pending: 0, save: { status: 'idle' }, readError: '', operationError: '', busy: false })
-const dirty = (s: State) => s.version !== s.acknowledged
-const blocked = (s: State) => s.save.status === 'failed' || s.save.status === 'conflict'
-
-/** Local edits and every remote document reply use this single acceptance boundary. */
-function reducer(s: State, a: Action): State {
-  switch (a.type) {
-    case 'reset': return initial(a.source)
-    case 'edit': return { ...s, version: s.version + 1, pending: 1,
-      draft: { ...s.draft, text: a.text, context: a.context, ...(a.takeControl ? { controller: 'user', controllerReason: 'user-edit' } : {}) },
-      save: blocked(s) ? s.save : { status: 'saving' }, operationError: '' }
-    case 'snapshot': {
-      const remote = a.document
-      if (remote.sourceId !== s.draft.sourceId || (s.confirmed && remote.revision < s.confirmed.revision)) return s
-      if (a.version !== undefined && a.version !== s.version && a.acknowledged === undefined && (!a.preserveDraft || !dirty(s))) return s
-      const acknowledged = a.acknowledged === undefined ? s.acknowledged : Math.max(s.acknowledged, a.acknowledged)
-      const replace = s.version === acknowledged && (!a.preserveDraft || !dirty(s))
-      return { ...s, confirmed: remote, acknowledged, readError: '', draft: replace ? remote : { ...s.draft, revision: remote.revision },
-        save: a.acknowledged !== undefined && replace ? { status: s.pending > 1 ? 'saving' : 'idle' } : s.save }
-    }
-    case 'settled': {
-      const pending = dirty(s) && !blocked(s) ? 1 : 0
-      return { ...s, pending, save: blocked(s) ? s.save : { status: pending ? 'saving' : 'idle' } }
-    }
-    case 'save-failed': return { ...s, save: { status: /修订|变化|冲突/.test(a.error) ? 'conflict' : 'failed', error: a.error } }
-    case 'read-failed': return { ...s, readError: a.error }
-    case 'retry': return { ...s, save: { status: 'idle' } }
-    case 'reconnect': return { ...s, confirmed: undefined, pending: 0, busy: false, controlling: undefined, operationError: '',
-      save: dirty(s) ? { status: 'failed', error: s.save.error || '连接已变化，本地草稿已保留，请重试保存。' } : { status: 'idle' } }
-    case 'operation': return { ...s, ...(a.busy !== undefined ? { busy: a.busy } : {}),
-      ...(a.error !== undefined ? { operationError: a.error } : {}), ...(a.controlling !== undefined ? { controlling: a.controlling ?? undefined } : {}) }
-  }
-}
+import {
+  executionDocumentBlocked as blocked, executionDocumentDirty as dirty, executionDocumentReducer as reducer,
+  initialExecutionDocumentState as initial, type ExecutionDocumentAction as Action,
+} from './document-conflict.ts'
 
 export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connection, executionContext: Record<string, string> = {}, executionContextKey = '') {
   const [state, dispatch] = useReducer(reducer, connection.dialect, initial)
@@ -105,6 +62,8 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
         const ticket = scope.current.begin()
         try {
           if (!scope.current.isCurrent(ticket)) return
+          // 冲突后重新载入会整份换掉草稿：这次晚到的保存必须作废，不能把旧正文写回去。
+          if (text !== current.current.draft.text) return
           if (!current.current.confirmed) {
             const fresh = await bridge.executions('execution-document-get', { id: connection.id, generation: connection.generation }, ticket.signal) as { document?: ExecutionDocument }
             if (!scope.current.isCurrent(ticket)) return
@@ -269,6 +228,28 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
     void task.finally(() => { if (formatting.current === task) formatting.current = undefined }).catch(() => {})
     return task
   }
+  /** 冲突恢复①：重新载入。丢掉本地草稿，拿服务端最新版本（顺带把页签水位推到当前 revision）。 */
+  const reload = async (): Promise<void> => {
+    if (!bridge.executions) throw new Error('当前版本不支持重新载入。')
+    const owner = identity
+    scheduler.current.cancel()
+    const ticket = scope.current.begin()
+    try {
+      const response = await bridge.executions('execution-document-get', { id: connection.id, generation: connection.generation }, ticket.signal) as { document?: ExecutionDocument }
+      if (!scope.current.isCurrent(ticket)) return
+      if (!response.document) throw new Error('重新载入失败：没有拿到最新文档，请重试。')
+      commit({ type: 'reload', document: response.document })
+    } catch (caught) {
+      commit({ type: 'read-failed', error: caught instanceof Error ? caught.message : '重新载入失败，请重试。' })
+      throw caught
+    } finally { scope.current.finish(ticket) }
+    if (identityRef.current !== owner) return
+  }
+  /** 冲突恢复②：保留本地草稿。停掉自动保存，会话文档保持 AI 那一版不被覆盖。 */
+  const keepDraft = (): void => {
+    scheduler.current.cancel()
+    commit({ type: 'keep-draft' })
+  }
   const unsaved = dirty(state) || state.pending > 0
   useWorkspaceUsage(undefined, state.busy, unsaved)
   useNavigationGuard('document:' + connection.id, unsaved, async () => {
@@ -283,6 +264,8 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
   }, connection.id)
   return { saveState: blocked(state) ? state.save.status : unsaved ? scheduler.current.phase === "saved" ? "scheduled" : scheduler.current.phase : "saved", document: state.draft, text: state.draft.text, error: state.operationError || state.save.error || state.readError,
     busy: state.busy || !!state.controlling, controlling: state.controlling, saveFailed: !!state.save.error, confirmedController: state.confirmed?.controller ?? 'ai', unsaved: dirty(state) || state.pending > 0, load, edit: (text: string, context?: Record<string, string>) => saveDraft(text, true, context),
+    /** 视线冲突：界面要给「重新载入 / 保留本地草稿」两个动作，而不是只显示一句错误。 */
+    conflict: state.save.status === 'conflict' && !state.save.kept, conflictKept: !!state.save.kept, reload, keepDraft,
     flush, formatText, retrySave: () => {
       const owner = identity
       void (async () => {
