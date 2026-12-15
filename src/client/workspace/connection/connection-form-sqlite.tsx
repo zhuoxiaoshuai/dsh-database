@@ -9,7 +9,7 @@ import { Button } from '../parts/controls/button.tsx'
 function sqliteInput(options: { passwordStorage?: boolean; editing?: import('../../../shared/workbench.ts').Connection }): ConnectionInput {
   const blank: ConnectionInput = {
     name: '', dialect: 'sqlite', host: '', port: 0, database: 'main', oracleMode: 'service',
-    username: '', password: '', environment: 'sit', rememberPassword: false, filePath: '',
+    username: '', password: '', environment: 'unset', rememberPassword: false, filePath: '',
   }
   const editing = options.editing
   if (!editing || editing.dialect !== 'sqlite') return blank

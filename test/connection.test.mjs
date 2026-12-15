@@ -29,6 +29,11 @@ test('connection form backfills readOnly when editing and defaults to off', () =
   assert.equal(hostPortConnectionInput('mysql', 3306, '', { passwordStorage: true, editing: { ...editing, settings: { ...editing.settings, readOnly: false } } }).readOnly, false)
   assert.equal('readOnly' in hostPortConnectionInput('mysql', 3306, '', { passwordStorage: true }), false)
 })
+test('new connections default to unset so AI stays read-only until SIT is picked', () => {
+  // 默认落最保守档：与 UAT/PVT 同为 AI 只读，AI 写入必须由用户显式选 SIT。
+  assert.equal(hostPortConnectionInput('mysql', 3306, '', { passwordStorage: true }).environment, 'unset')
+  assert.equal(hostPortConnectionInput('postgresql', 5432, '', { passwordStorage: false }).environment, 'unset')
+})
 test('stored settings retain readOnly so the edit form can backfill it', () => {
   assert.equal(normalizeLegacyStoredSettings({ ...input, password: '', readOnly: true }).readOnly, true)
   assert.equal('readOnly' in normalizeLegacyStoredSettings({ ...input, password: '' }), false)

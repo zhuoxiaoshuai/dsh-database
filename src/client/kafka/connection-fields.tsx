@@ -57,7 +57,7 @@ export const kafkaConnectionForm: ConnectionFormSource = {
     }
     return {
       name: '', dialect: 'kafka', brokers: [], tls: false, saslMechanism: 'none', username: '', password: '',
-      environment: 'sit', rememberPassword: passwordStorage !== false,
+      environment: 'unset', rememberPassword: passwordStorage !== false,
     }
   },
   showCredentials(input) {

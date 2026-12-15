@@ -174,14 +174,17 @@ test('DDL reconciliation rejects observed columns that do not match the approved
 
 test('AI connection import rejects metadata targets and credential fields before import', () => {
   const invalid = validateAiImportConnections([
-    { name: 'bad', dialect: 'mysql', host: 'metadata.google.internal', port: 3306, database: 'app', username: 'reader', environment: 'sit' },
-    { name: 'creds', dialect: 'mysql', host: 'db.test', port: 3306, database: 'app', username: 'reader', password: 'secret', environment: 'sit' },
+    { name: 'bad', dialect: 'mysql', host: 'metadata.google.internal', port: 3306, database: 'app', username: 'reader' },
+    { name: 'creds', dialect: 'mysql', host: 'db.test', port: 3306, database: 'app', username: 'reader', password: 'secret' },
+    { name: 'labelled', dialect: 'mysql', host: 'db.test', port: 3306, database: 'app', username: 'reader', environment: 'sit' },
   ])
   assert.equal(invalid.ok, false)
-  assert.equal(invalid.errors.length, 2)
+  assert.equal(invalid.errors.length, 3)
   assert.equal(invalid.errors[0].field, 'host')
   assert.equal(invalid.errors[1].field, 'password')
-  const valid = validateAiImportConnections([{ name: 'ok', dialect: 'mysql', host: 'db.test', port: 3306, database: 'app', username: 'reader', environment: 'sit' }])
+  // 环境标签是写权限闸门，AI 导入不能自带标签；连接登记后固定 unset。
+  assert.equal(invalid.errors[2].field, 'environment')
+  const valid = validateAiImportConnections([{ name: 'ok', dialect: 'mysql', host: 'db.test', port: 3306, database: 'app', username: 'reader' }])
   assert.equal(valid.ok, true)
 })
 

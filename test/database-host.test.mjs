@@ -277,17 +277,17 @@ test('AI import connections skips duplicates and does not accept passwords', asy
   assert.equal(records[0].events.some(event => event.kind === 'dispatched'), false)
 })
 
-test('AI import preserves the final environment and leaves Kafka defaults unset', async t => {
+test('AI import always registers connections as unset and refuses a caller-supplied environment', async t => {
   const { tools } = fixture(t)
   const imported = JSON.parse(await tools.get('database_import_connections').execute({
-    connections: [
-      { name: 'kafka-default', dialect: 'kafka', brokers: ['kafka.test:9092'] },
-      { name: 'kafka-uat', dialect: 'kafka', brokers: ['kafka-uat.test:9092'], environment: 'uat' },
-    ],
+    connections: [{ name: 'kafka-default', dialect: 'kafka', brokers: ['kafka.test:9092'] }],
   }, { agent: { session: { id: 'conversation-a' } } }))
   assert.equal(imported.created[0].environment, 'unset')
-  assert.equal(imported.created[1].environment, 'uat')
-  assert.match(imported.environmentNote, /1 条未指定 environment，保持 unset（只读）/)
+  const rejected = JSON.parse(await tools.get('database_import_connections').execute({
+    connections: [{ name: 'kafka-uat', dialect: 'kafka', brokers: ['kafka-uat.test:9092'], environment: 'uat' }],
+  }, { agent: { session: { id: 'conversation-a' } } }))
+  assert.equal(rejected.created.length, 0)
+  assert.equal(rejected.errors[0].field, 'environment')
 })
 
 test('workbench action persists visibleSchemas across snapshot reload', async t => {

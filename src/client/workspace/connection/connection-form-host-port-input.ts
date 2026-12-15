@@ -21,7 +21,7 @@ export function hostPortConnectionInput(
     oracleMode: 'service',
     username: '',
     password: '',
-    environment: 'sit',
+    environment: 'unset',
     rememberPassword: options.passwordStorage !== false,
     ...extras,
   }
