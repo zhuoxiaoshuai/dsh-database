@@ -91,10 +91,21 @@ test('readOnly lock leaves environment labels and normalization untouched', () =
     sit: 'SIT · AI 与人工均可读写',
     uat: 'UAT · AI 只读，人工可读写',
     pvt: 'PVT · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
-    unset: '未设置 · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
+    unset: '环境未标注 · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
   })
   assert.equal(normalizeEnvironment('dev'), 'sit')
   assert.equal(normalizeEnvironment('prod'), 'unset')
+})
+
+test('unset 的显示文案是中性的「环境未标注」，不冒充 PVT/UAT', () => {
+  // 未标注不等于 PVT，也不等于 UAT：文案只描述权限结果，不借用别的环境名。
+  assert.match(environmentLabel.unset, /^环境未标注/)
+  assert.doesNotMatch(environmentLabel.unset, /PVT|UAT/)
+  // 只换显示：权限判定仍与 PVT 同级，归一口径不动。
+  assert.equal(canManualWrite('unset'), canManualWrite('pvt'))
+  assert.equal(canAiWrite('unset'), canAiWrite('pvt'))
+  assert.equal(normalizeEnvironment('prod'), 'unset')
+  assert.equal(normalizeEnvironment('unknown'), 'unset')
 })
 
 test('environment select options render the shared labels instead of literals', () => {

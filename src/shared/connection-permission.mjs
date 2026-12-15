@@ -4,10 +4,14 @@ export const environmentLabel = {
   sit: 'SIT · AI 与人工均可读写',
   uat: 'UAT · AI 只读，人工可读写',
   pvt: 'PVT · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
-  unset: '未设置 · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
+  unset: '环境未标注 · AI 只读；人工 SQL 按账号权限，网格与结构维护只读',
 }
 
-/** 缺失或无法识别的环境保持未设置，不再静默回落到 UAT。生产环境已取消：存量 prod 降级为未设置。 */
+/**
+ * 缺失或无法识别的环境保持未设置，不再静默回落到 UAT。生产环境已取消：存量 prod 降级为未设置。
+ * 取消的原因是不再把生产库当可写环境——降级后 AI 只读、人工 SQL 按账号权限，不会被误判成可写。
+ * 「环境未标注」是中性状态，不等于 PVT/UAT，只用于显示区分。
+ */
 export function normalizeEnvironment(value) {
   const raw = String(value || '').toLowerCase()
   if (raw === 'sit' || raw === 'uat' || raw === 'pvt') return raw
