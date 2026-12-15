@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -14,6 +15,7 @@ import { createWorkspaceSync } from '../src/client/workspace/shell/workspace-syn
 import { updateExecutionDocument } from '../src/shared/execution-document.ts'
 import { historyItemsForConnection } from '../src/shared/execution.ts'
 import { draftSnapshotOf } from '../src/host/execution-draft-snapshot.ts'
+import { removeResultFiles } from '../src/host/result-file.ts'
 import { temporaryDirectory } from './helpers.mjs'
 
 /**
@@ -576,37 +578,96 @@ test('S-C6 删除会话 A｜panes/* 文件与页签内容不变（哈希一致�
   // 本用例不重复造 fs/cwd；该行为在 test/conversation-purge.test.mjs 里真跑。
 })
 
-test('S-C6b 删除会话时清理失败｜删除本身完成，storageDegraded=true，诊断能定位残留，残留不回写 AI 文档', t => {
-  // 对照实现：`src/host/execution-store.ts` 的 `purgeConversation` + `#persist`（sync 模式写失败即抛并置 storageDegraded）。
-  const root = temporaryDirectory(t, 'pane-purge-fail-')
+/** S-C6b 用的假宿主 fs：只实现 removeResultFiles 用到的方法，删除可注入失败。 */
+function fakeResultFs(files, options = {}) {
+  const target = path => ({ path: path.replace(/\/+$/, '') })
+  return {
+    async resolve(path, opts) {
+      const base = typeof opts?.cwd === 'string' ? opts.cwd.replace(/\/+$/, '') : undefined
+      return target(base ? `${base}/${path}` : path)
+    },
+    contains(parent, child) { return child.path.startsWith(`${parent.path}/`) || child.path === parent.path },
+    async listDir() { return [] },
+    async stat(item) { return files.has(item.path) ? { type: 'file' } : undefined },
+    async writeText() { return undefined },
+    async deleteFile(item) {
+      if (options.failDelete) { const error = new Error('EACCES: permission denied, unlink'); error.code = 'EACCES'; throw error }
+      files.delete(item.path)
+      return undefined
+    }
+  }
+}
+
+/** 造一个会话、其执行记录、以及落在会话工作区的结果文件；返回清理所需的入参。 */
+function conversationWithResultFile(t, { failDelete = false } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 's-c6b-'))
   const executions = new ExecutionStore(root)
-  const row = executions.create({ conversationId: 'conv-fail', operation: 'query' })
-  executions.complete(row.executionId, 'succeeded', 'ok', queryResult('f'))
-  const before = readFileSync(join(root, 'ai-executions.json'), 'utf8')
+  t.after(async () => { await executions.dispose(); rmSync(root, { recursive: true, force: true }) })
+  const row = executions.create({ conversationId: 'conv-c6b', connectionId: 'c1', operation: 'query' })
+  const cwd = '/cwd'
+  const csvPath = `${cwd}/.dsh/database-results/${row.executionId}.csv`
+  const files = new Map([[csvPath, 'id,note\n1,x\n']])
+  const fs = fakeResultFs(files, { failDelete })
+  return { root, executions, row, cwd, csvPath, files, fs, executionIds: executions.executionIds('conv-c6b') }
+}
 
-  // 真实 IO 故障注入：目录去掉写权限，原子写的临时文件必然 EACCES（不用 mock、不改实现）。
-  chmodSync(root, 0o555)
-  // 兜底恢复权限；临时目录已由 temporaryDirectory 的 after 清掉时不必再恢复。
-  t.after(() => { try { chmodSync(root, 0o755) } catch { /* 目录已清理 */ } })
-  let failure
-  try { executions.purgeConversation('conv-fail') } catch (error) { failure = error }
-  chmodSync(root, 0o755)
+/** `api-session/removed` 处理器原文：告警字段与降级标志都在这一段里。 */
+function removedHandler() {
+  const register = readFileSync(new URL('../src/host/register.ts', import.meta.url), 'utf8')
+  return register.slice(register.indexOf("ctx.on('api-session/removed'"), register.indexOf('const registered = new Map'))
+}
 
-  assert.ok(failure, '清理失败必须抛出，不能静默吞掉')
-  assert.match(String(failure.code ?? failure.message), /EACCES|EPERM|EROFS|ENOSPC/, `故障注入应命中写权限错误：${failure.code ?? failure.message}`)
-  assert.equal(executions.get(row.executionId), undefined, '删除本身完成：内存里的记录已经清掉')
-  assert.equal(executions.storageDegraded, true, '清理失败必须置 storageDegraded')
-  assert.equal(readFileSync(join(root, 'ai-executions.json'), 'utf8'), before, '残留是上一份完整文件，没有被写坏')
-  assert.equal(before.includes('conv-fail'), true, '残留按会话 id 可定位（文件里仍有该会话的记录）')
-  assert.equal(existsSync(join(root, 'workspace-workbench.json')), false, '残留不得回写 AI 文档')
+test('S-C6b-1 删除会话时结果文件清理失败｜删除本身完成（记录物理清掉，文件清理不抛）', async t => {
+  const { executions, row, cwd, files, fs, executionIds } = conversationWithResultFile(t, { failDelete: true })
+  const removed = executions.purgeConversation('conv-c6b')
+  const outcome = await removeResultFiles({ fs, cwd, conversationId: 'conv-c6b', executionIds })
 
-  // 诊断面：`src/host/connection-api.ts` 把 degraded 暴露到 snapshot。
-  assert.match(source('../src/host/connection-api.ts'), /executionHistory: \{ degraded: executions\.storageDegraded/, '清理降级必须有可见信号')
+  assert.equal(removed, 1, '删除本身必须完成：执行记录被物理删掉')
+  assert.equal(executions.get(row.executionId), undefined)
+  assert.equal(outcome.failed.length, 1, '删不掉的执行项汇总到 failed，供告警定位')
+  assert.equal(outcome.failed[0].executionId, row.executionId)
+  assert.equal(outcome.removed, 0)
+  assert.equal(files.has(`${cwd}/.dsh/database-results/${row.executionId}.csv`), true, '文件确实没被删掉（真发生了失败）')
+})
 
-  // 「诊断能定位残留」：清理失败的告警必须带上是哪个会话，否则残留只能靠翻文件找。
-  const register = source('../src/host/register.ts')
-  const removed = register.slice(register.indexOf("ctx.on('api-session/removed'"), register.indexOf('const registered = new Map'))
-  assert.match(removed, /console\.warn\([^)]*\$\{(?:id|conversationId)\}/, '清理失败告警必须带会话 id，否则无法按会话定位残留')
+test('S-C6b-2 删除会话时结果文件清理失败｜告警四字段齐（conversationId / executionId / path / reason）', async t => {
+  const { cwd, fs, executionIds, row } = conversationWithResultFile(t, { failDelete: true })
+  const outcome = await removeResultFiles({ fs, cwd, conversationId: 'conv-c6b', executionIds })
+  const [failure] = outcome.failed
+  assert.deepEqual(Object.keys(failure).sort(), ['conversationId', 'executionId', 'path', 'reason'], '失败项必须四字段齐')
+  assert.equal(failure.conversationId, 'conv-c6b')
+  assert.equal(failure.executionId, row.executionId)
+  assert.equal(failure.path, `.dsh/database-results/${row.executionId}.csv`)
+  assert.match(failure.reason, /EACCES/, 'reason 必须是真实失败原因')
+
+  const block = removedHandler()
+  assert.match(block, /console\.warn\(`\[database\] 会话 \$\{conversationId\} 结果文件清理失败/, '告警必须带 conversationId')
+  assert.match(block, /\$\{file\.executionId\}/, '告警必须带失败的 executionId')
+  assert.match(block, /\$\{file\.path\}/, '告警必须带结果文件路径 path')
+  assert.match(block, /\$\{file\.reason\}/, '告警必须带失败原因 reason')
+})
+
+test('S-C6b-3 删除会话时结果文件清理失败｜storageDegraded 仍为 false', async t => {
+  const { executions, cwd, fs, executionIds } = conversationWithResultFile(t, { failDelete: true })
+  const outcome = await removeResultFiles({ fs, cwd, executionIds })
+  assert.equal(outcome.failed.length, 1)
+
+  assert.equal(executions.storageDegraded, false, '结果文件属会话工作区，不计入插件自有存储')
+  const service = readFileSync(new URL('../src/host/connection-service.ts', import.meta.url), 'utf8')
+  assert.match(service, /get storageDegraded\(\): boolean \{ return this\.conversations\.storageDegraded \|\| this\.panes\.storageDegraded \|\| this\.aiDocuments\.storageDegraded \}/,
+    '降级标志只由会话布局、页签、会话 AI 文档三处或成，结果文件不进来')
+  assert.equal(/removeResultFiles[\s\S]{0,600}storageDegraded/.test(removedHandler()), false, '文件清理失败不得置 storageDegraded')
+})
+
+test('S-C6b-4 删除会话时结果文件清理失败｜残留不回写 AI 文档', async t => {
+  const { root, executions, row, cwd, csvPath, files, fs, executionIds } = conversationWithResultFile(t, { failDelete: true })
+  executions.purgeConversation('conv-c6b')
+  await removeResultFiles({ fs, cwd, executionIds })
+
+  assert.equal(files.get(csvPath), 'id,note\n1,x\n', '残留就是会话工作区里那份 CSV，内容一字不动')
+  assert.equal(existsSync(join(root, 'workspace-workbench.json')), false, '不得回写 AI 文档/布局')
+  assert.equal(existsSync(join(root, 'conversations')), false, '不得新建会话文档')
+  assert.equal(executions.get(row.executionId), undefined, 'AI 侧执行记录已删，没有把残留写回去')
 })
 
 test('S-C7 断开共享连接｜所有页签该连接 live=false，布局保留，提示「登录已断开」，不出现空白', t => {
