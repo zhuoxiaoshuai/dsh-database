@@ -126,7 +126,7 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
   const lastTabSaveAt = useRef(0)
   const [workbenchActiveTabId, setWorkbenchActiveTabId] = useState<string>()
   /** 本页签记录投影：草稿锚点与「文档已前进」标记。 */
-  const [paneInfo, setPaneInfo] = useState<{ draftBehind?: boolean; baseRevision?: number; documentRevision?: number }>()
+  const [paneInfo, setPaneInfo] = useState<{ draftBehind?: boolean; baseRevision?: number; documentRevision?: number; aiModified?: { revision: number } }>()
   /** folderId：从这个文件夹里发起新建连接（建好后自动归位）。 */
   const [form, setForm] = useState<{ editing?: Connection; folderId?: string }>()
   const [importOpen, setImportOpen] = useState(false)
@@ -215,7 +215,7 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
     const timer = window.setTimeout(() => setToast(undefined), 5000)
     return () => window.clearTimeout(timer)
   }, [toast])
-  const applySnapshot = useCallback((snapshot: { connections?: Connection[]; folders?: ConnectionFolder[]; passwordStorage?: boolean; lastActiveId?: string; revision?: number; structureRevision?: number; tabs?: PersistedWorkbenchTab[]; activeTabId?: string; pane?: { draftBehind?: boolean; draft?: PaneDraft; documentRevision?: number } }, mode: 'full' | 'merge', requestMutation = mutationRef.current) => {
+  const applySnapshot = useCallback((snapshot: { connections?: Connection[]; folders?: ConnectionFolder[]; passwordStorage?: boolean; lastActiveId?: string; revision?: number; structureRevision?: number; tabs?: PersistedWorkbenchTab[]; activeTabId?: string; pane?: { draftBehind?: boolean; draft?: PaneDraft; documentRevision?: number; aiModified?: { revision: number } } }, mode: 'full' | 'merge', requestMutation = mutationRef.current) => {
     if (requestMutation !== mutationRef.current) return
     if (typeof snapshot.revision === 'number' && snapshot.revision < revisionRef.current) return
     if (typeof snapshot.structureRevision === 'number' && snapshot.structureRevision < structureRevisionRef.current) return
@@ -253,7 +253,7 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
       setWorkbenchActiveTabId(typeof snapshot.activeTabId === 'string' ? snapshot.activeTabId : undefined)
     }
     // 页签草稿锚点：只有本页签记录里才有，用于「未同步」标记与冲突提示。
-    if (snapshot.pane) setPaneInfo({ draftBehind: !!snapshot.pane.draftBehind, baseRevision: snapshot.pane.draft?.baseRevision, documentRevision: snapshot.pane.documentRevision })
+    if (snapshot.pane) setPaneInfo({ draftBehind: !!snapshot.pane.draftBehind, baseRevision: snapshot.pane.draft?.baseRevision, documentRevision: snapshot.pane.documentRevision, ...(snapshot.pane.aiModified ? { aiModified: snapshot.pane.aiModified } : {}) })
   }, [advanceRevision, advanceStructureRevision])
   const updateConnection = useCallback((connection: Connection) => {
     setConnections(previous => previous.some(row => row.id === connection.id)
@@ -592,7 +592,7 @@ export function DatabaseWorkspace({ conversationId, paneId, visible, preview = f
       <span>{toast.text}</span>
       <button type="button" className="db-toast-close db-icon-button" aria-label="关闭提示" onClick={() => setToast(undefined)}><X size={14} /></button>
     </div>}
-    {connections.length ? <WorkbenchShell bridge={bridge} connection={active || connections[0]} connections={connections} folders={folders} tabs={workbenchTabs} activeTabId={workbenchActiveTabId} onSaveTabs={saveWorkbenchTabs} onPaneDraft={savePaneDraft} draftBehind={paneInfo?.draftBehind} draftBaseRevision={paneInfo?.baseRevision} documentRevision={paneInfo?.documentRevision} onArrange={arrange} onOpenBrowser={openInBrowser} onReturnDsh={returnToDsh} busyConnections={busy} onPick={pick} onAdd={folderId => setForm({ folderId })} onEdit={id => {
+    {connections.length ? <WorkbenchShell bridge={bridge} connection={active || connections[0]} connections={connections} folders={folders} tabs={workbenchTabs} activeTabId={workbenchActiveTabId} onSaveTabs={saveWorkbenchTabs} onPaneDraft={savePaneDraft} draftBehind={paneInfo?.draftBehind} draftBaseRevision={paneInfo?.baseRevision} documentRevision={paneInfo?.documentRevision} aiModified={paneInfo?.aiModified} onArrange={arrange} onOpenBrowser={openInBrowser} onReturnDsh={returnToDsh} busyConnections={busy} onPick={pick} onAdd={folderId => setForm({ folderId })} onEdit={id => {
       const target = connections.find(row => row.id === id) || active || connections[0]
       if (target) setForm({ editing: target })
     }} onCopy={command => { void copy(command) }} onConnect={id => {

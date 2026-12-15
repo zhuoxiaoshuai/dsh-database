@@ -251,6 +251,7 @@ export class ConnectionService {
       conversations: this.conversations,
       // 快照按会话回填 AI 文档：只读会话文件，不触发迁移、不回写工作区布局。
       conversationDocument: (conversationId: string) => this.aiDocuments.read(conversationId)?.aiDocument,
+      conversationPaneSeen: (conversationId: string) => this.aiDocuments.read(conversationId)?.paneSeen,
       get folders() { return facade.#folders },
       passwordStorage: this.store.passwordStorage,
       get revision() { return facade.#revision },
@@ -329,11 +330,20 @@ export class ConnectionService {
   get #lastActiveId() { return this.stateStore.lastActiveId }
   #projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql = true) { return this.stateStore.projectConnection(row, layout, records, includeSharedQuerySql) }
   #lastRun(id: string, document: ExecutionDocument, records: readonly ExecutionRecord[]) { return this.stateStore.lastRun(id, document, records) }
-  getExecutionDocument(id: string, generation?: unknown, conversationId?: string): ExecutionDocument {
-    return this.documents.read(id, generation, conversationId)
+  getExecutionDocument(id: string, generation?: unknown, conversationId?: string, paneId?: string): ExecutionDocument {
+    const document = this.documents.read(id, generation, conversationId)
+    // 带页签读会话文档时记水位：读到的版本就是它下一次写入的视线基线。
+    if (conversationId && paneId) this.aiDocuments.markSeen(conversationId, paneId, document.revision)
+    return document
   }
-  updateExecutionDocument(id: string, text: string, source: 'ai' | 'user' | 'system', expectedRevision?: number, generation?: unknown, context?: unknown, conversationId?: string): ExecutionDocument {
-    return this.documents.update(id, text, source, expectedRevision, generation, context, conversationId)
+  updateExecutionDocument(id: string, text: string, source: 'ai' | 'user' | 'system', expectedRevision?: number, generation?: unknown, context?: unknown, conversationId?: string, paneId?: string): ExecutionDocument {
+    const document = this.documents.update(id, text, source, expectedRevision, generation, context, conversationId)
+    // 页签写：推进该页签的水位；AI 写：登记到该会话所有页签，页签的视线仍停在旧版本。
+    if (conversationId) {
+      if (paneId) this.aiDocuments.markWritten(conversationId, paneId, document.revision)
+      else this.aiDocuments.markAiWritten(conversationId, document.revision)
+    }
+    return document
   }
   assertBrowserDocumentRequest(id: string, generation: unknown, revision: unknown, conversationId?: string): void {
     if (!isDocumentRevision(revision)) throw new Error('缺少有效文档修订，请刷新。')
@@ -341,7 +351,9 @@ export class ConnectionService {
     assertDocumentRevision(document, revision, 'AI Query 已变化，请刷新后再试。')
     if (this.#hasEntry(id) && typeof generation !== 'string') throw new Error('缺少连接代次，请刷新。')
   }
-  updateExecutionDocumentFromBrowser(id: string, input: Record<string, unknown>, conversationId?: string): ExecutionDocument {
+  updateExecutionDocumentFromBrowser(id: string, input: Record<string, unknown>, conversationId?: string, paneId?: string): ExecutionDocument {
+    // 页签写前必须已经读到当前版本：视线落后就是冲突，不能拿旧文本静默覆盖 AI 的写入。
+    if (conversationId && paneId) this.aiDocuments.assertSeen(conversationId, paneId, this.documents.read(id, input.generation, conversationId).revision)
     this.assertBrowserDocumentRequest(id, input.generation, input.revision, conversationId)
     if (typeof input.text !== 'string' || !['user', 'format'].includes(String(input.source ?? 'user'))) throw new Error('浏览器不能使用此文档更新来源。')
     const previous = this.getExecutionDocument(id, undefined, conversationId)
@@ -356,15 +368,16 @@ export class ConnectionService {
       const kind = validateBrowserFormat(this.getSharedQuery(id, conversationId), { sql: input.text }, previous.sourceId, input.revision as number, input.formatRange)
       source = kind === 'values' ? 'user' : 'system'
     } else if (input.formatRange !== undefined) throw new Error('选区只能用于格式化请求。')
-    return this.updateExecutionDocument(id, input.text, source, input.revision as number, input.generation, input.context, conversationId)
+    return this.updateExecutionDocument(id, input.text, source, input.revision as number, input.generation, input.context, conversationId, paneId)
   }
-  updateSharedQueryFromBrowser(id: string, input: Record<string, unknown>, conversationId?: string): SharedQuery {
+  updateSharedQueryFromBrowser(id: string, input: Record<string, unknown>, conversationId?: string, paneId?: string): SharedQuery {
     const update = parseBrowserQueryUpdate(input)
     const current = this.getSharedQuery(id, conversationId)
     // Old offline callers carry a revision without a live generation.
     if (this.#hasEntry(id)) this.assertBrowserDocumentRequest(id, input.generation, update.revision, conversationId)
+    if (conversationId && paneId) this.aiDocuments.assertSeen(conversationId, paneId, this.documents.read(id, input.generation, conversationId).revision)
     const kind = update.source === 'format' ? validateBrowserFormat(current, update.patch, this.getExecutionDocument(id, undefined, conversationId).sourceId, update.revision, update.formatRange) : undefined
-    return this.updateSharedQuery(id, update.patch, update.source === 'format' && kind !== 'values' ? 'system' : 'user', update.revision, conversationId)
+    return this.updateSharedQuery(id, update.patch, update.source === 'format' && kind !== 'values' ? 'system' : 'user', update.revision, conversationId, paneId)
   }
   patchExecutionDocumentContext(id: string, context: string | Record<string, unknown>, generation?: unknown, expectedRevision?: number, conversationId?: string): ExecutionDocument {
     return this.documents.context(id, typeof context === 'string' ? { database: context } : context, expectedRevision, generation, conversationId)
@@ -388,10 +401,10 @@ export class ConnectionService {
       ...(snapshot ? { draftSnapshot: snapshot } : {}),
       ...(conversationId ? { conversationId } : {}) })
   }
-  updateSharedQuery(id: string, patch: Partial<SharedQuery>, source: QueryEditSource, revision?: number, conversationId?: string): SharedQuery {
+  updateSharedQuery(id: string, patch: Partial<SharedQuery>, source: QueryEditSource, revision?: number, conversationId?: string, paneId?: string): SharedQuery {
     const previous = this.getExecutionDocument(id, undefined, conversationId)
     this.updateExecutionDocument(id, patch.sql ?? previous.text, source === 'format' ? 'system' : source, revision, undefined,
-      patch.schema === undefined ? undefined : { schema: patch.schema }, conversationId)
+      patch.schema === undefined ? undefined : { schema: patch.schema }, conversationId, paneId)
     return this.getSharedQuery(id, conversationId)
   }
   async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; draftSnapshot?: DraftSnapshot; conversationId?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {

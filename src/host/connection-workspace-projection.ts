@@ -24,6 +24,8 @@ export interface ConnectionWorkspaceHost {
   conversations: { save(layout: ConversationLayout, ids: Set<string>): void; peekLastActiveId?(): string | undefined }
   /** L2 会话文档（只读）：快照按 conversationId 回填 aiDocument，不回写工作区布局。 */
   conversationDocument?(conversationId: string): ExecutionDocument | undefined
+  /** L2 会话文档的页签水位（只读）：判断「本会话最后一次写入是否仍是当前版本」。 */
+  conversationPaneSeen?(conversationId: string): Record<string, { seenRevision: number; lastWriteRevision: number }> | undefined
   folders: ConnectionFolder[]
   passwordStorage: boolean
   revision: number
@@ -71,7 +73,7 @@ export class ConnectionWorkspaceProjection {
         : (layout.lastActiveId && rows.has(layout.lastActiveId) ? layout.lastActiveId : undefined),
       ...(pane ? (pane.queryTabs.length ? { tabs: pane.queryTabs } : {}) : (layout.tabs?.length ? { tabs: layout.tabs } : {})),
       ...(pane ? (pane.activeTabId ? { activeTabId: pane.activeTabId } : {}) : (layout.activeTabId ? { activeTabId: layout.activeTabId } : {})),
-      ...(pane ? { pane: paneSummary(pane, layout, scopedDocument) } : {}),
+      ...(pane ? { pane: paneSummary(pane, layout, scopedDocument, conversationId ? this.host.conversationPaneSeen?.(conversationId) : undefined) } : {}),
       passwordStorage: this.host.passwordStorage,
       revision: this.host.revision,
       structureRevision: this.host.structureRevision,
@@ -192,15 +194,21 @@ export class ConnectionWorkspaceProjection {
  * 页签摘要：草稿锚点 + 是否落后于会话文档（O3 的分层在页签侧只做「不互相覆盖」的最小保护）。
  * 回写文档仍走原路径，这里只回答「本页签草稿基于哪一版、文档是不是已经往前走了」。
  * 带会话 id 的快照按会话文档算，不带时仍是工作区布局里的那份。
+ *
+ * `aiModified` 是「AI 已修改〈页签名〉，当前第 N 版」的数据面：草稿落后，且本会话最后一次写入
+ * （所有登记页签的最大 `lastWriteRevision`）仍是当前版本时才给；写入被别的会话/页签覆盖后自动消失。
  */
-function paneSummary(pane: PaneRecord, layout: ConversationLayout, scoped?: ExecutionDocument): { paneId: string; draft?: PaneRecord['draft']; draftBehind?: boolean; documentRevision?: number } {
+function paneSummary(pane: PaneRecord, layout: ConversationLayout, scoped?: ExecutionDocument, paneSeen?: Record<string, { seenRevision: number; lastWriteRevision: number }>): { paneId: string; draft?: PaneRecord['draft']; draftBehind?: boolean; documentRevision?: number; aiModified?: { revision: number } } {
   const document = scoped ?? (pane.connectionId ? layout.workbenches[pane.connectionId]?.aiDocument : undefined)
   const documentRevision = document && typeof document.revision === 'number' ? document.revision : undefined
+  const behind = !!pane.draft && documentRevision !== undefined && documentRevision > pane.draft.baseRevision
+  const lastWrite = Object.values(paneSeen || {}).reduce((top, entry) => Math.max(top, entry.lastWriteRevision), 0)
   return {
     paneId: pane.paneId,
     ...(pane.draft ? { draft: pane.draft } : {}),
     ...(documentRevision === undefined ? {} : { documentRevision }),
-    ...(pane.draft && documentRevision !== undefined ? { draftBehind: documentRevision > pane.draft.baseRevision } : {}),
+    ...(pane.draft && documentRevision !== undefined ? { draftBehind: behind } : {}),
+    ...(behind && documentRevision !== undefined && lastWrite === documentRevision ? { aiModified: { revision: documentRevision } } : {}),
   }
 }
 

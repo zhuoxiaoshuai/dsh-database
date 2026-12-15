@@ -48,7 +48,7 @@ import { aiEntryNotice, disconnectedNotice } from './pane-notices.ts'
 
 export function WorkbenchShell({
   bridge, connection, connections, folders, busyConnections, onPick, onAdd, onEdit, onCopy, onConnect, onCancelConnect, onRecovery, onDisconnect, onDelete, onDeleteMany, onUnavailable, onWorkbench, onVisibleSchemas, onArrange, onOpenBrowser, onReturnDsh,
-  tabs: persistedTabs, activeTabId: persistedActiveTabId, onSaveTabs, onPaneDraft, draftBehind, draftBaseRevision, documentRevision,
+  tabs: persistedTabs, activeTabId: persistedActiveTabId, onSaveTabs, onPaneDraft, draftBehind, draftBaseRevision, documentRevision, aiModified,
 }: {
   bridge: WorkspaceBridge
   connection: Connection
@@ -85,6 +85,8 @@ export function WorkbenchShell({
   draftBehind?: boolean
   draftBaseRevision?: number
   documentRevision?: number
+  /** AI 刚改过本页签的会话文档，且这次写入仍是当前版本：标题带版本号并可跳到 AI。 */
+  aiModified?: { revision: number }
 }) {
   const gestureTarget = useRef<string>()
   const [search, setSearch] = useState('')
@@ -582,7 +584,11 @@ export function WorkbenchShell({
           已绑定查询《{foreignBinding.title}》，条目属于「{foreignBinding.owner}」。保存会在当前目标连接下新建条目，原条目保持不变。
         </div>}
         {draftBehind && <div className="db-info-note" role="status">
-          AI 文档已更新到 r{documentRevision}，本页签草稿基于 r{draftBaseRevision}。执行使用本页签草稿，不会自动覆盖会话文档。
+          {aiModified
+            ? <>AI 已修改〈{connection.name}〉，当前第 {aiModified.revision} 版。
+              <button type="button" className="db-text-button" onClick={() => workbenchTabs.setActive(aiTabId(connection.id))}>查看 AI 修改</button>
+            </>
+            : <>AI 文档已更新到 r{documentRevision}，本页签草稿基于 r{draftBaseRevision}。执行使用本页签草稿，不会自动覆盖会话文档。</>}
         </div>}
         <RetainedWorkspaces scope={visibleScope} connectionId={visibleScope} knownIds={connections.map(row=>row.id)} mounted={[contextKey]} render={key=>{
           const existing = contexts.current.get(key)

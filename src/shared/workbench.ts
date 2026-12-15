@@ -279,7 +279,7 @@ export interface DatabaseWorkspaceSnapshot {
   tabs?: PersistedWorkbenchTab[]
   activeTabId?: string
   /** 当前 paneId 的页签记录投影：布局已按页签隔离，草稿锚点供未同步标记使用。 */
-  pane?: { paneId: string; draft?: PaneDraft; draftBehind?: boolean; documentRevision?: number }
+  pane?: { paneId: string; draft?: PaneDraft; draftBehind?: boolean; documentRevision?: number; aiModified?: { revision: number } }
   passwordStorage: boolean
   revision?: number
   structureRevision?: number

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 
 import { closeFallbackId, mergeDefaultTabs } from '../src/client/workspace/source/navigation-policy.ts'
 import { PaneClosedError, PaneStore, legacyPaneId, paneFileName } from '../src/host/pane-store.ts'
+import { ConversationAiStore, conversationFileName } from '../src/host/conversation-ai-store.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 import { ConnectionWorkspaceProjection } from '../src/host/connection-workspace-projection.ts'
 import { ConversationWorkbenchStore } from '../src/host/conversation-workbench-store.ts'
@@ -1224,7 +1225,7 @@ test('S-A4 AI 改写文档而页签 1 有未同步草稿｜草稿保留，显示
   assert.match(source('../src/client/workspace/shell/workbench-shell.tsx'), /draftBehind \? ' •' : ''/)
 })
 
-test('S-A5 页签在会话 A 有草稿，切到 B 后执行｜草稿保留并提示来自 A（提示只在内存，重载后显示「草稿可能未同步」）；记录落 B；不回写 B 的文档；布局不变', async t => {
+test('S-A5 页签在会话 A 有草稿，切到 B 后执行｜草稿保留（不绑会话）；记录落 B；不回写 B 的文档；布局不变', async t => {
   const calls = captureFetch(t)
   const bridgeB = connectionBridge('conv-B', {}, false, false, 'pane-1')
   await bridgeB.saveWorkbenchTabs({ tabs: [tab('sql:1')] })
@@ -1236,10 +1237,162 @@ test('S-A5 页签在会话 A 有草稿，切到 B 后执行｜草稿保留并提
   projection.savePaneDraft('pane-1', { text: 'select A draft', revision: 2, baseRevision: 2, connectionGeneration: 'g-1' })
   const before = paneFileText(panesDir, 'pane-1')
   // 会话切换不改页签记录（记录里没有会话键）。
+  assert.equal('conversationId' in paneFile(panesDir, 'pane-1'), false, '页签记录不存会话键')
   assert.equal(paneFileText(panesDir, 'pane-1'), before)
   assert.equal(projection.snapshot(true, 'pane-1').pane.draft.text, 'select A draft', '草稿保留')
   assert.equal(layout.workbenches.c1.aiDocument.text, 'select B doc', '不回写会话文档')
 
-  assert.fail('未实现：跨会话来源提示不存在——「草稿来自会话 A」「草稿可能未同步」在 src/client 内命中 0 次；'
-    + 'PaneDraft 只带 revision/baseRevision/connectionGeneration，没有会话归属，实现上无法说出草稿来自哪个会话')
+  // 「草稿来自会话 A」不存在了：口径是页签不绑会话，改由会话文档侧记页签水位。
+  const store = source('../src/host/conversation-ai-store.ts')
+  assert.match(store, /export type PaneSeen = \{ seenRevision: number; lastWriteRevision: number \}/, '水位按页签存在会话文档里，不进 PaneDraft')
+  const shared = source('../src/shared/workbench.ts')
+  const draft = shared.slice(shared.indexOf('export interface PaneDraft'), shared.indexOf('export interface DatabaseWorkspaceSnapshot'))
+  assert.equal(/conversationId|sessionId|paneSeen/.test(draft), false, 'PaneDraft 只有正文/修订/基线/代次，不带会话归属')
+})
+
+/**
+ * 会话文档夹具：真实 `ConversationAiStore` + 真实 `PaneStore`，投影按会话回填文档与水水位。
+ * 与 `workspaceFixture` 的区别只在「会话文档从 conversations/<hash>.json 读」，其余同为真实落盘。
+ */
+function conversationFixture(t) {
+  const root = temporaryDirectory(t, 'pane-conversation-')
+  const store = new PaneStore(root)
+  const ai = new ConversationAiStore(root)
+  const layout = { workbenches: { c1: { schema: 'app' } } }
+  const rows = new Map([['c1', { id: 'c1', live: true }]])
+  const projection = new ConnectionWorkspaceProjection({
+    closed: () => false,
+    ensure: () => rows,
+    layout: () => layout,
+    bump: () => {},
+    panes: store,
+    entry: () => undefined,
+    liveConnection: id => (rows.get(id)?.live ? { id, live: true } : undefined),
+    project: row => ({ id: row.id, name: `连接 ${row.id}`, dialect: 'mysql', database: 'db', version: '8.0', environment: 'sit', live: !!row.live, workbench: {} }),
+    conversations: { save() {} },
+    conversationDocument: conversationId => ai.read(conversationId)?.aiDocument,
+    conversationPaneSeen: conversationId => ai.read(conversationId)?.paneSeen,
+    folders: [],
+    passwordStorage: false,
+    revision: 1,
+    structureRevision: 1,
+    getLastActiveId: () => undefined,
+    commit: () => {},
+  })
+  return { root, store, ai, layout, rows, projection }
+}
+
+const conversationDocument = (text, revision) => ({ sourceId: 'mysql', text, context: { schema: 'app' }, revision, controller: 'user' })
+
+test('S-A5-1 双会话并发写同一份会话文档｜落后视线判冲突，重读后可写，先写的内容不被静默覆盖', t => {
+  const root = temporaryDirectory(t, 'pane-s-a5-1-')
+  const ai = new ConversationAiStore(root)
+  ai.writeDocument('conv-1', conversationDocument('select 1', 1))
+  // 两个窗口（同一会话的两个页签）都读到第 1 版。
+  ai.markSeen('conv-1', 'pane-A', 1)
+  ai.markSeen('conv-1', 'pane-B', 1)
+
+  // A 先写：推进到第 2 版。
+  ai.assertSeen('conv-1', 'pane-A', 1)
+  ai.writeDocument('conv-1', conversationDocument('select A', 2))
+  ai.markWritten('conv-1', 'pane-A', 2)
+
+  // B 的视线还停在第 1 版：写前校验必须冲突，不能拿旧视线覆盖 A。
+  assert.throws(() => ai.assertSeen('conv-1', 'pane-B', 2), /第 2 版/)
+  assert.equal(ai.read('conv-1').aiDocument.text, 'select A', '冲突时 A 的写入没被覆盖')
+
+  // B 重新读一遍再写：两条更新都在，没有丢。
+  ai.markSeen('conv-1', 'pane-B', 2)
+  ai.assertSeen('conv-1', 'pane-B', 2)
+  ai.writeDocument('conv-1', conversationDocument('select B', 3))
+  ai.markWritten('conv-1', 'pane-B', 3)
+  const record = ai.read('conv-1')
+  assert.equal(record.aiDocument.revision, 3)
+  assert.equal(record.aiDocument.text, 'select B')
+  assert.equal(record.paneSeen['pane-A'].lastWriteRevision, 2, 'A 的写入水位保留')
+  assert.equal(record.paneSeen['pane-B'].seenRevision, 3)
+})
+
+test('S-A5-2 脏草稿切会话｜PaneDraft 不带会话字段，切会话只写会话文档，不重写页签记录', t => {
+  const root = temporaryDirectory(t, 'pane-s-a5-2-')
+  const store = new PaneStore(root)
+  store.ensure('pane-1')
+  store.update('pane-1', { connectionId: 'c1', draft: { text: 'select dirty', revision: 4, baseRevision: 3, connectionGeneration: 'g' } })
+  const path = join(root, 'panes', paneFileName('pane-1'))
+  const before = readFileSync(path, 'utf8')
+  assert.deepEqual(Object.keys(JSON.parse(before).draft).sort(), ['baseRevision', 'connectionGeneration', 'revision', 'text'], '草稿只有四项，没有会话键')
+
+  // 切会话：会话文档与水位写在 conversations/<hash>.json，页签记录一字不动。
+  const ai = new ConversationAiStore(root)
+  ai.writeDocument('conv-B', conversationDocument('select B', 9))
+  ai.markSeen('conv-B', 'pane-1', 9)
+  assert.equal(readFileSync(path, 'utf8'), before, '切会话不重写页签记录：草稿正文与锚点都不变')
+  assert.equal(store.read('pane-1').draft.text, 'select dirty')
+  assert.equal(existsSync(join(root, 'conversations', conversationFileName('conv-B'))), true)
+})
+
+test('S-A5-3 删除会话（purge）｜只删会话文档，页签草稿还在，「AI 已修改」提示消失', t => {
+  const { root, store, ai, projection } = conversationFixture(t)
+  ai.writeDocument('conv-1', conversationDocument('select ai', 5))
+  store.ensure('pane-1')
+  store.update('pane-1', { connectionId: 'c1', draft: { text: 'select mine', revision: 5, baseRevision: 4, connectionGeneration: 'g' } })
+  ai.markSeen('conv-1', 'pane-1', 4)
+  ai.markAiWritten('conv-1', 5)
+  assert.deepEqual(projection.snapshot(true, 'pane-1', 'conv-1').pane.aiModified, { revision: 5 })
+
+  assert.equal(ai.remove('conv-1'), true, 'purge 删掉会话文档')
+  const after = projection.snapshot(true, 'pane-1', 'conv-1').pane
+  assert.equal(after.aiModified, undefined, '提示随会话文档消失')
+  assert.equal(after.draft.text, 'select mine', '草稿还在')
+  assert.equal(readFileSync(join(root, 'panes', paneFileName('pane-1')), 'utf8').includes('select mine'), true, '页签文件没被清')
+
+  // 实现路径：purgeConversation 只删会话文件与执行记录，不碰页签草稿。
+  const service = source('../src/host/connection-service.ts')
+  const purge = service.slice(service.indexOf('purgeConversation('), service.indexOf('executionIdsFor'))
+  assert.equal(/panes\.|closePane|savePaneDraft/.test(purge), false, 'purge 不得清草稿')
+})
+
+test('S-A5-4 关闭页签｜提示不再指向它：页签记录被删，重开是空记录，没有 AI 修改指针', t => {
+  const { root, store, ai, projection } = conversationFixture(t)
+  ai.writeDocument('conv-1', conversationDocument('select ai', 5))
+  store.ensure('pane-1')
+  store.update('pane-1', { connectionId: 'c1', draft: { text: 'select mine', revision: 5, baseRevision: 4, connectionGeneration: 'g' } })
+  ai.markSeen('conv-1', 'pane-1', 4)
+  ai.markAiWritten('conv-1', 5)
+  assert.deepEqual(projection.snapshot(true, 'pane-1', 'conv-1').pane.aiModified, { revision: 5 })
+
+  projection.closePane('pane-1')
+  assert.equal(paneFiles(root).includes(paneFileName('pane-1')), false, '关闭即删记录（留墓碑拒绝晚到写）')
+  const reopened = projection.snapshot(true, 'pane-1', 'conv-1').pane
+  assert.equal(reopened.draft, undefined, '重开是空记录，不复活草稿')
+  assert.equal(reopened.aiModified, undefined, '没有草稿就不出「AI 已修改」提示，不指向已关闭页签')
+  // 会话文档里的水位还在（purge 才清会话文档），但没有任何页签投影引用它。
+  assert.equal(ai.read('conv-1').paneSeen['pane-1'].lastWriteRevision, 5)
+})
+
+test('S-A5-5 AI 写入｜提示命中「AI 已修改〈页签名〉，当前第 N 版」，最后写入不再是当前版本即收起', t => {
+  const { store, ai, projection } = conversationFixture(t)
+  ai.writeDocument('conv-1', conversationDocument('select base', 4))
+  store.ensure('pane-1')
+  store.update('pane-1', { connectionId: 'c1', draft: { text: 'select mine', revision: 4, baseRevision: 4, connectionGeneration: 'g' } })
+  ai.markSeen('conv-1', 'pane-1', 4)
+  ai.markWritten('conv-1', 'pane-1', 4)
+  assert.equal(projection.snapshot(true, 'pane-1', 'conv-1').pane.aiModified, undefined, '没落后就没有提示')
+
+  // AI 写第 5 版：草稿落后，且本会话最后一次写入仍是当前版本 → 命中。
+  ai.writeDocument('conv-1', conversationDocument('select ai', 5))
+  ai.markAiWritten('conv-1', 5)
+  const pane = projection.snapshot(true, 'pane-1', 'conv-1').pane
+  assert.equal(pane.documentRevision, 5)
+  assert.equal(pane.draftBehind, true)
+  assert.deepEqual(pane.aiModified, { revision: 5 })
+
+  // 文档被非文本路径推到第 6 版（上下文/控制权变更同样 +1）：最后一次写入不再是当前版本 → 提示收起。
+  ai.writeDocument('conv-1', { ...conversationDocument('select ai', 6), context: { schema: 'other' } })
+  assert.equal(projection.snapshot(true, 'pane-1', 'conv-1').pane.aiModified, undefined)
+
+  // 文案与跳转：面板用页签名 + 版本号，按钮切到该连接的 AI 页签。
+  const shell = source('../src/client/workspace/shell/workbench-shell.tsx')
+  assert.match(shell, /AI 已修改〈\{connection\.name\}〉，当前第 \{aiModified\.revision\} 版/)
+  assert.match(shell, /workbenchTabs\.setActive\(aiTabId\(connection\.id\)\)/, '提示必须能跳到 AI')
 })

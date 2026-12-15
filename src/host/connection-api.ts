@@ -189,12 +189,12 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       },
       'execution-document-get': async input => {
         const id = requireId(input)
-        if (id !== undefined) send(200, { document: service.getExecutionDocument(id, input.generation, conversation) })
+        if (id !== undefined) send(200, { document: service.getExecutionDocument(id, input.generation, conversation, paneId) })
       },
       'execution-document-update': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        const document = service.updateExecutionDocumentFromBrowser(id, input, conversation)
+        const document = service.updateExecutionDocumentFromBrowser(id, input, conversation, paneId)
         send(200, { document, ...(input.source === 'format' ? { sharedQuery: service.getSharedQuery(id, conversation) } : {}) })
       },
       'execution-document-context': async input => {
@@ -220,7 +220,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'shared-query-update': async input => {
         const id = requireId(input)
         if (id === undefined) return
-        send(200, { sharedQuery: service.updateSharedQueryFromBrowser(id, input, conversation) })
+        send(200, { sharedQuery: service.updateSharedQueryFromBrowser(id, input, conversation, paneId) })
       },
       'shared-query-control': async input => {
         const id = requireId(input)
