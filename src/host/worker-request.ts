@@ -129,7 +129,12 @@ export async function dispatchWorkerRequest(host: WorkerRequestHost, request: Wo
         // 同步驱动没有协作取消：终止载体是唯一能证明停止的方式，只读请求无副作用。
         if (shouldTerminateCarrier(entry)) {
           terminateCarrier()
-          finish(Object.assign(fail('读取已取消。', CONNECTION_ERROR_CODES.cancelled), { effect: 'none', phase: 'check' }))
+          // 已经 postMessage 的写入无法证明没执行：终止载体后只能按结果未知上报。
+          const unknownWrite = authorized?.kind === 'write' && dispatchedAt !== undefined
+          finish(Object.assign(fail('读取已取消。', CONNECTION_ERROR_CODES.cancelled), {
+            effect: unknownWrite ? 'unknown' : 'none',
+            phase: unknownWrite ? 'receipt' : 'check',
+          }))
           return
         }
         // 只读且请求级资源不预隔离：若 worker 侧判定需要清理回执会带 cleanupPending 回来补隔离。
@@ -156,18 +161,26 @@ export async function dispatchWorkerRequest(host: WorkerRequestHost, request: Wo
       }
       const timeout = () => {
         const deadline = hostDeadlineFor(action)
+        const write = authorized?.kind === 'write'
+        // 只有真的没 postMessage（dispatchedAt 为空）才能证明未派发：
+        // SQLite 这类同步驱动的写入一旦发出，超时终止载体也无法证明没生效。
+        const unknownWrite = write && dispatchedAt !== undefined
+        const writeTimeoutMessage = `写入超过 ${Math.round(deadline / 1000)} 秒，结果未知，请核验，勿重复提交。`
         // 同步驱动无法线程内打断：超时即终止载体，只读请求没有副作用，按 none/check 上报。
         if (shouldTerminateCarrier(entry)) {
           terminateCarrier()
-          finish(Object.assign(new Error(authorized?.kind === 'write' ? `写入超过 ${Math.round(deadline / 1000)} 秒，结果未知，请核验，勿重复提交。` : hostTimeoutMessage(action, deadline)),
-            { stage:'execution', connectionId:id, generation, effect:'none', phase:'check' }))
+          finish(Object.assign(new Error(write ? writeTimeoutMessage : hostTimeoutMessage(action, deadline)),
+            {
+              stage:'execution', connectionId:id, generation,
+              effect: unknownWrite ? 'unknown' : 'none', phase: unknownWrite ? 'receipt' : 'check',
+            }))
           return
         }
         // 同 cancel：只读且请求级资源不预隔离，等 worker 回执决定是否补隔离。
         const pending = redisInterruption.sharedRead || isRequestScopedReadOnly(action, input, readOnly) ? undefined : quarantineCancellation()
         // 只读请求超时没有副作用：按 none/check 上报，避免后台统计被当成「结果未知」事故。
-        const safeEffect = readOnly || redisInterruption.sharedRead
-        finish(Object.assign(new Error(authorized?.kind === 'write' ? `写入超过 ${Math.round(deadline / 1000)} 秒，结果未知，请核验，勿重复提交。` : hostTimeoutMessage(action, deadline)),
+        const safeEffect = (readOnly || redisInterruption.sharedRead) && !unknownWrite
+        finish(Object.assign(new Error(write ? writeTimeoutMessage : hostTimeoutMessage(action, deadline)),
           { stage:'execution', connectionId:id, generation, effect: safeEffect ? 'none' : 'unknown', phase: safeEffect ? 'check' : 'receipt', ...(pending ? {cleanup:pending} : {}) }))
         try { entry.worker.postMessage({ cancel: true, requestId, connectionId: id }) } catch { /* already closed */ }
       }
