@@ -145,6 +145,7 @@
     "@types/node": "24.13.4",
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
+    "dsh-plugin-kit": "file:vendor/dsh-plugin-kit-0.4.0.tgz",
     "esbuild": "0.28.2",
     "playwright": "1.63.0",
     "react": "18.3.1",

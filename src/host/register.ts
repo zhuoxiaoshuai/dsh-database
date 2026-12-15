@@ -5,6 +5,7 @@ import { connectionApi } from './connection-api.ts'
 import { ExecutionStore } from './execution-store.ts'
 import { hostModules } from './data-sources/modules.ts'
 import type { RedactionRule } from './ai-redaction.ts'
+import type { Connection } from '../shared/workbench.ts'
 
 interface SessionRegistry { get(id: string): unknown }
 interface DatabaseHostContext {
@@ -15,7 +16,16 @@ interface DatabaseHostContext {
   on: unknown
 }
 
-export interface DatabaseRegistration { available: boolean; error?: string; storageDegraded(): boolean; dispose(): Promise<void> }
+export interface DatabaseRegistration {
+  available: boolean
+  error?: string
+  /** 本次实际注册的工具名（按注册顺序去重）：工作集按这份清单核对实例与参数。 */
+  tools: readonly string[]
+  /** 已保存连接，供工作集列目标；读取失败按空清单处理，不影响插件启动。 */
+  connections(): readonly Connection[]
+  storageDegraded(): boolean
+  dispose(): Promise<void>
+}
 
 /** 工作台 HTTP 用对话身份做布局分桶；认证已由 connection.admit 完成。Host sessions.get 只返回已挂活会话，侧栏冷会话也会带合法 conversationId。 */
 export function conversationOwnerId(id: string): boolean {
@@ -27,7 +37,7 @@ export function tryRegisterDatabase(rawContext: Context, workerUrl: URL): Databa
     return registerDatabase(rawContext, workerUrl)
   } catch (error) {
     console.warn('[database] 数据库模块未能启动。', error)
-    return { available: false, error: error instanceof Error ? error.message : '注册失败', storageDegraded: () => false, async dispose() {} }
+    return { available: false, error: error instanceof Error ? error.message : '注册失败', tools: [], connections: () => [], storageDegraded: () => false, async dispose() {} }
   }
 }
 
@@ -42,6 +52,8 @@ export function registerDatabase(rawContext: Context, workerUrl: URL, options?: 
   const service = new ConnectionService(conversationOwnerId, undefined, workerUrl, undefined, executions)
   let stopApi: () => Promise<void> | void = () => {}
   let stopRemoved = () => {}
+  // 工具名在注册时现取，工作集声明不必再维护一份手抄清单。
+  const toolNames: string[] = []
   try {
     stopApi = ctx.webServer.register({
       kind: 'exact',
@@ -60,13 +72,18 @@ export function registerDatabase(rawContext: Context, workerUrl: URL, options?: 
     })
     stopRemoved = (ctx.on as Function)('api-session/removed', (id: string) => { void service.releaseOwner(id) }) as () => void
     const registered = new Map<string, unknown>()
+    const toolHost = { tools: { register(tool: unknown) {
+      const name = (tool as { name?: unknown } | null)?.name
+      if (typeof name === 'string' && name && !toolNames.includes(name)) toolNames.push(name)
+      ctx.tools.register(tool)
+    } } }
     for (const id of hostModules.ids()) {
       const ai = hostModules.get(id).ai
       const previous = registered.get(ai.key)
       if (previous && previous !== ai.register) throw new Error(`AI 工具组重复且实现不一致：${ai.key}`)
       if (previous) continue
       registered.set(ai.key, ai.register)
-      ai.register(ctx, service, executions, liveOwner, options?.rules || [])
+      ai.register(toolHost, service, executions, liveOwner, options?.rules || [])
     }
   } catch (error) {
     stopRemoved()
@@ -75,6 +92,10 @@ export function registerDatabase(rawContext: Context, workerUrl: URL, options?: 
   }
   return {
     available: true,
+    tools: toolNames,
+    connections: () => {
+      try { return service.saved() } catch { return [] }
+    },
     storageDegraded: () => executions.storageDegraded || service.storageDegraded,
     async dispose() {
       stopRemoved()
