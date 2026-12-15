@@ -38,6 +38,18 @@ export function extractExplainSql(sql) {
 
 const clean = sql => String(sql || '').trim().replace(/;\s*$/, '')
 
+const WRITE_CTE = new Set(['insert', 'update', 'delete', 'merge', 'replace'])
+
+/** `SELECT ... INTO <表>` 会建表并写入数据，解析器仍标成 select，必须按写处理。 */
+function selectInto(node) {
+  return node?.into?.type === 'into' && String(node.into.expr || '').trim() !== ''
+}
+
+/** 顶层 WITH 里的数据修改 CTE（INSERT/UPDATE/DELETE）同样不是只读。 */
+function dataModifyingCte(node) {
+  return (node?.with || []).some(cte => WRITE_CTE.has(String(cte?.stmt?.type || '').toLowerCase()))
+}
+
 /** 收集 FROM 里出现的基础表；CTE 名不算目标表，与 MySQL 策略同口径。 */
 function collectTables(node, tables, inherited = new Set()) {
   if (!node || typeof node !== 'object') return
@@ -50,8 +62,8 @@ function collectTables(node, tables, inherited = new Set()) {
   for (const from of node.from || []) {
     if (from?.table && (from.db || !scope.has(String(from.table)))) tables.add(String(from.table))
   }
+  // CTE 体与 FROM 里的子查询都要进去收表：否则表锁与只读判定对 WITH、派生表里的基表完全失效。
   for (const [key, value] of Object.entries(node)) {
-    if (key === 'from' || key === 'with') continue
     if (value && typeof value === 'object') collectTables(value, tables, scope)
   }
 }
@@ -73,6 +85,7 @@ export async function authorize(sql, schema) {
   if (!root?.type) return unverifiedStatement(text)
   const tables = new Set(), references = [], aliases = new Set()
   if (root.type === 'select') {
+    if (selectInto(root) || dataModifyingCte(root)) return unverifiedStatement(text)
     collectTables(root, tables)
     return { kind: 'select', tables: [...tables].filter(Boolean), references, aliases, sql: text }
   }

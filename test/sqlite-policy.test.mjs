@@ -45,6 +45,20 @@ test('should classify DML as write and extract write targets when rows are modif
   assert.deepEqual(cte.targets, [{ schema: 'main', name: 'books' }])
 })
 
+test('should list referenced tables so table locks can match reads and writes', async () => {
+  const read = await authorize('SELECT b.id FROM "books" b JOIN authors a ON a.id = b.author_id', 'main')
+  assert.deepEqual(read.tables, ['books', 'authors'])
+
+  // CTE 名不是目标表，不能进表锁名单。
+  const cte = await authorize('with recent as (select * from books) select * from recent', 'main')
+  assert.deepEqual(cte.tables, ['books'])
+
+  // 写入要同时带上目标表和来源表，否则只锁到一半。
+  const insert = await authorize('INSERT INTO books (id, title) SELECT id, name FROM authors', 'main')
+  assert.deepEqual(insert.tables, ['books', 'authors'])
+  assert.deepEqual(insert.targets, [{ schema: 'main', name: 'books' }])
+})
+
 test('should classify DDL and unknown statements as write without targets', async () => {
   for (const sql of [
     'CREATE TABLE t (id INTEGER)',

@@ -115,6 +115,9 @@ export function createSqlTextExecution(dialect: SqlDataSourceId): StandardTextEx
       // 多语句已在 authorizeStatement 合并为整批授权，tables/kind 即全批并集，任一表命中就整批不下发。
       const tableLocks = binding.settings && 'tableLocks' in binding.settings ? binding.settings.tableLocks : undefined
       if (actor === 'ai' && tableLocks && tableLocks.length > 0) {
+        // 配置了数据锁却定位不到目标表：不能当成「没有命中」放行，否则一条无法解析的写语句
+        // 就能绕过整组表锁。读语句给不出表名同样拒绝，避免方言解析缺口变成旁路。
+        if (statement.tables.length === 0) throw writeDenied('数据锁已启用，但无法确定该语句涉及的表，已拒绝执行。')
         const targetSchema = executionTargetSchema(binding, typeof prepared.input.schema === 'string' ? prepared.input.schema : '')
         const verdict = tableLockVerdict(tableLocks, statement.tables, statement.kind, targetSchema || undefined)
         if (verdict.denied) {

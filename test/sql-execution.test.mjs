@@ -156,6 +156,36 @@ test('readOnly lock refuses query-lane DML before the dialect is resolved', asyn
   )
 })
 
+test('postgres: AI writes hidden in a CTE or SELECT INTO are refused in read-only environments', async () => {
+  const { createSqlTextExecution } = await import('../src/host/data-sources/sql-execution.ts')
+  const execution = createSqlTextExecution('postgresql')
+  const binding = { id: 'c', name: 'c', dialect: 'postgresql', environment: 'uat', database: 'biz', settings: {} }
+  const statements = [
+    'WITH x AS (INSERT INTO orders (id) VALUES (1) RETURNING id) SELECT * FROM x',
+    'WITH x AS (DELETE FROM orders RETURNING id) SELECT * FROM x',
+    'SELECT * INTO orders_backup FROM orders',
+  ]
+  for (const sql of statements) {
+    const prepared = execution.prepareText(sql, { schema: 'biz' }, { sourceKind: 'sql', entry: 'shared-query' })
+    await assert.rejects(
+      Promise.resolve().then(() => execution.authorize(prepared, 'ai', binding, { sourceKind: 'sql', entry: 'shared-query' })),
+      error => /只读/.test(error.message) && error.effect === 'none' && error.code === 'POLICY_DENIED',
+      sql,
+    )
+  }
+})
+
+test('postgres: readOnly lock refuses manual SELECT INTO before any connection is opened', async () => {
+  const { createSqlTextExecution } = await import('../src/host/data-sources/sql-execution.ts')
+  const execution = createSqlTextExecution('postgresql')
+  const binding = { id: 'c', name: 'c', dialect: 'postgresql', environment: 'sit', database: 'biz', settings: { readOnly: true } }
+  const prepared = execution.prepareText('SELECT * INTO orders_backup FROM orders', { schema: 'biz' }, { sourceKind: 'sql', entry: 'manual-query' })
+  await assert.rejects(
+    Promise.resolve().then(() => execution.authorize(prepared, 'user', binding, { sourceKind: 'sql', entry: 'manual-query' })),
+    error => /只读锁/.test(error.message) && error.effect === 'none' && error.code === 'POLICY_DENIED',
+  )
+})
+
 /** 构造带表级数据锁的 AI 执行绑定；settings 形状与连接保存链路一致。 */
 function lockedBinding(tableLocks, extra = {}) {
   return { id: 'c', name: 'c', dialect: 'mysql', environment: 'sit', database: 'biz', settings: { tableLocks }, ...extra }
@@ -195,6 +225,18 @@ test('should deny AI writes when a readonly lock matches the table', async () =>
   await assert.rejects(
     authorizeAi('UPDATE users SET name = 1', binding),
     error => error.message.includes('users') && error.message.includes('只读') && error.effect === 'none',
+  )
+})
+
+test('should deny AI statements whose tables cannot be located once table locks are configured', async () => {
+  // SQLite 的写 PRAGMA 没有 FROM 子句，收表为空；有数据锁时不能当成「未命中」放行。
+  const { createSqlTextExecution } = await import('../src/host/data-sources/sql-execution.ts')
+  const execution = createSqlTextExecution('sqlite')
+  const binding = { id: 'c', name: 'c', dialect: 'sqlite', environment: 'sit', database: 'books.db', settings: { tableLocks: [{ table: 'books', action: 'deny' }] } }
+  const prepared = execution.prepareText('PRAGMA user_version = 7', { schema: 'main' }, { sourceKind: 'sql', entry: 'shared-query' })
+  await assert.rejects(
+    execution.authorize(prepared, 'ai', binding, { sourceKind: 'sql', entry: 'shared-query' }),
+    error => error.message.includes('无法确定') && error.effect === 'none' && error.code === 'POLICY_DENIED',
   )
 })
 

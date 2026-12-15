@@ -43,6 +43,8 @@ const READ_ONLY_HEAD = /^\s*(?:\(\s*)?(select|show|describe|desc|explain|help|va
 // select 家族里真正会写盘/加锁的形态：INTO OUTFILE/DUMPFILE、FOR UPDATE/SHARE。
 // SQLite 的 PRAGMA 读也是只读；带赋值或会写统计/页的形态按写入处理。
 const READ_ONLY_ESCAPES = /\binto\s+(?:out|dump)file\b|\bfor\s+(?:update|share)\b|\bpragma\s+[\w."`[\]]+\s*=|\bpragma\s+(?:optimize|incremental_vacuum|wal_checkpoint)\b/i
+// PostgreSQL / SQL Server 的 SELECT ... INTO <表> 会建表并写入数据；MySQL 的 INTO @var 是赋值，不在此列。
+const SELECT_INTO_TABLE = /\binto\s+(?:temp(?:orary)?\s+)?(?![@'"])[\w"`[]/i
 
 /**
  * 只读锁专用的前导注释剥离：`/*!` / `/*M!` 是会被数据库执行的版本注释，
@@ -121,6 +123,7 @@ function statementWrites(text: string, dialect: Dialect, depth: number): boolean
   }
   if (!READ_ONLY_HEAD.test(head)) return true
   if (READ_ONLY_ESCAPES.test(head)) return true
+  if ((dialect === 'postgresql' || dialect === 'sqlserver') && SELECT_INTO_TABLE.test(head)) return true
   return hasAdditionalStatement(text, dialect)
 }
 

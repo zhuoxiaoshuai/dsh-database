@@ -21,15 +21,17 @@ export async function authorize(sql, schema) {
   const identifier = s => s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s.toUpperCase()
   if (!isRead) {
     const writeTargets = []
-    let foundTarget = false
+    // 不能只收第一个目标：UPDATE/DELETE 的子查询、FROM 里还可能有其他表，
+    // 表锁要看到全部表名，否则「读写混用」只锁到一半。
     const walkT = node => {
-      if (foundTarget || !node) return
+      if (!node) return
       if (node.constructor.name === 'Tableview_nameContext') {
         const names = (node.getText().match(/"(?:[^"]|"")*"|[^.]+/g) || []).map(identifier)
         const name = names.at(-1) || ''
-        tables.add(name)
-        writeTargets.push({ schema: names.length >= 2 ? names[0] : schema, name })
-        foundTarget = true
+        if (name && name !== 'DUAL') {
+          tables.add(name)
+          if (!writeTargets.length) writeTargets.push({ schema: names.length >= 2 ? names[0] : schema, name })
+        }
         return
       }
       for (const child of node.children || []) walkT(child)

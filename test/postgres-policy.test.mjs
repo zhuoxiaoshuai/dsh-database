@@ -39,6 +39,46 @@ test('should not prove forbidden statements safe', async () => {
   }
 })
 
+test('should treat select into a table as a write', async () => {
+  for (const sql of ['SELECT * INTO t2 FROM app.orders', 'SELECT id INTO TEMP t2 FROM app.orders']) {
+    const policy = await authorize(sql, 'app')
+    assert.equal(policy.kind, 'write', sql)
+    assert.deepEqual(policy.tables, [], sql)
+  }
+})
+
+test('should reject data-modifying CTEs instead of proving them read-only', async () => {
+  const statements = [
+    'WITH x AS (INSERT INTO app.orders (id) VALUES (1) RETURNING id) SELECT * FROM x',
+    'WITH x AS (UPDATE app.orders SET note = $1 RETURNING id) SELECT * FROM x',
+    'WITH x AS (DELETE FROM app.orders RETURNING id) SELECT * FROM x',
+  ]
+  for (const sql of statements) {
+    const policy = await authorize(sql, 'app')
+    assert.equal(policy.kind, 'write', sql)
+    assert.deepEqual(policy.tables, [], sql)
+  }
+})
+
+test('should collect base tables inside a read-only CTE body', async () => {
+  const policy = await authorize('WITH recent AS (SELECT id FROM app.orders) SELECT id FROM recent', 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'), JSON.stringify(policy.tables))
+  assert.ok(!policy.tables.includes('recent'))
+})
+
+test('should collect base tables inside a FROM subquery', async () => {
+  const policy = await authorize('SELECT x.id FROM (SELECT id FROM app.orders) x', 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'), JSON.stringify(policy.tables))
+})
+
+test('should keep select into inside literals read-only', async () => {
+  const policy = await authorize("SELECT note FROM app.orders WHERE note = 'into t2'", 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'))
+})
+
 test('should ignore the forbidden keywords when they only appear in literals or comments', async () => {
   const policy = await authorize("SELECT note FROM app.orders WHERE note = 'COPY pg_read_file' -- DISCARD ALL", 'app')
   assert.equal(policy.kind, 'select')

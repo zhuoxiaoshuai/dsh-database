@@ -83,12 +83,28 @@ function writeTargets(structure, schema) {
   return [{ schema: owner || DEFAULT_SCHEMA, name: table }]
 }
 
-function selectResult(text) {
-  return { kind: 'select', tables: [], references: [], aliases: new Set(), sql: text }
+/** 从 FROM / JOIN 里取表名；CTE 名不算目标表，读和写都要参与表锁判定。 */
+function referencedTables(structure) {
+  const ctes = new Set([...structure.matchAll(/(?:\bwith\b|,)\s*([A-Za-z_][\w$]*|"[^"]+"|`[^`]+`|\[[^\]]+\])\s+as\s*\(/gi)]
+    .map(match => identifierName(match[1]).toLowerCase()))
+  const tables = []
+  for (const match of structure.matchAll(/\b(?:from|join)\s+([A-Za-z_][\w$]*|"[^"]+"|`[^`]+`|\[[^\]]+\])(?:\s*\.\s*([A-Za-z_][\w$]*|"[^"]+"|`[^`]+`|\[[^\]]+\]))?/gi)) {
+    const name = identifierName(match[2] || match[1])
+    if (!name || ctes.has(name.toLowerCase())) continue
+    if (!match[2] && /^(?:select|values)$/i.test(name)) continue
+    if (!tables.includes(name)) tables.push(name)
+  }
+  return tables
+}
+
+function selectResult(text, structure = '') {
+  return { kind: 'select', tables: referencedTables(structure), references: [], aliases: new Set(), sql: text }
 }
 
 function writeResult(text, structure, schema) {
-  return { kind: 'write', tables: [], targets: writeTargets(structure, schema), references: [], aliases: new Set(), sql: text }
+  const targets = writeTargets(structure, schema)
+  const tables = [...new Set([...targets.map(target => target.name), ...referencedTables(structure)])]
+  return { kind: 'write', tables, targets, references: [], aliases: new Set(), sql: text }
 }
 
 /** 授权结果与公共 SQL 主链路同形：写语句带上目标表，读语句保持空目标。 */
@@ -100,7 +116,7 @@ export async function authorize(sql, schema) {
   if (PRAGMA_START.test(structure)) {
     // 读 PRAGMA 与 SELECT 一样返回结果集；按 select 授权，公共链路才会走查询通道而不是 MySQL SHOW 通道。
     if (structure.includes('=')) return writeResult(text, skeleton, schema)
-    return selectResult(text)
+    return selectResult(text, skeleton)
   }
   if (/^EXPLAIN\b/i.test(structure)) {
     const inner = extractExplainSql(text)
@@ -108,9 +124,9 @@ export async function authorize(sql, schema) {
     if (authorized?.kind !== 'select') throw new Error('EXPLAIN 仅支持查询语句。')
     return { ...authorized, kind: 'explain', sql: text, targetSql: inner }
   }
-  if (READ_ONLY_START.test(structure) && !WRITE_KEYWORD.test(structure)) return selectResult(text)
+  if (READ_ONLY_START.test(structure) && !WRITE_KEYWORD.test(structure)) return selectResult(text, skeleton)
   // WITH 引导的查询同样只读；带写关键字才按写入处理。
-  if (WITH_START.test(structure) && !WRITE_KEYWORD.test(structure)) return selectResult(text)
+  if (WITH_START.test(structure) && !WRITE_KEYWORD.test(structure)) return selectResult(text, skeleton)
   // 其余一律按写入处理：明确的 DML 带目标表，DDL/事务控制交给执行层判定。
   return writeResult(text, skeleton, schema)
 }
