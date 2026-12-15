@@ -23,7 +23,12 @@ export type TextExecutionRequest = {
   queryRevision?: number
   rootCallId?: string
   context?: unknown
-  options?: { type?: ExecutionType; sql?: TextEntryOptions; onCreated?(executionId: string): void }
+  /**
+   * beforeDispatch：真正发给 Worker 前的最后一次复核（方案版本、连接代次等），失败即零派发。
+   * 由调用方显式下传（工具在解析目标、登录与等待之后把快照带来的复核挂在这里）；
+   * 本类不保存 call 级状态，不传即不复核，v1 与无工作集的行为与以前一致。
+   */
+  options?: { type?: ExecutionType; sql?: TextEntryOptions; onCreated?(executionId: string): void; beforeDispatch?(): void }
 }
 
 export interface TextOperationPort {
@@ -50,12 +55,16 @@ export class TextOperationRunner {
     if (!execution) throw new Error('此数据源不支持此能力。')
     const normalized = execution.normalizeContext(rawContext, entry.connection)
     const document = queryRevision === undefined ? undefined : this.port.document(id, generation)
+    // 复核只来自显式入参：没有传入就不复核，不会按 callId 去别处取一份。
+    const beforeDispatch = options?.beforeDispatch
     const prepared = await prepareTextOperation(execution, text, normalized, options?.sql, signal)
     // 只有 AI 执行携带会话归属；人工执行的身份里不出现 conversationId 键，落盘/回读保持同形。
     const identity: DocumentExecutionIdentity | undefined = document ? {...(session ? { conversationId: session } : {}),
       connectionId:id,generation:entry.connection.generation!,sourceId:entry.connection.dialect,
       context:{...normalized},queryRevision:document.revision,documentText:document.text,executedSql:prepared.text,initiator}:undefined
     const validate=()=>{
+      // 方案/身份复核先于文档复核：等待期间换版的目标不得再落到 Worker。
+      beforeDispatch?.()
       if(!document)return
       // 载体断开或代次已退出后不允许再发布结果：迟到的回执不能落到新连接的工作台上。
       const live=this.port.connection(id)

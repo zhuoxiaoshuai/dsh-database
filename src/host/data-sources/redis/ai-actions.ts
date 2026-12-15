@@ -52,8 +52,10 @@ export async function runRedisAiOperation(input: {
   connection: AiActionTarget
   operation: RedisAiOperation
   args: Record<string, unknown>
+  /** 派发前复核（工作集方案版本）：由调用方按本次调用传入；不传即不复核。 */
+  beforeDispatch?(): void
 }): Promise<Record<string, unknown>> {
-  const { ctx, service, execution, session, connection, operation, args } = input
+  const { ctx, service, execution, session, connection, operation, args, beforeDispatch } = input
   const document = service.getExecutionDocument(connection.id)
   if (document.controller !== 'ai') {
     // 派发前拒绝：带 phase/effect，统一回执才能明确「命令没有发出去」。
@@ -99,9 +101,11 @@ export async function runRedisAiOperation(input: {
       throw preDispatch('Redis 逻辑 DB 在等待审批期间发生变化，命令未派发。', 'DOCUMENT_CHANGED', { expectedDatabase: snapshotDatabase, currentDatabase: latestDatabase })
     }
     // 用审批前的 revision 更新：拿最新 revision 强行续写会把并发修改覆盖掉。
+    // 工作集方案在审批等待期间可能换版：旧方案的目标不得再改文档、再发命令。
+    beforeDispatch?.()
     const published = service.updateExecutionDocument(connection.id, String(args.command || ''), 'ai', document.revision, currentRef.generation)
     try {
-      const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: published.text, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, context: published.context, options: { type: 'tool' } })
+      const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: published.text, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, context: published.context, options: { type: 'tool', ...(beforeDispatch === undefined ? {} : { beforeDispatch }) } })
       appendAudit(ctx.audit, {
         kind: 'write-allowed',
         source: 'redis',
@@ -132,8 +136,9 @@ export async function runRedisAiOperation(input: {
     }
   }
   try {
+    // 结构化读取同样要下传复核：目标在排队后、真正发给 Worker 前可能已经换版或被移出方案。
     return readableRedisKeys(await service.executeRedisReadTool(session, connection.id, connection.generation, operation, args,
-      execution.signal, execution.callId, execution.rootCallId)) as Record<string, unknown>
+      execution.signal, execution.callId, execution.rootCallId, beforeDispatch === undefined ? undefined : { beforeDispatch })) as Record<string, unknown>
   } catch (error) {
     if (error instanceof Error) throw error
     throw new Error(nativeErrorText(error, 'Redis 操作失败。'))

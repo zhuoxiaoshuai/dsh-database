@@ -39,7 +39,10 @@ export function aiToolRegistration(register:(tool:unknown)=>void,service:Connect
    * connectionId/generation）。v1 用的是调用方原始参数，于是回执给出的 next 建议只有
    * kind/schema，照抄就会重新按「最近活跃」选连接，把 A 上的结构建议落到 B 上。
    */
-  const settle=(tool:Tool,run:(args:Record<string,unknown>,execution:ToolExecution,dispatch:Dispatch)=>Promise<unknown>)=>({
+  const settle=(tool:Tool,run:(args:Record<string,unknown>,execution:ToolExecution,dispatch:Dispatch)=>Promise<unknown>)=>{
+    // v2 候选面在注册时打标：失败回执的状态引导必须指向 db_status，而不是已退场的 *(_status)。
+    const v2Surface=(tool as Tool & {v2Surface?: boolean}).v2Surface===true
+    return {
     ...tool,
     // 24 个工具都在这一层收口：投影只加在最外侧，工具体不用逐个改。
     output: withPresentation(tool.output),
@@ -50,11 +53,11 @@ export function aiToolRegistration(register:(tool:unknown)=>void,service:Connect
       try{
         // 必须先 await 再读 effective：参数求值顺序是从左到右，先读会拿到未注入目标的原始 args。
         const value=await run(args,execution,dispatch)
-        return aiToolResult(tool.name,effective,value)
+        return aiToolResult(tool.name,effective,value,{v2Surface})
       }
-      catch(error){return aiToolFailure(tool.name,error,effective)}
+      catch(error){return aiToolFailure(tool.name,error,effective,{v2Surface})}
     },
-  })
+  }}
   return (raw:unknown, route:AiToolRoute)=>{
     if(!route || !['local','connection'].includes(route.kind) || route.kind==='connection' && !['sql','redis','kafka','nacos'].includes(route.family))throw new Error('AI工具缺少可信访问元数据。')
     const tool=raw as Tool

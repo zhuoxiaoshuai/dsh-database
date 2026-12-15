@@ -83,6 +83,11 @@ export interface SourceNativeTargetRequest {
   signal?: AbortSignal
   callId?: string
   rootCallId?: string
+  /**
+   * 与连接代次一起组合进 `validate` 的额外复核（工作集方案版本）。
+   * 源内部的多次 `validate()`（读基线、校验版本、提交前）因此自动共享同一次复核。
+   */
+  validateExtra?: () => void
 }
 
 export interface StandardTextExecution {

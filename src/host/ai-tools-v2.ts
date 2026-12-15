@@ -7,7 +7,7 @@ import type { RedactionRule } from './ai-redaction.ts'
 import { toolOwner, type ToolExecution } from './ai-tool-context.ts'
 import { readEditorCurrent, readEditorTabs, resolveAiExecutionTarget, runHistoryQuery, runImportConnections, runSqlCommand, runTemplatesQuery, AI_IMPORT_DIALECTS, type AuxToolDeps, type SqlCommandDeps, type TemplatesToolArgs } from './ai-tools.ts'
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
-import { pageOrderTail, quoteIdentifier, type Connection, type Dialect } from '../shared/workbench.ts'
+import { pageOrderTail, quoteIdentifier, type Connection, type ConnectionFolder, type Dialect } from '../shared/workbench.ts'
 import { DEFAULT_QUERY_PAGE_SIZE, DEFAULT_QUERY_ROW_LIMIT, SQL_CATALOG_MAX_OFFSET } from '../shared/limits.ts'
 import { canAiWrite } from '../shared/connection-permission.ts'
 import { sqlTextWrites } from '../shared/sql-text.ts'
@@ -35,13 +35,17 @@ import {
   readV2Text,
   rejectV2Args,
   attachAiTarget,
-  resolveV2Target,
   v2Failure,
   v2Candidate,
   v2TargetMeta,
   type V2Family,
-  type V2TargetOutcome,
 } from './ai-v2-target.ts'
+import { checkV2PlanRevision, createV2PlanGuard, resolveV2PlannedTarget, type V2PlanGuard, type V2PlanProvider, type V2PlanSnapshot } from './ai-v2-plan.ts'
+import { defaultsSourceOf, planDefaultsFor, type WorksetAppliedLimit, type WorksetPlan } from './workset-capabilities.ts'
+import type { WorksetPlanSource } from './database-workset-plan.ts'
+import { folderPathOf, matchConnectionTarget, matchFolderPath } from './connection-folder-view.ts'
+import { createConnectionMetadata } from './ai-connection-metadata.ts'
+import { fanoutSearch, searchSchemas, FANOUT_MAX_RESULTS, type FanoutSkip } from './ai-fanout-search.ts'
 
 // 构建时由 build.mjs 从 package.json 注入；源码直跑（测试）时回落 'dev'
 declare const __PLUGIN_VERSION__: string
@@ -50,7 +54,7 @@ const PLUGIN_VERSION = typeof __PLUGIN_VERSION__ === 'string' ? __PLUGIN_VERSION
 /**
  * v2 候选工具（A1 目标与契约 + A2 跨源接入）。
  *
- * 只在测试装配入口注册，生产注册仍走 v1，切换在 A4 单独进行。
+ * 插件入口默认注册这一面（v1 仅作回退），测试装配也直接复用同一注册函数。
  * 路由标记为 `local`：目标判定（含按名称选目标、离线按需登录）必须一次完成，
  * 交给 connection 路由会先按家族默认目标登录一次，与「多候选不猜」冲突。
  */
@@ -74,16 +78,18 @@ export const V2_CAPABILITY = {
     db_editor: ['current', 'tabs'],
     db_templates: ['libraries', 'search', 'get', 'cluster'],
   },
-  pending: 'A3 工作集（targets/describeTarget/prepare）与 A4 正式切换尚未接入；候选注册面已含九个公共入口与六个专属入口。',
+  /** SQL 目录能力：跨在线目标按名搜索；connector 据此判断是否值得给 target:"auto"。 */
+  fanoutSearch: true,
+  pending: '工作集方案下发已接入；v2 已是默认工具面，v1 仅作回退。候选面含 9 个公共入口与 6 个专属入口。',
 }
 
 const V2_GUIDES: Record<string, string> = {
   workflow: '先说目标再说对象：不确定有哪些连接或目标是否在线就调 db_status；对象模糊用 db_list，已知对象看属性用 db_describe，读内容用 db_read，写 SQL、复杂统计或明确 Redis 命令用 db_execute，回看记录用 db_history。目标省略时只有范围内唯一在线连接才会自动选中，多候选会返回 AMBIGUOUS_TARGET。',
-  db_status: '列出可选目标与能力：可按 target/environment/family 过滤，topic 取单项用法。不查业务数据，也不登录离线连接。',
-  db_list: 'kind=schema/table 针对 SQL；key 用 SCAN 列 Redis Key（空页也可能有非零游标）；topic/group 分页列 Kafka 名称；namespace/config/config_version/service 列 Nacos 资源。search 的语义随来源：SQL 按名称、Redis 是模式、Kafka 是名称搜索。',
-  db_describe: 'SQL 用 kind=table + name 看结构（detail=full/definition/indexes/storage/keys/types）。Kafka 用 kind=topic 看分区与水位（detail=config/time_offsets，后者必带 timestamp），kind=group 看状态或积压（detail=lag 必带 topic）。Nacos 用 kind=config 看监听者、kind=service 看服务与实例分页。',
-  db_read: 'SQL 用 kind=table + name 读前 N 行（columns 按元数据精确匹配、orderBy 只一项、limit≤500）。Redis 用 kind=key 读类型、TTL 和分页值。Kafka 用 kind=topic + partition/from（OFFSET 时 offset 传字符串）。Nacos 用 kind=config 读配置，kind=config_version 带 historyId 读历史版本。',
-  db_execute: 'command 必填。SQL 可多语句（顺序执行、首错停止），schema 可省略：MySQL 用当前库、Oracle 用登录用户；publish=model 只回模型、workbench 发布到工作台；expect 提供最小判据。kind=redis 表示明确 Redis 命令（仅 SIT、受只读锁与审批约束）。Kafka 写操作与 Nacos 写配置仍走各自的专属工具。',
+  db_status: '列出可选目标与能力：可按 target/query/folder/environment/family 过滤，topic 取单项用法。只筛连接，不列对象；不查业务数据，也不登录离线连接。',
+  db_list: 'kind=schema/table 针对 SQL；key 用 SCAN 列 Redis Key（空页也可能有非零游标）；topic/group 分页列 Kafka 名称；namespace/config/config_version/service 列 Nacos 资源。search 的语义随来源：SQL 按名称、Redis 是模式、Kafka 是名称搜索。SQL 表搜索给 target:"auto" 会跨所有在线目标一次查完，结果带 connectionId 与 schema；连接无默认库时 schema 由插件自动解析。只用于发现对象；已知对象要看结构用 db_describe。',
+  db_describe: 'SQL 用 kind=table + name 看结构（detail=full/definition/indexes/storage/keys/types）。Kafka 用 kind=topic 看分区与水位（detail=config/time_offsets，后者必带 timestamp），kind=group 看状态或积压（detail=lag 必带 topic）。Nacos 用 kind=config 看监听者、kind=service 看服务与实例分页。不知道有哪些对象时先用 db_list。',
+  db_read: 'SQL 用 kind=table + name 读前 N 行（columns 按元数据精确匹配、orderBy 只一项、limit≤500）。Redis 用 kind=key 读类型、TTL 和分页值。Kafka 用 kind=topic + partition/from（OFFSET 时 offset 传字符串）。Nacos 用 kind=config 读配置，kind=config_version 带 historyId 读历史版本。按 key/header 跨分区找 Kafka 消息用 kafka_scan；只读 Redis 优先本工具，执行任意命令用 db_execute；只取前 N 行用本工具，复杂 SQL 用 db_execute。',
+  db_execute: 'command 必填。SQL 可多语句（顺序执行、首错停止），schema 可省略：MySQL 用当前库、Oracle 用登录用户；publish=model 只回模型、workbench 发布到工作台；expect 提供最小判据。kind=redis 表示明确 Redis 命令（仅 SIT、受只读锁与审批约束）。只取前 N 行的表读用 db_read；只读 Redis 用 db_read；Kafka 写操作与 Nacos 写配置仍走各自的专属工具。',
   db_editor: 'scope=current 读当前 SQL，scope=tabs 读查询页页签。只读工作台文本：不执行、不登录、不覆盖文档。',
   db_history: '按 executionId 或 taskId 回看执行记录（含 verdict），不重跑；limit 默认 20、最多 50。',
   db_templates: '经验库只读：libraries 列可整理的经验库；search 按 query/dialect 检索已发布写法；get 用 id 读原文（命令类经验按目标区分方言）；cluster 按目标连接分组成交条目。保存与整理请用户在经验页完成。',
@@ -440,8 +446,33 @@ export function resolveKnowledgeTarget(input: {
   }
 }
 
+/** db_status 的一条连接：方案只补默认值，不再决定「哪些连接可用」。 */
+type StatusEntry = { connection: ConnectionRef }
+
+/** 连接树视图：只用于列表展示，不参与目标解析。 */
+type StatusFolderView = { folders: readonly ConnectionFolder[]; folderIdOf: ReadonlyMap<string, string | undefined> }
+
+/** 目标摘要：有方案时追加条目字段带来的有效默认值（与派发同源）。 */
+function statusEntry(entry: StatusEntry, plan: WorksetPlan | undefined, view: StatusFolderView): Record<string, unknown> {
+  const { connection } = entry
+  const planDefaults = plan === undefined ? undefined : planDefaultsFor(plan, connection.family)
+  const folderId = view.folderIdOf.get(connection.id)
+  const folderPath = folderPathOf(view.folders, folderId)
+  return {
+    ...v2TargetMeta(connection),
+    ...(folderId ? { folderId } : {}),
+    ...(folderPath ? { folderPath } : {}),
+    family: connection.family,
+    live: connection.live,
+    health: connection.health,
+    lastActive: connection.lastActive,
+    aiWritable: canAiWrite(connection.environment, connection.readOnly),
+    ...(planDefaults === undefined ? {} : { planDefaults }),
+  }
+}
+
 /**
- * 注册 9 个公共入口与 6 个专属入口；生产注册仍由 `register.ts` 走 v1。
+ * 注册 9 个公共入口与 6 个专属入口；`register.ts` 在工具面为 v2 时调用这里，v1 时走 sourceAiModules。
  *
  * 专属入口由 `ai-tools-v2-dedicated.ts` 独立定义，全部 local 路由。
  */
@@ -451,10 +482,30 @@ export function registerV2CandidateTools(
   executions: ExecutionStore,
   validOwner: (id: string) => boolean,
   redactionRules: () => RedactionRule[] = () => [],
+  options: { planFor?: V2PlanProvider; planSource?: WorksetPlanSource } = {},
 ): void {
   const deps: SqlCommandDeps = { context: ctx, service, executions, validOwner, redactionRules }
   const auxDeps: AuxToolDeps = { context: ctx, service, executions, validOwner }
   const refs = () => service.refs()
+  /** 宿主下发的可信方案（可选）：没有方案时所有入口保持原行为。 */
+  const planOf = (execution: ToolExecution) => {
+    const sessionId = execution.agent?.session?.id
+    return sessionId === undefined ? undefined : options.planFor?.(sessionId)
+  }
+  /**
+   * 工作集状态只由能力探测决定，不靠「有没有 provider」猜：
+   * 生产环境恒有 provider，猜出来永远是「装了但没方案」，看不到旧版 Workset 与未安装。
+   */
+  const worksetStateOf = (plan: WorksetPlan | undefined): 'none' | 'entries-only' | 'no-plan' | 'active' => {
+    if (options.planSource === 'entries-only') return 'entries-only'
+    if (plan !== undefined) return 'active'
+    if (options.planSource === 'none') return 'none'
+    // 未注入探测结果时（独立装配）：有 provider 说明装了工作集，只是本会话没有方案。
+    return options.planSource === 'plans' || options.planFor !== undefined ? 'no-plan' : 'none'
+  }
+  /** v2 注册面标记：失败信封据此把状态引导指向 db_status，而不是 v1 的 kafka_status。 */
+  const registerTool = (tool: unknown, route: Parameters<AiToolContext['tools']['register']>[1]) =>
+    ctx.tools.register({ ...(tool as Record<string, unknown>), v2Surface: true }, route)
 
   /** 目标固定后的所有业务动作都经过这里：异常保留原始结构化字段并附加目标快照。 */
   const withV2Target = async <T>(connection: ConnectionRef, run: () => Promise<T>): Promise<T> => {
@@ -465,18 +516,62 @@ export function registerV2CandidateTools(
     }
   }
 
-  /** 解析 + 按需登录；登录异常同样附带已选目标，避免失败回执丢失归属。 */
-  const settleTarget = async (args: Record<string, unknown>, execution: ToolExecution, family: V2Family = 'sql'): Promise<V2TargetOutcome> => {
-    const resolved = resolveV2Target({
-      refs: refs(),
-      family,
-      target: args.target,
-      connectionId: args.connectionId,
-      generation: args.generation,
-      environment: args.environment,
+  /**
+   * 有方案才创建派发前守卫（F6-02）：无方案时不产生任何额外依赖。
+   * 快照只存会话、版本、连接与代次；每次复核都重新向可信提供器取当前方案。
+   */
+  const planGuardOf = (plan: V2PlanSnapshot | undefined, connection: ConnectionRef, execution: ToolExecution): V2PlanGuard | undefined =>
+    plan === undefined ? undefined : createV2PlanGuard({
+      plan,
+      connectionId: connection.id,
+      ...(connection.generation === undefined ? {} : { generation: connection.generation }),
+      current: () => planOf(execution),
+      refs,
+      ...(execution.signal === undefined ? {} : { signal: execution.signal }),
     })
+
+  /** 把守卫交给本次调用：执行链按显式入参在真正发给 Worker 前复核，不经过任何全局登记表。 */
+  const guardArg = (guard: V2PlanGuard | undefined): { beforeDispatch?(): void } =>
+    guard === undefined ? {} : { beforeDispatch: guard.assertCurrent }
+
+  /** 解析（方案内收窄）+ 按需登录 + 方案版本复核；登录异常同样附带已选目标。 */
+  const settleTarget = async (
+    args: Record<string, unknown>,
+    execution: ToolExecution,
+    tool: string,
+    family: V2Family = 'sql',
+    kind?: string,
+  ): Promise<{
+    ok: true
+    connection: ConnectionRef
+    args: Record<string, unknown>
+    limitCap?: number
+    applied?: WorksetAppliedLimit
+    schemaFromPlan?: true
+    limitFromPlan?: true
+    guard?: V2PlanGuard
+  } | { ok: false; receipt: Record<string, unknown> }> => {
+    const plan = planOf(execution)
+    const resolved = resolveV2PlannedTarget({ refs: refs(), plan, tool, kind, family, args })
     if (!resolved.ok) return resolved
-    return await withV2Target(resolved.connection, () => ensureV2TargetLive({ service, refs, connection: resolved.connection, signal: execution.signal }))
+    const live = await withV2Target(resolved.connection, () => ensureV2TargetLive({ service, refs, connection: resolved.connection, signal: execution.signal }))
+    if (!live.ok) return live
+    if (resolved.plan) {
+      // 登录等待期间方案可能换版：旧方案算出的目标与上限不得继续派发。
+      const changed = checkV2PlanRevision(resolved.plan, planOf(execution))
+      if (changed) return { ok: false, receipt: { ...changed, target: v2TargetMeta(live.connection) } }
+    }
+    const guard = planGuardOf(resolved.plan, live.connection, execution)
+    return {
+      ok: true,
+      connection: live.connection,
+      args: resolved.args,
+      ...(resolved.limitCap === undefined ? {} : { limitCap: resolved.limitCap }),
+      ...(resolved.applied === undefined ? {} : { applied: resolved.applied }),
+      ...(resolved.schemaFromPlan === undefined ? {} : { schemaFromPlan: resolved.schemaFromPlan }),
+      ...(resolved.limitFromPlan === undefined ? {} : { limitFromPlan: resolved.limitFromPlan }),
+      ...(guard === undefined ? {} : { guard }),
+    }
   }
 
   /**
@@ -489,39 +584,140 @@ export function registerV2CandidateTools(
     session: string,
     tool: V2SourceTool,
     kind: V2SourceKind,
-  ): Promise<{ ok: true; call: SourceCall } | { ok: false; receipt: Record<string, unknown> }> => {
+  ): Promise<{ ok: true; call: SourceCall; args: Record<string, unknown>; applied?: WorksetAppliedLimit; limitCap?: number } | { ok: false; receipt: Record<string, unknown> }> => {
     const family = sourceFamilyOf(kind)
     if (!family) {
       return { ok: false, receipt: v2Failure('UNSUPPORTED_KIND', 'validation', `不支持 kind=${kind}。`, { supported: [...V2_SOURCE_KINDS[tool]] }) }
     }
-    const resolved = resolveV2Target({
-      refs: refs(),
-      family,
-      target: args.target,
-      connectionId: args.connectionId,
-      generation: args.generation,
-      environment: args.environment,
-    })
+    const plan = planOf(execution)
+    const resolved = resolveV2PlannedTarget({ refs: refs(), plan, tool: `db_${tool}`, kind, family, args })
     if (!resolved.ok) return resolved
-    const precheck = precheckSourceArgs(tool, kind, args)
+    const precheck = precheckSourceArgs(tool, kind, resolved.args)
     if (precheck) return { ok: false, receipt: { ...precheck, target: v2TargetMeta(resolved.connection) } }
     const live = await withV2Target(resolved.connection, () => ensureV2TargetLive({ service, refs, connection: resolved.connection, signal: execution.signal }))
     if (!live.ok) return live
-    return { ok: true, call: { ctx, service, execution, session, connection: live.connection } }
+    if (resolved.plan) {
+      const changed = checkV2PlanRevision(resolved.plan, planOf(execution))
+      if (changed) return { ok: false, receipt: { ...changed, target: v2TargetMeta(live.connection) } }
+    }
+    // 复核随 call 一起下传：登录、目录、审批等等待结束后由执行体在派发前调用。
+    const guard = planGuardOf(resolved.plan, live.connection, execution)
+    return {
+      ok: true,
+      call: { ctx, service, execution, session, connection: live.connection, ...guardArg(guard) },
+      args: resolved.args,
+      // 有效条数与上限随 call 一起回给工具：Kafka 回执必须说明「实际读了几条、是不是方案上限」。
+      ...(resolved.applied === undefined ? {} : { applied: resolved.applied }),
+      ...(resolved.limitCap === undefined ? {} : { limitCap: resolved.limitCap }),
+    }
   }
 
   /** local 路由不会把解析结果写回外层 args；执行期异常统一挂上目标，回执才能钉住 next/attempt。 */
-  const runSqlWithTarget = (execution: ToolExecution, connection: ConnectionRef, args: Parameters<typeof runSqlCommand>[2]): Promise<string> =>
-    withV2Target(connection, () => runSqlCommand(deps, execution, args))
+  const runSqlWithTarget = async (execution: ToolExecution, connection: ConnectionRef, args: Parameters<typeof runSqlCommand>[2], limitCap?: number, guard?: V2PlanGuard): Promise<string> => {
+    try {
+      return await runSqlCommand(deps, execution, args, guardArg(guard))
+    } catch (error) {
+      // 有效行数上限跟着异常走：失败建议不得突破工作集收窄后的上限（N14）。
+      if (limitCap !== undefined && error !== null && typeof error === 'object' && Object.isExtensible(error)) {
+        Object.assign(error, { limitCap })
+      }
+      throw attachAiTarget(error, connection)
+    }
+  }
 
   /** 连接视图只给 schema 推导用；refs 里没有 settings.username（Oracle 默认目标需要它）。 */
   const viewOf = (connection: ConnectionRef): Connection | undefined => service.list().find(item => item.id === connection.id)
 
-  ctx.tools.register(defineTool({
+  /** schema 解析与目录缓存：db_list 的默认库缺失、跨目标搜索共用同一份。 */
+  const metadata = createConnectionMetadata(service)
+  const metadataCtx = (session: string, execution: ToolExecution) => ({
+    session,
+    signal: execution.signal,
+    callId: execution.callId,
+    rootCallId: execution.rootCallId,
+  })
+
+  /**
+   * target=auto：在所有在线 SQL 目标里按名称搜表。
+   * 只读 catalog，不登录、不执行 SQL；离线目标只记 skipped。
+   */
+  const listAcrossTargets = async (
+    session: string,
+    execution: ToolExecution,
+    input: { search: string; environment?: string; refresh: boolean },
+  ): Promise<Record<string, unknown>> => {
+    const scope = refs().filter(item => item.family === 'sql' && (input.environment === undefined || item.environment === input.environment))
+    const skipped: FanoutSkip[] = []
+    const candidates: Array<{ connection: ConnectionRef; schemas: string[] }> = []
+    const failed: Array<{ connectionId: string; target: string; error: string }> = []
+    for (const connection of scope) {
+      if (!connection.live || !connection.generation) {
+        skipped.push({ connectionId: connection.id, target: connection.name, reason: 'offline' })
+        continue
+      }
+      const view = viewOf(connection)
+      if (!view) {
+        skipped.push({ connectionId: connection.id, target: connection.name, reason: 'no-schema' })
+        continue
+      }
+      const meta = await metadata.resolve(view, connection, metadataCtx(session, execution), undefined, { refresh: input.refresh })
+      if (meta.error !== undefined) {
+        failed.push({ connectionId: connection.id, target: connection.name, error: meta.error })
+        continue
+      }
+      const schemas = meta.schema ? [meta.schema] : meta.schemas
+      if (schemas.length === 0) {
+        skipped.push({ connectionId: connection.id, target: connection.name, reason: 'no-schema' })
+        continue
+      }
+      candidates.push({ connection, schemas })
+    }
+    const outcome = await fanoutSearch({
+      targets: candidates.map(item => ({ connectionId: item.connection.id, target: item.connection.name, schemas: item.schemas })),
+      skipped,
+      search: input.search,
+      query: async (target, schema) => {
+        const connection = candidates.find(item => item.connection.id === target.connectionId)?.connection
+        if (connection === undefined) throw new Error('目标已失效，请重试。')
+        const record = await service.executeCatalogTool(
+          session,
+          connection.id,
+          connection.generation,
+          { kind: 'tables', schema, search: input.search, ...(input.refresh ? { refresh: true } : {}) },
+          execution.signal,
+          execution.callId,
+          execution.rootCallId,
+        )
+        return { items: Array.isArray(record.items) ? record.items : [], more: record.more === true }
+      },
+    })
+    return {
+      ok: true,
+      mode: 'fanout',
+      kind: 'table',
+      search: input.search,
+      searchedTargets: outcome.searchedTargets,
+      searchedSchemas: outcome.searchedSchemas,
+      skippedTargets: outcome.skipped.length,
+      skipped: outcome.skipped,
+      failed: [...failed, ...outcome.failed].map(item => ({ connectionId: item.connectionId, target: item.target, error: item.error })),
+      results: outcome.results,
+      truncated: outcome.truncated,
+      complete: outcome.complete && failed.length === 0,
+      help: outcome.complete && outcome.results.length === 0
+        ? `已在 ${outcome.searchedTargets} 个在线目标的 ${outcome.searchedSchemas} 个库里搜索，没有匹配的表。`
+        : '结果带 connectionId 与 schema；取结构用 db_describe(kind=table, name, schema)。',
+    }
+  }
+
+  registerTool(defineTool({
     name: 'db_status',
-    description: '可选：列出可用目标与 v2 能力，可按 target/environment/family 过滤，topic 取单项用法。不查业务数据。',
+    description: '可选：列出可用目标与 v2 能力，可按 target/environment/family/folder/query 过滤，topic 取单项用法。不查业务数据。',
     parameters: {
-      target: { type: 'string', description: '按连接名称或 id 过滤。' },
+      target: { type: 'string', description: '按连接名称或 id 精确过滤。' },
+      query: { type: 'string', description: '按连接名或 id 模糊搜索，大小写不敏感。' },
+      folder: { type: 'string', description: '按文件夹层级筛选，如 dev 或 dev/a；逐段连续匹配。' },
+      includeFolders: { type: 'boolean', description: '同时返回文件夹树（id/name/parentId/path）；默认不返回。' },
       environment: { type: 'string', enum: ['sit', 'uat', 'pvt'] },
       family: { type: 'string', enum: ['sql', 'redis', 'kafka', 'nacos'] },
       topic: { type: 'string', description: '工具名或 workflow。' },
@@ -530,7 +726,7 @@ export function registerV2CandidateTools(
     isConcurrencySafe: () => true,
     async execute(args, execution) {
       toolOwner(execution, validOwner)
-      const rejected = rejectV2Args('db_status', args as Record<string, unknown>, ['target', 'environment', 'family', 'topic'])
+      const rejected = rejectV2Args('db_status', args as Record<string, unknown>, ['target', 'query', 'folder', 'includeFolders', 'environment', 'family', 'topic'])
       if (rejected) return json(rejected)
       const topic = readV2Text('topic', args.topic)
       if (!topic.ok) return json(topic.receipt)
@@ -545,43 +741,83 @@ export function registerV2CandidateTools(
       if (!family.ok) return json(family.receipt)
       const target = readV2Text('target', args.target)
       if (!target.ok) return json(target.receipt)
-      const all = refs().filter(item =>
-        (family.value === undefined || item.family === family.value)
-        && (environment.value === undefined || item.environment === environment.value)
-        && (target.value === undefined || item.id === target.value || item.name === target.value))
-      const shown = all.slice(0, 20)
+      const query = readV2Text('query', args.query)
+      if (!query.ok) return json(query.receipt)
+      const folder = readV2Text('folder', args.folder)
+      if (!folder.ok) return json(folder.receipt)
+      const plan = planOf(execution)
+      // 四态必须可区分：没装工作集 / 旧版只有 entries / 装了但本会话没有方案 / 有有效方案。
+      const workset = worksetStateOf(plan)
+      // 文件夹只在「列连接」时用于筛选与展示：从快照取，不登录、不读对象；替身缺 snapshot 时按无文件夹处理。
+      const snapshot = service.snapshot?.()
+      const folders = snapshot?.folders ?? []
+      const folderIdOf = new Map((snapshot?.connections ?? service.list()).map(item => [item.id, item.folderId]))
+      const view: StatusFolderView = { folders, folderIdOf }
+      // 方案不限定连接：列出的永远是本地全部连接（仍可按 family/environment/target 过滤）。
+      const all: StatusEntry[] = refs()
+        .filter(item =>
+          (family.value === undefined || item.family === family.value)
+          && (environment.value === undefined || item.environment === environment.value)
+          && (target.value === undefined || item.id === target.value || item.name === target.value))
+        .map(item => ({ connection: item }))
+      const filtered = folder.value !== undefined || query.value !== undefined
+      const entries = all.filter(entry => {
+        const path = folderPathOf(folders, folderIdOf.get(entry.connection.id))
+        if (folder.value !== undefined && !matchFolderPath(path, folder.value)) return false
+        if (query.value !== undefined && !matchConnectionTarget(entry.connection, query.value)) return false
+        return true
+      })
+      const shown = entries.slice(0, 20)
+      const folderHint = filtered && entries.length === 0
+        ? [...new Set(folders.map(item => folderPathOf(folders, item.id)).filter(Boolean))].slice(0, 10)
+        : []
       return json({
         ok: true,
         stage: 'ready',
         pluginVersion: PLUGIN_VERSION,
         storageDegraded: service.storageDegraded || executions.storageDegraded,
         capabilities: V2_CAPABILITY,
-        targetCount: all.length,
-        ...(all.length > shown.length ? { omitted: all.length - shown.length } : {}),
-        targets: shown.map(item => ({
-          ...v2TargetMeta(item),
-          family: item.family,
-          live: item.live,
-          health: item.health,
-          lastActive: item.lastActive,
-          aiWritable: canAiWrite(item.environment, item.readOnly),
-        })),
-        help: '目标省略时只有范围内唯一在线连接会自动选中；多候选请回填 connectionId。用法用 topic 取，不查业务数据。',
+        workset,
+        ...(workset === 'entries-only'
+          ? { worksetNotice: '工作集已安装但当前版本不提供方案读取，本次按无方案运行。' }
+          : {}),
+        ...(plan === undefined ? {} : { plan: { sessionId: plan.sessionId, revision: plan.revision } }),
+        targetCount: entries.length,
+        ...(entries.length > shown.length ? { omitted: entries.length - shown.length } : {}),
+        targets: shown.map(entry => statusEntry(entry, plan, view)),
+        ...(folderHint.length ? { folderHint } : {}),
+        // 只有显式要求时才回整棵树：默认查询只回命中的连接，避免撑大上下文。
+        ...(args.includeFolders === true
+          ? {
+              folders: folders.slice(0, 200).map(item => ({
+                id: item.id,
+                name: item.name,
+                ...(item.parentId ? { parentId: item.parentId } : {}),
+                path: folderPathOf(folders, item.id),
+              })),
+              ...(folders.length > 200 ? { foldersOmitted: folders.length - 200 } : {}),
+            }
+          : {}),
+        help: entries.length === 0 && filtered
+          ? '没有匹配的连接：用 folderHint 里的层级缩小范围，或换连接名重试。'
+          : plan === undefined
+            ? '目标省略时只有范围内唯一在线连接会自动选中；多候选请回填 connectionId。用法用 topic 取，不查业务数据。'
+            : '方案只补默认参数，不限定连接：可选连接仍以本列表为准；目标省略时只有唯一在线连接会自动选中，多候选返回 TARGET_REQUIRED。',
       })
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_list',
-    description: '列对象：SQL 用 kind=schema/table；Redis 用 kind=key；Kafka 用 kind=topic/group；Nacos 用 kind=namespace/config/config_version/service。只查选中目标。',
+    description: '列对象：SQL 用 kind=schema/table；Redis 用 kind=key；Kafka 用 kind=topic/group；Nacos 用 kind=namespace/config/config_version/service。SQL 表搜索可给 target:"auto" + search 跨所有在线目标一次查完（结果带 connectionId 与 schema）；显式目标省略 schema 时按连接默认或唯一 schema 自动解析。只读目录；已知对象看结构用 db_describe。',
     parameters: {
-      target: { type: 'string', description: '连接名称或 id。省略时只有唯一在线同类目标会自动选中。' },
+      target: { type: 'string', description: '连接名称或 id；传 "auto" 且带 search 时跨所有在线 SQL 目标搜索表（仅 kind=table）。省略时只有唯一在线同类目标会自动选中。' },
       connectionId: { type: 'string', description: '显式目标；可与 target/generation 交叉校验。' },
       generation: { type: 'string', description: '显式目标的代次；过期会被拒绝。' },
       environment: { type: 'string', enum: ['sit', 'uat', 'pvt'], description: '按环境收窄候选。' },
       kind: { type: 'string', enum: ['schema', 'table', ...V2_SOURCE_KINDS.list], required: true, description: 'schema 列库；table 列表；key 是 Redis 模式扫描；topic/group 是 Kafka 名称；namespace/config/config_version/service 是 Nacos 资源。' },
-      schema: { type: 'string', description: 'kind=table 时可省略，按方言默认推导。' },
-      search: { type: 'string', description: 'SQL 按名称匹配；Redis 是 MATCH 模式；Kafka 是名称搜索。' },
+      schema: { type: 'string', description: 'kind=table 时可省略：按连接默认库推导；连接无默认库但只有一个可见 schema 时自动使用；多 schema 且未按名搜索时要求显式给出，不猜第一个。' },
+      search: { type: 'string', description: 'SQL 按名称匹配（target:"auto" 时必填）；Redis 是 MATCH 模式；Kafka 是名称搜索。' },
       offset: { type: 'integer', description: 'SQL 目录分页偏移，默认 0。' },
       refresh: { type: 'boolean', description: 'SQL 目录显式刷新：忽略内存/落盘快照，重读实时结构。' },
       cursor: { type: 'string', description: 'Redis SCAN 游标或 Kafka 名称页游标，来自上次回执，原样回传。' },
@@ -609,7 +845,7 @@ export function registerV2CandidateTools(
       if (args.kind !== 'schema' && args.kind !== 'table') {
         const settled = await settleSource(raw, execution, session, 'list', args.kind as V2SourceKind)
         if (!settled.ok) return json(settled.receipt)
-        return json(await withV2Target(settled.call.connection, () => listSourceObjects(settled.call, args.kind as V2SourceKind, raw)))
+        return json(await withV2Target(settled.call.connection, () => listSourceObjects(settled.call, args.kind as V2SourceKind, settled.args)))
       }
       if (args.kind === 'schema' && (args.schema !== undefined || args.search !== undefined)) {
         return json(v2Failure('INVALID_ARGUMENTS', 'validation', 'kind=schema 不接受 schema/search。', { accepted: ['kind', 'offset'] }))
@@ -623,35 +859,116 @@ export function registerV2CandidateTools(
       if (!offset.ok) return json(offset.receipt)
       const search = readV2Text('search', args.search)
       if (!search.ok) return json(search.receipt)
+      // 类型错误要在登录前拒绝；方案补的默认 schema 在解析后再取一次。
       const schemaText = readV2Text('schema', args.schema)
       if (!schemaText.ok) return json(schemaText.receipt)
-      const target = await settleTarget(args as Record<string, unknown>, execution)
+      // target=auto：跨在线目标按名称搜表；只读 catalog，不登录、不执行 SQL。
+      const declaredTarget = readV2Text('target', args.target)
+      if (!declaredTarget.ok) return json(declaredTarget.receipt)
+      if (declaredTarget.value === 'auto') {
+        if (args.connectionId !== undefined || args.generation !== undefined) {
+          return json(v2Failure('INVALID_ARGUMENTS', 'validation', 'target=auto 不接受 connectionId/generation。'))
+        }
+        if (args.kind !== 'table') {
+          return json(v2Failure('UNSUPPORTED_KIND', 'validation', 'target=auto 只支持 kind=table。', { supported: ['table'] }))
+        }
+        if (search.value === undefined) {
+          return json(v2Failure('MISSING_ARGUMENT', 'validation', 'target=auto 需要 search：跨目标搜索必须给表名或名称片段。'))
+        }
+        if (schemaText.value !== undefined) {
+          return json(v2Failure('INVALID_ARGUMENTS', 'validation', 'target=auto 不接受 schema：schema 由插件按目标解析。'))
+        }
+        const env = readV2Environment(args.environment)
+        if (!env.ok) return json(env.receipt)
+        return json(await listAcrossTargets(session, execution, {
+          search: search.value,
+          ...(env.value === undefined ? {} : { environment: env.value }),
+          refresh: args.refresh === true,
+        }))
+      }
+      const target = await settleTarget(args as Record<string, unknown>, execution, 'db_list', 'sql', args.kind)
       if (!target.ok) return json(target.receipt)
       const connection = target.connection
       if (args.kind === 'schema') {
-        const record = await withV2Target(connection, () => service.executeCatalogTool(session, connection.id, connection.generation, { kind: 'schemas', offset: offset.value, ...(args.refresh ? { refresh: true } : {}) }, execution.signal, execution.callId, execution.rootCallId))
+        const record = await withV2Target(connection, () => service.executeCatalogTool(session, connection.id, connection.generation, { kind: 'schemas', offset: offset.value, ...(args.refresh ? { refresh: true } : {}) }, execution.signal, execution.callId, execution.rootCallId, guardArg(target.guard)))
         return json(pinReceipt(decorateCatalog(record as CatalogReceipt, { kind: 'schema', target: v2TargetMeta(connection) }), connection))
       }
       const view = viewOf(connection)
       if (!view) return json(v2Failure('CONNECTION_STALE', 'connection-changed', '连接视图已变化，请刷新。', { connectionId: connection.id }))
-      const schema = resolveAiExecutionTarget(view, schemaText.value).schema
-      if (!schema) {
-        return json(v2Failure('SCHEMA_REQUIRED', 'validation', '连接未声明默认库，列表需要显式 schema。', {
+      // 方案可在未显式给 schema 时补默认值：统一从解析后的参数取值。
+      const plannedSchema = readV2Text('schema', target.args.schema ?? schemaText.value)
+      if (!plannedSchema.ok) return json(plannedSchema.receipt)
+      // 默认库缺失时由插件补：唯一 schema 直接用；多 schema 按名搜索或要求显式，不猜第一个。
+      const meta = await metadata.resolve(view, connection, metadataCtx(session, execution), plannedSchema.value, { refresh: args.refresh === true })
+      if (meta.error !== undefined) {
+        return json(v2Failure('CATALOG_UNAVAILABLE', 'connection-missing', `读取「${connection.name}」的库清单失败：${meta.error}`, {
           target: v2TargetMeta(connection),
-          missing: 'schema',
-          next: [{ tool: 'db_list', args: { connectionId: connection.id, ...(connection.generation ? { generation: connection.generation } : {}), kind: 'schema' }, note: '先取库清单，再带 schema 重试。' }],
+          next: [{ tool: 'db_list', args: { connectionId: connection.id, ...(connection.generation ? { generation: connection.generation } : {}), kind: 'schema' }, note: '先确认连接在线；仍失败请在工作台重连。' }],
         }))
       }
+      if (meta.schema === '') {
+        if (meta.schemas.length === 0) {
+          return json(v2Failure('NO_SCHEMA', 'connection-missing', '连接可用，但没有可见的库。', {
+            target: v2TargetMeta(connection),
+            help: '确认账号是否有库权限，或换一个可访问的连接。',
+          }, false))
+        }
+        if (search.value === undefined) {
+          return json(v2Failure('SCHEMA_REQUIRED', 'validation', `连接有 ${meta.schemas.length} 个库，列表需要显式 schema；按名称搜索可不带 schema。`, {
+            target: v2TargetMeta(connection),
+            missing: 'schema',
+            schemas: meta.schemas.slice(0, 20),
+            ...(meta.schemas.length > 20 ? { schemasOmitted: meta.schemas.length - 20 } : {}),
+            next: meta.schemas.slice(0, 5).map(name => ({
+              tool: 'db_list',
+              args: { connectionId: connection.id, ...(connection.generation ? { generation: connection.generation } : {}), kind: 'table', schema: name },
+              note: `浏览 ${name} 的表。`,
+            })),
+          }))
+        }
+        // 多库 + 按名搜索：插件遍历，结果带 schema，避免模型逐库重试。
+        const outcome = await searchSchemas({
+          connectionId: connection.id,
+          target: connection.name,
+          schemas: meta.schemas,
+          search: search.value,
+          maxResults: FANOUT_MAX_RESULTS,
+          query: async schema => {
+            const record = await service.executeCatalogTool(session, connection.id, connection.generation, {
+              kind: 'tables', schema, search: search.value, ...(args.refresh ? { refresh: true } : {}),
+            }, execution.signal, execution.callId, execution.rootCallId, guardArg(target.guard))
+            return { items: Array.isArray(record.items) ? record.items : [], more: record.more === true }
+          },
+        })
+        if (outcome.failure !== undefined) {
+          return json(v2Failure('CATALOG_UNAVAILABLE', 'connection-missing', `在「${connection.name}」搜索时目录读取失败：${outcome.failure}`, {
+            target: v2TargetMeta(connection),
+            searchedSchemas: outcome.searchedSchemas,
+          }))
+        }
+        return json(pinReceipt({
+          ok: true,
+          kind: 'table',
+          merged: true,
+          schemas: meta.schemas,
+          searchedSchemas: outcome.searchedSchemas,
+          items: outcome.results,
+          truncated: outcome.truncated,
+          source: 'merged',
+          complete: !outcome.truncated,
+        }, connection))
+      }
+      const schema = meta.schema
       const record = await withV2Target(connection, () => service.executeCatalogTool(session, connection.id, connection.generation, {
         kind: 'tables', schema, ...(search.value ? { search: search.value } : {}), offset: offset.value, ...(args.refresh ? { refresh: true } : {}),
-      }, execution.signal, execution.callId, execution.rootCallId))
+      }, execution.signal, execution.callId, execution.rootCallId, guardArg(target.guard)))
       return json(pinReceipt(decorateCatalog(record as CatalogReceipt, { kind: 'table', schema, target: v2TargetMeta(connection) }), connection))
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_describe',
-    description: '看对象属性：SQL 用 kind=table；Kafka 用 kind=topic/group；Nacos 用 kind=config/service。按 kind 取对应 detail。',
+    description: '看对象属性：SQL 用 kind=table；Kafka 用 kind=topic/group；Nacos 用 kind=config/service。按 kind 取对应 detail；先发现对象用 db_list。',
     parameters: {
       target: { type: 'string', description: '连接名称或 id。' },
       connectionId: { type: 'string' },
@@ -684,7 +1001,7 @@ export function registerV2CandidateTools(
         // Redis key 没有单独的元数据动作：为看 TTL 隐式读大值不可接受，直接说明。
         const settled = await settleSource(raw, execution, session, 'describe', args.kind as V2SourceKind)
         if (!settled.ok) return json(settled.receipt)
-        return json(await withV2Target(settled.call.connection, () => describeSourceObject(settled.call, args.kind as V2SourceKind, raw)))
+        return json(await withV2Target(settled.call.connection, () => describeSourceObject(settled.call, args.kind as V2SourceKind, settled.args)))
       }
       const sourceOnlyDescribe = ['timestamp', 'topic', 'namespaceId', 'group', 'clusterName', 'pageNo', 'pageSize'].filter(key => raw[key] !== undefined)
       if (sourceOnlyDescribe.length) {
@@ -701,12 +1018,14 @@ export function registerV2CandidateTools(
       if (!name.value) return json(v2Failure('MISSING_ARGUMENT', 'validation', '缺少 name。', { missing: 'name' }))
       const schemaText = readV2Text('schema', args.schema)
       if (!schemaText.ok) return json(schemaText.receipt)
-      const target = await settleTarget(args as Record<string, unknown>, execution)
+      const target = await settleTarget(args as Record<string, unknown>, execution, 'db_describe', 'sql', 'table')
       if (!target.ok) return json(target.receipt)
       const connection = target.connection
       const view = viewOf(connection)
       if (!view) return json(v2Failure('CONNECTION_STALE', 'connection-changed', '连接视图已变化，请刷新。', { connectionId: connection.id }))
-      const schema = resolveAiExecutionTarget(view, schemaText.value).schema
+      const plannedSchema = readV2Text('schema', target.args.schema ?? schemaText.value)
+      if (!plannedSchema.ok) return json(plannedSchema.receipt)
+      const schema = resolveAiExecutionTarget(view, plannedSchema.value).schema
       if (!schema) return json(v2Failure('SCHEMA_REQUIRED', 'validation', '连接未声明默认库，看表结构需要显式 schema。', { target: v2TargetMeta(connection), missing: 'schema' }))
       const detail = args.detail
       const record = await withV2Target(connection, () => service.executeCatalogTool(session, connection.id, connection.generation, {
@@ -715,14 +1034,14 @@ export function registerV2CandidateTools(
         table: name.value,
         ...(detail === 'full' ? { brief: false } : detail ? { detailScope: detail } : {}),
         ...(args.refresh ? { refresh: true } : {}),
-      }, execution.signal, execution.callId, execution.rootCallId))
+      }, execution.signal, execution.callId, execution.rootCallId, guardArg(target.guard)))
       return json(pinReceipt(decorateCatalog(record as CatalogReceipt, { kind: 'table', name: name.value, schema, target: v2TargetMeta(connection) }), connection))
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_read',
-    description: '读对象内容：SQL 用 kind=table 读前 N 行；Redis 用 kind=key；Kafka 用 kind=topic 读单分区；Nacos 用 kind=config/config_version。',
+    description: '读对象内容：SQL 用 kind=table 读前 N 行；Redis 用 kind=key；Kafka 用 kind=topic 读单分区；Nacos 用 kind=config/config_version。按 key/header 跨分区找 Kafka 消息用 kafka_scan。',
     parameters: {
       target: { type: 'string', description: '连接名称或 id。' },
       connectionId: { type: 'string' },
@@ -769,7 +1088,20 @@ export function registerV2CandidateTools(
         }
         const settled = await settleSource(rawArgs, execution, session, 'read', args.kind as V2SourceKind)
         if (!settled.ok) return json(settled.receipt)
-        return json(await withV2Target(settled.call.connection, () => readSourceObject(settled.call, args.kind as V2SourceKind, rawArgs)))
+        const sourceRead = async (): Promise<Record<string, unknown>> => {
+          try {
+            return await readSourceObject(settled.call, args.kind as V2SourceKind, settled.args, settled.applied)
+          } catch (error) {
+            // 有效上限跟着异常走：来源超时建议不得突破方案收窄后的条数。
+            if (settled.limitCap !== undefined && error !== null && typeof error === 'object' && Object.isExtensible(error)) {
+              Object.assign(error, { limitCap: settled.limitCap })
+            }
+            throw error
+          }
+        }
+        const record = await withV2Target(settled.call.connection, sourceRead)
+        // 方案真的收窄了条数时必须在回执里说明，否则模型会以为请求的条数全部生效。
+        return json(settled.applied === undefined ? record : { ...record, applied: { ...settled.applied, reason: 'WORKSET_LIMIT' } })
       }
       const sourceOnlyRead = ['cursor', 'database', 'offset', 'partition', 'from', 'historyId', 'namespaceId', 'group'].filter(key => rawArgs[key] !== undefined)
       if (sourceOnlyRead.length) {
@@ -786,20 +1118,27 @@ export function registerV2CandidateTools(
       if (!limit.ok) return json(limit.receipt)
       const schemaText = readV2Text('schema', args.schema)
       if (!schemaText.ok) return json(schemaText.receipt)
-      const target = await settleTarget(args as Record<string, unknown>, execution)
+      const target = await settleTarget(args as Record<string, unknown>, execution, 'db_read', 'sql', 'table')
       if (!target.ok) return json(target.receipt)
       const connection = target.connection
       const view = viewOf(connection)
       if (!view) return json(v2Failure('CONNECTION_STALE', 'connection-changed', '连接视图已变化，请刷新。', { connectionId: connection.id }))
-      const schema = resolveAiExecutionTarget(view, schemaText.value).schema
+      const plannedSchema = readV2Text('schema', target.args.schema ?? schemaText.value)
+      if (!plannedSchema.ok) return json(plannedSchema.receipt)
+      const schema = resolveAiExecutionTarget(view, plannedSchema.value).schema
       if (!schema) return json(v2Failure('SCHEMA_REQUIRED', 'validation', '连接未声明默认库，读表需要显式 schema。', { target: v2TargetMeta(connection), missing: 'schema' }))
+      // 来源只按真实取值判定：方案补齐 > 连接默认库 > 请求显式给出（设计稿 09-8）。
+      const defaultsSource = defaultsSourceOf({ resolution: target, requestedSchema: schemaText.value, readsSchema: true })
+      // 方案上限只收窄不放大：未指定时仍是方案默认值，已指定时取与上限的较小者。
+      const plannedLimit = readLimit(target.args.limit ?? args.limit)
+      if (!plannedLimit.ok) return json(plannedLimit.receipt)
 
       // 只有显式列/排序才需要元数据：SELECT * 不必多派发一次目录请求。
       let available: string[] = []
       if (columns.value.length || orderBy.value) {
         const metadata = await withV2Target(connection, () => service.executeCatalogTool(session, connection.id, connection.generation, {
           kind: 'table', schema, table: name.value,
-        }, execution.signal, execution.callId, execution.rootCallId)) as CatalogReceipt
+        }, execution.signal, execution.callId, execution.rootCallId, guardArg(target.guard))) as CatalogReceipt
         if (metadata.ok === false) return json(pinReceipt(decorateCatalog(metadata, { kind: 'table', name: name.value, schema, target: v2TargetMeta(connection) }), connection))
         available = Array.isArray(metadata.columns)
           ? metadata.columns.map(column => String((column as { name?: unknown }).name ?? '')).filter(Boolean)
@@ -809,6 +1148,16 @@ export function registerV2CandidateTools(
             kind: 'table', name: name.value, schema, retryable: true,
             next: [{ tool: 'db_describe', args: { connectionId: connection.id, ...(connection.generation ? { generation: connection.generation } : {}), kind: 'table', name: name.value, schema }, note: '先确认表存在且有可见列。' }],
           }), connection))
+        }
+        // 元数据已经读回：读列期间方案可能换版，主查询不得再按旧方案发出。
+        const changedMidMetadata = target.guard?.check()
+        if (changedMidMetadata) {
+          return json(pinReceipt({
+            ...changedMidMetadata,
+            kind: 'table', name: name.value, schema,
+            metadataRead: true,
+            message: '列元数据已读取，主查询未执行。',
+          }, connection))
         }
         const matched: string[] = []
         const unknown: string[] = []
@@ -841,39 +1190,45 @@ export function registerV2CandidateTools(
         table: name.value,
         columns: columns.value,
         order: orderBy.value,
-        limit: limit.value,
+        limit: plannedLimit.value,
       })
+      // 复核随参数下传：审批、排队结束、真正发给 Worker 前由执行链再复核一次方案。
       const raw = await runSqlWithTarget(execution, connection, {
         connectionId: connection.id,
         generation: connection.generation,
         schema,
         sql,
-        limit: limit.value,
+        limit: plannedLimit.value,
         publish: 'model',
-      })
+      }, target.limitCap, target.guard)
       let record: Record<string, unknown>
       try { record = JSON.parse(raw) as Record<string, unknown> } catch { return raw }
       // 回执里补上 v2 的调用语义：模型据此知道这行数据来自哪张表、怎么续读。
       record.kind = 'table'
       record.name = name.value
       record.publish = 'model'
+      if (record.ok === true) record.defaultsSource = defaultsSource
+      // 有工作集时必须说明实际用了多少行、是否被方案收窄（无工作集不加该字段）。
+      if (target.applied !== undefined) record.applied = { ...target.applied, reason: 'WORKSET_LIMIT' }
       if (record.ok === true && record.truncated === true) {
-        const nextLimit = Math.min(limit.value * 2, DEFAULT_QUERY_ROW_LIMIT)
-        if (limit.value >= DEFAULT_QUERY_ROW_LIMIT) {
+        // 有效上限就是解析时统一算出的 cap：已到上限时不再给原地重跑的 next。
+        const maxRows = target.limitCap ?? DEFAULT_QUERY_ROW_LIMIT
+        const nextLimit = Math.min(plannedLimit.value * 2, maxRows)
+        if (plannedLimit.value >= maxRows) {
           // 已到单次上限：同一参数只会拿回同样多行，不再给可执行 next。
           record.next = []
-          record.guidance = `已达单次行数上限（${DEFAULT_QUERY_ROW_LIMIT}）：收窄 WHERE 或改用聚合，不要用同一参数重跑。`
+          record.guidance = `已达有效行数上限（${maxRows}）：收窄条件或改用聚合，不要用同一参数重跑。`
         } else {
-          record.next = [{ tool: 'db_read', args: { ...args, limit: nextLimit }, note: '本页被行数上限截断，可提高 limit 或收窄条件。' }]
+          record.next = [{ tool: 'db_read', args: { ...target.args, limit: nextLimit }, note: '本页被行数上限截断，可提高 limit 或收窄条件。' }]
         }
       }
       return json(pinReceipt(record, connection))
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_execute',
-    description: '执行命令：SQL（kind=command，默认）保留 schema/limit/publish/taskId/expect；kind=redis 执行明确 Redis 命令（仅 SIT）。不读编辑器、不预演。',
+    description: '执行命令：SQL（kind=command，默认）保留 schema/limit/publish/taskId/expect；kind=redis 执行明确 Redis 命令（仅 SIT）。只取前 N 行的表读用 db_read；不读编辑器、不预演。',
     parameters: {
       target: { type: 'string', description: '连接名称或 id。' },
       connectionId: { type: 'string' },
@@ -921,15 +1276,16 @@ export function registerV2CandidateTools(
           return json(v2Failure('INVALID_ARGUMENTS', 'validation', error instanceof Error ? error.message : 'expect 无效。', { rejected: ['expect'] }))
         }
       }
-      // 先解析目标（不登录）：能否自动选中取决于语句是否只读。
+      // 先解析目标（不登录）：能否自动选中取决于语句是否只读；有工作集方案时按方案收窄。
       const family: V2Family = args.kind === 'redis' ? 'redis' : 'sql'
-      const resolved = resolveV2Target({
+      const plan = planOf(execution)
+      const resolved = resolveV2PlannedTarget({
         refs: refs(),
+        plan,
+        tool: 'db_execute',
+        kind: args.kind === 'redis' ? 'redis' : 'command',
         family,
-        target: raw.target,
-        connectionId: raw.connectionId,
-        generation: raw.generation,
-        environment: raw.environment,
+        args: raw,
       })
       if (!resolved.ok) return json(resolved.receipt)
       const write = args.kind === 'redis'
@@ -944,6 +1300,7 @@ export function registerV2CandidateTools(
           retryable: true,
         }))
       }
+      // 方案不限定连接，也不收窄只读；写操作只需要明确目标。
       if (args.kind === 'redis') {
         // 只读锁与环境分级在登录前判定：零派发，且失败回执不会被误写成「已执行」。
         if (resolved.connection.readOnly === true) {
@@ -958,24 +1315,39 @@ export function registerV2CandidateTools(
         const live = await ensureV2TargetLive({ service, refs, connection: resolved.connection, signal: execution.signal })
         if (!live.ok) return json(live.receipt)
         const connection = live.connection
+        if (resolved.plan) {
+          const changed = checkV2PlanRevision(resolved.plan, planOf(execution))
+          if (changed) return json({ ...changed, target: v2TargetMeta(connection) })
+        }
+        // 方案给的 schema/limit 只在解析后生效；显式参数优先，方案负责收窄上限。
+        const plannedSchema = readV2Text('schema', resolved.args.schema ?? schemaText.value)
+        if (!plannedSchema.ok) return json(plannedSchema.receipt)
+        const plannedLimit = resolved.args.limit === undefined ? undefined : readLimit(resolved.args.limit)
+        if (plannedLimit && !plannedLimit.ok) return json(plannedLimit.receipt)
+        // 审批、排队都在登录之后：复核随参数下传，真正派发前由执行链再核对一次方案。
+        const guard = planGuardOf(resolved.plan, connection, execution)
         if (args.kind === 'redis') {
-          const call: SourceCall = { ctx, service, execution, session, connection }
-          return json(pinReceipt(await withV2Target(connection, () => executeSourceCommand(call, 'redis', raw)), connection))
+          const call: SourceCall = { ctx, service, execution, session, connection, ...guardArg(guard) }
+          return json(pinReceipt(await withV2Target(connection, () => executeSourceCommand(call, 'redis', resolved.args)), connection))
         }
         // 目标固定后交给共享写路径：审批、审计、脱敏、文件交付、判据、执行记录都在 runSqlCommand。
         const result = await runSqlWithTarget(execution, connection, {
           connectionId: connection.id,
           ...(connection.generation ? { generation: connection.generation } : {}),
-          ...(schemaText.value ? { schema: schemaText.value } : {}),
+          ...(plannedSchema.value ? { schema: plannedSchema.value } : {}),
           sql: command.value,
-          ...(limit && limit.ok ? { limit: limit.value } : {}),
-          ...(args.publish === 'workbench' || args.publish === 'model' ? { publish: args.publish } : {}),
+          ...(plannedLimit && plannedLimit.ok ? { limit: plannedLimit.value } : {}),
+          ...(resolved.args.publish === 'workbench' || resolved.args.publish === 'model' ? { publish: resolved.args.publish } : {}),
           ...(typeof args.taskId === 'string' && args.taskId ? { taskId: args.taskId } : {}),
           ...(args.expect === undefined ? {} : { expect: args.expect }),
-        })
+        }, resolved.limitCap, guard)
         let record: Record<string, unknown>
         try { record = JSON.parse(result) as Record<string, unknown> } catch { return result }
+        // 有工作集时必须说明实际用了多少行、是否被方案收窄（无工作集不加该字段）。
+        if (resolved.applied !== undefined) record.applied = { ...resolved.applied, reason: 'WORKSET_LIMIT' }
         const pinned = pinReceipt(rewriteV2Next(record), connection)
+        // 写入口没有连接默认库兜底：来源只有「方案补齐/收窄」与「没用到默认值」两档。
+        if (pinned.ok === true) pinned.defaultsSource = defaultsSourceOf({ resolution: resolved })
         // 成功回执也给出实际派发：`executed=true` 与执行记录已足够，但模型走同一条 attempt 判定时不该缺字段。
         return json(pinned.ok === true && pinned.attempt === undefined && pinned.executed === true
           ? { ...pinned, attempt: buildAttempt({ method: 'SQL', target: connection.id, headers: {}, body: command.value, sent: true, layer: 'upstream' }) }
@@ -984,7 +1356,7 @@ export function registerV2CandidateTools(
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_editor',
     description: '看当前 SQL 或查询页页签：scope=current|tabs。只读工作台文本，不执行、不登录、不覆盖文档。',
     parameters: {
@@ -1013,13 +1385,13 @@ export function registerV2CandidateTools(
         }
         return await readEditorTabs(deps, execution)
       }
-      const target = resolveV2Target({
+      // 读文本不登录、不派发；但仍走统一解析路径，保证方案外目标在入口就被拒绝。
+      const target = resolveV2PlannedTarget({
         refs: refs(),
+        plan: planOf(execution),
+        tool: 'db_editor',
         family: 'sql',
-        target: args.target,
-        connectionId: args.connectionId,
-        generation: args.generation,
-        environment: args.environment,
+        args: raw,
       })
       if (!target.ok) return json(target.receipt)
       if (!target.connection.live) {
@@ -1037,7 +1409,7 @@ export function registerV2CandidateTools(
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_history',
     description: '按 taskId 或 executionId 回看执行记录（含 verdict），不重跑。limit 默认 20、最多 50。',
     parameters: {
@@ -1057,7 +1429,7 @@ export function registerV2CandidateTools(
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_templates',
     description: '经验库（只读）：libraries / search / get / cluster。保存与整理由人在经验页完成，AI 只能查。',
     parameters: {
@@ -1103,24 +1475,8 @@ export function registerV2CandidateTools(
       })
       if (!resolved.ok) return json(resolved.receipt)
       const connection = resolved.connection
-      // F4-07：模板有真实归属时先核对；全局模板明确标注来源，不拿当前目标冒充。
-      let origin: ReturnType<typeof service.templates.get>
-      if (action === 'get') {
-        try {
-          origin = service.templates.get(id.value ?? '', true)
-        } catch (error) {
-          // 归属核对也在「已解析目标之后」：读库异常同样要能追溯目标。
-          throw connection === undefined ? error : attachAiTarget(error, connection)
-        }
-      }
-      if (action === 'get' && connection !== undefined && origin?.connectionId && origin.connectionId !== connection.id) {
-        return json(v2Failure('TEMPLATE_ORIGIN_MISMATCH', 'validation', `该模板属于连接 ${origin.connectionId}，与当前目标 ${connection.id} 不一致。`, {
-          templateId: id.value,
-          originConnectionId: origin.connectionId,
-          target: v2TargetMeta(connection),
-          help: '改用模板所属连接，或不指定目标读取全局来源。',
-        }))
-      }
+      // F5-06：归属由实际读取业务函数判定（SQL 模板库与 Redis/Kafka 经验库是两个集合），
+      // v2 不再额外读一次存储，也不会把连接专属命令经验误标成 global。
       if (action === 'search' && connection === undefined && args.environment !== undefined) {
         return json(v2Failure('UNSUPPORTED_SCOPE', 'validation', '按 environment 检索需要明确目标：全局模板没有环境字段，无法保证筛选生效。', {
           rejected: ['environment'],
@@ -1132,22 +1488,23 @@ export function registerV2CandidateTools(
         ...(query.value === undefined ? {} : { query: query.value }),
         ...(dialect.value === undefined ? {} : { dialect: dialect.value }),
         ...(id.value === undefined ? {} : { id: id.value }),
-        ...(connection === undefined ? {} : { connectionId: connection.id }),
+        ...(connection === undefined ? { includeOrigin: true } : { connectionId: connection.id, expectedConnectionId: connection.id, includeOrigin: true }),
       }
       const run = () => runTemplatesQuery(auxDeps, execution, session, pinned)
       const raw = connection === undefined ? await run() : await withV2Target(connection, run)
       let record: Record<string, unknown>
       try { record = JSON.parse(raw) as Record<string, unknown> } catch { return raw }
-      if (action === 'get' && record.ok !== false) {
-        record.origin = origin?.connectionId ? 'connection' : 'global'
-        if (origin?.connectionId && connection === undefined) record.originConnectionId = origin.connectionId
+      // 归属（origin/originConnectionId）由业务函数按真实存储返回；这里只补目标与提示。
+      if (record.code === 'TEMPLATE_ORIGIN_MISMATCH' && connection !== undefined) {
+        record.target = v2TargetMeta(connection)
+        record.help = '改用经验所属连接，或不指定目标读取全局来源。'
       }
       if (connection !== undefined) record.target = v2TargetMeta(connection)
       return json(record)
     },
   }), { kind: 'local' })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'db_import',
     // 描述不随方言数量增长：具体取值在 parameters.connections[].dialect 的枚举里。
     description: '按 dialect 枚举登记连接主机，不校验连通性、不登录、不收密码；Nacos 不在导入范围。',
@@ -1173,7 +1530,6 @@ export function registerV2CandidateTools(
             saslMechanism: { type: 'string', enum: ['none', 'plain', 'scram-sha-256', 'scram-sha-512'] },
             sentinelMaster: { type: 'string' },
             username: { type: 'string' },
-            environment: { type: 'string', enum: ['sit', 'uat', 'pvt'] },
           },
         },
       },
@@ -1192,5 +1548,5 @@ export function registerV2CandidateTools(
   }), { kind: 'local' })
 
   // 六个专属入口：v2 独立定义，全部 local 路由，写入必须显式目标。
-  registerV2DedicatedTools(ctx, service, executions, validOwner)
+  registerV2DedicatedTools(ctx, service, executions, validOwner, options.planFor)
 }

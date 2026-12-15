@@ -18,6 +18,7 @@ import { isIP } from 'node:net'
 import { hostModules } from './data-sources/modules.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
 import { optionalTaskId, resolveTaskId } from './task-id.ts'
+import { folderPathOf } from './connection-folder-view.ts'
 import { assertDataExpectShape, evaluateExecutionExpect } from '../shared/expect.ts'
 import { resultCsvExceedsBytes, writeResultFile, type ResultCell } from './result-file.ts'
 import { createHash } from 'node:crypto'
@@ -296,7 +297,7 @@ const SKIP_FIELDS: [RegExp, string, string][] = [
   [/Service Name|SID|oracleMode/i, 'oracleMode', 'service|sid'],
   [/broker/i, 'brokers', 'Kafka broker 数组'],
   [/sentinel/i, 'sentinelMaster', '哨兵主节点名'],
-  [/environment|环境/i, 'environment', 'sit|uat|pvt'],
+  [/environment|环境/i, 'environment', 'AI 导入固定为 unset，请由人工在表单里选择环境'],
   [/方言|dialect/i, 'dialect', AI_IMPORT_DIALECTS.join('|')],
 ]
 
@@ -343,7 +344,8 @@ export function validateAiImportConnections(value: unknown): AiImportValidation 
     for (const field of Object.keys(raw)) if (!AI_IMPORT_FIELDS.has(field) && !AI_IMPORT_CREDENTIAL_FIELDS.includes(field)) invalid(index, field, 'invalid', '包含不支持的导入字段。')
     const dialect = raw.dialect
     if (typeof dialect !== 'string' || !AI_IMPORT_DIALECT_SET.has(dialect)) { invalid(index, 'dialect', 'invalid', '不支持的数据库方言。'); continue }
-    if (raw.environment !== undefined && raw.environment !== '' && !['sit', 'uat', 'pvt'].includes(String(raw.environment))) invalid(index, 'environment', 'invalid', '环境必须是 sit、uat 或 pvt。')
+    // 环境标签是写权限的唯一闸门，只能由人工在表单里设置；AI 导入的连接一律 unset（只读）。
+    if (raw.environment !== undefined && raw.environment !== '') invalid(index, 'environment', 'invalid', 'AI 导入不接受 environment，连接登记后为 unset；请由人工在表单里选择环境。')
     if (dialect === 'kafka') {
       if (!Array.isArray(raw.brokers) || raw.brokers.length < 1 || raw.brokers.length > 16) invalid(index, 'brokers', 'missing', '请填写 1 到 16 个 Broker 地址。')
       else for (const broker of raw.brokers) if (!aiImportBroker(broker)) invalid(index, 'brokers', 'invalid', 'Broker 地址无效或指向元数据/未指定地址。')
@@ -482,7 +484,7 @@ export async function readEditorCurrent(deps: SqlCommandDeps, args: SqlToolArgs)
  * 抽出来是为了让后续 v2 的 db_execute 直接复用同一条写路径，而不是「新工具再经宿主调一次旧工具」。
  * 行为与抽取前逐字一致：只把闭包变量换成 deps，逻辑与分支顺序未改。
  */
-export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecution, args: SqlToolArgs): Promise<string> {
+export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecution, args: SqlToolArgs, options: { beforeDispatch?(): void } = {}): Promise<string> {
   const service = deps.service
   const executions = deps.executions
   const ctx = deps.context
@@ -548,6 +550,8 @@ export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecuti
     callId: execution.callId,
     rootCallId: execution.rootCallId,
     limit: args.limit,
+    // 派发前复核（工作集方案版本）按调用下传：v1 无工作集时不传，行为不变。
+    ...(options.beforeDispatch === undefined ? {} : { beforeDispatch: options.beforeDispatch }),
   }, execution.signal) } catch (caught) {
     const receipt = caught as { steps?: Result['steps']; batch?: Result[]; effect?: string; phase?: string; executionId?: string; executionStatus?: string; message?: string }
     // 失败的执行同样要留下“说不清”；放在分支之前，单语句与部分成功两条路都覆盖。
@@ -775,24 +779,31 @@ export function runHistoryQuery(
 }
 
 export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, redactionRules: () => RedactionRule[] = () => []): void {
-  const liveSummaries = () => service.list().filter(item =>
-    isSqlDataSourceId(item.dialect)
-  ).map(item => {
-    // 内部真相是执行文档；sharedQuery 只是公共兼容投影，不再读取。
-    const document = item.workbench?.aiDocument
-    return {
-      connectionId: item.id,
-      generation: item.generation,
-      name: item.name,
-      dialect: item.dialect,
-      environment: item.environment,
-      live: item.live,
-      database: item.database,
-      version: item.version,
-      controller: document?.controller || 'ai',
-      sharedQueryRevision: document?.revision || 1,
-    }
-  })
+  const liveSummaries = () => {
+    // 文件夹只用于展示归属：从快照取一次，不额外读工作台或对象；嵌入替身可能不实现 snapshot。
+    const folders = service.snapshot?.().folders ?? []
+    return service.list().filter(item =>
+      isSqlDataSourceId(item.dialect)
+    ).map(item => {
+      // 内部真相是执行文档；sharedQuery 只是公共兼容投影，不再读取。
+      const document = item.workbench?.aiDocument
+      const folderPath = folderPathOf(folders, item.folderId)
+      return {
+        connectionId: item.id,
+        generation: item.generation,
+        name: item.name,
+        dialect: item.dialect,
+        environment: item.environment,
+        live: item.live,
+        database: item.database,
+        version: item.version,
+        controller: document?.controller || 'ai',
+        sharedQueryRevision: document?.revision || 1,
+        ...(item.folderId ? { folderId: item.folderId } : {}),
+        ...(folderPath ? { folderPath } : {}),
+      }
+    })
+  }
   ctx.tools.register(defineTool({
     name: 'database_status',
     description: '可选：查看已登录连接与实时状态；查库用 database_*。执行、目录、经验库工具会按当前会话自动解析连接，只有需要连接清单、多连接选择或排障时再调。',
@@ -981,7 +992,7 @@ export interface AuxToolDeps {
   validOwner: (id: string) => boolean
 }
 
-export type TemplatesToolArgs = { action?: string; query?: string; connectionId?: string; dialect?: string; id?: string }
+export type TemplatesToolArgs = { action?: string; query?: string; connectionId?: string; dialect?: string; id?: string; expectedConnectionId?: string; includeOrigin?: boolean }
 
 /**
  * 批量登记连接：只登记主机与方言，不校验连通性、不登录、不接收密码。
@@ -1021,18 +1032,11 @@ export async function runImportConnections(
       live: false,
       hasPassword: false,
     }))
-    const rawList = Array.isArray(connections) ? connections : []
-    const defaulted = created.filter(item => {
-      if (item.dialect !== 'kafka') return false
-      const raw = rawList.find(entry => entry && typeof entry === 'object' && (entry as Record<string, unknown>).name === item.name)
-      return !!raw && ((raw as Record<string, unknown>).environment === undefined || (raw as Record<string, unknown>).environment === '')
-    })
     const message = `已登记 ${created.length} 条，跳过 ${result.skipped.length} 条。`
     return { value: json({
       executionId: id,
       created,
       skipped: result.skipped.map((item, index) => describeSkipped(item as ImportSkip, index)),
-      ...(defaulted.length ? { environmentNote: `${defaulted.length} 条未指定 environment，保持 unset（只读）。` } : {}),
       message,
     }), message, conclusion: message }
   })
@@ -1061,6 +1065,14 @@ export async function runTemplatesQuery(
     const resolved = args.connectionId ? bind(args.connectionId) : undefined
     if (resolved && !resolved.ok) return json(resolved)
     const command = resolved?.ok && isCommandKnowledge(resolved.connection.dialect)
+    // 归属核对必须在读取原文的业务函数里完成：SQL 模板与 Redis/Kafka 经验是两个存储集合。
+    const mismatch = (owner: string | undefined) => owner && args.expectedConnectionId && owner !== args.expectedConnectionId
+      ? {
+          ok: false, category: 'validation', code: 'TEMPLATE_ORIGIN_MISMATCH', retryable: false,
+          error: `该经验属于连接 ${owner}，与当前目标 ${args.expectedConnectionId} 不一致。`,
+          templateId: args.id, originConnectionId: owner,
+        }
+      : undefined
     return await runLocalAiOperation(executions, execution, session, undefined, 'database_templates', {
       title: command ? '读取经验原文，仍须通过当前连接策略' : '读取 SQL 经验原文，仍须通过当前连接策略',
       reason: '为查看可执行原文，仍须通过当前连接策略。',
@@ -1069,16 +1081,21 @@ export async function runTemplatesQuery(
       if (command && resolved?.ok) {
         const item = service.templates.getKnowledge(resolved.connection.dialect, args.id || '', resolved.connection.id)
         if (!item) throw new Error('模板不存在、未发布或已归档。')
+        const origin = mismatch(item.connectionId)
+        if (origin) return { conclusion: '经验归属与当前目标不一致，未读取原文。', value: json(origin) }
         context.markChecked()
         context.markRunning()
         context.annotate({ sql: item.text, draft: queryDraft(item.text) })
         return { conclusion: `已读取模板「${clipName(item.title)}」。`, value: json({
           executionId: id, id: item.id, title: item.title, summary: item.summary, tags: item.tags,
           sourceId: item.sourceId, text: item.text, version: item.version, familyId: item.familyId, archiveGuard: item.archiveGuard, analysis: item.analysis,
+          ...(args.includeOrigin === true ? { origin: 'connection', originConnectionId: item.connectionId } : {}),
         }) }
       }
       const item = service.templates.get(args.id || '', true)
       if (!item) throw new Error('模板不存在、未发布或已归档。')
+      const origin = mismatch(item.connectionId || undefined)
+      if (origin) return { conclusion: '经验归属与当前目标不一致，未读取原文。', value: json(origin) }
       context.markChecked()
       context.markRunning()
       context.annotate({ sql: item.originalSql, draft: queryDraft(item.originalSql) })
@@ -1086,6 +1103,10 @@ export async function runTemplatesQuery(
         executionId: id,
         id: item.id, title: item.title, summary: item.summary, tags: item.tags, dialect: item.dialect,
         originalSql: item.originalSql, features: item.features, version: item.version, familyId: item.familyId, archiveGuard: item.archiveGuard,
+        ...(args.includeOrigin === true ? {
+          origin: item.connectionId ? 'connection' : 'global',
+          ...(item.connectionId ? { originConnectionId: item.connectionId } : {}),
+        } : {}),
       }) }
     })
   }

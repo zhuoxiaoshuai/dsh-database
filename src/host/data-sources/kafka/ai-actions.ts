@@ -23,8 +23,10 @@ export async function runKafkaAiOperation(input: {
   session: string
   connection: AiActionTarget
   operation: Record<string, unknown>
+  /** 派发前复核（工作集方案版本）：由调用方按本次调用传入；不传即不复核。 */
+  beforeDispatch?(): void
 }): Promise<Record<string, unknown>> {
-  const { ctx, service, execution, session, connection, operation } = input
+  const { ctx, service, execution, session, connection, operation, beforeDispatch } = input
   const kind = String(operation.kind)
   const isWrite = isKafkaWrite(kind)
   if (isWrite && connection.readOnly === true) throw new Error('该连接已开启只读锁，不能执行 Kafka 写操作。')
@@ -47,6 +49,8 @@ export async function runKafkaAiOperation(input: {
     }
   }
   parseKafkaCommand(command)
+  // 审批可能等待很久：工作集方案换版后旧目标不得再改文档、再发命令。
+  beforeDispatch?.()
   const before = service.getExecutionDocument(connection.id, connection.generation)
   if (before.controller !== 'ai') {
     throw Object.assign(new Error('用户已接管 AI Query，无法继续操作 Kafka。'), { code: 'DOCUMENT_TAKEOVER', effect: 'none', phase: 'check' })
@@ -58,7 +62,7 @@ export async function runKafkaAiOperation(input: {
     throw Object.assign(new Error('AI Query 已被修改，操作没有执行。'), { code: 'DOCUMENT_CHANGED', effect: 'none', phase: 'check' })
   }
   try {
-    const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: command, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, options: { type: 'tool' } })
+    const result = await service.executeText({ owner: session, connectionId: connection.id, generation: connection.generation, text: command, signal: execution.signal, initiator: 'ai', callId: execution.callId, queryRevision: published.revision, rootCallId: execution.rootCallId, options: { type: 'tool', ...(beforeDispatch === undefined ? {} : { beforeDispatch }) } })
     if (isWrite) {
       appendAudit(ctx.audit, {
         kind: 'write-allowed',

@@ -15,6 +15,9 @@ import type { SqlTemplate } from './sql-template-store.ts'
 import type { NavicatImportItem, NavicatRemoved, NavicatScanResult } from '../shared/navicat.ts'
 import { folderIdSet, validateConnectionFolders, CONNECTION_FOLDER_DEPTH_LIMIT, CONNECTION_FOLDER_LIMIT, CONNECTION_FOLDER_NAME_LIMIT } from '../shared/connection-folders.ts'
 import { SQL_FIELD_MAX_LENGTH } from '../shared/limits.ts'
+import { folderPathOf } from './connection-folder-view.ts'
+
+export { folderPathOf }
 
 export function sourceFingerprint(input: SourceConnectionSettings | SourceConnectionInput): string {
   return hostModules.get(input.dialect).connection.fingerprint(input)
@@ -63,20 +66,7 @@ export function navicatInput(item: NavicatImportItem): SourceConnectionInput {
     password: '', environment: item.environment, tls: item.tls,
   }, { passwordOptional: true })
 }
-/** 文件夹的完整路径（用 / 连接）；根级返回空串。 */
-export function folderPathOf(folders: readonly ConnectionFolder[], id?: string): string {
-  const names: string[] = []
-  const seen = new Set<string>()
-  let cursor = id
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor)
-    const folder = folders.find(item => item.id === cursor)
-    if (!folder) break
-    names.unshift(folder.name)
-    cursor = folder.parentId
-  }
-  return names.join('/')
-}
+/** 文件夹路径的实现在 `connection-folder-view.ts`：导入对账与 AI 连接查询共用同一份。 */
 /** 模板查找端口：对账只读模板，不写。 */
 export type ImportLookup = {
   templateGet: (id: string) => SqlTemplate | undefined

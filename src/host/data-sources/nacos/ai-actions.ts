@@ -27,8 +27,10 @@ export async function runNacosAiOperation(input: {
   connection: AiActionTarget
   operation: string
   args: Record<string, unknown>
+  /** 派发前复核（工作集方案版本）：由调用方按本次调用传入；不传即不复核。 */
+  validateExtra?(): void
 }): Promise<unknown> {
-  const { ctx, service, execution, session, connection, operation, args } = input
+  const { ctx, service, execution, session, connection, operation, args, validateExtra } = input
   // 只读锁优先于环境分级：写入在改文档或下发前直接拒绝，读取不受影响。
   if ((operation === 'nacos-write' || operation === 'nacos-instance-write') && connection.readOnly === true) throw new Error('该连接已开启只读锁，不能执行 Nacos 写操作。')
   const kind = typeof args.kind === 'string' ? args.kind : (operation === 'nacos-instance-write' ? 'instance' : 'write')
@@ -45,6 +47,9 @@ export async function runNacosAiOperation(input: {
       })
     }
   }
+  // 审批可能等待很久：方案换版后旧目标不得再读基线、也不再提交变更。
+  // 同一份复核继续交给 native 请求的 validate：Nacos 内部的「读基线 → 校验版本 → 预览 → 提交」沿用同一份复核。
+  validateExtra?.()
   const auditEvent = (): Omit<AuditEvent, 'kind' | 'outcome'> => {
     const target = nacosTarget(args)
     return {
@@ -58,7 +63,7 @@ export async function runNacosAiOperation(input: {
     } satisfies Omit<AuditEvent, 'kind' | 'outcome'>
   }
   try {
-    const payload = await service.sourceNative({ owner: session, connectionId: connection.id, generation: connection.generation, action: operation, input: args, actor: 'ai', signal: execution.signal, callId: execution.callId, rootCallId: execution.rootCallId })
+    const payload = await service.sourceNative({ owner: session, connectionId: connection.id, generation: connection.generation, action: operation, input: args, actor: 'ai', signal: execution.signal, callId: execution.callId, rootCallId: execution.rootCallId, ...(validateExtra === undefined ? {} : { validateExtra }) })
     if (auditedWrite) appendAudit(ctx.audit, { ...auditEvent(), kind: 'write-allowed', outcome: 'allowed' })
     return payload
   } catch (error) {

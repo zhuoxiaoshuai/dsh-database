@@ -20,7 +20,7 @@ export interface AiDocumentPort extends AiConnectionPort {
   executeText(request: TextExecutionRequest): Promise<Record<string, unknown>>
 }
 export interface RedisAiPort extends AiDocumentPort {
-  executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>>
+  executeRedisReadTool(owner: string, id: string, generation: unknown, operation: RedisReadTool, input: Record<string, unknown>, signal?: AbortSignal, callId?: string, rootCallId?: string, hooks?: { beforeDispatch?(): void }): Promise<Record<string, unknown>>
 }
 export interface NacosAiPort extends AiConnectionPort {
   sourceNative(request: SourceNativeTargetRequest): Promise<unknown>
@@ -31,8 +31,9 @@ export interface SqlAiPort extends AiDocumentPort {
   snapshot(): DatabaseWorkspaceSnapshot
   importConnections(items: unknown): { created: Connection[]; skipped: unknown[] }
   getSharedQuery(id: string): SharedQuery
-  runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>>
-  executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string): Promise<Record<string, unknown>>
+  /** beforeDispatch：工作集方案复核等派发前检查，由工具按本次调用显式下传；不传即不复核。 */
+  runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void>; beforeDispatch?: () => void }, signal?: AbortSignal): Promise<Record<string, unknown>>
+  executeCatalogTool(owner: string, id: string, generation: unknown, input: CatalogToolInput, signal?: AbortSignal, callId?: string, rootCallId?: string, hooks?: { beforeDispatch?(): void }): Promise<Record<string, unknown>>
 }
 /** Composition supplies the intersection; each module sees only its own capabilities. */
 export type SourceAiPort = SqlAiPort & RedisAiPort & NacosAiPort

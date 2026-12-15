@@ -2,7 +2,8 @@ import type { AiToolContext } from './ai-tool-registration.ts'
 import type { ToolExecution } from './ai-tool-context.ts'
 import type { ConnectionRef } from './connection-view.ts'
 import type { AiDocumentPort, NacosAiPort, RedisAiPort } from './ai-service-ports.ts'
-import { v2Failure, v2TargetMeta, type V2Family } from './ai-v2-target.ts'
+import { v2Failure, v2TargetMeta, v2TextOf, type V2Family } from './ai-v2-target.ts'
+import type { WorksetAppliedLimit } from './workset-capabilities.ts'
 import { runRedisAiOperation } from './data-sources/redis/ai-actions.ts'
 import { runKafkaAiOperation } from './data-sources/kafka/ai-actions.ts'
 import { runNacosAiOperation } from './data-sources/nacos/ai-actions.ts'
@@ -111,8 +112,8 @@ function rejectKindArgs(tool: V2SourceTool, kind: V2SourceKind, args: Record<str
   return badArgs(`${tool} kind=${kind} 不接受参数：${rejected.join('、')}。`, { rejected, accepted: allowed })
 }
 
-/** Nacos 服务端对 dataId / serviceName 的长度上限。 */
-const NACOS_NAME_MAX = 255
+/** Nacos 服务端对 dataId / serviceName 的长度上限（底层配置服务按 256 校验）。 */
+const NACOS_NAME_MAX = 256
 
 /** 公共参数 name 会映射成 dataId/serviceName：预检必须按映射后的目标校验。 */
 function nacosNameCheck(mapped: 'dataId' | 'serviceName', value: string): Pending | undefined {
@@ -181,7 +182,7 @@ export function precheckSourceArgs(tool: V2SourceTool, kind: string, args: Recor
   }
   if (absent(args.name)) return missingArgs(tool, kind, ['name'])
   // Nacos 的公共 name 会映射成 dataId/serviceName：按映射后的字段校验长度与字符集。
-  if (kind === 'config' || kind === 'service') {
+  if (kind === 'config' || kind === 'config_version' || kind === 'service') {
     const nameCheck = nacosNameCheck(kind === 'service' ? 'serviceName' : 'dataId', String(args.name))
     if (nameCheck) return nameCheck
   }
@@ -244,8 +245,8 @@ export function precheckSourceArgs(tool: V2SourceTool, kind: string, args: Recor
 
 /** Kafka 名称页：搜索串与关联参数也走命令层规则。 */
 function kafkaListPrecheck(args: Record<string, unknown>, kind: string): Pending | undefined {
-  const topic = textOf(args.topic)
-  const groupId = textOf(args.groupId)
+  const topic = v2TextOf(args.topic)
+  const groupId = v2TextOf(args.groupId)
   const operation = kind === 'group' && topic
     ? { kind: 'topic-groups', topic, ...(typeof args.cursor === 'string' ? { cursor: args.cursor } : {}) }
     : kind === 'topic' && groupId
@@ -270,6 +271,8 @@ export type SourceCall = {
   session: string
   /** 已解析的目标；拒绝回执里统一带它，避免模型换目标重试。 */
   connection: ConnectionRef
+  /** 派发前复核（工作集方案版本）：解析目标时一并产生，逐层显式下传；不传即不复核。 */
+  beforeDispatch?(): void
 }
 
 type Failure = { ok: false; receipt: Record<string, unknown> }
@@ -285,14 +288,8 @@ function failure(kind: string, connection: ConnectionRef, code: string, category
   return { ok: false, receipt: v2Failure(code, category, message, { kind, target: v2TargetMeta(connection), ...extra }) }
 }
 
-function textOf(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  return trimmed || undefined
-}
-
 function requireText(kind: string, connection: ConnectionRef, label: string, value: unknown): { ok: true; value: string } | Failure {
-  const text = textOf(value)
+  const text = v2TextOf(value)
   if (!text) return failure(kind, connection, 'MISSING_ARGUMENT', 'validation', `缺少 ${label}。`, { missing: label })
   return { ok: true, value: text }
 }
@@ -543,6 +540,7 @@ async function redisCall(call: SourceCall, operation: 'redis_keys' | 'redis_valu
     connection: call.connection,
     operation,
     args: input,
+    ...(call.beforeDispatch === undefined ? {} : { beforeDispatch: call.beforeDispatch }),
   })
 }
 
@@ -554,6 +552,7 @@ async function kafkaCall(call: SourceCall, operation: Record<string, unknown>): 
     session: call.session,
     connection: call.connection,
     operation,
+    ...(call.beforeDispatch === undefined ? {} : { beforeDispatch: call.beforeDispatch }),
   })
 }
 
@@ -566,18 +565,19 @@ async function nacosCall(call: SourceCall, operation: string, input: Record<stri
     connection: call.connection,
     operation,
     args: input,
+    ...(call.beforeDispatch === undefined ? {} : { validateExtra: call.beforeDispatch }),
   }))
 }
 
 export async function listSourceObjects(call: SourceCall, kind: V2SourceKind, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const { connection } = call
-  const search = textOf(args.search)
+  const search = v2TextOf(args.search)
   if (kind === 'key') {
     // 逻辑 DB 变化时旧游标不可用：先拒绝，再派发。
     const mismatch = redisScopeMismatch(call, args.database)
     if (mismatch) return mismatch.receipt
     const scope = redisScope(call)
-    const record = await redisCall(call, 'redis_keys', { cursor: textOf(args.cursor) ?? '0', match: search ?? '*' })
+    const record = await redisCall(call, 'redis_keys', { cursor: v2TextOf(args.cursor) ?? '0', match: search ?? '*' })
     const hasMore = record.complete === true ? false : record.complete === false ? true : undefined
     const next = hasMore === true ? redisScanNext({ record, connection, ...(search ? { search } : {}), ...scope }) : undefined
     return {
@@ -593,19 +593,20 @@ export async function listSourceObjects(call: SourceCall, kind: V2SourceKind, ar
   }
   if (kind === 'topic' || kind === 'group') {
     // 关联查询沿用 v1：kind=group + topic 反查 Topic 的消费组，kind=topic + groupId 反查组关联的 Topic。
-    const topic = textOf(args.topic)
-    const groupId = textOf(args.groupId)
+    const topic = v2TextOf(args.topic)
+    const groupId = v2TextOf(args.groupId)
     const scopeArgs = topic ? { topic } : groupId ? { groupId } : {}
     const operation = kind === 'group' && topic
-      ? { kind: 'topic-groups', topic, cursor: textOf(args.cursor) }
+      ? { kind: 'topic-groups', topic, cursor: v2TextOf(args.cursor) }
       : kind === 'topic' && groupId
-        ? { kind: 'group-topics', groupId, cursor: textOf(args.cursor) }
-        : { kind: kind === 'topic' ? 'topics' : 'groups', search, cursor: textOf(args.cursor) }
+        ? { kind: 'group-topics', groupId, cursor: v2TextOf(args.cursor) }
+        : { kind: kind === 'topic' ? 'topics' : 'groups', search, cursor: v2TextOf(args.cursor) }
     const record = await kafkaCall(call, operation)
     // 真实驱动：名称列表用 truncated 表示还有后续；关联查询用 complete=false + nextCursor 推进。
     // 不能只认 truncated，否则关联查询即使有下一页也会被当成结束。
     const nextCursor = typeof record.nextCursor === 'string' && record.nextCursor !== '' ? record.nextCursor : undefined
-    const advanced = nextCursor !== undefined && nextCursor !== textOf(args.cursor)
+    // 名称页与关联查询在省略 cursor 时都从 "0" 开始：返回 "0" 不算推进。
+    const advanced = nextCursor !== undefined && nextCursor !== (v2TextOf(args.cursor) ?? '0')
     const incomplete = record.complete === false || record.truncated === true
     const hasMore = advanced ? true : incomplete ? undefined : false
     const next = advanced ? kafkaNext({ record, kind, connection, ...(search ? { search } : {}), scopeArgs }) : undefined
@@ -672,7 +673,7 @@ export async function describeSourceObject(call: SourceCall, kind: V2SourceKind,
   const { connection } = call
   const name = objectName(kind, connection, args.name)
   if (isFailure(name)) return name.receipt
-  const detail = textOf(args.detail)
+  const detail = v2TextOf(args.detail)
   const base = { kind, name: name.value, target: v2TargetMeta(connection) }
   if (kind === 'topic') {
     if (detail === undefined || detail === 'summary') return { ...await kafkaCall(call, { kind: 'describe', topic: name.value }), ...base }
@@ -755,14 +756,15 @@ function redisReadNext(input: {
   if (Array.isArray(input.record.rows) && input.record.rows.length) {
     const last = input.record.rows[input.record.rows.length - 1] as { cells?: { index?: unknown } }
     const index = Number(last?.cells?.index)
-    if (Number.isInteger(index) && index >= 0) {
+    // offset 超过源端上限时不能再生成续页：否则 next 本身就是一条非法调用。
+    if (Number.isInteger(index) && index >= 0 && index < REDIS_OFFSET_MAX) {
       return [{ tool: 'db_read', args: { ...base, offset: index + 1 }, note: '按列表下标继续；offset 来自本次回执最后一条。' }]
     }
   }
   return undefined
 }
 
-export async function readSourceObject(call: SourceCall, kind: V2SourceKind, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function readSourceObject(call: SourceCall, kind: V2SourceKind, args: Record<string, unknown>, applied?: WorksetAppliedLimit): Promise<Record<string, unknown>> {
   const { connection } = call
   // Redis Key 保留原始字节串（不 trim）；其余对象名按常规 trim。
   const name = kind === 'key'
@@ -783,7 +785,7 @@ export async function readSourceObject(call: SourceCall, kind: V2SourceKind, arg
     const record = await redisCall(call, 'redis_value', {
       operation: 'read',
       key: args.name,
-      cursor: textOf(args.cursor) ?? '0',
+      cursor: v2TextOf(args.cursor) ?? '0',
       ...(offset.value.offset !== undefined ? { offset: offset.value.offset } : {}),
     })
     const hasMore = record.more === true ? true : record.more === false ? false : undefined
@@ -830,7 +832,12 @@ export async function readSourceObject(call: SourceCall, kind: V2SourceKind, arg
       ...(hasMore !== undefined ? { hasMore } : {}),
       ...(next ? { next } : {}),
       ...(hasMore === true && !next ? { next: [], continuation: 'unavailable', help: '还有后续消息但无法推进位点；请缩小 limit 或改用 kafka_scan。' } : {}),
-      ...(hasMore === undefined ? { continuation: 'unavailable', help: '未完成且无法判断剩余范围；可放宽 limit 或改用 kafka_scan。' } : {}),
+      // 方案已收窄条数时不能劝「放宽 limit」：那只会拿回同样的条数，模型会空转。
+      ...(hasMore === undefined
+        ? (applied === undefined
+          ? { continuation: 'unavailable', help: '未完成且无法判断剩余范围；可放宽 limit 或改用 kafka_scan。' }
+          : { continuation: 'unavailable', help: `未完成且无法判断剩余范围；本次已按方案上限 ${applied.effectiveLimit} 条读取，放宽 limit 不会突破，请改用 offset 续读或 kafka_scan。` })
+        : {}),
     }
   }
   const scopeParsed = parseNacosScope(args)

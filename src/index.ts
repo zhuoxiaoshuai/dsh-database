@@ -4,7 +4,8 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import z from '@deepseek-ai/schemastery'
-import { registerDatabase, tryRegisterDatabase, DEFAULT_RESULT_FILE_MAX_ROWS, RESULT_FILE_MAX_ROWS_LIMIT, type DatabaseTarget, type DatabaseRegistrationOptions } from './host/register.ts'
+import { registerDatabase, tryRegisterDatabase, DEFAULT_RESULT_FILE_MAX_ROWS, RESULT_FILE_MAX_ROWS_LIMIT, type DatabaseRegistration, type DatabaseRegistrationOptions, type WorksetTreeNode } from './host/register.ts'
+import { normalizeAiToolSurface, type AiToolSurfaceInput } from './host/ai-tool-surface.ts'
 import { statusRoute } from './host-contract.ts'
 
 export const name = 'database'
@@ -15,6 +16,8 @@ export const name = 'database'
 export const inject = ['connection', 'webServer', 'sessions', 'tools', 'approval']
 
 export interface Config {
+  /** AI 工具面。默认 v2；v1 仅作回退；v2-preview 是 v2 的旧别名。 */
+  aiToolSurface?: AiToolSurfaceInput
   /** 开启后，AI 在 SIT 环境执行 DML/DDL 前会请求一次人工批准；关闭时与以前一致（直接执行）。 */
   confirmSitWrites?: boolean
   /** 查询结果超过阈值时写入会话工作区文件，只回摘要与路径；默认开启。 */
@@ -24,6 +27,7 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
+  aiToolSurface: z.union(['v1', 'v2', 'v2-preview']).default('v2').description('数据库 AI 工具面。默认 v2；v1 仅用于回退到旧工具名；v2-preview 是 v2 的旧别名。'),
   confirmSitWrites: z.boolean().default(false).description('SIT 环境的 AI 写入是否需要人工确认。默认关闭：SIT 直接执行，UAT/PVT 仍只读。'),
   resultFilesEnabled: z.boolean().default(true).description('AI 查询结果超过阈值时写入工作区文件，只回摘要与路径。默认开启。'),
   resultFileMaxRows: z.number().min(1).max(RESULT_FILE_MAX_ROWS_LIMIT).default(DEFAULT_RESULT_FILE_MAX_ROWS).description('触发文件交付的结果行数阈值。默认 500。'),
@@ -34,6 +38,7 @@ export { registerDatabase, tryRegisterDatabase }
 export function apply(ctx: Context, config?: Config): void {
   const workerUrl = new URL('./connection-worker.mjs', import.meta.url)
   const options: DatabaseRegistrationOptions = {
+    aiToolSurface: normalizeAiToolSurface(config?.aiToolSurface, 'v2'),
     confirmSitWrites: config?.confirmSitWrites === true,
     resultFilesEnabled: config?.resultFilesEnabled !== false,
     resultFileMaxRows: config?.resultFileMaxRows ?? DEFAULT_RESULT_FILE_MAX_ROWS,
@@ -51,14 +56,30 @@ export function apply(ctx: Context, config?: Config): void {
   } }), 'database: status route')
 }
 
+/** 树形多选的一个节点：value 全树唯一，label 给人看，children 是下一级。 */
+export interface WorksetFieldOption {
+  value: string
+  label: string
+  children?: readonly WorksetFieldOption[]
+}
+
+/** 动态选项的取数上下文：插件名、字段 key。 */
+export interface WorksetFieldOptionContext {
+  plugin: string
+  field: string
+}
+
+export type WorksetFieldOptionLoader =
+  (context: WorksetFieldOptionContext) => readonly WorksetFieldOption[] | Promise<readonly WorksetFieldOption[]>
+
 /** 工作集只依赖一个 register 接缝；这里不 import 工作集包，避免把两个插件焊死。 */
 export interface WorksetFieldLike {
   key: string
   label: string
-  type: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multi-select' | 'radio' | 'checkbox' | 'json'
+  type: 'text' | 'textarea' | 'number' | 'switch' | 'select' | 'multi-select' | 'radio' | 'checkbox' | 'json' | 'tree-multi-select'
   description?: string
   placeholder?: string
-  options?: readonly { value: string; label: string }[]
+  options?: readonly WorksetFieldOption[] | WorksetFieldOptionLoader
   default?: string | number | boolean | readonly string[]
   required?: boolean
   min?: number
@@ -81,65 +102,51 @@ interface WorksetEntriesLike {
     category?: string
     order?: number
     tools: readonly string[]
-    instanceArg?: string
-    childArg?: string
-    instances?: readonly DatabaseTarget[] | (() => readonly DatabaseTarget[])
     fields?: readonly WorksetFieldLike[]
   }): () => void
 }
 
-/** 数据库业务字段：schema/limit/publish/brief 都对应真实工具参数，不伪造。 */
-export const WORKSET_FIELDS: readonly WorksetFieldLike[] = [
-  {
-    key: 'schema',
-    label: '默认 Schema',
-    type: 'text',
-    placeholder: 'public',
-    description: 'MySQL 默认当前库；Oracle 默认登录用户。',
-    arg: 'schema',
-    tools: ['database_catalog', 'database_execute_sql'],
-    order: 1,
-  },
-  {
-    key: 'limit',
-    label: '结果行数上限',
-    type: 'number',
-    description: '查询结果最多返回的行数。',
-    min: 1,
-    max: 10000,
-    default: 200,
-    arg: 'limit',
-    tools: ['database_execute_sql'],
-    order: 2,
-  },
-  {
-    key: 'publish',
-    label: '结果发布',
-    type: 'select',
-    description: '结果只回模型，或同时发布到工作台。',
-    options: [
-      { value: 'workbench', label: '工作台' },
-      { value: 'model', label: '仅模型' },
-    ],
-    default: 'workbench',
-    arg: 'publish',
-    tools: ['database_execute_sql'],
-    order: 3,
-  },
-  {
-    key: 'brief',
-    label: '表结构摘要',
-    type: 'switch',
-    description: '关闭时返回完整结构（精度、排序规则、DDL）。',
-    default: true,
-    arg: 'brief',
-    tools: ['database_catalog'],
-    order: 4,
-  },
-]
+function toWorksetFieldOption(node: WorksetTreeNode): WorksetFieldOption {
+  const connectionNode = node.status !== undefined
+  // 连接节点的子项 value 必须全树唯一：前缀本连接的 id。
+  const children = node.children.map(child => connectionNode
+    ? { value: `${node.value}/${child.value}`, label: child.label }
+    : toWorksetFieldOption(child))
+  return {
+    value: node.value,
+    label: node.label,
+    // 文件夹只是分组：工作集的值就是用户点过的节点，文件夹进值没有意义。
+    ...connectionNode || children.length === 0 ? {} : { selectable: false },
+    ...children.length === 0 ? {} : { children },
+  }
+}
+
+/**
+ * 「连接与库」是插件自己的普通字段：枚举当前全部连接与文件夹，让用户告诉 AI 这次用哪些连接。
+ * 它不按任何「方案范围」过滤，也不读方案——工作集已没有目标/方案内连接这一维度。
+ */
+function worksetScopeField(tree: NonNullable<DatabaseRegistration['worksetTree']>): WorksetFieldLike {
+  return {
+    key: 'scope',
+    label: '连接与库',
+    type: 'tree-multi-select',
+    description: '第一层是连接文件夹，第二层是连接（带连接状态），已连接的连接再展开到数据库/逻辑库/主题/命名空间。勾文件夹或连接等于勾其下全部；folder: 前缀表示文件夹分组。',
+    options: async () => {
+      // 连接服务未就绪时给空树，不让整块字段加载失败。
+      try { return (await tree()).map(toWorksetFieldOption) } catch { return [] }
+    },
+    expose: 'prompt',
+    order: 0,
+  }
+}
+
+export function worksetFieldsFor(tree?: DatabaseRegistration['worksetTree']): readonly WorksetFieldLike[] {
+  // 工作集只保留实时字段：没有连接树就没有字段，不再兜底静态声明。
+  return tree === undefined ? [] : [worksetScopeField(tree)]
+}
 
 function registerWorksetEntries(ctx: Context, registration: ReturnType<typeof tryRegisterDatabase>): () => void {
-  if (!registration.available || registration.targets === undefined) return () => {}
+  if (!registration.available) return () => {}
   let dispose: (() => void) | undefined
 
   const attach = (): void => {
@@ -155,10 +162,7 @@ function registerWorksetEntries(ctx: Context, registration: ReturnType<typeof tr
       category: 'database',
       order: 10,
       tools,
-      instanceArg: 'connectionId',
-      childArg: 'schema',
-      instances: () => registration.targets?.() ?? [],
-      fields: WORKSET_FIELDS,
+      fields: worksetFieldsFor(registration.worksetTree),
     })
   }
 

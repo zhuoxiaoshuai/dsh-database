@@ -47,6 +47,13 @@ export function v2Failure(code: string, category: string, error: string, extra: 
 
 type TextRead = { ok: true; value?: string } | { ok: false; receipt: Record<string, unknown> }
 
+/** 可选文本的读法唯一一份：非字符串、trim 后为空都返回 undefined，不做隐式类型转换。 */
+export function v2TextOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
 /** 文本参数统一 trim；类型不对直接拒绝，不把数字/对象悄悄转成字符串。 */
 export function readV2Text(label: string, value: unknown): TextRead {
   if (value === undefined || value === null) return { ok: true }
@@ -225,6 +232,8 @@ const CHECK_ONLY = { phase: 'check', effect: 'none' } as const
 export function attachAiTarget(error: unknown, connection: ConnectionRef): unknown {
   const target = v2TargetMeta(connection)
   if (error && typeof error === 'object') {
+    // 内层（登录后）目标更接近实际派发：外层包裹不得用登录前的旧代次覆盖。
+    if ('aiTarget' in error && (error as { aiTarget?: unknown }).aiTarget !== undefined) return error
     try {
       if (Object.isExtensible(error)) return Object.assign(error, { aiTarget: target })
     } catch { /* 继续走副本路径 */ }
