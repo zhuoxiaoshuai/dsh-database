@@ -670,6 +670,38 @@ test('S-C6b-4 删除会话时结果文件清理失败｜残留不回写 AI 文�
   assert.equal(executions.get(row.executionId), undefined, 'AI 侧执行记录已删，没有把残留写回去')
 })
 
+test('S-C6b-5 会话清理持久化失败｜删除本身完成，storageDegraded=true，残留可定位、不回写 AI 文档', t => {
+  // 对照实现：`src/host/execution-store.ts` 的 `purgeConversation` + `#persist`（sync 模式写失败即抛并置 storageDegraded）。
+  const root = temporaryDirectory(t, 'pane-purge-fail-')
+  const executions = new ExecutionStore(root)
+  const row = executions.create({ conversationId: 'conv-fail', operation: 'query' })
+  executions.complete(row.executionId, 'succeeded', 'ok', queryResult('f'))
+  const before = readFileSync(join(root, 'ai-executions.json'), 'utf8')
+
+  // 真实 IO 故障注入：目录去掉写权限，原子写的临时文件必然 EACCES（不用 mock、不改实现）。
+  chmodSync(root, 0o555)
+  t.after(() => { try { chmodSync(root, 0o755) } catch { /* 目录已清理 */ } })
+  let failure
+  try { executions.purgeConversation('conv-fail') } catch (error) { failure = error }
+  chmodSync(root, 0o755)
+
+  assert.ok(failure, '清理失败必须抛出，不能静默吞掉')
+  assert.match(String(failure.code ?? failure.message), /EACCES|EPERM|EROFS|ENOSPC/, `故障注入应命中写权限错误：${failure.code ?? failure.message}`)
+  assert.equal(executions.get(row.executionId), undefined, '删除本身完成：内存里的记录已经清掉')
+  assert.equal(executions.storageDegraded, true, '持久化清理失败必须置 storageDegraded')
+  assert.equal(readFileSync(join(root, 'ai-executions.json'), 'utf8'), before, '残留是上一份完整文件，没有被写坏')
+  assert.equal(before.includes('conv-fail'), true, '残留按会话 id 可定位（文件里仍有该会话的记录）')
+  assert.equal(existsSync(join(root, 'workspace-workbench.json')), false, '残留不得回写 AI 文档')
+
+  // 诊断面：`src/host/connection-api.ts` 把 degraded 暴露到 snapshot。
+  assert.match(source('../src/host/connection-api.ts'), /executionHistory: \{ degraded: executions\.storageDegraded/, '清理降级必须有可见信号')
+
+  // 告警必须带会话 id，残留才能按会话定位。
+  const register = source('../src/host/register.ts')
+  const removed = register.slice(register.indexOf("ctx.on('api-session/removed'"), register.indexOf('const registered = new Map'))
+  assert.match(removed, /console\.warn\([^)]*\$\{conversationId\}/, '清理失败告警必须带 conversationId')
+})
+
 test('S-C7 断开共享连接｜所有页签该连接 live=false，布局保留，提示「登录已断开」，不出现空白', t => {
   const { projection, rows, counters, panesDir } = workspaceFixture(t)
   for (const paneId of ['pane-p', 'pane-q']) {
