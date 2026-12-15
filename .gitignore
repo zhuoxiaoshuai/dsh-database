@@ -1,7 +1,14 @@
 node_modules/
 lib/
 !scripts/lib/
-artifacts/
+artifacts/*
+# 宿主验收证据要入库：只留 report.json 与索引，profile/截图等再生内容仍忽略
+!artifacts/host/
+artifacts/host/*
+!artifacts/host/latest.json
+!artifacts/host/run-*/
+artifacts/host/run-*/*
+!artifacts/host/run-*/report.json
 .env*
 *.tgz
 *.log
@@ -22,6 +29,10 @@ site/shots/
 .probe-obj.json
 *.tsbuildinfo
 scripts/.probe-*
+ui-design-runs/
+# Kafka 预览台的打包/截图输出与进程号：入口脚本保留在工作区
+tools/kafka-preview/out/
+*.pid
 
 # verify-report：验收输出不入库，只保留门禁输入与处置依据
 verify-report/*
