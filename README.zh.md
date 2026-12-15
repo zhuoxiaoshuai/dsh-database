@@ -2,44 +2,43 @@
 
 [![MIT](https://img.shields.io/badge/license-MIT-0B7285?style=flat-square)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-Web-5B4CF0?style=flat-square)](cordis.patch.yml)
-![全程由 AI 编写](https://img.shields.io/badge/全程由_AI_编写-555?style=flat-square)
 [![stars](https://img.shields.io/github/stars/zhuoxiaoshuai/dsh-database?style=flat-square)](https://github.com/zhuoxiaoshuai/dsh-database)
 
-在 DeepSeek Harness 会话右侧连接 MySQL、Oracle、Redis 和 Kafka，浏览对象、运行查询，并与 AI 共用查询编辑器。支持 SQL 网格维护与经验库，以及 Kafka 消息检索和 SIT 排障操作。
+在 DeepSeek Harness 会话右侧打开数据库工作台，连 MySQL、Oracle、Redis 和 Kafka，浏览对象、执行查询，AI 可以在同一份查询里协作。四类数据源共用查询、AI Query、历史和经验库入口，各自的语法与权限规则保持不变。
 
-这份仓库全程由 AI 编写。
-
-[English](README.md) · [安装](#安装) · [首次使用](#首次使用) · [权限](#ai-协作与权限) · [开发](#开发) · [文档](docs/README.md)
+[English](README.md) · [安装](#安装) · [首次使用](#首次使用) · [能力与边界](#能力与边界) · [排障](#排障) · [开发与文档](#开发与文档)
 
 ![工作台](docs/screenshots/workbench.png)
 
 截图里的库名、表名是测试数据。
 
-## 功能概览
-
-| 数据源 | 常用功能 |
-| --- | --- |
-| MySQL／Oracle | 库／Schema、表、列和结构；多查询与对象页签、SQL 批量、执行计划、网格维护、SQL 经验分析 |
-| Redis | DB／Key 浏览、类型、TTL、值和单条命令台 |
-| Kafka | Topic／消费组、分区、水位与 Lag、消息预览、有界检索，以及 SIT 发布与修复 |
-
-四种数据源共享查询、AI Query、历史和经验入口，编辑器与结果保留各自的数据源语义。
-
 ## 安装
 
+前置条件：Node.js 24 或以上；可用的 `dsh` 命令和 DSH 宿主。
+
+从 [Releases](https://github.com/zhuoxiaoshuai/dsh-database/releases/latest) 下载最新的 tgz。文件名自带版本号，安装时用下载到的文件名：
+
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+dsh plugin --profile web add ./dsh-database-<版本>.tgz
 ```
 
-装完后重启 `dsh web`。需要 Node.js 24 或以上。git 仓库里没有 `lib/`，不要用 `github:` 安装。
+装完重启 `dsh web`。会话右侧栏出现「数据库」页签，点开左侧是「我的连接」，就装好了。
 
-如果已经克隆了仓库，也可以在本地打包：
+git 仓库里没有 `lib/`，不要用 `github:` 安装。已经克隆了仓库也可以在本地打包，`npm pack` 会自动构建：
 
 ```sh
 npm ci --legacy-peer-deps
 npm pack
-dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.18.tgz
+dsh plugin --profile web add ./dsh-database-<版本>.tgz
 ```
+
+桌面版的 PATH 里没有 `dsh`。从托盘打开 **DSH 终端**，把 profile 换成 `desktop`：
+
+```sh
+dsh plugin --profile desktop add ./dsh-database-<版本>.tgz
+```
+
+插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
 
 卸载：
 
@@ -47,29 +46,33 @@ dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.18.tgz
 dsh plugin --profile web remove dsh-database
 ```
 
-不要把 `cordis.patch.yml` 再抄进 profile。
-
-桌面版的 PATH 里没有 `dsh`。从托盘打开 **DSH 终端**，然后执行：
-
-```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
-```
-
-插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
-
-上述下载链接指向 `alpha.12.15` 发布包。本地源码当前为 `alpha.12.18`；包名以 `npm pack` 的输出为准，打包时会自动构建。发布包与本地源码的验收记录应分别核对。
+不要把手写的 `cordis.patch.yml` 抄进 profile。
 
 ## 首次使用
 
-1. 安装并重启对应 profile 后，打开会话右侧的「数据库」页签。
-2. 点击「我的连接」旁的 **＋**，选择数据源，填写地址、账号及目标库／Service Name／DB 或 Broker 列表，选择 SIT、UAT 或 PVT。
-3. 可先点击「测试连接」检查配置，再点击「连接」。测试成功本身不会把连接加入列表。
-4. SQL 选择目标库／Schema 后，在查询页执行 MySQL 的 `SELECT 1;` 或 Oracle 的 `SELECT 1 FROM DUAL;`；Redis 执行 `PING`；Kafka 执行 `TOPICS`。
-5. 需要 AI 协作时，打开 **AI Query**，在对话中说明连接、目标和任务，例如“查看当前 SQL，解释它的作用”。执行前核对当前目标与权限。
+1. 打开会话右侧的「数据库」页签。
+2. 点「我的连接」旁的 **＋**（新建连接），选数据源，填地址、账号和目标库／Service Name／DB 或 Broker 列表，选 SIT、UAT 或 PVT（集成测试／用户验收／生产验证）。
+3. 点「测试连接」检查配置，再点「连接」。测试成功本身不会把连接加入列表。
+4. SQL 先选目标库／Schema，在查询页执行 MySQL 的 `SELECT 1;` 或 Oracle 的 `SELECT 1 FROM DUAL;`；Redis 执行 `PING`；Kafka 执行 `TOPICS`。
+5. 需要 AI 协作时打开 **AI Query**，在对话里说明连接、目标和任务，例如“查看当前 SQL，解释它的作用”。执行前核对当前目标与权限。
 
-## AI 协作与权限
+SIT／UAT／PVT 是连接上的环境档位：SIT 是集成测试环境，UAT 是用户验收，PVT 是生产验证。AI 写操作只在 SIT 开放；人工 SQL 在三种环境都按账号权限执行。
 
-在 AI Query 中输入，或点击「接管」，会切换为用户控制；此时 AI 不能覆盖文本。编辑完成后点击「归还 AI」，让模型继续协作。普通查询页与 AI Query 是不同入口。
+## 能力与边界
+
+| 能力 | 能做什么 | 不做什么 |
+| --- | --- | --- |
+| 连接与环境 | 四类数据源共用一套连接和对象浏览。导入连接时 `dev`／`test` 归 SIT、`staging` 归 UAT、`prod` 归 PVT，未知写法按 UAT 处理 | 不自动阻止人工写入。需要禁写请用只读数据库账号或 Redis ACL |
+| 查询 | 多查询与对象页签、SQL 批量、执行计划、查询历史，筛选、排序和分页在库端完成 | 不把人工查询结果自动发给模型。只有 SIT 的 AI 查询按原值返回 |
+| 经验库 | 保存、检索、复用、归档 SQL 与 Redis 经验；完全相同的文本会合并到已有经验 | 不执行保存的文本。执行仍走当前连接与权限策略 |
+| AI Query | 人和模型共编同一份 SQL：接管后 AI 不能覆盖文本，归还后模型继续 | 不跨会话共享编辑器内容。重连会让旧请求与执行目标失效 |
+| 网格维护与 DDL | 参数化改数、结构化 DDL，先预览、再人工确认 | 不静默重放「未知」写入；DDL 不是整段事务，某步失败就停 |
+| Kafka | Topic／消费组、分区与 Lag、Topic 配置、有界消息检索；SIT 可发布、建测试 Topic、调整位点 | 不原地修改已有消息；不支持 Kerberos、OAuth、客户端证书 |
+| 凭据 | 密码默认只在 Host 内存；Windows 可选「记住密码」，用当前用户 DPAPI 加密，细节见 [SECURITY.md](SECURITY.md) | 不在页面保存明文密码，也不把密码交给 AI 工具 |
+
+### 权限与写操作
+
+在 AI Query 中输入，或点击「接管」，会切换为用户控制，此时 AI 不能覆盖文本。编辑完成后点击「归还 AI」，让模型继续协作。普通查询页与 AI Query 是不同入口。
 
 | 操作 | SIT | UAT／PVT |
 | --- | --- | --- |
@@ -83,11 +86,9 @@ dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/r
 
 **UAT／PVT 不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。
 
-导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 归为 PVT，其他未知写法按 UAT 处理。密码默认只保留在 Host 内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。详见 [SECURITY.md](SECURITY.md)。
-
 写操作中断或丢失回执时，结果可能标为「未知」：数据可能已经写入。先核对实际状态，再决定下一步；系统不会自动重放未知写入。重连会使旧请求与执行目标失效。
 
-## MySQL
+### MySQL
 
 ![MySQL 结果](docs/screenshots/mysql-results.png)
 
@@ -99,7 +100,7 @@ SELECT 9007199254740993 AS id;
 
 账号有权限时，目录里能看到字段、索引、约束和 `SHOW CREATE`。没有权限时会写出原因，而不是空白失败。
 
-查询的筛选、排序和分页在库端完成。默认返回 100 行，上限是 500 行或 1 MiB。取消查询不会断开这次登录。
+查询的筛选、排序和分页在库端完成。默认返回 100 行，上限 500 行或 1 MiB。取消查询不会断开这次登录。SQL 驱动的查询时限是 25 秒，Host 的查询期限是 32 秒；维护和各数据源另有时限，见[超时配置](src/host/request-timeouts.mjs)。
 
 网格改数走参数化语句：先预览，确认一次，并按主键核对原记录。发生冲突会回滚，草稿还留着。
 
@@ -109,7 +110,7 @@ DDL 最多 20 步，审批有效期 5 分钟。破坏性操作要在窗口里填
 
 BIGINT 在驱动里就会以字符串返回。二进制单元格显示可读 UTF-8 文本或十六进制字节（BIT 显示二进制位），二进制列在网格中保持只读。
 
-## Oracle
+### Oracle
 
 ![Oracle 目录](docs/screenshots/oracle-catalog.png)
 
@@ -117,11 +118,11 @@ SQL 页面和 MySQL 相同。对象按 Schema 组织；未加双引号的 SQL �
 
 驱动是 oracledb Thin，默认端口 1521，连接表单支持 Service Name 和 SID；SID 实连验收仍为 `NOT_RUN`。NUMBER 和时间类型按 STRING 取出。视图和同义词只能看元数据。查询如果带 LOB 列会失败。
 
-## Redis
+### Redis
 
 ![Redis Key](docs/screenshots/redis-keys.png)
 
-需要 Redis 7.2 或以上。对象树按 DB → Key 展开。SCAN 分页可能出现空页或重复，游标还没结束时界面会标明。
+对象树按 DB → Key 展开。SCAN 分页可能出现空页或重复，游标还没结束时界面会标明。
 
 ```text
 PING
@@ -133,7 +134,7 @@ Key 浏览和命令台用的不是同一条连接。命令台执行一条 CLI �
 
 人工命令台在 SIT／UAT／PVT 均可执行命令；AI 的 `redis_execute` 仅在 SIT 可用，其他环境使用结构化读取工具。`DSH_REDIS_COMMAND_BLACKLIST` 默认是空的，实际限制仍看 Redis ACL。
 
-## Kafka
+### Kafka
 
 ![Kafka Topic](docs/screenshots/kafka-topic.png)
 
@@ -149,7 +150,7 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 支持无认证、TLS＋CA、PLAIN、SCRAM-SHA-256／512；不支持 Kerberos、OAuth 或客户端证书。完整命令、字节与结果上限、确认及未知回执处理见 [Kafka 使用指南](docs/datasource/kafka.md)。
 
-## AI 工具
+### AI 工具
 
 `database_status` 不传 topic 时返回已登录连接，以及带 `connectionId`、`generation` 的下一步参数。传 topic 才加载某一节用法。缺连接或 generation 过期时，工具返回当前连接列表。该数据源只有一条已登录连接时，可以省略 `connectionId` 和 `generation`。
 
@@ -178,20 +179,16 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 </details>
 
-## 常见问题
+## 排障
 
-| 现象 | 处理方法 |
+| 现象 | 处理 |
 | --- | --- |
-| 插件安装后没有页签 | 重启安装时选择的 profile，刷新页面；不要重复手写 `cordis.patch.yml` |
-| 桌面版找不到 `dsh` | 从托盘打开 DSH 终端 |
-| `/plugins/database/connections` 冲突 | 检查旧版 remote-exec 是否仍带数据库页面 |
-| AI 无法更新或执行当前内容 | 检查是否已接管，保存完成后归还 AI；重连后刷新连接状态 |
-| Oracle 查询包含 LOB | 选择普通字段；按需 LOB 查看尚未接入 |
-| Redis 命令台 `SELECT` 后左侧 DB 没变 | 在对象树里选择 DB；命令台每次使用独立连接 |
-| 写入显示「未知」 | 回读目标确认实际变化，避免直接重复提交 |
-| 查询超时 | SQL 驱动查询时限为 25 秒，Host 查询期限为 32 秒；维护与各数据源另有时限，见[超时配置](src/host/request-timeouts.mjs) |
+| 插件装了但右侧栏没有「数据库」 | 重启安装时选的那个 profile 再刷新页面，`--profile web` 和 `--profile desktop` 不能互相替代。检查旧版 remote-exec 是否还带数据库页面，两份插件会争 `/plugins/database/connections` |
+| 桌面版提示找不到 `dsh` | 从托盘打开 DSH 终端再执行 |
+| AI 改不动或执行不了当前 SQL | 看点的是「接管」还是「归还 AI」：接管时 AI 不能覆盖文本。重连后刷新连接状态 |
+| 写入显示「未知」 | 数据可能已经写入。先回读目标确认实际变化，再决定是否重做；系统不会自动重试 |
 
-## 开发
+## 开发与文档
 
 需要 Node.js 24 或以上。在仓库目录安装依赖并检查：
 
@@ -227,19 +224,19 @@ npm run test:host
 
 POSIX Shell 使用 `DSH_DESKTOP_APP="/path/to/install" npm run test:host`。测试结果写入 `artifacts/`；受控桥接、隔离实连和安装宿主验收分别记录。`test:host` 不代表真实 Desktop 界面或模型调用已验收。
 
-## 兼容与验收记录
+### 验收记录
 
-当前依赖：mysql2 3.24.4、oracledb 7.0.1、redis 6.2.1、kafkajs 2.2.4。历史验证涉及 Harness `0.1.2-rc.1`、`0.1.7-rc.2`、`0.2.0-rc.2`，MySQL 8.4／8.0.32、Oracle Free 23／19c Service、Redis 8.10.2 及 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
+驱动版本见 [package.json](package.json)。历史验证涉及多个 Harness 版本、MySQL 8.x、Oracle Free 23／19c Service、Redis 和 Kafka 测试实例；这些记录不自动覆盖后续源码或所有认证组合。
 
 | 记录 | 验证范围与边界 |
 | --- | --- |
-| [执行边界修复（2026-10-05）](docs/plans/execution-boundary-implementation.md) | 记录类型检查、768 项单测、受控浏览器、构建与包闭包通过；最终四源实连重跑、Oracle 19c／SID、安装版 Desktop、真实模型为 `NOT_RUN` |
+| [执行边界修复（2026-10-05）](docs/plans/execution-boundary-implementation.md) | 记录类型检查、单测、受控浏览器、构建与包闭包通过；最终四源实连重跑、Oracle 19c／SID、安装版 Desktop、真实模型为 `NOT_RUN` |
 | [Kafka 排障扩展（2026-10-04～05）](docs/plans/kafka-repair-implementation.md) | 记录受控回归与阶段隔离实连；最终代码实连重跑及安装／模型验收为 `NOT_RUN` |
 | [历史安装与数据源验收](docs/data-source-foundation-progress.md) | 查看当时安装版本、环境与覆盖范围 |
 
-以上是按日期保存的证据。本次 README 整理没有重跑数据库、Desktop 或模型验收；当前源码的验证状态须结合对应构建和实际报告确认。
+记录只证明当时的版本与覆盖范围；当前源码的验证状态要结合对应构建和实际报告确认。
 
-## 文档与反馈
+### 文档与反馈
 
 - [文档索引](docs/README.md)、[架构说明](docs/data-source-architecture.md)、[数据源接入指南](docs/data-source-onboarding.md)
 - [Kafka 使用指南](docs/datasource/kafka.md)、[实施记录索引](docs/plans/README.md)

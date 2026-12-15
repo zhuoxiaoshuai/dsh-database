@@ -2,44 +2,43 @@
 
 [![MIT](https://img.shields.io/badge/license-MIT-0B7285?style=flat-square)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-Web-5B4CF0?style=flat-square)](cordis.patch.yml)
-![written entirely with AI](https://img.shields.io/badge/written-entirely%20with%20AI-555?style=flat-square)
 [![stars](https://img.shields.io/github/stars/zhuoxiaoshuai/dsh-database?style=flat-square)](https://github.com/zhuoxiaoshuai/dsh-database)
 
-Connect to MySQL, Oracle, Redis and Kafka from the right sidebar of a DeepSeek Harness conversation. Browse objects, run queries, and share a query editor with AI. SQL grid maintenance and a knowledge library support database work; bounded Kafka reads and SIT repair actions support diagnosis.
+Open a database workbench in the right sidebar of a DeepSeek Harness conversation, connect to MySQL, Oracle, Redis and Kafka, browse objects and run queries while AI collaborates in the same document. All four sources share the query, AI Query, history and experience-library entry points; each keeps its own syntax and permission rules.
 
-This repository was written entirely with AI.
-
-[中文](README.zh.md) · [Install](#install) · [First use](#first-use) · [Permissions](#ai-collaboration-and-permissions) · [Development](#development) · [Docs](docs/README.md)
+[中文](README.zh.md) · [Install](#install) · [First use](#first-use) · [Capabilities and limits](#capabilities-and-limits) · [Troubleshooting](#troubleshooting) · [Development and docs](#development-and-docs)
 
 ![Workbench](docs/screenshots/workbench.png)
 
 Names in the screenshots are test data.
 
-## Features
-
-| Source | Common tasks |
-| --- | --- |
-| MySQL / Oracle | Database/schema, table, column and structure browsing; query/object tabs, SQL batches, execution plans, grid maintenance and SQL knowledge analysis |
-| Redis | DB/key browsing, types, TTL, values and a single-command console |
-| Kafka | Topics/groups, partitions, watermarks, lag, message previews, bounded search and SIT publish/repair actions |
-
-All sources share query, AI Query, history and knowledge entry points. Editors and results retain source-specific semantics.
-
 ## Install
 
+Requirements: Node.js 24 or newer, plus a working `dsh` command and DSH host.
+
+Download the latest tgz from [Releases](https://github.com/zhuoxiaoshuai/dsh-database/releases/latest). The filename carries the version, so install with the file you downloaded:
+
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+dsh plugin --profile web add ./dsh-database-<version>.tgz
 ```
 
-Restart `dsh web` afterwards. Node.js 24 or newer is required. The git repository does not ship `lib/`, so do not install from `github:`.
+Restart `dsh web` afterwards. The conversation's right sidebar shows a **数据库** tab; its left pane is **我的连接**.
 
-From a clone you can also pack it locally:
+The git repository does not ship `lib/`, so do not install from `github:`. From a clone you can also pack locally; `npm pack` builds automatically:
 
 ```sh
 npm ci --legacy-peer-deps
 npm pack
-dsh plugin --profile web add ./dsh-database-0.1.0-alpha.12.18.tgz
+dsh plugin --profile web add ./dsh-database-<version>.tgz
 ```
+
+On Desktop, `dsh` is not on PATH. Open **DSH Terminal** from the tray and switch the profile:
+
+```sh
+dsh plugin --profile desktop add ./dsh-database-<version>.tgz
+```
+
+It is the same plugin on a different profile. `--profile web` does not install into the desktop app.
 
 To uninstall:
 
@@ -47,27 +46,31 @@ To uninstall:
 dsh plugin --profile web remove dsh-database
 ```
 
-Do not copy `cordis.patch.yml` into the profile by hand.
-
-On Desktop, `dsh` is not on PATH. Open **DSH Terminal** from the tray and run:
-
-```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
-```
-
-It is the same plugin on a different profile. `--profile web` does not install into the desktop app.
-
-The download URL above targets the `alpha.12.15` release package. The source currently declares `alpha.12.18`; use the filename printed by `npm pack`, which builds automatically. Check acceptance evidence separately for the release package and local source.
+Do not copy a hand-written `cordis.patch.yml` into the profile.
 
 ## First use
 
-1. Install, restart the chosen profile, and open the **Database** tab in the conversation's right sidebar.
-2. Click **＋** beside **我的连接**, select a source, and enter its address, credentials and database/Service Name/DB or brokers. Choose SIT, UAT or PVT.
-3. Optionally click **测试连接** to check the settings, then **连接**. Testing alone does not add a saved connection.
-4. Select a database/schema for SQL. Run `SELECT 1;` for MySQL, `SELECT 1 FROM DUAL;` for Oracle, `PING` for Redis, or `TOPICS` for Kafka in the query page.
+1. Open the **数据库** tab in the conversation's right sidebar.
+2. Click **＋** (new connection) beside **我的连接**, select a source, and enter its address, credentials and database/Service Name/DB or brokers. Choose SIT, UAT or PVT (integration testing, user acceptance, production verification).
+3. Click **测试连接** to check the settings, then **连接**. Testing alone does not add a saved connection.
+4. For SQL, select a database/schema first, then run `SELECT 1;` for MySQL or `SELECT 1 FROM DUAL;` for Oracle in the query page; `PING` for Redis; `TOPICS` for Kafka.
 5. For AI collaboration, open **AI Query** and describe the connection, target and task in the conversation, such as “Read the current SQL and explain what it does.” Check the target and permissions before execution.
 
-## AI collaboration and permissions
+SIT, UAT and PVT are the environment tier on a connection: SIT is integration testing, UAT is user acceptance, and PVT is production verification. AI writes are enabled on SIT only; human SQL follows account privileges in all three environments.
+
+## Capabilities and limits
+
+| Area | What it does | What it does not do |
+| --- | --- | --- |
+| Connections and environments | One connection and object-browsing flow for all four sources. Imported `dev`/`test` labels map to SIT, `staging` to UAT, `prod` to PVT, and unknown labels to UAT | It does not block human writes by environment. Use a read-only database account or Redis ACL to prohibit writes |
+| Queries | Query/object tabs, SQL batches, execution plans, query history; filter, sort and paging run on the server | It does not send human query results to the model automatically. Only SIT AI results return unredacted |
+| Experience library | Save, search, reuse and archive SQL and Redis experience; identical text is merged into an existing entry | It does not execute saved text. Execution still follows the current connection and permission policy |
+| AI Query | Human and model coedit one document: takeover stops AI from overwriting, returning control lets it continue | Editor content is not shared across sessions. Reconnecting invalidates old requests and execution targets |
+| Grid edits and DDL | Parameterized edits and structured DDL, previewed and confirmed by a human | Unknown writes are never replayed; DDL is not one transaction and stops on the first error |
+| Kafka | Topics/groups, partitions and lag, topic settings, bounded message search; SIT allows publishing, test-topic creation and offset changes | Existing messages cannot be modified in place; Kerberos, OAuth and client certificates are unsupported |
+| Credentials | Passwords stay in Host memory by default; on Windows, optional **记住密码** encrypts them with current-user DPAPI. See [SECURITY.md](SECURITY.md) | No plaintext password is stored in the page, and none is handed to AI tools |
+
+### Permissions and writes
 
 Typing in AI Query or clicking **接管** takes control of the document. AI cannot overwrite the text while you control it. Finish editing and click **归还 AI** to let the model continue. The ordinary query page and AI Query are separate entry points.
 
@@ -83,11 +86,9 @@ Typing in AI Query or clicking **接管** takes control of the document. AI cann
 
 **UAT/PVT do not prevent human SQL or human Redis writes.** Use a read-only database account or Redis ACL to prohibit writes. AI SQL results on SIT return unredacted cells to the model; ordinary human queries do not automatically send their results to it.
 
-Imported `dev`/`test` labels map to SIT, `staging` to UAT, `prod` to PVT, and unknown labels to UAT. Passwords stay in Host memory by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. See [SECURITY.md](SECURITY.md).
-
 An interrupted write or a lost acknowledgement may be reported as **unknown**: the change may already exist. Check the actual target before deciding what to do next. Unknown writes are never automatically replayed. Reconnecting invalidates old requests and execution targets.
 
-## MySQL
+### MySQL
 
 ![MySQL results](docs/screenshots/mysql-results.png)
 
@@ -99,7 +100,7 @@ SELECT 9007199254740993 AS id;
 
 When the account can read them, the catalog shows columns, indexes, constraints, and `SHOW CREATE`. Otherwise it explains why, instead of failing silently.
 
-Filter, sort, and paging run on the server. The default is 100 rows; the cap is 500 rows or 1 MiB. Cancelling a query does not drop the login.
+Filter, sort, and paging run on the server. The default is 100 rows; the cap is 500 rows or 1 MiB. Cancelling a query does not drop the login. The SQL driver query timeout is 25 seconds and the Host deadline is 32 seconds; maintenance and other source operations have separate limits, see [timeout configuration](src/host/request-timeouts.mjs).
 
 Grid edits use parameterized statements: preview, confirm once, and match the original primary-key row. A conflict rolls back and keeps the draft.
 
@@ -109,7 +110,7 @@ DDL allows at most 20 steps. Approval lasts 5 minutes. Destructive steps ask you
 
 BIGINT is returned as a string. Binary cells show readable UTF-8 text or hexadecimal bytes (BIT uses binary digits); binary columns stay read-only in the grid.
 
-## Oracle
+### Oracle
 
 ![Oracle catalog](docs/screenshots/oracle-catalog.png)
 
@@ -117,11 +118,11 @@ The SQL page is the same as MySQL. Objects are organized by schema. Unquoted SQL
 
 The driver is oracledb Thin, default port 1521. The form supports Service Name and SID; live SID acceptance remains `NOT_RUN`. NUMBER and timestamps are fetched as STRING. Views and synonyms expose metadata only. A query that includes a LOB column fails.
 
-## Redis
+### Redis
 
 ![Redis keys](docs/screenshots/redis-keys.png)
 
-Redis 7.2 or newer is required. The tree is DB → keys. SCAN paging can return empty pages or duplicates; the UI says when the cursor is unfinished.
+The tree is DB → keys. SCAN paging can return empty pages or duplicates; the UI says when the cursor is unfinished.
 
 ```text
 PING
@@ -133,7 +134,7 @@ The key browser and the command console use different connections. The console r
 
 The human command console can execute commands on SIT, UAT and PVT. AI `redis_execute` is SIT-only; other environments use structured read tools. `DSH_REDIS_COMMAND_BLACKLIST` is empty unless you set it; Redis ACL still applies.
 
-## Kafka
+### Kafka
 
 ![Kafka topic](docs/screenshots/kafka-topic.png)
 
@@ -149,7 +150,7 @@ Replace the topic and group with actual names. SIT permits single/limited batch 
 
 Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos, OAuth and client certificates are not supported. See the [Kafka guide](docs/datasource/kafka.en.md) for full commands, byte/result limits, confirmation and unknown outcomes.
 
-## AI tools
+### AI tools
 
 `database_status` without a topic returns the live connections and the next call's `connectionId` and `generation`. A topic loads one usage section. A missing connection or a stale generation returns the current connection list. When that source has exactly one live connection, `connectionId` and `generation` can be omitted.
 
@@ -182,16 +183,12 @@ Authentication supports none, TLS with CA, PLAIN and SCRAM-SHA-256/512. Kerberos
 
 | Problem | What to do |
 | --- | --- |
-| Plugin installed but no tab | Restart the profile you installed into, then refresh; avoid duplicate manual `cordis.patch.yml` entries |
+| Installed, but no **数据库** tab | Restart the profile you installed into and refresh; `--profile web` and `--profile desktop` are not interchangeable. Check whether an older remote-exec still provides the database UI: both plugins claim `/plugins/database/connections` |
 | `dsh` missing on Desktop | Open DSH Terminal from the tray |
-| `/plugins/database/connections` clash | Check whether an older remote-exec still provides the database UI |
-| AI cannot update or run current text | Check document control; finish saving and return control to AI. Refresh connection status after reconnecting |
-| Oracle query includes a LOB | Select ordinary columns; on-demand LOB viewing is not connected yet |
-| Redis console `SELECT` leaves the tree unchanged | Choose the DB in the tree; each console command uses a separate connection |
-| Write result is unknown | Read the target to verify the change before resubmitting |
-| Query times out | SQL driver query timeout is 25 seconds; Host query deadline is 32 seconds. Maintenance and source operations have separate limits; see [timeout configuration](src/host/request-timeouts.mjs) |
+| AI cannot update or run current text | Check whether you clicked **接管** or **归还 AI**; AI cannot overwrite text while you control it. Refresh connection status after reconnecting |
+| Write result is unknown | The change may already exist. Read the target to verify before retrying; unknown writes are never replayed automatically |
 
-## Development
+## Development and docs
 
 Use Node.js 24 or newer. Install dependencies and check from the repository directory:
 
@@ -227,19 +224,19 @@ npm run test:host
 
 In a POSIX shell, use `DSH_DESKTOP_APP="/path/to/install" npm run test:host`. Reports are written under `artifacts/`. Controlled bridges, isolated live sources and installed-host acceptance are recorded separately. `test:host` does not establish live Desktop UI or model-call acceptance.
 
-## Compatibility and acceptance records
+### Acceptance records
 
-Current drivers: mysql2 3.24.4, oracledb 7.0.1, redis 6.2.1 and kafkajs 2.2.4. Historical validation includes Harness `0.1.2-rc.1`, `0.1.7-rc.2` and `0.2.0-rc.2`, MySQL 8.4/8.0.32, Oracle Free 23/19c Service, Redis 8.10.2 and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
+Driver versions are in [package.json](package.json). Historical validation covers several Harness versions, MySQL 8.x, Oracle Free 23/19c Service, Redis and test Kafka instances. These records do not automatically cover later source changes or every authentication combination.
 
 | Record | Coverage and limits |
 | --- | --- |
-| [Execution-boundary repair (2026-10-05)](docs/plans/execution-boundary-implementation.md) | Records passing type checks, 768 unit tests, controlled browser checks, build and package closure. Final four-source live reruns, Oracle 19c/SID, installed Desktop and real model calls remain `NOT_RUN` |
-| [Kafka repair extension (2026-10-04–05)](docs/plans/kafka-repair-implementation.md) | Controlled regressions and stage-specific isolated broker runs; final-code live rerun and installed/model acceptance remain `NOT_RUN` |
+| [Execution-boundary repair (2026-10-05)](docs/plans/execution-boundary-implementation.md) | Type checks, unit tests, controlled browser checks, build and package closure passed. Final four-source live reruns, Oracle 19c/SID, installed Desktop and real model calls remain `NOT_RUN` |
+| [Kafka repair extension (2026-10-04–05)](docs/plans/kafka-repair-implementation.md) | Controlled regressions and stage-specific isolated broker runs. Final-code live rerun and installed/model acceptance remain `NOT_RUN` |
 | [Historical installation/source acceptance](docs/data-source-foundation-progress.md) | Consult for the versions, environments and scope tested at that time |
 
-These are dated records. This README update did not rerun database, Desktop or model acceptance. Establish the validation status of current source using its build and actual reports.
+Records only prove the version and scope tested at that time. Establish the validation status of current source from its build and actual reports.
 
-## Documentation and feedback
+### Documentation and feedback
 
 - [Documentation index](docs/README.md), [architecture](docs/data-source-architecture.md), [source onboarding](docs/data-source-onboarding.md)
 - [Kafka guide](docs/datasource/kafka.en.md), [implementation records](docs/plans/README.md)
