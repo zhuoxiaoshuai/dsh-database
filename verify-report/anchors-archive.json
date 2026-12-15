@@ -1,0 +1,22 @@
+{
+  "tool": "anchors-check",
+  "version": 1,
+  "archivedAt": "2026-11-15",
+  "reason": "旧文档不再作为判据来源；锚点未经校验，请勿引用其行号。",
+  "files": [
+    ".trae/documents/ui-verification/01-region-registry.md",
+    ".trae/documents/ui-verification/08-region-matrix.md",
+    ".trae/documents/ui-verification/09-independent-audit-four-unclosed.md",
+    ".trae/documents/ui-verification/10-stage-b-review.md",
+    ".trae/documents/ui-verification/regions/GA-02.md",
+    ".trae/documents/ui-verification/regions/GA-03.md",
+    ".trae/documents/ui-verification/regions/GA-04.md",
+    ".trae/documents/ui-verification/regions/GA-05.md",
+    ".trae/documents/ui-verification/regions/GA-06.md",
+    ".trae/documents/ui-verification/regions/GA-07.md",
+    ".trae/documents/ui-verification/regions/GA-08.md",
+    ".trae/documents/ui-verification/regions/GA-09.md",
+    ".trae/documents/ui-verification/regions/GA-10.md",
+    ".trae/documents/ui-verification/regions/GA-11.md"
+  ]
+}

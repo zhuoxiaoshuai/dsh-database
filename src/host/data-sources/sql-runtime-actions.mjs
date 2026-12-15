@@ -1,1 +1,1 @@
-export const sqlRuntimeActions = Object.freeze(['catalog', 'query', 'manual-query', 'browse', 'maintenance'])
+export const sqlRuntimeActions = Object.freeze(['catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance'])

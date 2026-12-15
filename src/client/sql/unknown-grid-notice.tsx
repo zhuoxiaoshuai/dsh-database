@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Connection } from '../../shared/workbench.ts'
 import type { UnknownGridWrite } from '../execute-dml.ts'
 
@@ -10,7 +10,7 @@ export function UnknownGridNotice({ snapshot, connection, onOpenTarget, onRefres
   useEffect(() => setUseCurrent(false), [connection.id, connection.generation, snapshot.previewId])
   const matches = connection.id === snapshot.connectionId && connection.generation === snapshot.generation
   const enabled = connection.live && connection.id === snapshot.connectionId && (matches || useCurrent)
-  return <aside className="db-info-note" role="status" aria-label="未知写入核验">
+  return <aside className="db-warning-note" role="status" aria-label="未知写入核验">
     <p>结果未知 · {snapshot.connectionName} · {snapshot.schema}.{snapshot.table} · {snapshot.generation} · {snapshot.createdAt}</p>
     <details><summary>查看原操作</summary><pre className="db-cell-detail">{snapshot.sql || 'SQL 预览未保留。'}</pre><pre>{JSON.stringify(snapshot.params)}</pre><small>{snapshot.executionId || snapshot.previewId}</small></details>
     {!matches && <label><input type="checkbox" checked={useCurrent} onChange={event => setUseCurrent(event.target.checked)} />原代次已失效；我已明确选择当前连接进行核验</label>}

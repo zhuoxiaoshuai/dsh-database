@@ -1,4 +1,3 @@
-import React from 'react'
 import type { ExecutionRecord } from '../../shared/execution.ts'
 import type { ExecutionResultEnvelope } from '../../shared/execution-result.ts'
 import type { RedisValue } from '../../shared/redis-result.ts'

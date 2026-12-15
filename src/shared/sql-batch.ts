@@ -1,6 +1,6 @@
 import type { Dialect, Result } from './workbench.ts'
 import { enumerateStatements, locateStatement, type StatementRange } from './sql-lex.ts'
-import { stripLeadingComments } from './sql-text.ts'
+import { classifyManualSql, stripLeadingComments } from './sql-text.ts'
 import { sqlBatchReceiptSteps } from './sql-receipts.ts'
 
 export type SqlStatementKind = 'select' | 'insert' | 'update' | 'delete' | 'explain' | 'show' | 'other'
@@ -16,32 +16,20 @@ export type SqlStep = {
   writeReceipt?: 'succeeded' | 'unknown'
 }
 
-const UNSUPPORTED = 'SQL 页支持查询与增删改（SELECT / INSERT / UPDATE / DELETE）。DDL 暂未开放。'
-
-export function isBlankStatement(sql: string): boolean {
+function isBlankStatement(sql: string): boolean {
   return !stripLeadingComments(sql).trim()
 }
 
-export function enumerateExecutableStatements(sql: string, dialect: Dialect): StatementRange[] {
+function enumerateExecutableStatements(sql: string, dialect: Dialect): StatementRange[] {
   return enumerateStatements(sql, dialect).filter(item => !isBlankStatement(item.sql))
 }
 
-export function classifyManualSql(sql: string): SqlStatementKind {
-  const probe = stripLeadingComments(sql)
-  if (/^explain\b/i.test(probe)) return 'explain'
-  if (/^show\b/i.test(probe)) return 'show'
-  if (/^(with\b[\s\S]*\bselect\b|select\b)/i.test(probe)) return 'select'
-  if (/^insert\b/i.test(probe)) return 'insert'
-  if (/^update\b/i.test(probe)) return 'update'
-  if (/^delete\b/i.test(probe)) return 'delete'
-  return 'other'
-}
 
 export function resultTabLabel(index: number, total: number): string {
   return total > 1 ? `结果${index + 1}` : '结果'
 }
 
-export function expandExecutedResult(step: SqlStep, result: Result): SqlStep[] {
+function expandExecutedResult(step: SqlStep, result: Result): SqlStep[] {
   const items = Array.isArray(result.batch) && result.batch.length > 1 ? result.batch : [result]
   return items.map((item, offset) => {
     const sql = typeof item.sql === 'string' && item.sql.trim() ? item.sql : step.sql
@@ -57,7 +45,7 @@ export function expandExecutedResult(step: SqlStep, result: Result): SqlStep[] {
     }
   })
 }
-export function statementKindLabel(kind: SqlStatementKind): string {
+function statementKindLabel(kind: SqlStatementKind): string {
   return ({ select: 'SELECT', insert: 'INSERT', update: 'UPDATE', delete: 'DELETE', explain: 'EXPLAIN', show: 'SHOW', other: '其他' })[kind]
 }
 
@@ -104,10 +92,30 @@ export function formatSqlBatchStatus(steps: SqlStep[], busy = false): string {
   return `${summary.ok}/${summary.total} 成功${summary.failed ? ` · ${summary.failed} 失败` : ''} · 影响 ${summary.affected} 行 · ${summary.elapsedMs}ms`
 }
 
+export function summarizeBatchOutcome(
+  steps: SqlStep[],
+  input: { only?: number; hasResult?: (step: SqlStep) => boolean } = {},
+): { focus: number; pane: 'result' | 'message'; failed: boolean; message: string } {
+  const hasResult = input.hasResult ?? ((step: SqlStep) => Boolean(step.result))
+  const failedIndex = steps.findIndex(step => step.status === 'failed' || step.status === 'cancelled' || step.status === 'unknown')
+  const firstResultIndex = steps.findIndex(step => step.status === 'ok' && hasResult(step))
+  const focus = input.only ?? (failedIndex >= 0 ? failedIndex : firstResultIndex >= 0 ? firstResultIndex : Math.max(0, steps.length - 1))
+  const pane = steps.some(step => step.status === 'failed' || step.status === 'unknown') ? 'message' : 'result'
+  const failed = steps.some(step => step.status === 'failed' || step.status === 'unknown')
+  const message = steps.map((step, index) => {
+    const head = `${index + 1} · ${statementKindLabel(step.kind)} · ${stepStatusLabel(step.status)}`
+    const body = step.error || step.result?.message || ''
+    return `${head}${body ? `\n${body}` : ''}`
+  }).join('\n\n')
+  return { focus, pane, failed, message }
+}
+
 export async function runSqlBatch(input: {
   steps: SqlStep[]
   from?: number
   only?: number
+  /** 用户显式重试：允许重新派发已结束的步骤。默认拒绝，防止未知写被静默重放。 */
+  retry?: boolean
   execute(sql: string, signal: AbortSignal): Promise<Result>
   signal: AbortSignal
   onChange?(steps: SqlStep[]): void
@@ -117,11 +125,11 @@ export async function runSqlBatch(input: {
   const selected = steps.slice(start, last + 1)
   const emit = () => input.onChange?.(steps.map(step => ({ ...step })))
   if (!selected.length) return steps
-  if (selected.some(step => (step.writeReceipt || ['unknown', 'ok'].includes(step.status)) && ['insert', 'update', 'delete'].includes(step.kind))) throw new Error('不能重复提交已成功或结果未知的写入；请核验后重新编辑。')
-  const unsupported = selected.findIndex(step => step.kind === 'other')
-  if (unsupported >= 0) {
-    for (let offset = 0; offset < selected.length; offset++) steps[start + offset] = { ...selected[offset], status: offset === unsupported ? 'failed' : 'skipped', error: offset === unsupported ? UNSUPPORTED : undefined }
-    emit(); return steps
+  // 已结束的步骤默认不能再派发：结果未知/已落盘的写不可重放。
+  // 只有调用方显式传 retry（用户主动点重试）才放行。
+  if (!input.retry) {
+    const settled = selected.find(step => step.writeReceipt !== undefined || step.status !== 'pending')
+    if (settled) throw new Error('该批次包含已执行或结果未知的步骤，不能重复提交。')
   }
   if (input.signal.aborted) {
     for (let i = start; i <= last; i++) steps[i] = { ...steps[i], status: 'cancelled', error: '未派发，已取消。' }
@@ -141,3 +149,5 @@ export async function runSqlBatch(input: {
   }
   emit(); return steps
 }
+
+export { classifyManualSql } from './sql-text.ts'

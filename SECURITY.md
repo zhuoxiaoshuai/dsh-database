@@ -4,12 +4,28 @@ Please report vulnerabilities privately. Do not open a public issue with credent
 
 ## What this plugin can reach
 
-Once installed, it talks to the databases and brokers you add: MySQL, Oracle, Redis, and Kafka. Treat every saved connection as equivalent to giving the host process that account.
+Once installed, it talks to the databases and brokers you add: MySQL, Oracle, Redis, Kafka, and Nacos. Treat every saved connection as equivalent to giving the host process that account.
 
-- Passwords are not stored unless you check **记住密码**. On Windows they are encrypted with the current user DPAPI. Unchecked passwords stay in memory for the session only.
+- Passwords are not stored unless you check **记住密码**. On Windows they are encrypted with the current user DPAPI. Unchecked passwords stay in memory for the session only. Saved credentials are decrypted once per Host process and cached in memory; the ciphertext on disk is unchanged and reusing a saved login does not re-encrypt it.
 - Passwords and custom CA material are omitted from connection snapshots. Saved connections do not store those secrets in plaintext.
 - Driver and broker errors are returned as the server sent them, to the UI, HTTP, execution message, and model. They are not rewritten, truncated, or redacted. A server error can therefore contain whatever text the server included.
 - Connection files live under `$DSH_HOME/database/`. Do not commit that directory.
+
+## AI tool credential boundary
+
+Passwords exist only in Host memory, or as Windows DPAPI ciphertext when **remember password** is checked. Custom CA material follows the same rule. They are never model-facing AI tool parameters and never appear in tool receipts: no registered tool declares `password`, `caPem`, `rememberPassword` or `useSavedPassword`, tools identify connections by id/generation instead of credentials, and connection-string parse failures return fixed text rather than the original string or its `user:pass@host` userinfo. Driver and broker messages still pass through as the server sent them; they are not the place where the plugin's own credentials are injected.
+
+This boundary is asserted by regression tests: `test/ai-tool-credential-boundary.test.mjs` scans the parameters of every registered `database_*`, `redis_*`, `kafka_*` and `nacos_*` tool, and `test/connect-error.test.mjs` covers userinfo-bearing connection-string parse failures.
+
+Files delivered to the model share the same source as the model-visible result. When a result is written to `.dsh/database-results/` in the session workspace, `omit` columns are not written at all, `mask` cells are written as the fixed marker `[REDACTED]`, and no unredacted original value is persisted. Paths are confined to the session workspace and `..` traversal is rejected.
+
+## Audit log
+
+AI write approvals and their outcomes are appended to `<DSH home>/database/audit/audit.jsonl`. The directory is shared across profiles and is not per-connection. Each line is one JSON object covering pending, approved, denied, unknown and failed events for AI writes.
+
+Records contain only structured summary fields: action, connection id/name, environment, target, statement kind, affected tables, the SHA-256 of the statement and the execution id. Raw SQL text, bound parameters, passwords, CA material and connection strings are never written; redaction stays on the caller side.
+
+The current file rotates at 5 MB and keeps three historical files (`audit.1.jsonl` through `audit.3.jsonl`). Audit failures never change approval or execution semantics: a failed append is reported once and otherwise ignored. This audit covers the AI channel only; human-initiated writes are out of scope for this release.
 
 ## Environment policy
 
@@ -31,3 +47,13 @@ Per-step receipts show committed, failed, unknown and unexecuted items independe
 The optional storage status distinguishes execution-history persistence from workspace save failures. Retrying history persistence writes only the latest in-memory ledger, accepts no record content or path, and never accesses a database. Missing status fields do not confirm reliable persistence.
 
 AI connection import registers settings only and never logs in. Kafka supports brokers, TLS and the existing SASL mechanisms; nonempty passwords, private keys and CA bodies are rejected. Credentials remain in the existing human connection/login flow.
+
+## Nacos 2.4.3
+
+Human configuration writes are available in all environments after preview and confirmation, subject to remote account permissions. AI configuration writes are SIT-only and use trusted session identity. Browser requests cannot select AI identity. The preview validates scope and baseline; Nacos enforces remote WRITE permission at execution. Signed previews bind actor/session/generation/target/version/change and expire after five minutes.
+
+AI reads redact format-aware sensitive fields and credential patterns. AI updates apply unique exact edits outside protected ranges to the original text, preserving secrets; invalid, ambiguous or encrypted content is not editable by AI. Unknown formats return metadata. Detection is conservative but cannot discover arbitrary application-specific secrets. SQL cell redaction rules are not reused as configuration grammar rules.
+
+Tokens live in Worker memory. Fixed API paths use saved HTTP/HTTPS endpoints and system trust; redirects are rejected. Endpoint registration follows existing connection authorization, not a new network allowlist. Operators must restrict host network access and who can register endpoints. Response bodies have a 2 MiB limit; request JSON has a 512 KiB limit. Nacos raw errors, configuration bodies and authentication details are not written to operation history or logs.
+
+Updates use casMd5. Create/delete have an acknowledged remote concurrency window. Missing write receipts stay unknown and are never replayed. Existing execution records reject reused previews while retained; there is no separate persistent proposal store. See the [Nacos guide](docs/datasource/nacos.en.md).

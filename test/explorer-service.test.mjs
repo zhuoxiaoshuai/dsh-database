@@ -1,27 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createExplorerRegistry } from './helpers/source-registries.ts'
+import { createHostModuleRegistry } from '../src/host/data-sources/modules.ts'
+import { mockHostModule } from './fixtures/source-module-host.ts'
 import { ExplorerService } from '../src/host/explorer-service.ts'
 
 test('a test-only object provider can register without changing the common explorer', () => {
   const mock = { id: 'mock-source', list: async () => ({ sourceId: 'mock-source', nodes: [], complete: true }), read: async () => ({ title: 'item' }) }
-  const registry = createExplorerRegistry([mock], ['mock-source'])
-  assert.equal(registry.get('mock-source'), mock)
+  const registry = createHostModuleRegistry([{...mockHostModule,explorer:mock}], ['mock-source'])
+  assert.equal(registry.get('mock-source').explorer, mock)
   assert.throws(() => registry.get('unknown'), /不支持/)
-  assert.throws(() => createExplorerRegistry([], ['mock-source']), /缺少/)
-  assert.throws(() => createExplorerRegistry([mock, mock], ['mock-source']), /重复/)
+  assert.throws(() => createHostModuleRegistry([], ['mock-source']), /缺少/)
+  assert.throws(() => createHostModuleRegistry([mockHostModule, mockHostModule], ['mock-source']), /重复/)
 })
 
 test('SQL object references and offsets are mapped by its provider', async () => {
   const calls = []
   const transport = {
-    catalog: async input => {
+    request: async (action, input) => {
+      assert.equal(action, 'catalog')
       calls.push(input)
       if (input.kind === 'schemas') return { items: [{ name: 'APP' }], more: true }
       if (input.kind === 'tables') return { items: [{ name: 'ORDERS', kind: 'VIEW' }], more: false }
       return { columns: [{ name: 'ID' }] }
     },
-    redis: async () => { throw new Error('SQL explorer called Redis') },
   }
   const explorer = new ExplorerService()
   const root = await explorer.list('oracle', transport, {})
@@ -39,8 +40,7 @@ test('SQL object references and offsets are mapped by its provider', async () =>
 test('Redis explorer preserves SCAN cursor and does not invent child navigation', async () => {
   const requests = []
   const transport = {
-    catalog: async () => { throw new Error('Redis explorer called SQL') },
-    redis: async (action, input) => { requests.push({ action, input }); return action === 'redis-scan' ? { keys: ['a:b', 'a:b'], cursor: '41' } : { keyType: 'string', ttl: -1 } },
+    request: async (action, input) => { requests.push({ action, input }); return action === 'redis-scan' ? { keys: ['a:b', 'a:b'], cursor: '41' } : { keyType: 'string', ttl: -1 } },
   }
   const explorer = new ExplorerService()
   const page = await explorer.list('redis', transport, { cursor: '0', search: 'a:*' })

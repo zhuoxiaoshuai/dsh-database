@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作台演示 · DSH Database</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: #0d1117;
+    font: 13px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  #demo-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    background: #101410;
+    color: #9aa794;
+    border-bottom: 1px solid #232a20;
+    font-size: 12px;
+  }
+  #demo-bar .badge {
+    font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #b8f53d;
+    border: 1px solid rgba(184, 245, 61, 0.35);
+    border-radius: 4px;
+    padding: 2px 7px;
+    white-space: nowrap;
+  }
+  #demo-bar .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #demo-bar .spacer { flex: 1; }
+  #demo-bar button {
+    font: inherit;
+    font-size: 11.5px;
+    color: #c6cfbf;
+    background: transparent;
+    border: 1px solid #2c3527;
+    border-radius: 5px;
+    padding: 3px 10px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  #demo-bar button:hover { color: #b8f53d; border-color: rgba(184, 245, 61, 0.4); }
+  #demo-bar button[aria-pressed="true"] { color: #b8f53d; border-color: rgba(184, 245, 61, 0.55); background: rgba(184, 245, 61, 0.08); }
+  #app { flex: 1; min-height: 0; width: 100%; }
+  body[data-ds-dark-theme] { background: #151b24; }
+  body:not([data-ds-dark-theme]) { background: #f6f8fa; }
+</style>
+</head>
+<body>
+<div id="demo-bar">
+  <span class="badge">Live Demo</span>
+  <span class="hint">真实工作台组件 · 内置 MySQL / Oracle 固定演示数据，不会连接任何数据库</span>
+  <span class="spacer"></span>
+  <button type="button" id="demo-dark" aria-pressed="true">深色</button>
+  <button type="button" id="demo-light" aria-pressed="false">浅色</button>
+</div>
+<div id="app"></div>
+<script type="module" src="./demo/app.js"></script>
+</body>
+</html>

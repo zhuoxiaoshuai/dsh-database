@@ -1,19 +1,34 @@
 export type CellPos = { row: number; col: number }
 export type GridSelection =
-  | { kind: 'range'; r1: number; c1: number; r2: number; c2: number }
+  /** `columns` 可选：列置顶后「视觉相邻 ≠ 原始下标相邻」，跨置顶边界框选时必须带上显式列集。 */
+  | { kind: 'range'; r1: number; c1: number; r2: number; c2: number; columns?: number[] }
   | { kind: 'columns'; columns: number[] }
 
 export function cellSelection(pos: CellPos): GridSelection {
   return { kind: 'range', r1: pos.row, c1: pos.col, r2: pos.row, c2: pos.col }
 }
 
-export function selectColumn(current: GridSelection | undefined, col: number, anchor: number | null, extend: boolean, toggle: boolean): GridSelection {
+/**
+ * 列选区：有 `order`（列置顶后的显示顺序）时按显示位取区间，列集保持显示顺序；
+ * 没有则沿用原始下标区间，行数/顺序与未支持置顶前完全一致。
+ */
+export function selectColumn(current: GridSelection | undefined, col: number, anchor: number | null, extend: boolean, toggle: boolean, order?: readonly number[]): GridSelection {
+  const at = (value: number) => order ? order.indexOf(value) : value
+  if (extend && anchor !== null && order) {
+    const from = at(anchor), to = at(col)
+    if (from >= 0 && to >= 0) {
+      const low = Math.min(from, to), high = Math.max(from, to)
+      return { kind: 'columns', columns: order.slice(low, high + 1) }
+    }
+  }
   if (extend && anchor !== null) {
     const low = Math.min(anchor, col), high = Math.max(anchor, col)
     return { kind: 'columns', columns: Array.from({ length: high - low + 1 }, (_, i) => low + i) }
   }
   const columns = toggle && current?.kind === 'columns' ? current.columns : []
-  return { kind: 'columns', columns: columns.includes(col) ? columns.filter(value => value !== col) : [...columns, col].sort((a, b) => a - b) }
+  // 未置顶时仍按下标升序（与改动前逐字一致的复制顺序）；置顶后按显示顺序排列。
+  const next = columns.includes(col) ? columns.filter(value => value !== col) : [...columns, col]
+  return { kind: 'columns', columns: order ? [...next].sort((a, b) => at(a) - at(b)) : [...next].sort((a, b) => a - b) }
 }
 
 /** Draft rows render as -1, -2, … above loaded data rows. */
@@ -32,8 +47,10 @@ export function selectionContains(selection: GridSelection | undefined, pos: Cel
   if (here === null) return false
   if (selection.kind === 'columns') return selection.columns.includes(pos.col)
   const start = visualRow(selection.r1, draftCount, dataCount), end = visualRow(selection.r2, draftCount, dataCount)
-  return start !== null && end !== null && here >= Math.min(start, end) && here <= Math.max(start, end)
-    && pos.col >= Math.min(selection.c1, selection.c2) && pos.col <= Math.max(selection.c1, selection.c2)
+  const columnHit = selection.columns
+    ? selection.columns.includes(pos.col)
+    : pos.col >= Math.min(selection.c1, selection.c2) && pos.col <= Math.max(selection.c1, selection.c2)
+  return start !== null && end !== null && here >= Math.min(start, end) && here <= Math.max(start, end) && columnHit
 }
 
 export function selectionRows(selection: GridSelection, draftCount: number, dataCount: number): number[] {
@@ -50,8 +67,12 @@ export function selectionRows(selection: GridSelection, draftCount: number, data
   })
 }
 
+/**
+ * 选区列集：列选区与纯下标区间一律按**下标升序**（复制契约：不连续列按表顺序输出），
+ * 只有显式列集（列置顶后跨列框选）原样返回——它已经是显示顺序。
+ */
 export function selectionColumns(selection: GridSelection, columnCount: number): number[] {
-  return Array.from({ length: columnCount }, (_, i) => i).filter(col => selection.kind === 'columns'
-    ? selection.columns.includes(col)
-    : col >= Math.min(selection.c1, selection.c2) && col <= Math.max(selection.c1, selection.c2))
+  if (selection.kind === 'columns') return Array.from({ length: columnCount }, (_, i) => i).filter(col => selection.columns.includes(col))
+  if (selection.columns) return selection.columns.slice()
+  return Array.from({ length: columnCount }, (_, i) => i).filter(col => col >= Math.min(selection.c1, selection.c2) && col <= Math.max(selection.c1, selection.c2))
 }

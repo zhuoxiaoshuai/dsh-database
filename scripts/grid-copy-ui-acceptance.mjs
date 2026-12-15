@@ -1,24 +1,40 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const outdir = resolve('artifacts/ui/grid-copy')
 await mkdir(outdir, { recursive: true })
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { SchemaCache } from './src/client/schema/schema-cache.ts'
 import { QueryResultGrid } from './src/client/query-result-grid.tsx'
-import { QueryResultFrame } from './src/client/workspace/source/query-result-frame.tsx'
+import { commitCellChange } from './src/client/editable-grid-state.ts'
+import { QueryResultFrame } from './src/client/workspace/parts/layout/query-result-frame.tsx'
 import './src/client/style.css'
+const connection = { id: 'fixture', generation: 'g1', dialect: 'mysql', live: true }
+const cache = new SchemaCache(async (_connection, request) => request.kind === 'tables'
+  ? { items: [{ name: 'records', kind: 'BASE TABLE' }] }
+  : { columns: [{ name: 'id', type: 'int', comment: '记录编号' }, { name: 'original_note', type: 'varchar', comment: '业务备注' }, { name: 'extra', type: 'varchar' }] })
+const target = { schema: 'other', table: 'records' }
+const sqlSource = { dialect: 'mysql', singleTable: target, columns: ['id','original_note','extra'].map(column => ({ ...target, column })) }
 window.copied = ''
+window.copyError = ''
 Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copied = text } } })
 function Fixture() {
-  const readOnly = new URLSearchParams(location.search).get('readonly') === '1'
+  const params = new URLSearchParams(location.search)
+  const readOnly = params.get('readonly') === '1'
+  // 表结构缓存冷启动：列/表快照都没有。右键复制生成 SQL 不该依赖它。
+  const cold = params.get('coldcache') === '1'
+  // 驱动没报列级来源 / 结果没有主键：都不阻止生成，落成占位表名 + 按选中字段定位。
+  const noSource = params.get('nosource') === '1'
+  const noKeys = params.get('nokeys') === '1'
+  const emptyCache = { subscribe: () => () => {}, columnsSnapshot: () => undefined, tablesSnapshot: () => undefined, loadColumns: async () => {}, loadTables: async () => {} }
   const [dark, setDark] = useState(false)
-  const [result, setResult] = useState({ columns: ['id', 'note', 'extra'], rows: [['1', "a'b", 'x'], ['2', '', null]], elapsedMs: 1, truncated: false })
+  const [result, setResult] = useState({ columns: ['id', 'note', 'extra'], rows: [['1', "a'b", 'x'], ['2', '', null]], elapsedMs: 1, truncated: false, ...(noSource ? {} : { sqlSource }) })
   const [draftRows, setDraftRows] = useState([{ id: 'draft', values: { id: '3', note: 'draft', extra: 'new' } }])
   const [selected, setSelected] = useState()
   const [editing, setEditing] = useState()
@@ -29,13 +45,13 @@ function Fixture() {
   return <div className={'db-workbench' + (dark ? ' db-dark' : '')}>
     <button id="theme" onClick={() => setDark(value => !value)}>切换主题</button>
     <QueryResultFrame summary="controlled fixture">
-      <QueryResultGrid result={result} readOnly={readOnly} allowInsert={!readOnly} primaryKeys={['id']} draftRows={draftRows} changed={changed}
+      <QueryResultGrid result={result} catalog={{ connection, cache: cold ? emptyCache : cache }} readOnly={readOnly} allowInsert={!readOnly} primaryKeys={noKeys ? [] : ['id']} draftRows={draftRows} changed={changed}
         selected={selected} editing={editing} onSelect={setSelected} onRowSelect={row => setSelected({ row, col: 0 })}
         onEditStart={setEditing} onEditCancel={() => setEditing(undefined)}
-        onEditCommit={(pos, value) => { setChanged(old => ({ ...old, [result.rows[pos.row][0]]: { note: value } })); setEditing(undefined) }}
+        onEditCommit={(pos, value) => { setChanged(old => commitCellChange(result, ['id'], old, pos, value)); setEditing(undefined) }}
         onDraftChange={(id, column, value) => setDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row))}
         sortField="id" sortOrder={sortOrder} onSort={() => { window.sortCalls = (window.sortCalls || 0) + 1; setSortOrder(old => old === 'ASC' ? 'DESC' : 'ASC') }}
-        columnTypes={['int', 'varchar', 'varchar']} onCopyError={message => { throw new Error(message) }}
+        columnTypes={['int', 'varchar', 'varchar']} onCopyError={message => { window.copyError = message }}
         extraMenu={<button onClick={() => { window.extraCalls = (window.extraCalls || 0) + 1 }}>单元格操作</button>}
         detailColumn={selected ? result.columns[selected.col] : undefined} detailValue={selected ? result.rows[selected.row]?.[selected.col] : undefined}
       />
@@ -45,18 +61,14 @@ function Fixture() {
 createRoot(document.getElementById('app')).render(<Fixture />)
 ` }, bundle: true, format: 'esm', outdir, entryNames: 'fixture', assetNames: 'fixture' })
 await writeFile(resolve(outdir, 'index.html'), '<html><head><link rel="stylesheet" href="/fixture.css"><style>html,body,#app{height:100%;margin:0}#app>.db-workbench{max-width:900px;margin:auto}.db-query-result-frame{flex:1;min-height:0}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
-const server = createServer(async (req, res) => {
-  try {
-    const pathname = new URL(req.url, 'http://fixture').pathname
-    const data = await readFile(resolve(outdir, '.' + (pathname === '/' ? '/index.html' : pathname)))
-    res.writeHead(200, { 'Content-Type': pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.css') ? 'text/css' : 'text/html' }); res.end(data)
-  } catch { res.writeHead(404); res.end() }
-})
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const server = await startFixtureServer(outdir)
 let browser
 const checks = [], pageErrors = []
+// fixture 源码是模板字符串，反引号必须转义；断言里要拼 MySQL 标识符，先在模板外备好再引用。
+const q = name => '`' + name + '`'
+const insertTarget = q('other') + '.' + q('records')
 try {
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  browser = await launchBrowser({ headless: true })
   for (const readonly of [0, 1]) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
     page.on('pageerror', error => pageErrors.push(error.message))
@@ -78,9 +90,14 @@ try {
       await page.getByRole('menu', { name: '逗号分隔', exact: true }).getByRole('menuitem', { name: '数据', exact: true }).click()
       return page.evaluate(() => window.copied)
     }
+    await page.locator('th[data-col="1"] .db-grid-column-comment').filter({ hasText: '业务备注' }).waitFor()
+    await cell(0, 1).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '整行复制为 INSERT', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.copied), "INSERT INTO " + String.fromCharCode(96) + "other" + String.fromCharCode(96) + "." + String.fromCharCode(96) + "records" + String.fromCharCode(96) + " (" + ['id','original_note','extra'].map(name => String.fromCharCode(96) + name + String.fromCharCode(96)).join(', ') + ") VALUES (1, 'a''b', 'x');")
     await drag(header('id'), header('extra'))
     assert.deepEqual(await selectedColumns(), [0, 1, 2])
-    assert.equal(await page.locator('td.is-cell-range').count(), 9)
+    // 焦点格与框选格是互斥类：焦点格只挂 is-cell-selected，合计仍应为 9 格。
+    assert.equal(await page.locator('td.is-cell-range, td.is-cell-selected').count(), 9)
     assert.equal(await copyKey(), "3\tdraft\tnew\n1\ta'b\tx\n2\t\"\"\tNULL")
     await drag(header('extra'), header('id'))
     assert.deepEqual(await selectedColumns(), [0, 1, 2])
@@ -161,6 +178,47 @@ try {
     await header('extra').click({ modifiers: ['Shift'] })
     assert.deepEqual(await selectedColumns(), [2])
     checks.push(`${readonly ? 'readonly' : 'editable'}: arbitrary columns, reverse Shift, toggle empty, clipboard, right click, independent sort, refresh reset`)
+    // 行号区右键（选中行复制）：菜单收敛到整行能力，单元格级的「复制 / 复制字段名」不出现。
+    await cell(0, 0).click()
+    await page.locator('td.db-row-number[data-row="0"]').click({ button: 'right' })
+    assert.equal(await page.getByRole('menuitem', { name: '复制', exact: true }).count(), 0)
+    assert.equal(await page.getByRole('menuitem', { name: '复制字段名', exact: true }).count(), 0)
+    assert.equal(await page.getByRole('menuitem', { name: '整行复制为 INSERT', exact: true }).count(), 1)
+    await page.getByRole('menuitem', { name: '整行复制为 UPDATE', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.copied),
+      `UPDATE ${insertTarget} SET ${q('id')} = 1, ${q('original_note')} = 'a''b', ${q('extra')} = 'x' WHERE ${q('id')} = 1;`)
+    // 单元格右键：落点就在已有选区内时保留选区（既有语义），先单击收成单格再看 SET 是否收窄。
+    await cell(0, 1).click()
+    await cell(0, 1).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '整行复制为 UPDATE', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.copied),
+      `UPDATE ${insertTarget} SET ${q('original_note')} = 'a''b' WHERE ${q('id')} = 1;`)
+    // 新增行还没写库，没有主键可定位，必须拒绝而不是生成 IS NULL 的 UPDATE。
+    await page.evaluate(() => { window.copyError = '' })
+    await page.locator('td.db-row-number[data-row="-1"]').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '整行复制为 UPDATE', exact: true }).click()
+    assert.match(await page.evaluate(() => window.copyError), /新增行/)
+    // 行号区 Shift+点击连选多行；在选区内右键沿用整个选区，批量出 INSERT。
+    await page.locator('td.db-row-number[data-row="0"]').click()
+    await page.locator('td.db-row-number[data-row="1"]').click({ modifiers: ['Shift'] })
+    assert.equal(await page.locator('td.is-cell-range, td.is-cell-selected').count(), 6)
+    assert.equal(await copyKey(), "1\ta'b\tx\n2\t\"\"\tNULL")
+    // 行号列按住往下拖，同样得到整行宽的选区（从新增行拖起，三行一起选中）。
+    await drag(page.locator('td.db-row-number[data-row="-1"]'), page.locator('td.db-row-number[data-row="1"]'))
+    assert.equal(await copyKey(), "3\tdraft\tnew\n1\ta'b\tx\n2\t\"\"\tNULL")
+    // 序号列表头（#）右键 = 整表全选，菜单同样是整行级能力。
+    await page.locator('th.db-row-number').click({ button: 'right' })
+    assert.equal(await page.getByRole('menuitem', { name: '复制', exact: true }).count(), 0)
+    await page.getByRole('menuitem', { name: '复制整行内容', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.copied), "3\tdraft\tnew\n1\ta'b\tx\n2\t\"\"\tNULL")
+    await page.locator('td.db-row-number[data-row="0"]').click()
+    await page.locator('td.db-row-number[data-row="1"]').click({ modifiers: ['Shift'] })
+    await page.locator('td.db-row-number[data-row="1"]').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '整行复制为 INSERT', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.copied),
+      `INSERT INTO ${insertTarget} (${q('id')}, ${q('original_note')}, ${q('extra')}) VALUES (1, 'a''b', 'x');\n`
+      + `INSERT INTO ${insertTarget} (${q('id')}, ${q('original_note')}, ${q('extra')}) VALUES (2, '', NULL);`)
+    checks.push(`${readonly ? 'readonly' : 'editable'}: row-number context menu, row-mode items only, UPDATE by primary key, draft-row refusal, Shift row range, batch INSERT from kept selection`)
 
     if (!readonly) {
       await cell(0, 1).dblclick()
@@ -220,6 +278,39 @@ try {
     checks.push(`${readonly ? 'readonly' : 'editable'}: light/dark corner and center popup geometry, hover gap, narrow inline, outside dismiss, empty-result field copy`)
     await page.close()
   }
+  // 表结构缓存冷启动（列/表快照全空）时右键复制仍要能出 SQL：单表判定只认驱动给的列级来源。
+  const cold = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+  cold.on('pageerror', error => pageErrors.push(error.message))
+  await cold.goto(`http://127.0.0.1:${server.address().port}/?readonly=0&coldcache=1`)
+  const coldRow = cold.locator('td.db-row-number[data-row="0"]')
+  await coldRow.click({ button: 'right' })
+  await cold.getByRole('menuitem', { name: '整行复制为 INSERT', exact: true }).click()
+  assert.equal(await cold.evaluate(() => window.copied),
+    `INSERT INTO ${insertTarget} (${q('id')}, ${q('original_note')}, ${q('extra')}) VALUES (1, 'a''b', 'x');`)
+  await coldRow.click({ button: 'right' })
+  await cold.getByRole('menuitem', { name: '整行复制为 UPDATE', exact: true }).click()
+  assert.equal(await cold.evaluate(() => window.copied),
+    `UPDATE ${insertTarget} SET ${q('id')} = 1, ${q('original_note')} = 'a''b', ${q('extra')} = 'x' WHERE ${q('id')} = 1;`)
+  checks.push('cold schema cache: row copy still emits INSERT / UPDATE from field metadata')
+  await cold.close()
+  // 来源表和主键都确认不了也不该封死：落成占位表名 + 按选中字段定位，用户手改一处即可。
+  const loose = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+  loose.on('pageerror', error => pageErrors.push(error.message))
+  await loose.goto(`http://127.0.0.1:${server.address().port}/?readonly=0&nosource=1&nokeys=1`)
+  const looseRow = loose.locator('td.db-row-number[data-row="0"]')
+  await looseRow.click({ button: 'right' })
+  assert.equal(await loose.getByRole('menuitem', { name: '整行复制为 INSERT · 缺表名', exact: true }).count(), 1)
+  await loose.screenshot({ path: resolve(outdir, 'loose-unknown-table.png') })
+  await loose.getByRole('menuitem', { name: /^整行复制为 INSERT/ }).click()
+  assert.equal(await loose.evaluate(() => window.copied),
+    "INSERT INTO <表名> (`id`, `note`, `extra`) VALUES (1, 'a''b', 'x');")
+  await looseRow.click({ button: 'right' })
+  assert.equal(await loose.getByRole('menuitem', { name: '整行复制为 UPDATE · 缺表名', exact: true }).count(), 1)
+  await loose.getByRole('menuitem', { name: /^整行复制为 UPDATE/ }).click()
+  assert.equal(await loose.evaluate(() => window.copied),
+    "UPDATE <表名> SET `id` = 1, `note` = 'a''b', `extra` = 'x' WHERE `id` = 1 AND `note` = 'a''b' AND `extra` = 'x';")
+  checks.push('unresolved table and no primary key: still emits INSERT / UPDATE with a placeholder table')
+  await loose.close()
   assert.deepEqual(pageErrors, [])
   const report = { status: 'PASS', evidence: 'actual QueryResultGrid components with controlled data and clipboard', checks, pageErrors }
   await writeFile(resolve(outdir, 'report.json'), JSON.stringify(report, null, 2))

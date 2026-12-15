@@ -1,181 +1,167 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { memo } from 'react'
+import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
+import {useWorkspaceVisible,useWorkspaceUsage} from './workspace/parts/retained-workspace.tsx'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { UnknownGridNotice } from './sql/unknown-grid-notice.tsx'
 import { SqlReceipts } from './sql/sql-receipts.tsx'
 import { SqlRunWorkspace } from './sql-run-workspace.tsx'
-import { SaveExperienceDialog } from './save-experience-dialog.tsx'
-import { publishExperienceFromSql } from '../shared/publish-experience.ts'
+import { SqlTabToolbarExtras, SqlTabResultActions } from './sql/sql-tab-result-actions.tsx'
+import { SqlTabKnowledgeHeader } from './sql/sql-tab-knowledge-header.tsx'
+import { SqlResultSummary } from './sql/sql-result-summary.tsx'
+import { SqlTabSaveDialog } from './sql/sql-tab-save-dialog.tsx'
 import { isBinaryCell } from './data-grid.tsx'
-import { QueryResultFrame } from './workspace/source/query-result-frame.tsx'
+import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
+import { ResultSetTabs } from './sql-result-section.tsx'
+import { NoticeToast } from './workspace/parts/feedback/notice-toast.tsx'
 import { QueryResultGrid } from './query-result-grid.tsx'
+import { useOracleResultRefs } from './oracle-value-panel.tsx'
 import { TableStructurePane } from './table-structure-pane.tsx'
-import { SqlToolbarSchemaTable } from './sql-toolbar-schema-table.tsx'
-import { SqlToolbarTemplatePicker } from './sql-toolbar-template-picker.tsx'
+import { resultFoot, RESULT_FOOT_CLASS, RESULT_FOOT_KEEP } from './sql-result-foot.tsx'
 import { ConfirmWriteDialog } from './confirm-write-dialog.tsx'
-import { executeDmlOp, type DmlOp } from './execute-dml.ts'
+import { useWorkbenchConfirm } from './workspace/parts/overlay/confirm.tsx'
+import { executeDmlOp } from './execute-dml.ts'
 import { useGridSave } from './sql/use-grid-save.ts'
-import { ownsSqlRun, canReplaySqlRun, type SqlRunSnapshot } from './sql/run-snapshot.ts'
-import type { SchemaCache } from './schema/schema-cache.ts'
-import { createSqlBatch, formatSqlBatchStatus, resultTabLabel, runSqlBatch, statementKindLabel, stepStatusLabel, resolveRunStatements, type SqlStep } from '../shared/sql-batch.ts'
-import { isWritableEnvironment, type Connection, type Result, type WorkspaceBridge } from '../shared/workbench.ts'
-import { stripLeadingComments, unwrapExplainSql, wrapExplainSql } from '../shared/sql-text.ts'
-import { commitCellChange, rowKey as gridRowKey, selectedCellValue as gridSelectedCellValue } from './editable-grid-state.ts'
+import { useTabExecution } from './sql/use-tab-execution.ts'
+import { useQueryMaintenance } from './sql/use-query-maintenance.ts'
+import { canReplaySqlRun, type SqlRunSnapshot} from './sql/run-snapshot.ts'
+import { createSqlBatch, resultTabLabel, runSqlBatch, resolveRunStatements, summarizeBatchOutcome, type SqlStep } from '../shared/sql-batch.ts'
+import { executionTargetSchema, canManualWrite, environmentLabel, normalizeEnvironment, isAbortError, type Result } from '../shared/workbench.ts'
+import { classifyManualSql, stripLeadingComments, wrapExplainSql } from '../shared/sql-text.ts'
+import { gridDraftOperations, commitCellChange, applySavedEdits, rowKey as gridRowKey, selectedCellValue as gridSelectedCellValue, type CellChanges } from './editable-grid-state.ts'
 import { SQL_SPLIT_RATIO_DEFAULT } from './sql-pane-layout.ts'
-import { MaintenanceToggle } from './maintenance-toggle.tsx'
-import { ResultExportButtons } from './results.tsx'
-import { unavailableMaintenanceCapability, type MaintenanceCapability } from '../shared/maintenance-capability.ts'
+import { ResultExportButtons, downloadResult } from './results.tsx'
+import { ChartView } from './charts/chart-view.tsx'
+import { collectAllPages } from './sql/export-all.ts'
+import { archiveResultSet, type ArchivedResultSet } from './sql/result-sets.ts'
+import { ArchivedResultView } from './sql/archived-result-view.tsx'
+import type { SqlWorkspaceTabProps } from './sql/sql-workspace-tab-props.ts'
+import { useSqlTabKnowledge } from './sql/use-sql-tab-knowledge.ts'
 
-export function SqlWorkspaceTab({
-  bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, templateReloadKey, active = true, onStatus, onSql, onSavedExperience, onSavedToLibrary, onSchemaChange,
-}: {
-  bridge: WorkspaceBridge
-  connection: Connection
-  schema: string
-  schemas: string[]
-  cache: SchemaCache
-  initialSql: string
-  tabId?: string
-  tabName?: string
-  savedExperience?: boolean
-  templateReloadKey?: number
-  active?: boolean
-  onStatus(status: { rows?: number; elapsedMs?: number; failed?: boolean; message?: string }): void
-  onSql(sql: string): void
-  onSavedExperience(): void
-  onSavedToLibrary?(templateId: string): void
-  onSchemaChange(schema: string): void
-}) {
+function SqlWorkspaceTabContents({
+  bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, binding, contentEpoch, templateReloadKey, active = true, onStatus, onSql, onSavedExperience, onBound, onTitle, onDirty, onSaveHandle, onCloseTab, onCompareMerge, onOpenSimilar, onSimilar, onSchemaChange,
+}: SqlWorkspaceTabProps) {
   const [sql, setSql] = useState(initialSql)
   useEffect(() => { setSql(initialSql) }, [tabId])
   const [selection, setSelection] = useState('')
   const cursorRef = useRef(0)
-  const [busy, setBusy] = useState(false)
-  const [pane, setPane] = useState<'result' | 'message'>('message')
-  const [steps, setSteps] = useState<SqlStep[]>([])
-  const [activeStep, setActiveStep] = useState(0)
+  const [pane, setPane] = useState<QueryResultPane>('message')
   const [message, setMessage] = useState('')
+  // 用户需求（2026-11-14）：结果面板默认不显示，执行 SQL 后才出现。
   const [resultOpen, setResultOpen] = useState(false)
   const [ratio, setRatio] = useState(SQL_SPLIT_RATIO_DEFAULT)
   const tabRef = useRef<HTMLDivElement>(null)
   const [picked, setPicked] = useState('')
   const [showStructure, setShowStructure] = useState(false)
-  const [saveOpen, setSaveOpen] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const [saveBusy, setSaveBusy] = useState(false)
-  const [saveSuccess, setSaveSuccess] = useState('')
-  const [dirty, setDirty] = useState(!savedExperience)
-  const running = useRef<AbortController | null>(null)
-  const onSqlRef = useRef(onSql)
-  onSqlRef.current = onSql
-  const writable = isWritableEnvironment(connection.environment)
-  const [maintenance, setMaintenance] = useState(false)
-  const [capability, setCapability] = useState<MaintenanceCapability>()
-  const [capabilityBusy, setCapabilityBusy] = useState(false)
+  const writable = canManualWrite(connection.environment)
   const [changed, setChanged] = useState<Record<string, Record<string, string | null>>>({})
   const [draftRows, setDraftRows] = useState<{ id: string; values: Record<string, string | null> }[]>([])
+  const workspaceVisible=useWorkspaceVisible();active=active&&workspaceVisible
   const [editing, setEditing] = useState<{ row: number; col: number }>()
+  // 编辑框里已改但还没提交的值：让页脚保存/撤销在输入过程中就可用，不必先点出单元格。
+  const [editingDirty, setEditingDirty] = useState(false)
   const [gridHint, setGridHint] = useState('')
   const gridSave = useGridSave()
-  const { saving, confirmWrite, setConfirmWrite, saveOps, uncertainSave, unknownWrite } = gridSave
-  const lastRun = useRef('')
+  const { saving, confirmWrite, setConfirmWrite, uncertainSave, unknownWrite } = gridSave
+  // E §4 I3：busy 是渲染态，同一个事件循环里的第二次点击读到的仍是旧值；
+  // 进入异步前先同步置位，才能拦住连按产生的第二次执行。
+  const executionLock = useRef(false)
+  // 列置顶只在页签内存里记（按结果列清单区分，条件/排序/分页不影响），不落盘、不跨页签。
+  const columnViews = useRef(new Map<string, string[]>())
+  const onSqlRef = useRef(onSql)
+  onSqlRef.current = onSql
+  // 弹窗预览与保存镜像统一由 useSqlTabKnowledge 持有。
   const verificationRead = useRef<{ sql: string; schema: string }>()
-  const runSeq = useRef(0)
-  const viewIdentity = JSON.stringify([connection.id, connection.generation, schema, tabId, active])
-  const viewRef = useRef(viewIdentity)
-  const capabilitySeq = useRef(0)
-  const [resultSnapshot, setResultSnapshot] = useState<SqlRunSnapshot>()
-  const snapshotRef = useRef<SqlRunSnapshot>()
-  if (viewRef.current !== viewIdentity) {
-    viewRef.current = viewIdentity; runSeq.current += 1; capabilitySeq.current += 1
-    running.current?.abort()
-  }
-  const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; runSeq.current += 1 } }, [])
-  const ownsSnapshot = (snapshot?: SqlRunSnapshot): boolean => ownsSqlRun(snapshot, viewRef.current, runSeq.current, mounted.current)
-  const staleResult = !!resultSnapshot && !ownsSnapshot(resultSnapshot)
+  // A hidden tab keeps its execution identity until its target changes or it closes.
+  const viewIdentity = JSON.stringify([connection.id, connection.generation, schema, tabId])
+  const knowledge = useSqlTabKnowledge({
+    bridge, connection, schema, binding, tabName, active, templateReloadKey, contentEpoch, initialSql, savedExperience, viewIdentity,
+    sql, setSql, onStatus, onTitle, onBound, onDirty, onCloseTab, onSaveHandle,
+  })
+  const {
+    title, setTitle, meta, setMeta, remote, unavailable, similarHits, dirty,
+    saveOpen, setSaveOpen, saveError, setSaveError,
+    applyRemote, saveBound, saveAsNew,
+  } = knowledge
+  const { busy, setBusy, steps, setSteps, activeStep, setActiveStep, running, runSeq, viewRef, mounted,
+    resultSnapshot, setResultSnapshot, snapshotRef, ownsSnapshot, staleResult, applyBatch } = useTabExecution(viewIdentity, onStatus)
+  // 重挂恢复出已释放的历史步骤时自动展开结果区：否则只看到编辑器，不知道结果为何没了。
+  // 仍保留「打开已有结果不自动展开」的既有行为——那类页签不会卸载重挂。
+  useEffect(()=>{if(!steps.length)return;setPane('result');setResultOpen(true)},[])
+  const { capability, setCapability, capabilityBusy, maintenanceReason, detectEditable: checkEditable, ensureMaintenance, invalidateCapability } = useQueryMaintenance(bridge, connection, viewIdentity, ownsSnapshot)
   useEffect(() => {
-    setMaintenance(false); setCapability(undefined); setCapabilityBusy(false); setBusy(false)
+    setBusy(false)
     setEditing(undefined); setConfirmWrite(false)
   }, [viewIdentity])
+  const [keepResults, setKeepResults] = useState(false)
+  // 全量导出状态：undefined = 空闲；数值 = 已读取行数（按钮据此显示进度并允许取消）。
+  const [exportRows, setExportRows] = useState<number>()
+  const exportAbort = useRef<AbortController>()
+  useEffect(() => () => exportAbort.current?.abort(), [])
+  /** 陈旧结果提示改为浮动通知（用户 2026-11-15）：不占一行、可手动关闭；陈旧条件解除后重置。 */
+  const [staleNoticeClosed, setStaleNoticeClosed] = useState(false)
+  useEffect(() => { if (!staleResult) setStaleNoticeClosed(false) }, [staleResult])
+  const [archived, setArchived] = useState<ArchivedResultSet[]>([])
+  // 当前结果与归档由同一页签共同持有：只统计一次， pending/ dirty 仍保护整个页签。
+  const workspacePayload = useMemo(() => [steps, archived], [steps, archived])
+  useWorkspaceUsage(workspacePayload, busy || saving, Object.keys(changed).length > 0 || draftRows.length > 0)
+  const oracleContext = connection.dialect === 'oracle'
+    ? { bridge, connection, schema: capability?.schema || schema, table: capability?.table, capability }
+    : undefined
+  const retainedResults = useMemo(() => [...steps, ...archived.flatMap(set => set.steps)]
+    .flatMap(step => step.result ? [step.result] : []), [steps, archived])
+  useOracleResultRefs(oracleContext, retainedResults)
+  const [viewing, setViewing] = useState<string>()
+  const archiveNo = useRef(0)
+  const viewingSet = archived.find(set => set.id === viewing)
   const result = steps[activeStep]?.result
+  const resultRef = useRef(result), activeStepRef = useRef(activeStep)
+  resultRef.current = result; activeStepRef.current = activeStep
   const singleSelect = steps.length === 1 && steps[0]?.status === 'ok' && steps[0]?.kind === 'select'
-  useEffect(() => { onSqlRef.current(sql); setDirty(true) }, [sql])
-  useEffect(() => {
-    if (!active) return
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault()
-        if (!sql.trim() || saveBusy) return
-        setSaveError('')
-        setSaveOpen(true)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [active, sql, saveBusy])
-  useEffect(() => {
-    if (!active) running.current?.abort()
-    return () => { running.current?.abort() }
-  }, [active])
+  useEffect(() => { onSqlRef.current(sql) }, [sql])
   const pickTable = (name: string) => {
     setPicked(name)
     setShowStructure(!!name)
   }
-  const insertTemplateSql = (text: string) => {
-    const chunk = text.trim()
-    if (!chunk) return
-    setSql(prev => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n${chunk}` : chunk))
+  const detectEditable = (text: string, result: Result, target = schema, snapshot = snapshotRef.current) => checkEditable(text, result, target, snapshot)
+  const runSql = async (text: string, signal: AbortSignal, target = schema, page?: number) => {
+    // 目标只解析一次。Oracle 的 connection.database 是 Service Name，不能承载「当前 Schema」：
+    // 解析结果用于预览回退路径，真实下发由 bridge 用同一个函数对同一份原始连接再算一次。
+    const context = { ...connection, database: executionTargetSchema(connection, target) }
+    // 翻页只对「单表 select *」的自动分页生效；普通语句不传 page，服务端按原样执行。
+    return bridge.executeManual
+      ? bridge.executeManual(connection, text, signal, { ...(page === undefined ? {} : { page }), schema: target })
+      : bridge.execute(context, text, signal)
   }
-  const detectEditable = async (runText: string, next: Result, target = schema, snapshot = snapshotRef.current) => {
-    if (!ownsSnapshot(snapshot)) return
-    const check = ++capabilitySeq.current
-    setCapabilityBusy(true)
-    try {
-      const value = await bridge.maintenance!(connection, { kind: 'capability', source: 'query', schema: target, sql: runText, resultColumns: next.columns })
-      if (!ownsSnapshot(snapshot) || check !== capabilitySeq.current) return
-      setCapability(value as MaintenanceCapability)
-    } catch (error) {
-      if (!ownsSnapshot(snapshot) || check !== capabilitySeq.current) return
-      setCapability(unavailableMaintenanceCapability('query', error instanceof Error ? error.message : '无法检查维护能力。'))
-    } finally {
-      if (ownsSnapshot(snapshot) && check === capabilitySeq.current) setCapabilityBusy(false)
-    }
-  }
-  const runSql = async (text: string, signal: AbortSignal, target = schema) => {
-    return (bridge.executeManual || bridge.execute)({ ...connection, database: target }, text, signal)
-  }
-  const applyBatch = (next: SqlStep[], seq: number, current = 0) => {
-    if (seq !== runSeq.current) return
-    setSteps(next)
-    setActiveStep(Math.min(Math.max(0, current), Math.max(0, next.length - 1)))
-    const summary = formatSqlBatchStatus(next, next.some(step => step.status === 'running'))
-    const failed = next.some(step => step.status === 'failed')
-    const lastOk = [...next].reverse().find(step => step.status === 'ok')
-    onStatus({
-      rows: lastOk?.result?.affectedRows ?? lastOk?.result?.rows.length,
-      elapsedMs: next.reduce((sum, step) => sum + (step.result?.elapsedMs ?? 0), 0),
-      failed,
-      message: summary,
-    })
-  }
-  const runBatch = async (nextSteps: SqlStep[], opts?: { from?: number; only?: number; explain?: boolean; target?: string; verifyUnknown?: boolean }) => {
+  const runBatch = async (nextSteps: SqlStep[], opts?: { from?: number; only?: number; explain?: boolean; target?: string; verifyUnknown?: boolean; keep?: boolean; page?: number }) => {
     if (!nextSteps.length) return
-    if (staleResult && !opts?.verifyUnknown && (Object.keys(changed).length || draftRows.length)) { setGridHint('原目标的网格草稿已冻结，请先撤销修改，再在当前目标重新查询。'); return }
+    if (!opts?.verifyUnknown && staleResult && (Object.keys(changed).length || draftRows.length)) {
+      setGridHint('原目标的网格草稿已冻结，请先撤销修改。'); return
+    }
+    if (!opts?.verifyUnknown && uncertainSave.current) {
+      setGridHint('请先通过未知写入核验入口丢弃旧草稿并刷新。'); return
+    }
     const target = opts?.target ?? schema
     if (target !== schema) { setGridHint('请先选择原执行目标，再刷新核验。'); return }
-    if (uncertainSave.current && !opts?.verifyUnknown) { setGridHint('请先通过未知写入核验入口丢弃旧草稿并刷新。'); return }
     running.current?.abort()
     const controller = new AbortController(); running.current = controller
     const seq = ++runSeq.current
     const snapshot = { identity: viewRef.current, schema: target, seq, connectionId: connection.id, generation: connection.generation, statements: nextSteps.map(step => step.sql) }
-    snapshotRef.current = snapshot; setResultSnapshot(snapshot); capabilitySeq.current += 1
+    if (opts?.keep && steps.length) {
+      const previous = snapshotRef.current
+      const owner = previous && JSON.stringify([previous.connectionId, previous.generation])
+      archiveNo.current++
+      const label = `结果 ${archiveNo.current}`
+      setArchived(old => archiveResultSet(old, steps, label, crypto.randomUUID(), undefined, owner))
+    }
+    setViewing(undefined)
+    snapshotRef.current = snapshot; setResultSnapshot(snapshot); invalidateCapability()
     setBusy(true)
+    setRunWindow({ startedAt: Date.now() })
     setSteps(nextSteps)
     setActiveStep(opts?.only ?? opts?.from ?? 0)
     setPane('result')
     setResultOpen(true)
-    if (maintenance) await bridge.maintenance!(connection, { kind: 'enable', enabled: false }).catch(() => {})
     if (!ownsSnapshot(snapshot)) return
-    setMaintenance(false)
     setGridHint(''); setChanged({}); setDraftRows([]); setEditing(undefined); setCell(undefined)
     setCapability(undefined)
     setMessage('')
@@ -185,7 +171,7 @@ export function SqlWorkspaceTab({
         from: opts?.from,
         only: opts?.only,
         signal: controller.signal,
-        execute: (text, signal) => runSql(text, signal, target),
+        execute: (text, signal) => runSql(text, signal, target, opts?.page),
         onChange: live => {
           const current = live.findIndex(step => step.status === 'running')
           const fallback = [...live].findLastIndex(step => step.status === 'ok' || step.status === 'failed' || step.status === 'cancelled' || step.status === 'unknown')
@@ -193,104 +179,109 @@ export function SqlWorkspaceTab({
         },
       })
       if (!ownsSnapshot(snapshot)) return
-      const failedIndex = finished.findIndex(step => step.status === 'failed' || step.status === 'cancelled' || step.status === 'unknown')
-      const firstGrid = finished.findIndex(step => step.status === 'ok' && (step.result?.columns.length || 0) > 0)
-      applyBatch(finished, seq, opts?.only ?? (failedIndex >= 0 ? failedIndex : firstGrid >= 0 ? firstGrid : finished.length - 1))
-      const focused = finished[opts?.only ?? 0]
-      lastRun.current = focused?.sql || nextSteps[0]?.sql || ''
+      const outcome = summarizeBatchOutcome(finished, {
+        only: opts?.only,
+        hasResult: step => step.status === 'ok' && (step.result?.columns.length || 0) > 0,
+      })
+      applyBatch(finished, seq, outcome.focus)
       if (!opts?.explain && finished.length === 1 && finished[0]?.status === 'ok' && finished[0].kind === 'select' && finished[0].result) {
-        gridSave.verifiedRead()
-        void detectEditable(stripLeadingComments(finished[0].sql), finished[0].result, target, snapshot)
+        if (opts?.verifyUnknown) gridSave.verifiedRead()
+        await detectEditable(stripLeadingComments(finished[0].sql), finished[0].result, target, snapshot)
       }
-      setPane(finished.some(step => step.status === 'failed' || step.status === 'unknown') ? 'message' : 'result')
-      setMessage(finished.map((step, index) => {
-        const head = `${index + 1} · ${statementKindLabel(step.kind)} · ${stepStatusLabel(step.status)}`
-        const body = step.error || step.result?.message || ''
-        return `${head}${body ? `\n${body}` : ''}`
-      }).join('\n\n'))
+      if (!ownsSnapshot(snapshot)) return
+      setPane(outcome.pane)
+      // 逐条结果已由消息页的 SqlReceipts 呈现，「1 · SELECT · 成功」这类汇总不再另占一条提示行。
+      setMessage('')
     } finally {
       if (running.current === controller) running.current = null
       if (seq === runSeq.current) setBusy(false)
+      setRunWindow(current => current ? { ...current, finishedAt: Date.now() } : current)
     }
   }
   const execute = async (runSelection?: string, mode: 'current' | 'all' = 'all') => {
-    if (busy) return
-    const ranges = resolveRunStatements({
-      sql,
-      dialect: connection.dialect,
-      selection: runSelection ?? selection,
-      cursor: cursorRef.current,
-      mode: mode === 'all' ? 'all' : 'selection-or-current',
-    })
-    if (!ranges.length) return
-    await runBatch(createSqlBatch(ranges.map(item => item.sql)))
+    if (busy || executionLock.current) return
+    const text = runSelection?.trim() ? runSelection : mode === 'current' && selection.trim() ? selection : sql
+    if (!text.trim()) return
+    executionLock.current = true
+    const run = runBatch(createSqlBatch([text]), { keep: keepResults })
+    const sequence = runSeq.current
+    try { await run } finally { if (runSeq.current === sequence) executionLock.current = false }
+  }
+  /** 重试、续跑、翻页共用的重放闸门：目标/连接变化后不再按旧快照发起执行。 */
+  const replaySnapshot = (): SqlRunSnapshot | undefined => {
+    const original = snapshotRef.current
+    if (canReplaySqlRun(original, viewRef.current, runSeq.current, mounted.current, steps.map(step => step.sql))) return original
+    setMessage('原运行目标或连接已变化，请主动发起新的执行。')
+    setPane('message')
+    return undefined
   }
   const retryOne = (index: number) => {
-    const original = snapshotRef.current
-    if (!canReplaySqlRun(original, viewRef.current, runSeq.current, mounted.current, steps.map(step => step.sql))) { setMessage('原运行目标或连接已变化，请主动发起新的执行。'); setPane('message'); return }
-    if (steps[index]?.status === 'unknown' || (steps[index]?.status === 'ok' && ['insert', 'update', 'delete'].includes(steps[index]?.kind))) { setMessage('不能重复提交成功或未知的写入，请核验后重新编辑。'); return }
+    const original = replaySnapshot()
+    if (!original) return
     const next = steps.map((step, i) => i === index ? { ...step, status: 'pending' as const, error: undefined, result: undefined } : step)
-    void runBatch(next, { only: index, target: original!.schema })
+    void runBatch(next, { only: index, target: original.schema })
   }
   const continueFrom = (index: number) => {
-    const original = snapshotRef.current
-    if (!canReplaySqlRun(original, viewRef.current, runSeq.current, mounted.current, steps.map(step => step.sql))) { setMessage('原运行目标或连接已变化，请主动发起新的执行。'); setPane('message'); return }
-    if (steps.slice(index).some(step => step.status === 'unknown' || (step.status === 'ok' && ['insert', 'update', 'delete'].includes(step.kind)))) { setMessage('后续包含成功或未知的写入，请核验后重新编辑。'); return }
+    const original = replaySnapshot()
+    if (!original) return
     const next = steps.map((step, i) => i < index ? step : { ...step, status: 'pending' as const, error: undefined, result: i === index ? undefined : step.result })
-    void runBatch(next, { from: index, target: original!.schema })
+    void runBatch(next, { from: index, target: original.schema })
   }
   const explain = async (runSelection?: string) => {
+    if (busy || executionLock.current) return
+    const selected = (runSelection ?? '').trim() || selection.trim()
+    // 无选区时解释编辑区全部语句；有选区时只解释选区内的语句。
     const ranges = resolveRunStatements({
       sql,
       dialect: connection.dialect,
-      selection: runSelection ?? selection,
+      selection: selected || undefined,
       cursor: cursorRef.current,
-      mode: 'selection-or-current',
+      mode: selected ? 'selection-or-current' : 'all',
     })
-    const text = ranges[0]?.sql || ''
-    if (!text.trim() || busy) return
-    const inner = stripLeadingComments(unwrapExplainSql(text))
-    if (!/^(with\b[\s\S]*\bselect\b|select\b)/i.test(inner)) {
-      setPane('message')
-      setMessage('解释仅支持 SELECT 查询。')
+    if (!ranges.length) return
+    // E §4 F2：解释只支持 SELECT。非 SELECT 不包装、不发送，直接给可见提示。
+    if (ranges.some(range => classifyManualSql(range.sql) !== 'select')) {
       setResultOpen(true)
-      onStatus({ failed: true, message: '解释仅支持 SELECT' })
+      setGridHint('解释仅支持 SELECT 语句，当前语句未发送。')
       return
     }
-    await runBatch(createSqlBatch([wrapExplainSql(connection.dialect, text)]), { explain: true })
+    executionLock.current = true
+    const run = runBatch(createSqlBatch(ranges.map(range => wrapExplainSql(connection.dialect, range.sql))), { explain: true, keep: keepResults })
+    const sequence = runSeq.current
+    try { await run } finally { if (runSeq.current === sequence) executionLock.current = false }
   }
   const [cell, setCell] = useState<{ row: number; col: number }>()
+  // 结果内查找条默认收起：页脚「查找」按钮与 Ctrl+F 都走这一个开关，条在网格下方展开。
+  const [resultSearchOpen, setResultSearchOpen] = useState(false)
+  // 本批次的时间窗：摘要页报开始/结束/运行时间，不在每条语句上编造时间戳。
+  const [runWindow, setRunWindow] = useState<{ startedAt: number; finishedAt?: number }>()
   const discardEdits = () => {
+    const verification = verificationRead.current
+    if (uncertainSave.current && verification?.schema !== schema) {
+      setGridHint('请先选择原执行目标，再刷新核验。'); return
+    }
     const uncertain = gridSave.discard()
     setChanged({})
     setDraftRows([])
     setEditing(undefined)
     setGridHint('已撤销本页未保存修改。')
-    if (uncertain && verificationRead.current) { setMaintenance(false); void runBatch(createSqlBatch([verificationRead.current.sql]), { target: verificationRead.current.schema, verifyUnknown: true }) }
-  }
-  const enableMaintenance = async () => {
-    if (!ownsSnapshot(snapshotRef.current)) { setGridHint('这是原目标的只读结果，请在当前目标重新查询。'); return }
-    const snapshot = snapshotRef.current
-    if (uncertainSave.current) { setGridHint('结果未知，先丢弃旧草稿并成功刷新。'); return }
-    setBusy(true)
-    try {
-      const next = !maintenance
-      const value = await bridge.maintenance!(connection, { kind: 'enable', enabled: next, capabilityId: next ? capability?.id : undefined })
-      if (!ownsSnapshot(snapshot)) return
-      setMaintenance(!!value.enabled)
-      if (!value.enabled) {
-        setChanged({}); setDraftRows([]); setEditing(undefined); setCell(undefined)
-        setConfirmWrite(false); saveOps.current = []
-        setCapability(undefined)
-        if (result && lastRun.current) void detectEditable(lastRun.current, result)
-      }
-    }
-    catch (e) { if (ownsSnapshot(snapshot)) setGridHint(e instanceof Error ? e.message : '无法切换维护') }
-    finally { if (ownsSnapshot(snapshot)) setBusy(false) }
+    if (uncertain && verification) void runBatch(createSqlBatch([verification.sql]), { target: verification.schema, verifyUnknown: true })
   }
   const keyColumns = capability?.resultPrimaryKeys || []
   const editableResultColumns = capability?.columns.filter(column => column.editable).map(column => column.resultColumn) || []
-  const insertableResultColumns = capability?.columns.filter(column => column.sourceColumn && !capability.identityColumns.includes(column.sourceColumn)).map(column => column.resultColumn) || []
+  const insertableResultColumns = capability?.columns.filter(column => column.sourceColumn && (capability.insertColumns || []).includes(column.sourceColumn)).map(column => column.resultColumn) || []
+  // 所有被拦截的双击都必须给出可见反馈：批量结果、权限、维护态、能力逐级说明原因。
+  const blockedEditHint = (pos: { row: number, col: number }, reason?: string) => {
+    if (reason) { setGridHint(reason); return }
+    if (!singleSelect) { setGridHint('批量结果仅支持查看，请单独运行该查询后再维护。'); return }
+    if (!writable) {
+      setGridHint(normalizeEnvironment(connection.environment) === 'unset'
+        ? '该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT 或 UAT。'
+        : `当前连接权限为 ${environmentLabel[normalizeEnvironment(connection.environment)]}，网格维护已禁用。`)
+      return
+    }
+    setGridHint(pos.row >= 0 ? (capability?.updateReason || capability?.reason || '当前结果仅支持查看。') : (capability?.insertReason || capability?.reason || '当前结果不允许新增。'))
+  }
   const identityResultColumns = capability?.columns.filter(column => column.sourceColumn && capability.identityColumns.includes(column.sourceColumn)).map(column => column.resultColumn) || []
   const sourceColumn = (resultColumn: string) => capability?.columns.find(column => column.resultColumn === resultColumn)?.sourceColumn
   const sourceObject = (row: (string | null)[]) => Object.fromEntries(result?.columns.flatMap((column, index) => {
@@ -314,113 +305,297 @@ export function SqlWorkspaceTab({
   const selectedCellValue = () => {
     if (!result || cell == null) return undefined
     if (cell.row < 0) return draftRows[-cell.row - 1]?.values[result.columns[cell.col]]
-    return gridSelectedCellValue(result, keyColumns, changed, cell, false)
+    return gridSelectedCellValue(result, keyColumns, changed, cell)
   }
-  const addRow = () => {
-    if (!ownsSnapshot(snapshotRef.current)) return
+  const addRow = async () => {
+    const snapshot = snapshotRef.current
+    if (!ownsSnapshot(snapshot)) return
     if (uncertainSave.current) return
     if (!result || !capability?.canInsert) return
+    const gate = await ensureMaintenance(snapshot)
+    if (!ownsSnapshot(snapshot)) return
+    if (!gate.ok) { setGridHint(gate.reason); return }
     setDraftRows(old => [...old, { id: crypto.randomUUID(), values: {} }])
   }
-  const deleteSelected = () => {
-    if (!ownsSnapshot(snapshotRef.current)) return
+  /** 删除选区行：数据行逐条生成 DELETE，草稿行只在本地移除；单行与多行共用这一条路径。 */
+  const deleteRows = async (rows: number[]) => {
+    const snapshot = snapshotRef.current
+    const view = viewRef.current
+    if (!ownsSnapshot(snapshot)) return
     if (uncertainSave.current) return
-    if (!result || !capability?.canDelete || cell == null || cell.row < 0) return
-    const snapshot = snapshotRef.current
-    gridSave.prepare([{ kind: 'delete', values: {}, original: sourceObject(result.rows[cell.row]) }], () => ownsSnapshot(snapshot))
-  }
-  const save = () => {
-    if (!ownsSnapshot(snapshotRef.current)) { setGridHint('原结果与草稿已冻结，请撤销修改并重新查询。'); return }
-    if (uncertainSave.current) { setGridHint('上次写入结果未知，请核验并撤销旧草稿、刷新结果后重新编辑。'); return }
-    if (!result || !maintenance) { setGridHint('请先开启维护模式。'); return }
-    if (!capability?.canEnable || !capability.table) { setGridHint(capability?.reason || '当前结果不能保存。'); return }
-    const ops: DmlOp[] = []
-    for (const draft of draftRows) ops.push({ kind: 'insert', draftId: draft.id, values: sourceValues(draft.values) })
-    for (const [key, values] of Object.entries(changed)) {
-      const index = result.rows.findIndex((item, i) => rowKey(item, i) === key)
-      if (index >= 0) ops.push({ kind: 'update', rowKey: key, values: sourceValues(values), original: sourceObject(result.rows[index]) })
+    if (!result || !capability?.canDelete || !rows.length) return
+    const draftIndexes = [...new Set(rows.filter(row => row < 0).map(row => -row - 1))].sort((a, b) => b - a)
+    const targets = [...new Set(rows.filter(row => row >= 0 && row < result.rows.length))].sort((a, b) => a - b)
+    if (!targets.length) {
+      if (draftIndexes.length) {
+        setDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
+        setGridHint(`已移除 ${draftIndexes.length} 行新增草稿。`)
+      }
+      return
     }
-    if (ops.some(op => op.kind === 'insert' && !Object.keys(op.values).length)) { setGridHint('新增行没有可提交字段，请填写字段或删除该草稿。'); return }
-    if (!ops.length) { setGridHint('没有待保存的修改。'); return }
+    const gate = await ensureMaintenance(snapshot)
+    if (!ownsSnapshot(snapshot) || viewRef.current !== view) return
+    if (!gate.ok) { setGridHint(gate.reason); return }
+    // rowKey 只用于保存成功后把这些行从当前视图移除，不参与写入 SQL 的生成。
+    const operations = targets.map(row => ({
+      kind: 'delete' as const,
+      rowKey: rowKey(result.rows[row], row),
+      values: {},
+      original: sourceObject(result.rows[row]),
+    }))
+    const prepared = gridSave.prepare(operations, () => ownsSnapshot(snapshot))
+    // 草稿行没有数据库记录：确认框确认前保留，避免取消后本地草稿已经被吞掉。
+    if (prepared && draftIndexes.length) setDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
+  }
+  const save = async () => {
     const snapshot = snapshotRef.current
+    const view = viewRef.current
+    if (!ownsSnapshot(snapshot)) { setGridHint('原结果与草稿已冻结，请撤销修改并重新查询。'); return }
+    if (uncertainSave.current) { setGridHint('上次写入结果未知，请核验并撤销旧草稿、刷新结果后重新编辑。'); return }
+    if (!result) { setGridHint('当前结果仅支持查看。'); return }
+    if (!capability?.canEnable || !capability.table) { setGridHint(capability?.reason || '当前结果不能保存。'); return }
+    const gate = await ensureMaintenance(snapshot)
+    if (!ownsSnapshot(snapshot) || viewRef.current !== view) return
+    if (!gate.ok) { setGridHint(gate.reason); return }
+    const { operations: ops, error } = gridDraftOperations({ result, drafts: draftRows, changed, rowKey, sourceValues, sourceObject })
+    if (error) { setGridHint(error); return }
     gridSave.prepare(ops, () => ownsSnapshot(snapshot))
+  }
+  /**
+   * 保存成功后把已提交的改动原地并回当前结果：不重新查询，视图保持用户按保存前看到的样子。
+   * 自增、默认值等由数据库生成的值仍要手动重新查询后才会出现。
+   */
+  const mergeSavedEdits = (edits: { step: number; changed: CellChanges; drafts: { id: string; values: Record<string, string | null> }[]; deletedKeys: string[] }) => {
+    setSteps(old => old.map((step, index) => index !== edits.step || !step.result
+      ? step
+      : { ...step, result: applySavedEdits({ result: step.result, keys: keyColumns, changed: edits.changed, drafts: edits.drafts, deletedKeys: edits.deletedKeys }) }))
   }
   const confirmSave = async () => {
     const snapshot = snapshotRef.current
     if (!ownsSnapshot(snapshot)) { setConfirmWrite(false); setGridHint('执行目标已变化，旧草稿不能提交。'); return }
     if (uncertainSave.current) { setGridHint('上次写入结果未知，不能再次提交旧草稿。'); setConfirmWrite(false); return }
     if (!capability?.table) return
+    // 维护目标是 SQL 解析出的来源 schema（例如 other.t），不能被页签默认 schema 覆盖。
+    const targetSchema = capability.schema || snapshot.schema
+    // 以本次真正提交的操作为准构造副本：删除行只提交 DELETE，不能把它当成「全部改动已保存」，
+    // 否则会把用户其它未提交的编辑并回视图（库里并没有）。
+    const submitted = gridSave.saveOps.current
+    const savedKeys = new Set(submitted.filter(op => op.kind === 'update').map(op => op.rowKey).filter((key): key is string => !!key))
+    const savedDraftIds = new Set(submitted.filter(op => op.kind === 'insert').map(op => op.draftId).filter((id): id is string => !!id))
+    const savedEdits = {
+      step: activeStep,
+      changed: Object.fromEntries(Object.entries(changed).filter(([key]) => savedKeys.has(key))),
+      drafts: draftRows.filter(row => savedDraftIds.has(row.id)),
+      deletedKeys: submitted.filter(op => op.kind === 'delete').map(op => op.rowKey).filter((key): key is string => !!key),
+    }
+    const savedCount = Object.values(savedEdits.changed).reduce((sum, patch) => sum + Object.keys(patch).length, 0)
+      + savedEdits.drafts.length + savedEdits.deletedKeys.length
     setGridHint('')
     await gridSave.submit({
       current: () => ownsSnapshot(snapshot),
-      execute: op => executeDmlOp(bridge, connection, snapshot!.schema, capability.table!, op, () => ownsSnapshot(snapshot)),
+      execute: op => executeDmlOp(bridge, connection, targetSchema, capability.table!, op, () => ownsSnapshot(snapshot)),
       committed: op => {
         if (op.draftId) setDraftRows(rows => rows.filter(row => row.id !== op.draftId))
         if (op.rowKey) setChanged(rows => { const next = { ...rows }; delete next[op.rowKey!]; return next })
       },
       success: () => {
-        setChanged({}); setDraftRows([]); setEditing(undefined)
-        if (ownsSnapshot(snapshot) && lastRun.current) void runBatch(createSqlBatch([lastRun.current]))
+        mergeSavedEdits(savedEdits)
+        // 只清本次提交涉及的草稿与改值：删除单行不应连带清掉其它未保存编辑。
+        setChanged(old => {
+          if (!savedKeys.size) return old
+          const next = { ...old }
+          for (const key of savedKeys) delete next[key]
+          return next
+        })
+        setDraftRows(old => savedDraftIds.size ? old.filter(row => !savedDraftIds.has(row.id)) : old)
+        setEditing(undefined)
+        setGridHint(`已保存 ${savedCount} 处修改；结果保持当前视图，未重新查询。`)
       },
       failure: error => {
-        if ((error as { effect?: string })?.effect === 'unknown') verificationRead.current = { sql: lastRun.current, schema: snapshot!.schema }
+        if ((error as { effect?: string })?.effect === 'unknown') verificationRead.current = { sql: snapshot!.statements[0], schema: snapshot!.schema }
         setGridHint(error instanceof Error ? error.message : '保存失败')
       },
     })
   }
 
   useEffect(() => {
-    if (active && connection.live && schema) cache.prewarmSchema(connection, schema)
+    if (active && connection.live && schema) cache.warmSchema(connection, schema)
   }, [active, cache, connection, schema])
+  /** 移除一个归档结果集并让正在查看的视图退回「当前结果」（D56：第二行本身无设计对应）。 */
+  const removeArchived = (id: string) => {
+    setArchived(old => old.filter(set => set.id !== id))
+    setViewing(current => current === id ? undefined : current)
+  }
+  // 末位不可关尽（设计 main-v2#L1745）：第一行按 steps、第二行按「归档 + 当前结果」总数判定。
+  // 两处保证的是同一条不变式（结果区至少留一个结果集），表达式必须不同——各自管各自的集合；
+  // 若强行用同一个表达式，第二行会出现「只剩归档却还能把当前结果删掉」或反向的假禁用。
+  const resultSetTabs = archived.length
+    ? <ResultSetTabs archived={archived} viewing={viewing} onView={setViewing} onRemove={removeArchived} removable={!busy && archived.length + (steps.length ? 1 : 0) > 1} />
+    : undefined
+  const { confirmation } = useWorkbenchConfirm()
+  /** 移除一个结果集并重排索引；关尽后让结果头退回「消息」视图（设计 main-v2#L231-235）。 */
+  const removeResult = (index: number) => {
+    if (busy || !Number.isInteger(index) || !steps[index]) return
+    ++runSeq.current // Tombstone the finished batch: queued callbacks cannot resurrect a closed result.
+    const next = steps.filter((_, offset) => offset !== index).map((step, offset) => ({ ...step, index: offset }))
+    setSteps(next)
+    // 运行快照的 statements 必须跟着同一条语句一起删：重试/续跑/翻页前会逐条比对
+    // 快照与当前 steps，不同步就会永远判成「原运行目标已变化」，把真实原因完全盖掉。
+    const snapshot = snapshotRef.current
+    if (snapshot) {
+      const synced = next.length ? { ...snapshot, seq: runSeq.current, statements: next.map(step => step.sql) } : undefined
+      snapshotRef.current = synced
+      setResultSnapshot(synced)
+    }
+    setActiveStep(current => Math.max(0, Math.min(current > index ? current - 1 : current, next.length - 1)))
+    setCell(undefined)
+    setEditing(undefined)
+    setChanged({})
+    setDraftRows([])
+    setGridHint('')
+    if (!next.length) { setPane('message'); setMessage('') }
+  }
+  /**
+   * 「清空」= 连本次执行的所有派生态一起清：正文、结果集、归档、网格草稿/选中、维护能力、运行快照。
+   * 只清 sql/steps 会留下幽灵脏状态——useWorkspaceUsage 一直报脏，32MB 驱逐永远跳过该页签，
+   * 撤销按钮亮着却没有任何可撤销的内容。
+   */
+  const clearWorkspace = () => {
+    ++runSeq.current
+    running.current?.abort()
+    running.current = null
+    executionLock.current = false
+    setBusy(false)
+    gridSave.discard()
+    onStatus({})
+    setSql('')
+    setSteps([])
+    setActiveStep(0)
+    setArchived([])
+    setViewing(undefined)
+    setMessage('')
+    setResultOpen(false)
+    setPane('message')
+    setChanged({})
+    setDraftRows([])
+    setCell(undefined)
+    setEditing(undefined)
+    setGridHint('')
+    setCapability(undefined)
+    invalidateCapability()
+    setConfirmWrite(false)
+    snapshotRef.current = undefined
+    setResultSnapshot(undefined)
+  }
+  // 数据编辑工具条四个按钮的禁用口径（本批裁决）：批量结果 / 只读连接 / 正在保存时必须「可见但不可用」。
+  // 置灰而不是隐藏 —— 隐藏会让功能凭空消失，用户看不出这里有东西。
+  const hasEdits = Object.keys(changed).length > 0 || draftRows.length > 0 || editingDirty
+  // 编辑结束（提交/取消/结果失效）后由网格上报 false；这里兜底，防止 editing 被外部清空时残留。
+  useEffect(() => { if (!editing) setEditingDirty(false) }, [editing])
+  const editLocked = saving || !singleSelect || !writable
+  // 「单表 select *」由服务端按 DEFAULT_QUERY_PAGE_SIZE 自动分页：页脚提供翻页，避免只看到第 1 页却毫无提示。
+  const pagedResult = result?.paged === true && steps.length === 1 ? result : undefined
+  const pageIndex = pagedResult?.page ?? 0
+  const turnManualPage = (delta: number) => {
+    // 全量导出期间占用同一个连接，翻页必须先等导出结束或取消。
+    if (busy || saving || exportAbort.current || !pagedResult) return
+    if (hasEdits) { setGridHint('本页有未保存修改，请先保存或撤销后再翻页。'); return }
+    if (delta < 0 ? pageIndex <= 0 : !pagedResult.truncated) return
+    const original = replaySnapshot()
+    if (!original) return
+    const next = steps.map((step, index) => index === activeStep ? { ...step, status: 'pending' as const, error: undefined, result: undefined } : step)
+    void runBatch(next, { only: activeStep, target: original.schema, page: pageIndex + delta })
+  }
+  /** 沿当前分页结果源逐页拉取后导出；取消只停止取数，不产生文件。 */
+  const exportAll = async (format: 'csv' | 'json') => {
+    if (!pagedResult || exportAbort.current) return
+    if (busy) { setGridHint('正在执行查询，暂不能导出全部。'); return }
+    if (saving) { setGridHint('正在保存修改，暂不能导出全部。'); return }
+    if (hasEdits) { setGridHint('本页有未保存修改，请先保存或撤销后再导出全部。'); return }
+    const original = replaySnapshot()
+    const text = original?.statements[0]
+    if (!original) return
+    if (!text) { setGridHint('当前结果缺少原始 SQL，无法导出全部。'); return }
+    const controller = new AbortController()
+    exportAbort.current = controller
+    setExportRows(0)
+    setGridHint('正在导出… 已读取 0 行')
+    try {
+      const collected = await collectAllPages({
+        signal: controller.signal,
+        fetchPage: page => runSql(text, controller.signal, original.schema, page),
+        onProgress: rowsRead => {
+          setExportRows(rowsRead)
+          setGridHint(`正在导出… 已读取 ${rowsRead} 行`)
+        },
+      })
+      const filename = `query-all-${collected.rows.length}${collected.truncated ? '-truncated' : ''}.${format}`
+      downloadResult({ columns: collected.columns, rows: collected.rows, truncated: collected.truncated, elapsedMs: collected.elapsedMs }, format, filename)
+      setGridHint(collected.truncated ? `已导出 ${collected.rows.length} 行（达到上限，已截断）` : `已导出 ${collected.rows.length} 行`)
+    } catch (error) {
+      // abort 必须保留取消语义：提示「已取消导出」且不落任何文件。
+      setGridHint(isAbortError(error, controller.signal) ? '已取消导出' : error instanceof Error ? error.message : '导出全部失败')
+    } finally {
+      if (exportAbort.current === controller) exportAbort.current = undefined
+      setExportRows(undefined)
+    }
+  }
+  const cancelExport = () => exportAbort.current?.abort()
+  const foot = resultFoot({ result, pane, busy, steps, activeStep })
+  // 图表页签只按批次判断是否出现：若跟着当前结果变，点「结果1」时页签会凭空冒出并把其它页签挤位。
+  const chartable = steps.some(step => (step.result?.columns.length || 0) > 0)
   return <div className="db-sql-tab" ref={tabRef}>
-    {staleResult && <p role="status" className="db-muted">原目标 {resultSnapshot?.schema} 的结果仅供查看；网格草稿已冻结，请撤销修改并在当前目标重新查询。</p>}
+    {confirmation}
+    {staleResult && !staleNoticeClosed && <NoticeToast tone="warn"
+      text={`原目标 ${resultSnapshot?.schema} 的结果仅供查看；网格草稿已冻结，请撤销修改并在当前目标重新查询。`}
+      onClose={() => setStaleNoticeClosed(true)} />}
     {unknownWrite && <UnknownGridNotice snapshot={unknownWrite} connection={connection} onOpenTarget={() => onSchemaChange(unknownWrite.schema)} onRefresh={discardEdits} />}
+    <SqlTabKnowledgeHeader title={title} setTitle={setTitle} onTitle={onTitle} unavailable={unavailable} similarHits={similarHits} binding={binding} onSimilar={onSimilar} dirty={dirty} meta={meta} setMeta={setMeta} remote={remote} applyRemote={applyRemote} saveBound={saveBound} saveAsNew={saveAsNew} onCloseTab={onCloseTab} saveError={saveError} saveOpen={saveOpen} />
     <SqlRunWorkspace
       className="db-sql-run-workspace"
       connection={connection}
       schema={schema}
       cache={cache}
       sql={sql}
+      // 结果收起时恢复条给出「N 行」提示：打开已有结果不自动展开，但不能让人以为结果丢了。
+      resultHint={result && result.columns.length ? `${result.rows.length} 行` : undefined}
       onChange={setSql}
       onSelectionChange={setSelection}
       onCursorChange={offset => { cursorRef.current = offset }}
       onRun={(text, mode) => void execute(text, mode === 'current' ? 'current' : 'all')}
       onExplain={text => void explain(text)}
       busy={busy}
-      runProgress={busy ? formatSqlBatchStatus(steps, true) : undefined}
       hasSelection={!!selection.trim()}
       onCancel={() => running.current?.abort()}
-      onClear={() => { setSql(''); setSteps([]); setMessage(''); setResultOpen(false) }}
-      onSave={() => { if (!sql.trim()) return; setSaveError(''); setSaveOpen(true) }}
+      onClear={clearWorkspace}
+      onSave={() => { if (unavailable) return; if (!sql.trim()) { onStatus({ failed: true, message: '没有可保存的 SQL' }); return } if (binding) { void saveBound(); return } setSaveError(''); setSaveOpen(true) }}
       resultOpen={resultOpen}
       onResultOpenChange={setResultOpen}
       editorRatio={ratio}
       onRatioChange={setRatio}
       actions={{ ai: false, applyToQuery: false, runAll: false }}
-      toolbarEnd={!dirty && savedExperience ? <span className="db-muted db-toolbar-status">已保存到经验库</span> : undefined}
-      toolbarExtra={<>
-        {connection.live && schema ? <SqlToolbarSchemaTable
-          connection={connection}
-          schema={schema}
-          schemas={schemas}
-          cache={cache}
-          onSchemaChange={onSchemaChange}
-          picked={picked}
-          onPickTable={pickTable}
-        /> : null}
-        {bridge.templates ? <SqlToolbarTemplatePicker
-          bridge={bridge}
-          connectionId={connection.id}
-          dialect={connection.dialect}
-          reloadKey={templateReloadKey}
-          onInsert={insertTemplateSql}
-        /> : null}
-      </>}
+      iconActions
+      readOnly={unavailable}
+      canSave={!unavailable}
+      toolbarEnd={!dirty ? <span className="db-muted db-toolbar-status">{binding ? `已保存到《${binding.title}》` : savedExperience ? '已保存到查询' : undefined}</span> : undefined}
+      toolbarExtra={<SqlTabToolbarExtras connection={connection} schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange} picked={picked} onPickTable={pickTable} keepResults={keepResults} setKeepResults={setKeepResults} />}
       editorExtra={showStructure && picked ? <TableStructurePane onClose={() => setShowStructure(false)} cache={cache} connection={connection} schema={schema} table={picked} /> : undefined}
-      resultFrame={<QueryResultFrame
+      resultFrame={viewingSet ? <ArchivedResultView key={viewingSet.id} set={viewingSet} connection={connection} valueContext={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? oracleContext : undefined} catalog={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? { connection, cache } : undefined} secondaryHeader={resultSetTabs} pane={pane} onPaneChange={setPane} /> : <QueryResultFrame
+        keepFoot={RESULT_FOOT_KEEP}
+        keepBody
+        footClassName={RESULT_FOOT_CLASS}
         pane={pane}
         onPaneChange={setPane}
+        secondaryHeader={resultSetTabs}
+        status={foot.status}
+        summaryView={<SqlResultSummary steps={steps} window={runWindow} />}
+        chartView={chartable
+          ? result && result.columns.length
+            ? <ChartView result={result} />
+            : <div className="db-query-result-empty"><span className="db-muted">当前结果没有可展示的数据。</span></div>
+          : undefined}
         resultTabs={steps.length > 1 ? steps.map((_, index) => ({ key: String(index), label: resultTabLabel(index, steps.length) })) : undefined}
+        showResult={steps.length > 0}
         activeResultTab={String(activeStep)}
         onResultTabChange={key => {
           setActiveStep(Number(key))
@@ -428,55 +603,58 @@ export function SqlWorkspaceTab({
           setCell(undefined)
           setEditing(undefined)
         }}
-        summary={result && pane === 'result' ? <strong>{result.columns.length ? `${result.rows.length} 行 · ${result.elapsedMs} ms` : (result.message || `${result.elapsedMs} ms`)}</strong> : busy ? <span className="db-muted" role="status">{formatSqlBatchStatus(steps, true) || '正在执行…'}</span> : undefined}
-        actions={<>
-          {!writable && <span className="db-muted" role="status">人工 SQL · 写入受限</span>}
-          {singleSelect && <MaintenanceToggle capability={capability} checking={capabilityBusy} enabled={maintenance} busy={busy}
-            onToggle={() => void enableMaintenance()} onReason={setGridHint} />}
-          {singleSelect && <button type="button" className="db-maintenance-small" title={capability?.insertReason} disabled={saving || !maintenance || !capability?.canInsert} onClick={addRow}>新增</button>}
-          {singleSelect && <button type="button" className="db-maintenance-small" title={capability?.deleteReason} disabled={saving || !maintenance || !capability?.canDelete || cell == null || cell.row < 0} onClick={deleteSelected}>删除</button>}
-          {singleSelect && <button type="button" className="db-maintenance-small" disabled={saving || !maintenance || (!Object.keys(changed).length && !draftRows.length)} onClick={save}>保存修改</button>}
-          {singleSelect && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={saving || (!Object.keys(changed).length && !draftRows.length)} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销修改'}</button>}
-          {result?.columns.length ? <ResultExportButtons result={result} /> : null}
-          {gridHint && <span className="db-muted db-query-result-hint" role="status" title={gridHint}>{gridHint}</span>}
-        </>}
-        message={steps.length ? <SqlReceipts localSteps={steps} actions={(step, index) => step.status === 'failed' && !busy ? <div className="db-sql-step-actions">
-          <button type="button" onClick={() => retryOne(index)}>仅重试此条</button>
-          {index < steps.length - 1 && <button type="button" onClick={() => continueFrom(index)}>从此条继续</button>}
-        </div> : undefined} /> : <pre className="db-cell-detail">{message}</pre>}
+        onResultTabClose={key => removeResult(Number(key))}
+        canCloseResultTab={steps.length > 1 && !busy}
+        summary={foot.summary}
+        exportActions={result?.columns.length ? <>
+          {/* 查找入口已移到结果网格左下角（2026-12-13 裁决）：与编辑器左下角的查找入口同形，头部动作组只留导出。 */}
+          <ResultExportButtons result={result} />
+        </> : null}
+        actions={<SqlTabResultActions pagedResult={pagedResult} busy={busy} saving={saving} pageIndex={pageIndex} turnManualPage={turnManualPage} exporting={exportRows} exportAll={exportAll} cancelExport={cancelExport} singleSelect={singleSelect} capabilityBusy={capabilityBusy} maintenanceReason={maintenanceReason} editLocked={editLocked} capability={capability} hasEdits={hasEdits} addRow={addRow} save={save} discardEdits={discardEdits} uncertainSave={uncertainSave} gridHint={gridHint} />}
+        message={steps.length ? <>
+          {/* 操作回执（如「结果已删除」「请先选择原执行目标」）压成一行提示：完整逐条信息已在下方回执行里。 */}
+          {message && <p className="db-sql-step-notice" role="status">{message}</p>}
+          <SqlReceipts localSteps={steps} actions={(step, index) => step.status === 'failed' && !busy ? <div className="db-sql-step-actions">
+            <button type="button" onClick={() => retryOne(index)}>仅重试此条</button>
+            {index < steps.length - 1 && <button type="button" onClick={() => continueFrom(index)}>从此条继续</button>}
+          </div> : undefined} />
+        </> : <pre className="db-cell-detail">{message}</pre>}
       >
         {(() => {
           const step = steps[activeStep]
           if (!step) return null
           if (result && result.columns.length) {
-            const detail = capability?.table ? cache.detailSnapshot(connection, capability.schema || schema, capability.table) : undefined
-            const columnTypes = result.columns.map(name => {
-              const source = capability?.columns.find(column => column.resultColumn === name)?.sourceColumn || name
-              return String((detail?.columns || []).find(column => String(column.name) === source)?.type || '')
-            })
             return <QueryResultGrid
-              result={result} readOnly={staleResult || uncertainSave.current || !singleSelect || !writable || !maintenance || !capability?.canUpdate} allowInsert={!staleResult && !uncertainSave.current && !!singleSelect && writable && maintenance && !!capability?.canInsert} primaryKeys={keyColumns} changed={changed} draftRows={draftRows} selected={cell} editing={editing} autoIncrement={identityResultColumns} editableColumns={editableResultColumns} insertableColumns={insertableResultColumns}
+              columnViews={columnViews.current}
+              searchOpen={resultSearchOpen}
+              onSearchOpenChange={setResultSearchOpen}
+              valueContext={oracleContext}
+              retainOracleRefs
+              result={result} readOnly={staleResult || uncertainSave.current || !singleSelect || !writable || !capability?.canUpdate} allowInsert={!staleResult && !uncertainSave.current && !!singleSelect && writable && !!capability?.canInsert} primaryKeys={keyColumns} changed={changed} draftRows={draftRows} selected={cell} editing={editing} autoIncrement={identityResultColumns} editableColumns={editableResultColumns} insertableColumns={insertableResultColumns}
               onSelect={setCell} onEditStart={pos => {
-                if (!singleSelect) { setGridHint('批量结果仅支持查看，请单独运行该查询后再维护。'); return }
-                if (pos.row >= 0 && !capability?.canUpdate) { setGridHint(capability?.updateReason || capability?.reason || '当前结果仅支持查看。'); return }
-                if (pos.row < 0 && !capability?.canInsert) { setGridHint(capability?.insertReason || '当前结果不允许新增。'); return }
-                if (!writable) { setGridHint('只读权限连接不支持网格维护。'); return }
-                if (!maintenance) { setGridHint('请先开启维护模式。'); return }
-                setEditing(pos); setCell(pos)
+                const snapshot = snapshotRef.current, requestedResult = result, sequence = runSeq.current, identity = viewRef.current, stepIndex = activeStep
+                void ensureMaintenance(snapshot).then(gate => {
+                  if (!gate.ok) { if (ownsSnapshot(snapshot)) setGridHint(gate.reason); return }
+                  if (!ownsSnapshot(snapshot) || snapshotRef.current !== snapshot || runSeq.current !== sequence || viewRef.current !== identity || resultRef.current !== requestedResult || activeStepRef.current !== stepIndex) return
+                  setEditing(pos); setCell(pos)
+                })
               }}
+              onEditBlocked={blockedEditHint}
               onDetailEdit={setCell}
-              onEditCommit={(pos, value) => commitCell(pos, value)} onEditCancel={() => setEditing(undefined)}
+              onEditCommit={(pos, value) => commitCell(pos, value)} onEditCancel={() => setEditing(undefined)} onEditDirty={setEditingDirty}
               onDraftChange={(id, column, value) => { setDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row)); setEditing(undefined) }}
               onRowSelect={row => setCell({ row, col: 0 })}
               dialect={connection.dialect}
-              schema={capability?.table ? (capability.schema || schema) : ''}
-              table={capability?.table || ''}
-              columnTypes={columnTypes}
+              catalog={!staleResult ? { connection, cache } : undefined}
               onCopyError={setGridHint}
+              onRowsDelete={rows => void deleteRows(rows)}
+              canDeleteRows={ownsSnapshot(snapshotRef.current) && !uncertainSave.current && !!singleSelect && writable && !!capability?.canDelete}
+              deleteHint={capability?.deleteReason || capability?.reason || maintenanceReason}
+              emptyRetry={result.rows.length ? undefined : () => retryOne(activeStep)}
               extraMenu={pos => {
                 const column = result.columns[pos.col]
                 const cellValue = pos.row < 0 ? draftRows[-pos.row - 1]?.values[column] ?? null : result.rows[pos.row]?.[pos.col] ?? null
-                const allowed = ownsSnapshot(snapshotRef.current) && !uncertainSave.current && writable && maintenance && (pos.row < 0 ? insertableResultColumns : editableResultColumns).includes(column) && (pos.row < 0 ? capability?.canInsert : capability?.canUpdate) && !isBinaryCell(result, pos.col, cellValue)
+                const allowed = ownsSnapshot(snapshotRef.current) && !uncertainSave.current && writable && (pos.row < 0 ? insertableResultColumns : editableResultColumns).includes(column) && (pos.row < 0 ? capability?.canInsert : capability?.canUpdate) && !isBinaryCell(result, pos.col, cellValue)
                 if (!allowed) return null
                 return <>
                   {pos.row < 0 && <button type="button" onClick={() => setDraftRows(old => old.map((row, index) => { if (-(index + 1) !== pos.row) return row; const values = { ...row.values }; delete values[column]; return { ...row, values } }))}>使用默认值</button>}
@@ -486,7 +664,7 @@ export function SqlWorkspaceTab({
               }}
               detailColumn={cell != null ? result.columns[cell.col] : undefined}
               detailValue={cell != null ? selectedCellValue() : undefined}
-              detailEditable={ownsSnapshot(snapshotRef.current) && !uncertainSave.current && !!singleSelect && writable && maintenance && cell != null && (cell.row < 0 ? !!capability?.canInsert && insertableResultColumns.includes(result.columns[cell.col] || '') : !!capability?.canUpdate && editableResultColumns.includes(result.columns[cell.col] || ''))}
+              detailEditable={ownsSnapshot(snapshotRef.current) && !uncertainSave.current && !!singleSelect && writable && cell != null && (cell.row < 0 ? !!capability?.canInsert && insertableResultColumns.includes(result.columns[cell.col] || '') : !!capability?.canUpdate && editableResultColumns.includes(result.columns[cell.col] || ''))}
               onDetailApply={text => {
                 if (!cell) return
                 if (cell.row < 0) {
@@ -496,7 +674,7 @@ export function SqlWorkspaceTab({
               }}
             />
           }
-          return <pre className="db-cell-detail">{step.error || step.result?.message || (step.status === 'skipped' ? '未执行' : step.status === 'pending' || step.status === 'running' ? '执行中…' : '无结果集')}</pre>
+          return <pre className="db-cell-detail" aria-busy={step.status === 'pending' || step.status === 'running' || undefined}>{step.error || step.result?.message || (step.status === 'skipped' ? '未执行' : step.status === 'pending' || step.status === 'running' ? '执行中…' : '无结果集')}</pre>
         })()}
       </QueryResultFrame>}
     />
@@ -506,26 +684,12 @@ export function SqlWorkspaceTab({
       onCancel={() => { if (!saving) { setConfirmWrite(false); setGridHint('') } }}
       onConfirm={() => void confirmSave()}
     />}
-    <SaveExperienceDialog
-      open={saveOpen}
-      busy={saveBusy}
-      error={saveError}
-      success={saveSuccess}
-      defaultName={tabName || ''}
-      onCancel={() => { setSaveOpen(false); setSaveError(''); setSaveSuccess('') }}
-      onConfirm={name => {
-        setSaveBusy(true)
-        setSaveError('')
-        setSaveSuccess('')
-        void publishExperienceFromSql(bridge, { sql, dialect: connection.dialect, connectionId: connection.id, title: name }).then(outcome => {
-          setSaveSuccess(outcome.merged ? '已合并到已有经验。' : '已创建新经验。')
-          setDirty(false)
-          try {
-            onSavedExperience()
-            onSavedToLibrary?.(outcome.id)
-          } catch { /* 跳转失败不影响已保存 */ }
-        }).catch(e => setSaveError(e instanceof Error ? e.message : '保存失败')).finally(() => setSaveBusy(false))
-      }}
-    />
+    <SqlTabSaveDialog knowledge={knowledge} sql={sql} bridge={bridge} connection={connection} schema={schema}
+      onSavedExperience={onSavedExperience} onBound={onBound} onCompareMerge={onCompareMerge} onOpenSimilar={onOpenSimilar} />
   </div>
+}
+
+const MemoSqlWorkspaceTab = memo(SqlWorkspaceTabContents, sameDisplayProps)
+export function SqlWorkspaceTab(props: Parameters<typeof SqlWorkspaceTabContents>[0]) {
+  return <MemoSqlWorkspaceTab {...useLiveCallbacks(props)} />
 }

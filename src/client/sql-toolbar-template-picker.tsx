@@ -1,10 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react'
+import {useFloatingSurface} from './workspace/parts/overlay/floating-surface.tsx'
+import {listboxKeyDown} from './workspace/parts/controls/listbox.ts'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { ChevronDown } from 'lucide-react'
 import { overlayMenuClass } from './workspace/parts/overlay-menu.ts'
+import { ResourceError } from './workspace/parts/feedback/resource-error.tsx'
+import { useWorkbenchTheme } from './workspace/parts/theme/use-workbench-theme.ts'
 import type { WorkspaceBridge } from '../shared/workbench.ts'
 
 type TemplateItem = { id: string; title: string; summary: string; originalSql?: string }
 
+/**
+ * 模板/查询选择器。
+ *
+ * 2026-12-13 用户裁决：命令条不再挂载它（编辑器右下角已有查找入口），`SqlPickersSlot` 只渲染连接 › 库 › 表。
+ * 组件保留是因为公共组件夹具（public-components-ui-acceptance）与本文件同源的交互仍按它验收；
+ * 以后要恢复模板入口时从这里挂载，不要另写一套浮层逻辑。
+ */
 export function SqlToolbarTemplatePicker({
   bridge,
   connectionId,
@@ -20,21 +32,32 @@ export function SqlToolbarTemplatePicker({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const menu = useRef<HTMLDivElement>(null)
+  const theme = useWorkbenchTheme(box.current)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<TemplateItem[]>([])
-  const [pos, setPos] = useState<{ top: number; left: number; width: number }>()
-  const seq = useRef(0)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const seq = useRef(0), detail = useRef(0)
+  const owner = `${connectionId}\0${dialect}\0${reloadKey || 0}`, ownerRef = useRef(owner)
+  if (ownerRef.current !== owner) { ownerRef.current = owner; detail.current++ }
 
   const load = async (text: string) => {
     if (!bridge.templates) return
     const n = ++seq.current
+    setLoading(true)
+    setError('')
     try {
-      const result = await bridge.templates('template-search', { query: text, dialect, connectionId }) as { items?: TemplateItem[] }
+      const result = await bridge.templates('knowledge-template-search', { query: text, dialect, connectionId }) as { items?: TemplateItem[] }
       if (n !== seq.current) return
       setItems(result.items || [])
-    } catch {
-      if (n === seq.current) setItems([])
+    } catch (err) {
+      // 失败必须显形：静默清空会把「出错」伪装成「没有」，用户只会觉得「选不对」。
+      if (n !== seq.current) return
+      setItems([])
+      setError(err instanceof Error && err.message ? err.message : '查询加载失败')
+    } finally {
+      if (n === seq.current) setLoading(false)
     }
   }
 
@@ -45,63 +68,43 @@ export function SqlToolbarTemplatePicker({
     return () => window.clearTimeout(timer)
   }, [query, open, bridge, connectionId, dialect])
 
-  useEffect(() => {
-    if (!open) return
-    const place = () => {
-      const rect = box.current?.getBoundingClientRect()
-      if (!rect) return
-      const width = Math.min(320, Math.max(rect.width, 200))
-      setPos({ top: rect.bottom + 4, left: rect.left, width })
-    }
-    place()
-    const close = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (box.current?.contains(target) || menu.current?.contains(target)) return
-      setOpen(false)
-      setQuery('')
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); setQuery('') }
-    }
-    const timer = window.setTimeout(() => {
-      window.addEventListener('pointerdown', close)
-      window.addEventListener('keydown', onKey)
-      window.addEventListener('resize', place)
-      window.addEventListener('scroll', place, true)
-    }, 0)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
-  }, [open])
+  // 浮层宽按设计 main-v2 L382 .picker-menu 定 186（原 320 过宽），与锚点左对齐。
+  // swallowDismissClick：点浮层外只关闭、不把这次 click 传给下层按钮（m04-I3）。
+  const {position:pos}=useFloatingSurface({open,anchor:box,surface:menu,width:186,align:'start',close:()=>{setOpen(false);setQuery('')},swallowDismissClick:true})
 
   const pick = async (item: TemplateItem) => {
     setOpen(false)
     setQuery('')
+    const ticket = ++detail.current, requestedOwner = ownerRef.current
     try {
-      const full = await bridge.templates!('template-get', { id: item.id, connectionId }) as TemplateItem
+      const full = await bridge.templates!('knowledge-template-get', { id: item.id, connectionId }) as TemplateItem
+      if (ticket !== detail.current || requestedOwner !== ownerRef.current) return
       const text = full.originalSql || item.originalSql || ''
       if (text) onInsert(text)
     } catch { /* ignore */ }
   }
 
-  const list = open && pos ? createPortal(
+  const list = open ? createPortal(
     <div
       ref={menu}
       className={overlayMenuClass(box.current, 'db-template-picker-menu')}
+      {...theme.attributes}
       role="listbox"
-      style={{ position: 'fixed', top: pos.top, left: pos.left, width: pos.width, zIndex: 80 }}
+      data-db-parent-dialog={box.current?.closest('[data-db-dialog-id]')?.getAttribute('data-db-dialog-id')}
+      style={{...theme.style,position:'fixed',...pos,zIndex:80}}
+      onKeyDown={event=>listboxKeyDown(event,menu.current,()=>setOpen(false))}
     >
-      {items.slice(0, 20).map(item => (
-        <button key={item.id} type="button" className="db-template-picker-option" onClick={() => void pick(item)}>
-          <strong>{item.title}</strong>
-          {item.summary ? <small>{item.summary}</small> : null}
+      {items.map(item => (
+        <button key={item.id} type="button" role="option" aria-selected={false} tabIndex={-1} className="db-template-picker-option" onClick={() => void pick(item)}>
+          <strong title={item.title}>{item.title}</strong>
+          {item.summary ? <small title={item.summary}>{item.summary}</small> : null}
         </button>
       ))}
-      {!items.length && <button type="button" className="db-muted" onClick={() => setOpen(false)}>没有匹配的经验。</button>}
+      {error
+        ? <ResourceError message={error} actions={<button type="button" onClick={() => { void load(query) }}>重试加载</button>} />
+        : !items.length && (loading
+          ? <div className="db-muted" role="status" aria-live="polite">正在加载…</div>
+          : <div className="db-muted" role="status">没有匹配的查询。</div>)}
     </div>,
     document.body,
   ) : null
@@ -109,14 +112,15 @@ export function SqlToolbarTemplatePicker({
   return <div className="db-menu-owner db-search-select db-template-toolbar-picker" ref={box}>
     <input
       className="db-search-select-input"
-      aria-label="搜索经验库"
+      aria-label="搜索查询"
       aria-expanded={open}
-      placeholder="经验库"
+      placeholder="查询"
       value={query}
       onChange={e => { setQuery(e.target.value); setOpen(true) }}
       onFocus={() => setOpen(true)}
-      onKeyDown={e => { if (e.key === 'Escape') { e.currentTarget.blur(); setOpen(false); setQuery('') } }}
+      onKeyDown={event=>listboxKeyDown(event,menu.current,()=>{setOpen(false);setQuery('')})}
     />
+    <ChevronDown className="db-picker-caret" size={10} aria-hidden="true" />
     {list}
   </div>
 }

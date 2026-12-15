@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState, Transaction } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
-import { externalTextSync, hasUserTextChange } from '../src/client/workspace/source/editor-host.ts'
+import { externalTextSync, hasUserTextChange } from '../src/client/workspace/parts/hooks/editor-host.ts'
 import { keymap } from '@codemirror/view'
 import { startCompletion, completionStatus } from '@codemirror/autocomplete'
 import { createCompletionInteraction } from '../src/client/completion/interaction.ts'
@@ -40,6 +40,22 @@ test('shared completion interaction attaches and removes its tooltip pointer lis
   }
 })
 
+
+test('Ctrl-Space starts completion unless the IME is composing', () => {
+  const original = globalThis.document
+  globalThis.document = { body: {}, addEventListener() {}, removeEventListener() {} }
+  try {
+    const interaction = createCompletionInteraction(() => context => ({ from: context.pos, options: [{ label: 'users' }] }))
+    const view = { composing: false, state: EditorState.create({ doc: 'SELECT * FROM ', extensions: interaction.extensions }), dispatch(spec) { this.state = this.state.update(spec).state } }
+    const binding = view.state.facet(keymap).flat().find(item => item.key === 'Ctrl-Space')
+    assert.ok(binding)
+    view.composing = true
+    assert.equal(binding.run(view), false)
+    view.composing = false
+    assert.equal(binding.run(view), true)
+    interaction.dispose()
+  } finally { globalThis.document = original }
+})
 
 test('pending completion has no usable selection and must not consume arrows or Enter, including IME', () => {
   const original = globalThis.document

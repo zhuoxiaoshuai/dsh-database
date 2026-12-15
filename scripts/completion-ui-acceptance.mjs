@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const fixture = `
   import React, { useState } from 'react'
@@ -29,6 +29,7 @@ const fixture = `
     const [value, setValue] = useState('')
     const [command, setCommand] = useState('PING')
     const [cursor, setCursor] = useState(4)
+    const [runDisabled, setRunDisabled] = useState(false)
     const [runCount, setRunCount] = useState(0)
     const [lastRun, setLastRun] = useState('')
     const [keyStatus, setKeyStatus] = useState('partial')
@@ -36,12 +37,13 @@ const fixture = `
     const connection = { id: dialect, generation: 'g1', name: dialect, dialect, environment: 'sit', database: 'app', live: true }
     return <div className="db-workbench" style={{height:'100vh'}}>
       <select aria-label="数据库类型" value={dialect} onChange={event => { setDialect(event.target.value); setValue('') }}><option value="mysql">MySQL</option><option value="oracle">Oracle</option><option value="redis">Redis</option></select>
+      <button id="busy" onClick={() => setRunDisabled(value => !value)}>切换执行状态</button>
       <output id="run-count">{runCount}</output>
       <output id="last-run">{lastRun}</output>
       <output id="key-status">{keyStatus}</output><output id="key-lookups">{lookups}</output>
       <div style={{height:320}}>{dialect === 'redis'
         ? <><RedisCommandEditor value={command} onChange={setCommand} onCursorChange={setCursor} onRun={text => { setLastRun(text); setRunCount(n => n + 1) }} keys={redisKeys} identity="redis:g1" suggestKeys={async (prefix, signal) => { setLookups(n => n + 1); await new Promise(resolve => setTimeout(resolve, 40)); if (signal.aborted) throw Error('cancelled'); return { keys: ['cache:remote'], complete: false, scannedPages: 5 } }} onKeySuggestionStatus={setKeyStatus} /><p id="redis-hint">{redisParameterHint(command.slice(0, cursor))}</p></>
-        : <SqlEditor key={dialect} value={value} dialect={dialect} schema="app" connection={connection} cache={cache} onChange={setValue} onRun={() => setRunCount(n => n + 1)} />}</div>
+        : <SqlEditor key={dialect} value={value} dialect={dialect} schema="app" connection={connection} cache={cache} onChange={setValue} runDisabled={runDisabled} onRun={text => { setLastRun(text || ''); setRunCount(n => n + 1) }} />}</div>
     </div>
   }
   createRoot(document.getElementById('app')).render(<App />)
@@ -59,12 +61,13 @@ const server = createServer((request, response) => {
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
 let browser
 try {
-  browser = await chromium.launch({ channel: 'msedge', headless: true })
+  browser = await launchBrowser({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1050, height: 700 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
-  const editor = page.getByLabel('SQL 编辑器')
+  // 精确到角色：菜单容器也叫「SQL 编辑器操作」，getByLabel 子串匹配会同时命中两个元素。
+  const editor = page.getByRole('textbox', { name: 'SQL 编辑器', exact: true })
   await editor.waitFor()
   for (const dialect of ['mysql', 'oracle']) {
     await page.getByLabel('数据库类型').selectOption(dialect)
@@ -93,6 +96,8 @@ try {
     await page.keyboard.press('Control+Shift+Space')
     const column = page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'username' }).first()
     await column.waitFor()
+    // 列表项被省略号截断时，完整「名称 + 说明」挂在 title 上供悬停查看。
+    assert.match(await column.getAttribute('title') || '', /username/)
     await column.click()
     assert.match(await editor.textContent(), /SELECT u\.username FROM users u/)
     await page.keyboard.press('ControlOrMeta+Enter')
@@ -106,6 +111,11 @@ try {
   }
   await page.getByLabel('数据库类型').selectOption('mysql')
   const typeSql = async text => { await editor.click(); await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.insertText(text) }
+  await typeSql('SELECT * FROM 客户资料')
+  const documentedTable = page.locator('.cm-tooltip-autocomplete li').filter({ hasText: '客户资料' }).first()
+  await documentedTable.waitFor()
+  await documentedTable.click()
+  assert.equal(await editor.textContent(), 'SELECT * FROM 用户')
   await typeSql('SELECT * FROM 用户 WHERE 客户')
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: '姓名' }).waitFor()
   await page.waitForFunction(() => window.completionProbe().status === 'active')
@@ -141,6 +151,45 @@ try {
   assert.doesNotMatch(await editor.textContent(), /FROM users$/)
   await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
   await cdp.detach()
+  await typeSql('SELECT 11; SELECT 22')
+  await page.keyboard.press('End')
+  for (let index = 0; index < 'SELECT 22'.length; index++) await page.keyboard.press('Shift+ArrowLeft')
+  const selectionEnd = await editor.boundingBox()
+  await editor.click({ button: 'right', position: { x: Math.min(142, selectionEnd.width - 1), y: 12 } })
+  await page.getByRole('menuitem', { name: '运行已选择的', exact: true }).click()
+  assert.equal(await page.locator('#last-run').textContent(), 'SELECT 22')
+  assert.equal(Number(await page.locator('#run-count').textContent()), 3)
+  const editorMenu = page.getByRole('menu', { name: 'SQL 编辑器操作' })
+  await editor.click({ position: { x: 24, y: 12 } })
+  await page.keyboard.press('ControlOrMeta+End')
+  // 在正文右端起菜单，左侧正文留出可点击区域；菜单锚点就是 .cm-content 本身。
+  const editorBox = await editor.boundingBox()
+  const contentBox = await page.locator('.db-editor .cm-content').boundingBox()
+  await page.mouse.click(editorBox.x + editorBox.width - 20, editorBox.y + 10, { button: 'right' })
+  assert.equal(await editorMenu.isVisible(), true, '无选区时右键菜单仍常驻，提供查找/替换入口')
+  // 点正文（锚点内部）必须关菜单：此前点在 SQL 正文里菜单不消失。
+  await page.mouse.click(contentBox.x + 8, contentBox.y + 8)
+  await editorMenu.waitFor({ state: 'hidden', timeout: 2000 })
+  await editor.click({ button: 'right', position: { x: 20, y: 10 } })
+  await editorMenu.waitFor({ state: 'visible' })
+  // 菜单按固定分组常驻（Navicat 同款），能力不可用时灰化而不是整项消失。
+  const order = await editorMenu.getByRole('menuitem').evaluateAll(nodes => nodes.map(node => node.textContent.trim()))
+  assert.deepEqual(order, ['运行已选择的', '运行全部', '撤销', '重做', '剪切', '复制', '粘贴', '美化 SQL', '查找…', '替换…', '选择当前语句', '全选'], '右键菜单顺序应与约定一致')
+  const rowHeight = await editorMenu.getByRole('menuitem').first().evaluate(node => Math.round(node.getBoundingClientRect().height))
+  assert.equal(rowHeight, 30, '菜单行高应与连接树右键菜单同为经典菜单规格 30px')
+  assert.equal(await editorMenu.getByRole('menuitem', { name: '运行已选择的', exact: true }).getAttribute('aria-disabled'), 'true', '无选区时运行已选中的应灰化')
+  await editorMenu.getByRole('menuitem', { name: '查找…', exact: true }).click()
+  await page.locator('.cm-search').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.cm-search').waitFor({ state: 'detached' })
+  await page.locator('#busy').click()
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+A')
+  await editor.click({ button: 'right' })
+  const runSelection = editorMenu.getByRole('menuitem', { name: '运行已选择的', exact: true })
+  assert.equal(await runSelection.getAttribute('aria-disabled'), 'true')
+  await page.getByLabel('数据库类型').selectOption('oracle')
+  await editorMenu.waitFor({ state: 'hidden' })
   await page.getByLabel('数据库类型').selectOption('redis')
   const redis = page.getByLabel('Redis 命令')
   await redis.waitFor()
@@ -155,10 +204,10 @@ try {
   assert.match(await page.locator('.cm-tooltip-autocomplete .cm-completionInfo').textContent(), /用途：.*参数：.*返回：.*示例：/s)
   await page.keyboard.press('Enter')
   assert.equal(await redis.textContent(), 'PING')
-  assert.equal(Number(await page.locator('#run-count').textContent()), 2, 'accepting a completion must not execute the command')
+  assert.equal(Number(await page.locator('#run-count').textContent()), 3, 'accepting a completion must not execute the command')
   await page.keyboard.press('ControlOrMeta+Enter')
   assert.equal(await page.locator('#last-run').textContent(), 'PING')
-  assert.equal(Number(await page.locator('#run-count').textContent()), 3)
+  assert.equal(Number(await page.locator('#run-count').textContent()), 4)
   await redis.click()
   await page.keyboard.press('ControlOrMeta+A')
   await page.keyboard.type('CONFIG GE')
@@ -182,7 +231,7 @@ try {
   assert.equal(await page.locator('#key-status').textContent(), 'partial')
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'cache:remote' }).first().click()
   assert.equal(await redis.textContent(), 'GET cache:remote')
-  assert.equal(Number(await page.locator('#run-count').textContent()), 3, 'accepting a Key must not execute the command')
+  assert.equal(Number(await page.locator('#run-count').textContent()), 4, 'accepting a Key must not execute the command')
   assert.deepEqual(errors, [])
   console.log('Completion browser acceptance passed: MySQL, Oracle and Redis; keyboard, mouse, IME, dark theme, blur, parameter hints and execution shortcut.')
 } finally {

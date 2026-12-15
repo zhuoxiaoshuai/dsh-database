@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyManualSql, createSqlBatch, formatSqlBatchStatus, resolveRunStatements, resultTabLabel, runSqlBatch, summarizeSqlBatch } from '../src/shared/sql-batch.ts'
+import { classifyManualSql, createSqlBatch, formatSqlBatchStatus, resolveRunStatements, resultTabLabel, runSqlBatch, summarizeBatchOutcome, summarizeSqlBatch } from '../src/shared/sql-batch.ts'
 test('result tabs are numbered in execution order', () => {
   assert.equal(resultTabLabel(0, 1), '结果')
   assert.equal(resultTabLabel(0, 2), '结果1')
@@ -99,4 +99,59 @@ test('runSqlBatch keeps a query timeout as failure, not cancel', async () => {
   assert.equal(result[0].status, 'failed')
   assert.match(result[0].error || '', /已超时/)
   assert.equal(/已取消/.test(result[0].error || ''), false)
+})
+
+const batchResult = (columns = [], rows = [], extra = {}) => ({ columns, rows, truncated: false, elapsedMs: 1, ...extra })
+const batchStep = (index, sql, status, extra = {}) => ({ index, sql, kind: classifyManualSql(sql), status, ...extra })
+
+test('summarizeBatchOutcome focuses the first result and reports every step', () => {
+  const steps = [
+    batchStep(0, 'UPDATE t SET x = 1', 'ok', { result: batchResult([], [], { affectedRows: 1 }) }),
+    batchStep(1, 'SELECT 1', 'ok', { result: batchResult(['n'], [['1']]) }),
+  ]
+  const outcome = summarizeBatchOutcome(steps)
+  assert.equal(outcome.focus, 0)
+  assert.equal(outcome.pane, 'result')
+  assert.equal(outcome.failed, false)
+  assert.equal(outcome.message, '1 · UPDATE · 成功\n\n2 · SELECT · 成功')
+  const grid = summarizeBatchOutcome(steps, { hasResult: step => (step.result?.columns.length || 0) > 0 })
+  assert.equal(grid.focus, 1)
+})
+
+test('summarizeBatchOutcome routes failures to the message pane', () => {
+  const steps = [
+    batchStep(0, 'SELECT 1', 'ok', { result: batchResult(['n'], [['1']]) }),
+    batchStep(1, 'UPDATE t SET x = 1', 'failed', { error: 'boom' }),
+    batchStep(2, 'SELECT 2', 'skipped'),
+  ]
+  const outcome = summarizeBatchOutcome(steps)
+  assert.equal(outcome.focus, 1)
+  assert.equal(outcome.pane, 'message')
+  assert.equal(outcome.failed, true)
+  assert.equal(outcome.message, '1 · SELECT · 成功\n\n2 · UPDATE · 失败\nboom\n\n3 · SELECT · 未执行')
+})
+
+test('summarizeBatchOutcome keeps cancelled runs on the result pane', () => {
+  const outcome = summarizeBatchOutcome([batchStep(0, 'SELECT 1', 'cancelled', { error: '未派发，已取消。' })])
+  assert.equal(outcome.focus, 0)
+  assert.equal(outcome.pane, 'result')
+  assert.equal(outcome.failed, false)
+})
+
+test('summarizeBatchOutcome prefers an explicit only index', () => {
+  const steps = [
+    batchStep(0, 'SELECT 1', 'ok', { result: batchResult(['n'], [['1']]) }),
+    batchStep(1, 'UPDATE t SET x = 1', 'failed', { error: 'boom' }),
+  ]
+  const outcome = summarizeBatchOutcome(steps, { only: 0 })
+  assert.equal(outcome.focus, 0)
+  assert.equal(outcome.pane, 'message')
+})
+
+test('summarizeBatchOutcome handles an empty batch', () => {
+  const outcome = summarizeBatchOutcome([])
+  assert.equal(outcome.focus, 0)
+  assert.equal(outcome.pane, 'result')
+  assert.equal(outcome.failed, false)
+  assert.equal(outcome.message, '')
 })

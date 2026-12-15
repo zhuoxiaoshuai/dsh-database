@@ -1,4 +1,3 @@
-import React from 'react'
 import { oracleSource } from '../../shared/data-sources/oracle.ts'
 import { oracleConnectionForm } from '../workspace/connection/connection-form-oracle.tsx'
 import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'

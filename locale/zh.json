@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "数据库套件",
+    "description": "在 DeepSeek Harness 会话右侧连接 MySQL、Oracle、Redis、Kafka、Nacos 和 OceanBase Oracle。AI 与人共用查询文档，写入按环境分级。"
+  }
+}

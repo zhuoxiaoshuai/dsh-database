@@ -1,3 +1,4 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
@@ -18,15 +19,15 @@ function fixture(t) {
   const tools = new Map(), events = []
   const emit = store.emitWorkbench.bind(store)
   store.emitWorkbench = (owner, event) => { events.push(event); emit(owner, event) }
-  registerAiTools({ tools: { register: tool => tools.set(tool.name, tool) } }, service, store, id => id === 'owner')
+  registerAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, store, id => id === 'owner')
   const run = async (name, args, extra = {}) => JSON.parse(await tools.get(name).execute(args, {
     agent: { session: { id: 'owner' } }, callId: 'local-call', rootCallId: 'local-root', ...extra,
   }))
-  const imported = dialect => service.importConnections('owner', [{ ...connectionInput({ dialect }), password: undefined }]).created[0]
+  const imported = dialect => service.importConnections([{ ...connectionInput({ dialect }), password: undefined }]).created[0]
   return { directory, store, service, run, imported, events, workerCalls: () => workerCalls }
 }
 function recordFor(f, result) {
-  const record = f.store.get('owner', result.executionId)
+  const record = f.store.get(result.executionId)
   assert.ok(record); assert.equal(record.status, 'succeeded')
   assert.equal(record.type, 'tool'); assert.equal(record.historyVisible, false)
   assert.equal(record.callId, 'local-call'); assert.equal(record.rootCallId, 'local-root')
@@ -44,91 +45,96 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} actual local tools p
   assert.equal(connection.live, false); assert.equal(connection.hasPassword, false)
   assert.equal(recordFor(f, imported).connectionId, undefined)
   const sql = dialect === 'oracle' ? 'SELECT 1 AS id FROM dual' : 'SELECT 1 AS id'
-  const before = f.service.getSharedQuery('owner', connection.connectionId)
-  const saved = await f.run('database_templates', { action: 'save', connectionId: connection.connectionId, sql, title: 'local experience', tags: ['local'] })
-  assert.deepEqual(Object.keys(saved).sort(), ['executionId', 'id', 'title', 'merged', 'version', 'message'].sort())
-  const savedRecord = recordFor(f, saved)
-  assert.equal(savedRecord.connectionId, connection.connectionId); assert.equal(savedRecord.dialect, dialect)
-  assert.equal(savedRecord.sql, sql)
-  const got = await f.run('database_templates', { action: 'get', id: saved.id })
-  assert.deepEqual(Object.keys(got).sort(), ['executionId', 'id', 'title', 'summary', 'tags', 'dialect', 'originalSql', 'features', 'version', 'familyId'].sort())
-  assert.equal(got.originalSql, sql); assert.equal(got.version, saved.version)
+  const before = f.service.getSharedQuery(connection.connectionId)
+  // 经验发布属于人工路径；AI 只读取，用它验证只读链路。
+  const published = await f.service.templates.publishFromSql({
+    sql, dialect, connectionId: connection.connectionId, title: 'local experience', tags: ['local'],
+    schema: dialect === 'mysql' ? 'app' : undefined,
+  })
+  const got = await f.run('database_templates', { action: 'get', id: published.id })
+  assert.deepEqual(Object.keys(got).sort(), ['executionId', 'id', 'title', 'summary', 'tags', 'dialect', 'originalSql', 'features', 'version', 'familyId', 'archiveGuard'].sort())
+  assert.equal(got.originalSql, sql); assert.equal(got.version, published.version)
   const gotRecord = recordFor(f, got)
   assert.equal(gotRecord.connectionId, undefined); assert.equal(gotRecord.sql, sql)
   assert.deepEqual(gotRecord.draft, { kind: 'query', sql }); assert.equal(gotRecord.message, undefined)
   const search = await f.run('database_templates', { action: 'search', connectionId: connection.connectionId, query: 'local' })
   assert.deepEqual(Object.keys(search).sort(), ['executionId', 'items'])
-  assert.equal(search.items.length, 1); assert.equal(search.items[0].id, saved.id); recordFor(f, search)
-  const collab = await f.run('database_read_collab', {})
+  assert.equal(search.items.length, 1); assert.equal(search.items[0].id, published.id); recordFor(f, search)
+  const collab = await f.run('database_execute_sql', { action: 'read', scope: 'tabs' })
   assert.deepEqual(Object.keys(collab).sort(), ['executionId', 'items', 'note']); recordFor(f, collab)
-  assert.equal(f.store.list('owner').length, 5)
-  assert.deepEqual(f.service.getSharedQuery('owner', connection.connectionId), before)
+  assert.equal(f.store.list('owner').length, 4)
+  assert.deepEqual(f.service.getSharedQuery(connection.connectionId), before)
   assert.equal(f.events.filter(e => e.type === 'EXECUTION_FINISHED').length, 0)
-  const merged = await f.run('database_templates', { action: 'save', connectionId: connection.connectionId, sql, title: 'local experience updated' })
-  assert.equal(merged.id, saved.id); assert.equal(merged.merged, true)
-  assert.equal((await f.run('database_templates', { action: 'get', id: saved.id })).version, merged.version)
-  const other = f.service.importConnections('owner', [{ ...input, name: 'other', host: 'other.test' }]).created[0]
+  const other = f.service.importConnections([{ ...input, name: 'other', host: 'other.test' }]).created[0]
   assert.equal((await f.run('database_templates', { action: 'search', connectionId: other.id })).items.length, 0)
-  f.service.templates.archive(saved.id)
-  await assert.rejects(f.run('database_templates', { action: 'get', id: saved.id }), /不存在|归档/)
+  f.service.templates.archive(published.id, published.version, published.archiveGuard)
+  await assert.rejects(f.run('database_templates', { action: 'get', id: published.id }), /不存在|归档/)
   assert.equal((await f.run('database_templates', { action: 'search', connectionId: connection.connectionId })).items.length, 0)
   await f.service.templates.ingestUnpublished([sql + ' /* unpublished */'], dialect)
   const unpublished = f.service.templates.list().find(item => item.unpublished)
   assert.ok(unpublished)
   await assert.rejects(f.run('database_templates', { action: 'get', id: unpublished.id }), /未发布/)
+  // AI 不能写经验库：保存与整理都必须由人在经验页完成。
+  await assert.rejects(f.run('database_templates', { action: 'save', connectionId: connection.connectionId, sql, title: 'blocked' }), /只读|action/)
+  await assert.rejects(f.run('database_templates', { action: 'propose', connectionId: connection.connectionId, changes: [] }), /只读|action/)
   const disk = readFileSync(join(f.directory, 'ai-executions.json'), 'utf8')
   assert.ok(!disk.includes('other.test')); assert.ok(!disk.includes('"features"'))
 })
 
 test('local tools preserve record boundaries, absent call IDs and reject invalid identity without work', async t => {
   const f = fixture(t)
-  for (const [tool, args] of [['database_templates', {action: 'get'}], ['database_templates', {action: 'save'}], ['database_templates', {action: 'unknown'}]]) {
+  for (const [tool, args] of [['database_templates', {action: 'get'}], ['database_templates', {action: 'propose'}], ['database_templates', {action: 'unknown'}]]) {
     await assert.rejects(f.run(tool, args)); assert.equal(f.store.list('owner').length, 0)
   }
-  await assert.rejects(f.run('database_read_collab', {}, { agent: {session: {id: 'other'}} }))
+  await assert.rejects(f.run('database_execute_sql', { action: 'read', scope: 'tabs' }, { agent: {session: {id: 'other'}} }))
   assert.equal(f.store.list('owner').length, 0)
   await assert.rejects(f.run('database_templates', {action: 'get', id: 'missing'}))
   assert.equal(f.store.list('owner').length, 1)
   assert.equal(f.store.list('owner')[0].status, 'failed')
   assert.deepEqual(f.store.list('owner')[0].events.map(e => e.kind), ['created', 'result'])
-  const read = await f.run('database_read_collab', {}, {callId: undefined, rootCallId: undefined})
-  assert.equal(f.store.get('owner', read.executionId).callId, '')
-  assert.equal(f.store.get('owner', read.executionId).rootCallId, '')
+  const read = await f.run('database_execute_sql', { action: 'read', scope: 'tabs' }, {callId: undefined, rootCallId: undefined})
+  assert.equal(f.store.get(read.executionId).callId, '')
+  assert.equal(f.store.get(read.executionId).rootCallId, '')
   const count = f.store.list('owner').length
   await f.run('database_status', {})
   assert.equal(f.store.list('owner').length, count)
 })
 
-for (const name of ['database_import_connections', 'database_templates', 'database_read_collab']) test(`pre-aborted ${name} performs no business work`, async t => {
+for (const name of ['database_import_connections', 'database_templates', 'database_execute_sql']) test(`pre-aborted ${name} performs no business work`, async t => {
   const f = fixture(t), connection = f.imported('mysql'), signal = AbortSignal.abort()
-  const before = f.service.snapshot('owner')
+  const before = f.service.snapshot()
   const { password: _password, ...importInput } = connectionInput({host: 'never.test'})
-  const args = name === 'database_templates' ? {action: 'save', connectionId: connection.id, title: 'not saved', sql: 'SELECT 1'} :
-    name === 'database_import_connections' ? {connections: [importInput]} : {}
+  const args = name === 'database_templates' ? {action: 'search', query: 'never'} :
+    name === 'database_import_connections' ? {connections: [importInput]} : {action: 'read', scope: 'tabs'}
   await assert.rejects(f.run(name, args, {signal}), /取消/)
   assert.equal(f.store.list('owner').length, 0)
   assert.equal(f.service.templates.list().length, 0)
-  assert.deepEqual(f.service.snapshot('owner'), before)
+  assert.deepEqual(f.service.snapshot(), before)
 })
 
-for (const cancel of ['external', 'record', 'conversation']) test(`delayed real save preserves committed result after ${cancel} without replay`, { timeout: 5000 }, async t => {
-  const f = fixture(t), connection = f.imported('mysql'), external = new AbortController()
+for (const cancel of ['external', 'record', 'conversation']) test(`delayed local work preserves committed result after ${cancel} without replay`, { timeout: 5000 }, async t => {
+  const f = fixture(t), external = new AbortController()
   const release = Promise.withResolvers(), committed = Promise.withResolvers()
-  const publish = f.service.templates.publishFromSql.bind(f.service.templates)
   let writes = 0
-  f.service.templates.publishFromSql = async input => { writes++; const value = await publish(input); committed.resolve(value); await release.promise; return value }
-  const pending = f.run('database_templates', { action: 'save', connectionId: connection.id, sql: 'SELECT 42 AS id', title: 'committed' }, {signal: external.signal})
-  const saved = await committed.promise
+  // 业务已提交、响应未返回时取消：沿用 completedResultIsDefinitive 的语义。
+  const pending = runLocalAiOperation(f.store, { signal: external.signal }, 'owner', undefined, 'database_templates', { title: 'delayed' }, async context => {
+    context.markChecked(); context.markRunning()
+    writes += 1
+    committed.resolve()
+    await release.promise
+    return { value: 'committed', message: '已提交', conclusion: '已提交' }
+  })
+  await committed.promise
   const [running] = f.store.list('owner')
   assert.equal(running.status, 'running')
   if (cancel === 'external') external.abort()
-  if (cancel === 'record') f.store.cancel('owner', running.executionId, false)
+  if (cancel === 'record') f.store.cancel(running.executionId, false)
   if (cancel === 'conversation') f.store.cancelConversation('owner', '当前对话已失效')
   release.resolve()
   const value = await pending
-  assert.equal(value.id, saved.id); assert.equal(value.executionStatus, undefined)
-  assert.equal(writes, 1); assert.equal(f.service.templates.list().length, 1)
-  const record = f.store.get('owner', value.executionId)
+  assert.equal(value, 'committed')
+  assert.equal(writes, 1); assert.equal(f.store.list('owner').length, 1)
+  const record = f.store.list('owner')[0]
   assert.equal(record.status, cancel === 'external' ? 'succeeded' : cancel === 'record' ? 'cancelled' : 'unknown')
   assert.equal(record.events.filter(e => e.kind === 'dispatched').length, 0)
   assert.equal(getEventListeners(external.signal, 'abort').length, 0)
@@ -161,9 +167,10 @@ for (const mechanism of ['none', 'plain', 'scram-sha-256', 'scram-sha-512']) tes
     { dialect: 'kafka', brokers: ['http://host:9092'] }, { dialect: 'kafka' },
     { dialect: 'kafka', brokers: ['host:9092'], saslMechanism: 'plain' },
   ] })
-  assert.equal(invalid.created.length, 0); assert.equal(invalid.skipped.length, 3)
+  assert.equal(invalid.created.length, 0); assert.equal(invalid.errors.length, 3)
+  assert.deepEqual(invalid.errors.map(error => error.index), [0, 1, 2])
   for (const field of ['password', 'privateKey', 'caPem']) await assert.rejects(f.run('database_import_connections', { connections: [{ ...input, [field]: 'secret-marker' }] }), new RegExp(field))
-  assert.equal(JSON.stringify(f.service.snapshot('owner')).includes('secret-marker'), false)
+  assert.equal(JSON.stringify(f.service.snapshot()).includes('secret-marker'), false)
   assert.equal(f.workerCalls(), 0)
 })
 test('mixed source import enforces total connection count without opening a Worker', async t => {
@@ -171,25 +178,48 @@ test('mixed source import enforces total connection count without opening a Work
   const mysql = { dialect: 'mysql', host: 'mysql.test', port: 3306, username: 'reader' }
   const kafka = n => ({ dialect: 'kafka', brokers: [`broker-${n}.test:9092`] })
   assert.equal((await f.run('database_import_connections', { connections: [mysql, kafka(0)] })).created.length, 2)
-  f.service.importConnections('owner', Array.from({ length: 50 }, (_, n) => kafka(n + 1)))
-  f.service.importConnections('owner', Array.from({ length: 48 }, (_, n) => kafka(n + 51)))
+  f.service.importConnections(Array.from({ length: 50 }, (_, n) => kafka(n + 1)))
+  f.service.importConnections(Array.from({ length: 48 }, (_, n) => kafka(n + 51)))
   const overflow = await f.run('database_import_connections', { connections: [kafka(100)] })
   assert.equal(overflow.created.length, 0); assert.match(overflow.skipped[0].message, /上限/)
-  assert.equal(f.service.list('owner').length, 100); assert.equal(f.workerCalls(), 0)
+  assert.equal(f.service.list().length, 100); assert.equal(f.workerCalls(), 0)
 })
 
 
-test('saved SQL experience operations accept offline connections without a generation', async t => {
+test('saved SQL experience read paths accept offline connections without a generation', async t => {
   const f = fixture(t), connection = f.imported('mysql')
   assert.equal(connection.live, false)
   assert.equal(connection.generation, undefined)
-  const saved = await f.run('database_templates', { action: 'save', connectionId: connection.id, title: 'offline', sql: 'SELECT 7' })
-  assert.ok(saved.id)
+  const published = await f.service.templates.publishFromSql({ sql: 'SELECT 7', dialect: 'mysql', connectionId: connection.id, title: 'offline' })
+  assert.ok(published.id)
   const found = await f.run('database_templates', { action: 'search', connectionId: connection.id, query: 'offline' })
-  assert.equal(found.items[0].id, saved.id)
+  assert.equal(found.items[0].id, published.id)
   assert.equal(f.workerCalls(), 0)
   const query = await f.run('database_execute_sql', { connectionId: connection.id, sql: 'SELECT 7', schema: 'app' })
   assert.equal(query.ok, false)
   assert.match(query.error, /连接/)
   assert.equal(f.workerCalls(), 0)
+})
+
+test('libraries lists each connection and AI cannot propose or save', async t => {
+  const f = fixture(t)
+  const mysql = f.imported('mysql')
+  const redis = f.service.importConnections([{ ...connectionInput({ dialect: 'redis', host: 'cache.test', port: 6379, database: '0' }), password: undefined }]).created[0]
+  const nacos = f.service.importConnections([{ ...connectionInput({ dialect: 'nacos', host: 'nacos.test', port: 8848, database: '' }), password: undefined }]).created[0]
+  const sql = 'SELECT id FROM orders WHERE id = 1'
+  const published = await f.service.templates.publishFromSql({ sql, dialect: 'mysql', connectionId: mysql.id, title: 'orders' })
+  f.service.templates.publishKnowledge({ sourceId: 'redis', connectionId: redis.id, text: 'GET customer:1', title: 'customer' })
+  const listed = await f.run('database_templates', { action: 'libraries' })
+  const ids = listed.libraries.map(item => item.connectionId)
+  assert.equal(ids.includes(mysql.id), true)
+  assert.equal(ids.includes(redis.id), true)
+  assert.equal(ids.includes(nacos.id), false)
+  assert.equal(listed.libraries.find(item => item.connectionId === mysql.id).count, 1)
+  assert.equal(listed.libraries.find(item => item.connectionId === mysql.id).pending, false)
+  const before = f.service.templates.get(published.id)
+  await assert.rejects(f.run('database_templates', { action: 'propose', connectionId: mysql.id, changes: [{ id: published.id, kind: 'update', title: '查订单' }] }), /只读|action/)
+  await assert.rejects(f.run('database_templates', { action: 'save', connectionId: mysql.id, sql, title: 'direct' }), /只读|action/)
+  assert.equal(f.service.templates.get(published.id).originalSql, before.originalSql)
+  assert.equal(f.service.templates.get(published.id).title, before.title)
+  assert.equal((await f.run('database_templates', { action: 'libraries' })).libraries.find(item => item.connectionId === mysql.id).pending, false)
 })

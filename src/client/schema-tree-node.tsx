@@ -1,105 +1,169 @@
-import React, { useEffect, useState } from 'react'
-import { Cylinder, Eye } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
+import { SolidDatabase, SolidTable, SolidView } from './workspace/tree/solid-icons.tsx'
 import { TreeBranch } from './workspace/tree/tree-branch.tsx'
 import { TreeRetryHint, TreeTypeIcon } from './workspace/tree/tree-loading-icon.tsx'
+import { TreeMenu } from './workspace/tree/tree-menu.tsx'
+import { useTreeCapabilities } from './workspace/tree/tree-capabilities.tsx'
+import type { MenuAnchor } from './workspace/parts/overlay/floating-surface.tsx'
 import { refreshCatalogLayer } from './schema/refresh.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import type { Connection } from '../shared/workbench.ts'
 import { TableTreeNode } from './table-tree-node.tsx'
 import { isTreeFocusSelected, type TreeFocus } from './tree-focus.ts'
+import { HighlightText } from './workspace/tree/highlight-text.tsx'
 
 type ObjectKind = 'table' | 'view'
 
 export function SchemaTreeNode({
-  name, connection, cache, active, search, treeFocus,
-  onActivate, onShowHomeFolder, onFocus, onHighlight, onSyncListHighlight, onOpen, onMenu,
+  name, connection, cache, active, search, treeFocus, historical, queryGroup,
+  onFocus, onOpen, onMenu,
 }: {
   name: string
   connection: Connection
   cache: SchemaCache
   active: boolean
   search: string
+  historical?: boolean
   treeFocus?: TreeFocus
-  onActivate(): void
-  onShowHomeFolder(kind: ObjectKind): void
+  /** 由连接树装配好的「查询」分组，跟随所属库渲染在表/视图之后。 */
+  queryGroup?: React.ReactNode
   onFocus(next: TreeFocus): void
-  onHighlight(name: string, kind: ObjectKind): void
-  onSyncListHighlight(name: string, kind: ObjectKind): void
   onOpen(schemaName: string, tableName: string, kind: ObjectKind): void
   onMenu(event: React.MouseEvent, schemaName: string, tableName: string, kind: ObjectKind): void
 }) {
   const [open, setOpen] = useState(false)
+  const [menu, setMenu] = useState<MenuAnchor & {title: string}>()
+  const capabilities = useTreeCapabilities()
+  // 分类层常驻：表/视图默认折叠，双击行展开或收回；两者都不随数据是否为空而消失。
+  const [tablesOpen, setTablesOpen] = useState(false)
   const [viewsOpen, setViewsOpen] = useState(false)
-  const objects = cache.tablesSnapshot(connection, name) || []
+  const snapshot = cache.tablesSnapshot(connection, name)
+  const previous = useRef(snapshot)
+  if (snapshot) previous.current = snapshot
+  const objects = snapshot ?? previous.current ?? []
+  const historicalObjects = historical || (!snapshot && !!previous.current)
   const status = cache.tablesStatus(connection, name)
   const needle = search.trim().toLocaleLowerCase()
+  const searching = !!needle
   const match = (value: string) => !needle || value.toLocaleLowerCase().includes(needle)
   const tables = objects.filter(item => item.kind === 'table' && match(item.name))
   const views = objects.filter(item => item.kind === 'view' && match(item.name))
-  const tablesLoading = status?.status === 'loading'
-  const tablesError = status?.status === 'error' ? status.error : ''
-  const live = !!connection.live
+  // 搜索命中对象时自动展开路径；用户手动展开的状态不被改写，清空搜索即恢复。
+  const expanded = open || (searching && (tables.length > 0 || views.length > 0))
+  const tablesExpanded = tablesOpen || (searching && tables.length > 0)
+  const viewsExpanded = viewsOpen || (searching && views.length > 0)
+  // 两态分开存：loading=无内容首载；refreshing=已有内容（可能来自落盘快照）正在后台刷新。
+  const tablesRefreshing = !!status?.refreshing
+  const tablesStale = !!status?.stale
+  const tablesLoading = status?.status === 'loading' || tablesRefreshing
+  const loadingLabel = tablesRefreshing ? '显示缓存数据，正在刷新' : tablesStale ? '显示缓存数据' : '正在读取表和视图'
+  // 刷新失败时保留已渲染内容，但要明确告知可能过期，并提供重试入口。
+  const tablesError = status?.status === 'error' ? (status.value ? `未能刷新，以下内容可能已过期。${status.error || ''}` : status.error || '') : ''
+  const live = !!connection.live && !historical
 
   useEffect(() => {
     if (!open || !live) return
-    const controller = new AbortController()
-    void cache.loadTables(connection, name, { signal: controller.signal }).catch(() => {})
-    return () => controller.abort()
+    // 折叠不取消在途读取：重新展开时直接命中同一任务，不再出现二次加载态。
+    void cache.loadTables(connection, name).catch(() => {})
   }, [open, live, connection.id, connection.generation, cache, name])
+  // 统计延后：表名/类型先渲染，统计从空闲窗口开始、按批补；列表增长时重排但已就绪的行不会重复请求。
+  useEffect(() => {
+    if (!live || !tables.length) return
+    return cache.deferTableStats(connection, name, tables.map(item => item.name))
+  }, [cache, live, connection.id, connection.generation, name, tables.length])
 
   const tableNode = (item: { name: string }, objectKind: ObjectKind) => <TableTreeNode
     key={`${objectKind}:${item.name}`}
     schemaName={name}
     tableName={item.name}
     objectKind={objectKind}
-    connection={connection}
+    query={search}
+    connection={historicalObjects ? {...connection, live:false} : connection}
     cache={cache}
     treeFocus={treeFocus}
     onFocus={onFocus}
-    onHighlight={onHighlight}
-    onSyncListHighlight={onSyncListHighlight}
     onOpen={onOpen}
     onMenu={onMenu}
   />
 
-  return <TreeBranch
+  /** 只在右键落在本行时开菜单，避免子行事件冒泡覆盖。 */
+  const openMenu = (event: React.MouseEvent, title: string) => {
+    if (!capabilities.menu) return
+    if ((event.target as Element).closest('.db-tree-row') !== event.currentTarget) return
+    event.preventDefault()
+    setMenu({element: event.currentTarget as HTMLElement, x: event.clientX, y: event.clientY, title})
+  }
+  const refresh = () => { void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {}) }
+
+  return <><TreeBranch
     className="db-schema-node"
-    expanded={open}
+    expanded={expanded}
     selected={isTreeFocusSelected(treeFocus, `schema:${name}`)}
-    showTwist={live}
-    twistLabel={open ? `折叠 ${name}` : `展开 ${name}`}
+    showTwist={live || !!previous.current}
+    twistLabel={expanded ? `折叠 ${name}` : `展开 ${name}`}
     onToggle={() => setOpen(value => !value)}
     onSelect={() => {
-      onActivate()
       onFocus({ kind: 'schema', schema: name })
     }}
+    onContextMenu={event => openMenu(event, name)}
     row={<>
-      <TreeTypeIcon loading={open && tablesLoading} loadingLabel="正在读取表和视图">
-        <Cylinder size={14} className={`db-tree-icon db-tree-icon-schema ${active ? 'is-current' : ''}`} />
-      </TreeTypeIcon>
-      <span className="db-tree-label">{name}</span>
+      <span className="db-tree-mark">
+        <TreeTypeIcon loading={(expanded) && tablesLoading} loadingLabel={loadingLabel}>
+          <SolidDatabase size={14} className={`db-tree-icon db-tree-icon-schema ${active ? 'is-current' : ''}`} />
+        </TreeTypeIcon>
+      </span>
+      <span className="db-tree-label" data-title={name}><HighlightText text={name} query={search}/></span>
     </>}
   >
-    {tables.map(table => tableNode(table, 'table'))}
-    {tablesLoading && !tables.length && <p className="db-muted db-tree-hint">正在读取表…</p>}
-    {tablesError && <TreeRetryHint text={tablesError} onRetry={() => { void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {}) }} />}
-    {!tablesLoading && !tablesError && !tables.length && <p className="db-muted db-tree-hint">没有匹配的表</p>}
-    {views.length > 0 && <TreeBranch
-      className="db-view-group"
-      expanded={viewsOpen}
+    {/* 固定分类层：与 Navicat 一致，表/视图作为常驻名词节点，顺序恒定、空分类也显示。 */}
+    <TreeBranch
+      className="db-object-group"
+      expanded={tablesExpanded}
+      selected={isTreeFocusSelected(treeFocus, `folder:${name}:table`)}
+      twistLabel={tablesExpanded ? '折叠表' : '展开表'}
+      onToggle={() => setTablesOpen(value => !value)}
+      onSelect={() => {
+        onFocus({kind:'folder',schema:name,folder:'table'})
+      }}
+      onContextMenu={event => openMenu(event, `${name} · 表`)}
+      row={<>
+        <span className="db-tree-mark">
+          <TreeTypeIcon loading={tablesExpanded && tablesLoading} loadingLabel={tablesRefreshing ? '显示缓存数据，正在刷新表' : tablesStale ? '显示缓存数据' : '正在读取表'}>
+            <SolidTable size={14} className="db-tree-icon db-tree-icon-table" />
+          </TreeTypeIcon>
+        </span>
+        <span className="db-tree-label">表</span>
+      </>}
+    >
+      {tables.map(table => tableNode(table, 'table'))}
+      {tablesLoading && !tables.length && <p className="db-muted db-tree-hint">正在读取表…</p>}
+      {/* 缓存快照（重连/落盘恢复）不会自动重读：明确标出可能过期，并给同一行的刷新入口。 */}
+      {tablesStale && !tablesLoading && !tablesError && <TreeRetryHint text="显示上次读取的目录，可能已过期。" onRetry={refresh} action="刷新" />}
+      {tablesError && <TreeRetryHint text={tablesError} onRetry={() => { void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {}) }} />}
+      {!searching && !tablesLoading && !tablesError && !tables.length && <p className="db-muted db-tree-hint">没有匹配的表</p>}
+    </TreeBranch>
+    <TreeBranch
+      className="db-object-group"
+      expanded={viewsExpanded}
       selected={isTreeFocusSelected(treeFocus, `folder:${name}:view`)}
-      twistLabel={viewsOpen ? '折叠视图' : '展开视图'}
+      twistLabel={viewsExpanded ? '折叠视图' : '展开视图'}
       onToggle={() => setViewsOpen(value => !value)}
       onSelect={() => {
-        onActivate()
-        onShowHomeFolder('view')
+        onFocus({kind:'folder',schema:name,folder:'view'})
       }}
+      onContextMenu={event => openMenu(event, `${name} · 视图`)}
       row={<>
-        <Eye size={14} className="db-tree-icon db-tree-icon-view" />
+        <span className="db-tree-mark"><SolidView size={14} className="db-tree-icon db-tree-icon-view" /></span>
         <span className="db-tree-label">视图</span>
       </>}
     >
       {views.map(view => tableNode(view, 'view'))}
-    </TreeBranch>}
+      {!searching && !tablesLoading && !tablesError && !views.length && <p className="db-muted db-tree-hint">没有匹配的视图</p>}
+    </TreeBranch>
+    {queryGroup}
   </TreeBranch>
-}
+  {menu && capabilities.menu && <TreeMenu anchor={menu} label={`${menu.title} 操作`} close={() => setMenu(undefined)}>
+    <button type="button" role="menuitem" disabled={tablesLoading} title={tablesLoading ? '目录正在刷新' : undefined} onClick={() => { setMenu(undefined); refresh() }}><RefreshCw size={14} />刷新</button>
+  </TreeMenu>}
+  </>}

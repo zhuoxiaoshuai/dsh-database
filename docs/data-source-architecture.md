@@ -1,5 +1,11 @@
 # DSH 数据源平台架构
 
+## 资源型能力与公共收敛（2026-10-10）
+
+基础模块按实际需要声明 Explorer、Knowledge、文本执行、AI、历史渲染。注册验证已声明能力；未声明入口明确拒绝。Nacos 不建立 ExecutionDocument，结构化读写复用 operation-runtime 与 ExecutionStore。ConnectionService 仍唯一拥有连接/generation，来源服务不增加登录或操作 Store。
+
+SQL 目录控制移至 SQL 模块；公共树仅负责连接行与来源子树挂载。资源请求以 createRequestScope.latest(key) 处理替换，分页/错误外壳、弹窗/确认、编辑基础扩展使用已迁移的公共组件。Worker 匹配/超时/清理使用 workerExchange，保留各协议效果判断。详细接口与迁移消费者见[接入指南](data-source-onboarding.md#公共框架与资源型来源2026-10-10)。
+
 ## 执行边界与协调收敛（2026-10-05）
 
 - Host 在派发前捕获 `DocumentExecutionIdentity`：会话、连接、来源、generation、规范化 context、修订、完整文档、执行文本和 initiator。成功、失败、事件共享该快照。旧扁平字段仅兼容响应；SQL 内核读取 ExecutionDocument，不通过 SharedQuery 或历史投影检查文档。
@@ -46,10 +52,11 @@ database_import_connections 登记四源配置，Kafka 包括 brokers、tls、sa
 |---|---|---|---|
 | MySQL | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | SQL、目录、批量、InnoDB 维护、网格编辑 |
 | Oracle | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | Service/SID、SQL、目录、时间类型、维护与恢复 |
-| Redis | standard | standard-text（命令）；专属结构化入口（SCAN／Key） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
+| Redis | standard | standard-text（命令）；native（SCAN／Key／补全／元数据） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
 | Kafka | standard | standard-text | Topic/组搜索分页、成员与 Lag、有界 PEEK、消息 JSON/预览导出 |
+| Nacos | standard pages | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写、SIT AI 局部写、实例上下线（nacos-instance-write） |
 
-standard 复用公共导航、页面容器、状态栏、执行窗口、AI 历史外框和经验列表布局。SQL 保留多查询／对象页签，Redis／Kafka 保持单查询页；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源采用 standard＋standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
+standard 复用公共导航、页面容器、状态栏、执行窗口、AI 历史外框和经验列表布局。SQL 保留多查询／对象页签，Redis／Kafka 保持单查询页；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源采用 standard；文本执行按实际能力声明，资源页可不使用 standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
 
 ## 客户端页面绑定
 
@@ -85,7 +92,7 @@ request 的 Host 内部 beforeDispatch 在原配额等待结束后同步复核�
 
 ## 本地 AI 工具生命周期（2026-10-02）
 
-`database_import_connections`、`database_templates` 的 search/get/save，以及 `database_read_collab` 经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
+`database_import_connections`、`database_templates` 的只读 search/get/libraries/cluster，以及 `database_execute_sql` 的 `action=read scope=tabs`，经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
 
 公共运行层唯一负责创建／结束记录、取消转发、终态保护、控制器与监听器释放。本地上下文仅提供 executionId、markChecked、markRunning 和 sql/draft 的受限 annotate，不提供 markDispatched。五个分支保留原标题、原因、结论、SQL/草稿、callId/rootCallId、type=tool、historyVisible=false 与 JSON 返回字段；运行状态不会因本地业务开始而伪造数据库派发事件。
 
@@ -111,13 +118,13 @@ Redis 专属适配位于 `src/host/data-sources/redis/execution.ts`。公共外�
 
 ## Redis AI 结构化读取外围（2026-10-01）
 
-`redis_keys`／`redis_value` 由 `executeRedisReadTool()` 进入同一 `runOperation()` 生命周期。`data-sources/redis/read-operation.ts` 只组织 SCAN 与强制 read 的 Key 请求、安全标题和摘要；Worker 仍接收原结构化参数。工具真实身份、callId/rootCallId、记录类型 tool、历史可见性及返回字段保持兼容，内部 executionStatus 不新增到工具输出。
+`redis_keys`／`redis_value` 由 `executeRedisReadTool()` 转交 Redis native 端口，再进入同一 `runOperation()` 生命周期。`data-sources/redis/read-operation.ts` 组织 SCAN 与强制 read 的 Key 请求、安全标题和摘要。Worker 仍接收原结构化参数。工具真实身份、callId/rootCallId、记录类型 tool、历史可见性及返回字段保持原契约。
 
 读取在创建记录时捕获文档与规范化 DB，配额等待后复核控制权、修订、文本、目标及 generation。postMessage 成功后才发布 dispatched；未派发的旧请求被拒绝。读取不改写 AI 文档，也不发布覆盖当前编辑器结果的共编完成事件。
 
 读取沿用公共默认终态：外部取消为 cancelled，错误／ACL 拒绝／超时／连接错误为 failed；ExecutionStore 已产生的 unknown／cancelled 不被迟到完成覆盖。取消只停止本次结果接收，不宣称撤销 Redis 服务端读取，也不关闭共享浏览连接。`summarizeFailure` 是公共外围可选的持久失败摘要接口。取消和结果未知仍用产品文案；失败摘要是数据源原文，不再经过错误脱敏出口。
 
-**Key 补全继续不写执行记录**，这是本轮确认的行为。总览、Key 浏览与写操作仍是专属入口；没有新增后台刷新记录或补全审计。透明 TCP 中继只存在于一次性验收脚本，延迟真实 Redis 回复用于验证取消／断线，不进入产品。
+总览、Key 浏览和编辑、补全、元数据使用同一源端口与原人工配额，执行记录归 AI 只读工具和标准文本命令。透明 TCP 中继位于一次性验收脚本，延迟真实 Redis 回复用于验证取消／断线。
 
 ## 1. 系统定位
 

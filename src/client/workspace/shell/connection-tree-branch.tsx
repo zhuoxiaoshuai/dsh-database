@@ -1,157 +1,188 @@
-import React, { useEffect } from 'react'
-import { Copy, Ellipsis, Pencil, Plug, Power, RefreshCw, Settings2, Trash2 } from 'lucide-react'
+import React from 'react'
+import { Copy, Ellipsis, FolderInput, LoaderCircle, Pencil, Plug, Plus, Power, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import { TreeBranch } from '../tree/tree-branch.tsx'
-import { TreeLoadingIcon, TreeRetryHint, TreeTypeIcon } from '../tree/tree-loading-icon.tsx'
-import { SchemaTreeNode } from '../../schema-tree-node.tsx'
-import { refreshCatalogLayer } from '../../schema/refresh.ts'
-import type { SchemaCache } from '../../schema/schema-cache.ts'
-import type { TreeFocus } from '../../tree-focus.ts'
-import { catalogSchemaName, visibleCatalogChildren, type Connection } from '../../../shared/workbench.ts'
-import { dialectCapabilities } from '../../../shared/dialect-capabilities.ts'
-import { useDelayedClickDismiss } from '../parts/use-delayed-click-dismiss.ts'
+import { TreePick } from '../tree/tree-pick.tsx'
+import { visibleCatalogChildren, type Connection } from '../../../shared/workbench.ts'
+import type {RowDragBinding} from './connection-tree-drag.ts'
+import {TreeMenu, TreeMenuSeparator} from '../tree/tree-menu.tsx'
+import {useTreeCapabilities} from '../tree/tree-capabilities.tsx'
+import type {MenuAnchor} from '../parts/overlay/floating-surface.tsx'
 import { DialectLogo } from './dialect-logo.tsx'
 import { clientWorkspaceDescriptor } from '../../../shared/data-sources/registry.ts'
 import { clientModules } from '../../data-sources/registry.ts'
+import { singleLineText } from '../../../shared/connection-test-text.ts'
 import { CatalogRootNode } from './catalog-root-node.tsx'
 import { catalogFilterCopy, sqlCatalogFilterCopy } from './catalog-filter-copy.ts'
+import { HighlightText } from '../tree/highlight-text.tsx'
+import { ResourceStatus } from '../parts/feedback/resource-status.tsx'
+import { formatConnectionText } from '../../../shared/connection-text.ts'
+import { connectionTypeTag, connectionEnvironmentTag } from './connection-meta.ts'
+import { ConnectionPreview } from '../parts/controls/connection-preview.tsx'
 
-type ObjectKind = 'table' | 'view'
+/* 状态点改为贴在方言图标右下角（对齐 exec）：几何与配色统一由样式分片给，组件不再写内联定位。 */
 
 export function ConnectionTreeBranch({
-  item, selected, connecting, actionBlocked, treeBusy, search, schema, catalogRoot, cache, treeFocus, expanded, overflow,
-  onPick, onConnect, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onFilter, onActivateRoot, onActivateSchema, onShowHomeFolder, onFocus, onHighlight, onSyncListHighlight, onOpen, onMenu, onOpenOverflow, onCloseOverflow,
+  item, depth, sourceTree, selected, picked, connecting, actionBlocked, treeBusy, search, catalogRoot, expanded, overflow, drag, onMove,
+  onPick, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onNewQuery, newQueryLabel, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
 }: {
+  depth: number
+  sourceTree?: React.ReactNode
   item: Connection
   selected: boolean
+  /** 多选态命中：与当前连接（selected）区分，用淡 accent 底。 */
+  picked?: boolean
   connecting: boolean
   actionBlocked?: string
   treeBusy: boolean
   search: string
-  schema: string
   catalogRoot: string
-  cache: SchemaCache
-  treeFocus?: TreeFocus
   expanded: boolean
-  overflow?: { x: number; y: number }
+  overflow?: MenuAnchor
+  drag?: RowDragBinding
+  onMove?(): void
   onPick(): void
+  /** 行首复选框：加入/移出批量选中集。 */
+  onTogglePick?(): void
   onConnect(): void
+  onCancelConnect?(): void
+  onRecovery?(resume:boolean):void
   onEdit(): void
-  onCopy?(): void
+  onCopy?(command: string): void
   onDisconnect?(): void
   onDelete?(): void
   onToggleExpanded(): void
   onRefresh(): void
+  /** 在该连接上新开一个服务页签（SQL 查询 / Redis 命令台 / Kafka 查询），文案见 newQueryLabel。 */
+  onNewQuery?(): void
+  newQueryLabel?: string
   onFilter(): void
   onActivateRoot(id: string): void
-  onActivateSchema(name: string): void
-  onShowHomeFolder(schemaName: string, kind: ObjectKind): void
-  onFocus(next: TreeFocus): void
-  onHighlight(name: string, kind: ObjectKind): void
-  onSyncListHighlight(name: string, kind: ObjectKind): void
-  onOpen(schemaName: string, tableName: string, kind: ObjectKind): void
-  onMenu(event: React.MouseEvent, schemaName: string, tableName: string, kind: ObjectKind): void
-  onOpenOverflow(next: { x: number; y: number }): void
+  onOpenOverflow(next: MenuAnchor): void
   onCloseOverflow(): void
 }): React.ReactElement {
-  const showsSchemaTree = clientWorkspaceDescriptor(item.dialect).showsSchemaTree
+  const capabilities = useTreeCapabilities()
+  const descriptor = clientWorkspaceDescriptor(item.dialect)
+  const dialectName = descriptor.displayName
+  const settings = item.settings
+  // 连接行第二行：只放类型简写（品牌色），地址不再进树——重复显示会抢掉名称。
+  const typeTag = connectionTypeTag(item)
+  // 名称后的环境角标：SIT / UAT / PVT / 未设置，各自配色。
+  const envTag = connectionEnvironmentTag(item)
+  const showsSchemaTree = descriptor.showsSchemaTree
   const tree = clientModules.get(item.dialect).tree
   const catalogRoots = tree?.nodes?.(item) ?? tree?.roots ?? []
-  const open = (showsSchemaTree || catalogRoots.length > 0) && expanded && !!item.live
-  const schemas = showsSchemaTree ? cache.schemasSnapshot(item) || [] : []
-  const schemasStatus = cache.schemasStatus(item)
-  const schemasBusy = schemasStatus?.status === 'loading'
-  const schemasError = schemasStatus?.status === 'error' ? schemasStatus.error : ''
-  useDelayedClickDismiss(!!overflow, onCloseOverflow)
-  useEffect(() => {
-    if (!showsSchemaTree || !item.live || !open) return
-    const controller = new AbortController()
-    void cache.loadSchemas(item, { signal: controller.signal }).catch(() => {})
-    return () => controller.abort()
-  }, [cache, item.id, item.generation, item.live, open, showsSchemaTree])
-
-  const ignoreCase = showsSchemaTree ? dialectCapabilities(item.dialect).namespaceCaseInsensitive : false
+  // 只有连接成功后才出现下一级入口：未连接 / 连接中 / 连接失败都不渲染箭头与子级。
+  const hasChildren = showsSchemaTree || !!tree?.render || catalogRoots.length > 0
+  const canExpand = hasChildren && (!!item.live || !!sourceTree)
+  // 同代次排队、重连或短暂离线时保留已加载子树，避免整块卸载重读和视觉重置。
+  const open = hasChildren && expanded && (!!item.live || !!sourceTree)
   const filterNoun = showsSchemaTree ? sqlCatalogFilterCopy.noun : (tree?.filterNoun || '项')
   const canFilterChildren = showsSchemaTree || catalogRoots.length > 0
-  const schemaChildren = schemas.flatMap(row => {
-    const name = catalogSchemaName(row)
-    return name ? [{ id: name, label: name }] : []
-  })
-  const visibleSchemas = visibleCatalogChildren(schemaChildren, item.workbench?.visibleSchemas, { currentId: schema, search, caseInsensitive: ignoreCase })
   const visibleRoots = visibleCatalogChildren(catalogRoots, item.workbench?.visibleSchemas, { currentId: catalogRoot, search })
-  const blocked = connecting || !!actionBlocked
+  const blocked = !!actionBlocked || !!item.closing
+  const blockedReason = item.closing ? '连接正在关闭' : actionBlocked
+  // 仅当设置能还原成可解析命令时才提供复制；哨兵/集群、TLS、自定义 CA 等无法完整表达的情况不出现该菜单项。
+  const copyCommand = overflow && capabilities.menu && item.settings ? formatConnectionText(item.settings) : undefined
+  // 行内只留一条信息线：状态文字全部收进角标 tooltip，不再占据行宽。
+  const damaged = item.resources?.filter(resource => resource.state !== 'ready') || []
+  const recovering = (item.lifecycle?.kind === 'recover' && (connecting || !!item.lifecycle?.nextRetryAt))
+    || (item.live && damaged.some(resource => resource.id.startsWith('execution:')))
+  const recoveryLabel = item.live
+    ? damaged.some(resource => resource.id === 'catalog') ? '目录恢复中'
+      : damaged.some(resource => resource.id === 'query' || resource.id.startsWith('execution:')) ? '查询资源恢复中' : '资源恢复中'
+    : '连接重建中'
+  const recoveryAction = recovering || !!item.lifecycle?.nextRetryAt
+  const cancelLabel = recoveryAction ? '停止自动恢复' : '取消连接'
+  const cancel = () => recoveryAction && onRecovery ? onRecovery(false) : onCancelConnect?.()
+  // 状态点三态互斥；未连接态按设计 `.dot.idle` 降透明度。
+  const statusKind = item.live ? 'is-live' : item.lifecycle?.status === 'failed' ? 'is-failed' : 'is-off'
+  const showStatusDot = !(connecting || recovering)
+  // 图标角标只有一个位置（方言图标右下外沿）：加载中放转圈，否则放状态点。
+  // 加载中的三种来源——发起连接、自动恢复、目录读取——共用同一枚角标，
+  // 且都不替换方言图标本身（旧实现用 TreeTypeIcon 直接换掉 logo，读目录时图标会"消失"）。
+  const loading = connecting || recovering || (showsSchemaTree && treeBusy)
+  const loadingLabel = recovering ? recoveryLabel
+    : connecting ? (item.lifecycle?.status === 'queued' ? '等待连接' : item.lifecycle?.kind === 'recover' ? '恢复中' : '连接中')
+      : '正在读取数据库列表'
+  const lifecycleText = item.lifecycle?.message ? singleLineText(item.lifecycle.message) : ''
+  const statusLabel = item.closing ? '正在关闭' : item.recoveryPaused ? '自动恢复已暂停' : recovering ? recoveryLabel : connecting
+    ? (item.lifecycle?.status === 'queued' ? '等待连接' : item.lifecycle?.kind === 'recover' ? '恢复中' : '连接中')
+    : item.lifecycle?.nextRetryAt
+      ? `等待恢复${lifecycleText ? `：${lifecycleText}` : ''}`
+      : item.health === 'degraded'
+        ? '部分功能不可用'
+        : item.lifecycle?.status === 'failed'
+          ? `连接失败${lifecycleText ? `：${lifecycleText}` : ''}`
+          : item.live ? '已连接' : '未连接'
 
-  return <div className={`db-tree-conn-row db-tree-conn-${item.dialect}`}>
+  return <ConnectionPreview connection={item}><div
+    className={`db-tree-conn-row db-tree-conn-${item.dialect}${item.live ? ' is-live' : ' is-off'}${picked ? ' is-picked' : ''}${drag?.dragging ? ' is-drag-source' : ''}`}
+    data-connection-id={item.id}
+    data-tree-kind="connection"
+    data-tree-id={item.id}
+    data-tree-depth={depth}
+    onPointerDown={drag?.onRowPointerDown}
+  >
     <TreeBranch
       className="db-tree-conn"
       expanded={open}
       selected={selected}
-      showTwist={(showsSchemaTree || catalogRoots.length > 0) && !!item.live}
+      showTwist={canExpand || open}
       twistLabel={open ? `折叠 ${item.name}` : `展开 ${item.name}`}
       onToggle={onToggleExpanded}
       onSelect={() => onPick()}
       onMouseDown={event => { if (event.detail > 1) event.preventDefault() }}
+      pick={onTogglePick && <TreePick checked={!!picked} label={`${picked ? '取消选择' : '选择'} ${item.name}`} onToggle={onTogglePick} />}
       onDoubleClick={event => {
         event.preventDefault()
         window.getSelection()?.removeAllRanges()
-        if (!item.live && !connecting) onConnect()
+        // 已连接：双击展开/收起目录子树；未连接：双击发起连接（单击只选中，不发起连接）。
+        if (canExpand) onToggleExpanded()
+        else if (!item.live && !connecting) onConnect()
       }}
-      onContextMenu={event => {
+      onContextMenu={capabilities.menu ? event => {
         event.preventDefault()
-        onPick()
-        onOpenOverflow({ x: event.clientX, y: event.clientY })
-      }}
+        onOpenOverflow({element:event.currentTarget as HTMLElement,...(event.clientX || event.clientY ? {x:event.clientX,y:event.clientY}:{})})
+      } : undefined}
       row={<>
-        {connecting
-          ? <TreeLoadingIcon label="正在连接" />
-          : <span className={`db-tree-status ${item.live ? 'is-live' : 'is-off'}`} title={item.live ? '已连接' : '未连接'} />}
-        <span className="db-tree-dialect-mark">
-          <TreeTypeIcon loading={showsSchemaTree && schemasBusy && !connecting} loadingLabel="正在读取数据库列表">
-            <DialectLogo dialect={item.dialect} className="db-tree-dialect" />
-          </TreeTypeIcon>
-          <span className="db-tree-dialect-name">{clientWorkspaceDescriptor(item.dialect).displayName}</span>
+        <span className="db-tree-dialect-mark" title={dialectName}>
+          <DialectLogo dialect={item.dialect} className="db-tree-dialect" compact />
+          {loading
+            ? <span className="db-tree-conn-busy" role="status" title={loadingLabel} aria-label={loadingLabel}><LoaderCircle size={9} strokeWidth={2.5} className="db-spin" aria-hidden="true"/></span>
+            : showStatusDot && <span className={`db-tree-status ${statusKind}`} role="img" title={statusLabel} aria-label={statusLabel}/>}
         </span>
-        <span className="db-tree-label">{item.name}</span>
-        {connecting && <small>连接中</small>}
+        <span className="db-tree-conn-main">
+          <span className="db-tree-conn-head">
+            <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
+            <span className="db-tree-env" data-env={envTag.kind} title={envTag.label} aria-label={`环境 ${envTag.label}`}>{envTag.code}</span>
+          </span>
+          <span className="db-tree-conn-type" data-dialect={item.dialect} title={typeTag.label} aria-label={typeTag.label}>{typeTag.code}</span>
+        </span>
+        {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
+        {capabilities.hoverActions && <div className="db-tree-conn-actions" onDoubleClick={event => event.stopPropagation()}>
+          {(connecting || !!item.lifecycle?.nextRetryAt) && <button type="button" className="db-icon-button is-pinned" aria-label={`${cancelLabel} ${item.name}`} title={cancelLabel} disabled={blocked} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); cancel() }}><Power size={14} /></button>}
+          <button type="button" className="db-icon-button" aria-label={`更多 ${item.name} 操作`} title="更多" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onOpenOverflow({element:event.currentTarget}) }}><Ellipsis size={14} /></button>
+        </div>}
       </>}
     >
-      {visibleRoots.map(root => <CatalogRootNode key={root.id} label={root.label} selected={selected && catalogRoot === root.id} onSelect={() => onActivateRoot(root.id)} />)}
-      {visibleSchemas.map(row => {
-        const name = row.id
-        return <SchemaTreeNode
-          key={name}
-          name={name}
-          connection={item}
-          cache={cache}
-          active={selected && schema === name}
-          search={search}
-          treeFocus={treeFocus}
-          onActivate={() => onActivateSchema(name)}
-          onShowHomeFolder={kind => onShowHomeFolder(name, kind)}
-          onFocus={onFocus}
-          onHighlight={(tableName, kind) => { onActivateSchema(name); onHighlight(tableName, kind) }}
-          onSyncListHighlight={(tableName, kind) => { onActivateSchema(name); onSyncListHighlight(tableName, kind) }}
-          onOpen={onOpen}
-          onMenu={onMenu}
-        />
-      })}
-      {schemasBusy && !visibleSchemas.length && <p className="db-muted db-tree-hint">正在读取数据库…</p>}
-      {schemasError && <TreeRetryHint text={schemasError} onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} />}
-      {showsSchemaTree && !schemasBusy && !schemasError && !visibleSchemas.length && <p className="db-muted db-tree-hint">{sqlCatalogFilterCopy.emptyTree}</p>}
+      {sourceTree}
+      {!sourceTree && visibleRoots.map(root => <CatalogRootNode key={root.id} label={root.label} selected={selected && catalogRoot === root.id} onSelect={() => onActivateRoot(root.id)} />)}
       {!showsSchemaTree && open && catalogRoots.length > 0 && !visibleRoots.length && <p className="db-muted db-tree-hint">{catalogFilterCopy(filterNoun).emptyTree}</p>}
     </TreeBranch>
-    <div className="db-tree-conn-actions">
-      {item.live
-        ? <button type="button" className="db-icon-button" disabled={connecting || (selected && treeBusy)} aria-label={`刷新 ${item.name}`} title="刷新" onClick={() => { onPick(); if (showsSchemaTree) void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}); else onRefresh() }}><RefreshCw size={12} className={(connecting || (selected && treeBusy) || schemasBusy) ? 'db-spin' : undefined} /></button>
-        : <button type="button" className="db-icon-button" disabled={connecting} aria-label={`连接 ${item.name}`} title="连接" onClick={() => { onPick(); onConnect() }}><Plug size={12} /></button>}
-      <button type="button" className="db-icon-button" aria-label={`更多 ${item.name} 操作`} title="更多" onClick={event => { event.stopPropagation(); onPick(); onOpenOverflow({ x: event.clientX, y: event.clientY }) }}><Ellipsis size={12} /></button>
-    </div>
-    {overflow && <div className="db-dropdown db-context-menu" style={{ position: 'fixed', left: overflow.x, top: overflow.y }} role="menu" onClick={event => event.stopPropagation()}>
-      {!item.live && <button type="button" disabled={connecting} onClick={() => { onCloseOverflow(); onConnect() }}><Plug size={12} />连接</button>}
-      {canFilterChildren && <button type="button" onClick={() => { onCloseOverflow(); onFilter() }}><Settings2 size={12} />显示的{filterNoun}</button>}
-      <button type="button" onClick={() => { onCloseOverflow(); onEdit() }}><Pencil size={12} />编辑</button>
-      <button type="button" onClick={() => { onCloseOverflow(); onCopy?.() }}><Copy size={12} />复制连接</button>
-      {item.live && <button type="button" disabled={blocked} title={actionBlocked} onClick={() => { onCloseOverflow(); onDisconnect?.() }}><Power size={12} />断开</button>}
-      <button type="button" disabled={blocked} title={actionBlocked} onClick={() => { onCloseOverflow(); onDelete?.() }}><Trash2 size={12} />删除</button>
-    </div>}
-  </div>
+    {overflow && capabilities.menu && <TreeMenu anchor={overflow} label={`${item.name} 操作`} close={onCloseOverflow}>
+      {item.live && <button type="button" role="menuitem" disabled={treeBusy} title={treeBusy ? '目录正在刷新' : undefined} onClick={()=>{onCloseOverflow();onPick();onRefresh()}}><RefreshCw size={14}/>刷新</button>}
+      {item.live && onNewQuery && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onNewQuery() }}><Plus size={14}/>{newQueryLabel || '新建查询'}</button>}
+      {item.recoveryPaused && item.desiredState==='online' && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={()=>{onCloseOverflow();onRecovery?.(true)}}><RefreshCw size={14}/>恢复自动恢复</button>}
+      {!item.live && <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onConnect() }}><Plug size={14} />连接</button>}
+      {(connecting || !!item.lifecycle?.nextRetryAt) && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); cancel() }}><Power size={14} />{cancelLabel}</button>}
+      {canFilterChildren && <><TreeMenuSeparator /><button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onFilter() }}><Settings2 size={14} />显示的{filterNoun}</button></>}
+      <TreeMenuSeparator />
+      <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onEdit() }}><Pencil size={14} />编辑</button>
+      {onMove && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onMove() }}><FolderInput size={14} />移动到文件夹</button>}
+      {copyCommand && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onCopy?.(copyCommand) }}><Copy size={14} />复制导入命令</button>}
+      <TreeMenuSeparator />
+      {(item.live || item.desiredState === 'online') && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDisconnect?.() }}><Power size={14} />断开</button>}
+      <button type="button" role="menuitem" className="db-stop" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDelete?.() }}><Trash2 size={14} />删除</button>
+    </TreeMenu>}
+  </div></ConnectionPreview>
 }

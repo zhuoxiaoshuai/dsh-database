@@ -1,28 +1,12 @@
 import { emptyExecutionDocument, updateExecutionDocument, controlExecutionDocument } from '../src/shared/execution-document.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { catalogSchemaName, coerceVisibleSchemas, composeTableSelect, dedupeSqlTemplates, emptySharedQuery, isAbortError, keepResultOnFailure, preferredCatalogRoot, queryTabNeedsCloseConfirm, sanitizeConnectionWorkbench, schemaCatalogChildren, schemaNameListed, sharedQuerySurface, shouldMarkConnectionOffline, visibleCatalogChildren } from '../src/shared/workbench.ts'
+import { catalogSchemaName, coerceVisibleSchemas, composeTableSelect, isAbortError, keepResultOnFailure, legacySharedQueryDocument, preferredCatalogRoot, sanitizeConnectionWorkbench, schemaCatalogChildren, schemaNameListed, sharedQuerySurface, shouldMarkConnectionOffline, visibleCatalogChildren } from '../src/shared/workbench.ts'
+import { SQL_FIELD_MAX_LENGTH, DEFAULT_QUERY_PAGE_SIZE } from '../src/shared/limits.ts'
 import { catalogFilterCopy, sqlCatalogFilterCopy } from '../src/client/workspace/shell/catalog-filter-copy.ts'
 import { catalogStatement } from '../src/host/catalog.mjs'
 
-test('query tabs with drafts or results ask before close', () => {
-  assert.equal(queryTabNeedsCloseConfirm({ id: '1', name: '查询 1', connectionId: 'c', sql: '' }), false)
-  assert.equal(queryTabNeedsCloseConfirm({ id: '1', name: '查询 1', connectionId: 'c', sql: 'SELECT 1' }), true)
-  assert.equal(queryTabNeedsCloseConfirm({
-    id: '1', name: '查询 1', connectionId: 'c', sql: '',
-    result: { columns: ['n'], rows: [['1']], truncated: false, elapsedMs: 1 },
-  }), true)
-})
 
-test('sql templates dedupe by normalized whitespace and move to front', () => {
-  const first = dedupeSqlTemplates([], 'SELECT  1')
-  assert.deepEqual(first, ['SELECT  1'])
-  const second = dedupeSqlTemplates(first, 'select 1')
-  assert.equal(second.length, 2)
-  const again = dedupeSqlTemplates(['SELECT 1', 'SELECT 2'], '  SELECT   1  ')
-  assert.deepEqual(again, ['SELECT   1', 'SELECT 2'])
-  assert.equal(dedupeSqlTemplates(['a'], '   ').length, 1)
-})
 
 test('unknown maintenance and closed connections keep prior results', () => {
   assert.equal(keepResultOnFailure('维护超时，结果未知；连接已关闭。请重新连接并核验实际状态，不要直接重试。'), true)
@@ -39,6 +23,13 @@ test('unknown maintenance and closed connections keep prior results', () => {
   assert.equal(shouldMarkConnectionOffline('request_cancelled', 'signal is aborted without reason'), false)
   assert.equal(shouldMarkConnectionOffline(undefined, 'signal is aborted without reason'), false)
   assert.equal(isAbortError(Object.assign(new Error('signal is aborted without reason'), { name: 'AbortError' })), true)
+  // A2 拆码：三事件均不代表连接不可用，且已有结果仍可信。
+  assert.equal(shouldMarkConnectionOffline('carrier_dropped', '连接载体已断开，请重试。'), false)
+  assert.equal(shouldMarkConnectionOffline('resource_epoch', '资源已变化，已丢弃迟到结果。'), false)
+  assert.equal(shouldMarkConnectionOffline('queue_drained', '排队请求已中断，请重试。'), false)
+  assert.equal(keepResultOnFailure('连接载体已断开，请重试。', 'carrier_dropped'), true)
+  assert.equal(keepResultOnFailure('资源已变化，已丢弃迟到结果。', 'resource_epoch'), true)
+  assert.equal(keepResultOnFailure('排队请求已中断，请重试。', 'queue_drained'), true)
 })
 
 test('workbench snapshots drop result grids and cap sql drafts', () => {
@@ -60,6 +51,20 @@ test('workbench snapshots drop result grids and cap sql drafts', () => {
   assert.equal(collab.sharedQuery?.lastRun?.rowCount, 1)
   assert.equal(Object.hasOwn(collab.sharedQuery?.lastRun || {}, 'rows'), false)
   assert.equal(Object.hasOwn(collab, 'aiCollab'), false)
+})
+
+test('旧 sharedQuery 落盘形态恒为整数修订与完整 sql，两条规则的差异在产物上不可达', () => {
+  // 已核实为不可达的历史差异（见 docs/cleanup-facades.md「已核实为不可达的历史差异」）：
+  // 人工 SQL 不受插件长度策略限制（manual-sql：「human SQL bypasses parsing, size, schema and
+  // environment policy」），所以落盘保留原长；这里钉住的是修订号归一，不变量是「落盘产物
+  // 即便带着字符串数字修订也会归一为整数，且不会与 sanitizeExecutionDocument 的产物形态分叉」。
+  const legacy = sanitizeConnectionWorkbench({ sharedQuery: { sql: 'x'.repeat(SQL_FIELD_MAX_LENGTH + 100), revision: '5' } })
+  assert.equal(Number.isInteger(legacy.sharedQuery?.revision), true, '落盘产物的修订号必须是整数，字符串数字修订只在读入旧数据时归一')
+  assert.equal(legacy.sharedQuery?.revision, 5, '旧数据的字符串数字修订归一为整数后再落盘，产物上不存在字符串修订')
+  assert.equal(legacy.sharedQuery?.sql.length, SQL_FIELD_MAX_LENGTH + 100, '人工 SQL 不限长，落盘保留原长')
+  const migrated = legacySharedQueryDocument(legacy, 'mysql', 'app')
+  assert.equal(Number.isInteger(migrated?.revision), true, '迁移进执行文档的修订号仍是整数，与 sanitizeExecutionDocument 的归一一致')
+  assert.equal(migrated?.text.length, SQL_FIELD_MAX_LENGTH + 100, '迁移进执行文档的文本保留原长，仍在文档的 65536 上限内')
 })
 
 test('document edits take control and reject stale AI writes', () => {
@@ -183,13 +188,14 @@ test('schemaNameListed matches Oracle names without case', () => {
 })
 
 test('compose table data select with filter sort and page', () => {
+  // 分页步长与单次上限统一为 DEFAULT_QUERY_PAGE_SIZE（500），模板不再单独写死 100。
   assert.equal(
     composeTableSelect('mysql', 'app', 'orders', { filter: "status = 'open'", sortField: 'id', sortOrder: 'DESC', page: 2 }),
-    "SELECT * FROM `app`.`orders`\nWHERE status = 'open'\nORDER BY `id` DESC\nLIMIT 100 OFFSET 100",
+    `SELECT * FROM \`app\`.\`orders\`\nWHERE status = 'open'\nORDER BY \`id\` DESC\nLIMIT ${DEFAULT_QUERY_PAGE_SIZE} OFFSET ${DEFAULT_QUERY_PAGE_SIZE}`,
   )
   assert.equal(
     composeTableSelect('oracle', 'APP', 'ORDERS', { page: 1 }),
-    'SELECT * FROM "APP"."ORDERS"\nOFFSET 0 ROWS FETCH FIRST 100 ROWS ONLY',
+    `SELECT * FROM "APP"."ORDERS"\nOFFSET 0 ROWS FETCH FIRST ${DEFAULT_QUERY_PAGE_SIZE} ROWS ONLY`,
   )
 })
 
@@ -200,9 +206,16 @@ test('mysql schemas catalog uses SHOW DATABASES', () => {
 })
 
 test('mysql tables catalog uses SHOW FULL TABLES for one schema', () => {
-  const sql = catalogStatement('mysql', { kind: 'tables', schema: 'app' }).sql
-  assert.match(sql, /SHOW FULL TABLES FROM `app`/)
-  assert.doesNotMatch(sql, /information_schema/)
+  const { sql, params } = catalogStatement('mysql', { kind: 'tables', schema: 'app' })
+  assert.equal(sql, 'SHOW FULL TABLES FROM `app`')
+  assert.deepEqual(params, [])
+  assert.doesNotMatch(sql, /information_schema/i)
+})
+
+test('mysql tables catalog falls back to information_schema only when SHOW is unavailable', () => {
+  const { sql, params } = catalogStatement('mysql', { kind: 'tables', schema: 'app', showTables: false })
+  assert.match(sql, /information_schema\.TABLES WHERE TABLE_SCHEMA=\?/i)
+  assert.deepEqual(params, ['app'])
 })
 
 test('mysql table and index catalog use SHOW FULL COLUMNS / SHOW INDEX', () => {

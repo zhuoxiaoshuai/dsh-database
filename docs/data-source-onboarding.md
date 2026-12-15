@@ -14,7 +14,7 @@ HTTP 回包缺失、截断或无效时不能推断写入失败。新增来源需
 
 浏览器声明不是执行身份或授权证明。现有 SQL 共编接口通过 `sql-browser-request.ts` 和 `updateSharedQueryFromBrowser` 限制可写字段；内部工具仍使用可信服务调用。新增源不得由浏览器指定 ai/system 来源、结果字段或记录元信息。SQL 格式化使用当前 Host SQL 与真实方言验证，不套用到其他命令模型。
 
-客户端仅支持 `standard`，四源 Host 文本能力均为 `standard-text`。MySQL／Oracle 通过共享 SQL 客户端绑定和 createSqlTextExecution 分别接入；共编文档统一使用 ExecutionDocument，SQL Worker 和结构化维护保留专属适配。先定义本源真实连接配置、对象、可执行文本、上下文和结果，再实现差异能力。不要伪造 schema/table/database 等 SQL 字段。
+客户端使用 `standard`；仅声明文本执行能力的来源使用 Host `standard-text`。Nacos 使用资源 pages，不声明文本执行。MySQL／Oracle 通过共享 SQL 客户端绑定和 createSqlTextExecution 分别接入；共编文档统一使用 ExecutionDocument，SQL Worker 和结构化维护保留专属适配。先定义本源真实连接配置、对象、实际需要的执行能力、上下文和结果，再实现差异能力。不要伪造 schema/table/database 等 SQL 字段。
 
 共享类型目前是封闭联合类型，新增源需要显式扩展，并逐项修正类型检查指出的穷尽分支。当前 family 和 descriptor 也按既有类别声明；差异较大的新 family 必须扩展对应类型并验证，不得为了编译把新源伪装成 Kafka。测试 fixture 的类型绕过仅用于隔离验证。
 
@@ -30,8 +30,8 @@ SQL 目录生命周期可参考 `sql-catalog-operation.ts` 与 `ConnectionServic
 | 2 | `src/shared/data-sources/<source>.ts`、`registry.ts` | 名称、能力、纯函数；不导入 React、Node、驱动或 Host |
 | 3 | `src/host/data-sources/<source>/connection.mjs`、`module.ts` | 验证、指纹、保存配置规范化；必要时 sameLogin、requiresPassword、toSavedSettings |
 | 4 | `src/host/<source>-worker.mjs`、源目录 `runtime.mjs` | Worker 握手、受限 actions、请求/取消/超时/资源释放；驱动只在 Worker 路径加载 |
-| 5 | 源目录 `execution.ts` | normalizeContext、prepareText、authorize；产生 action/input、摘要和可选终态分类 |
-| 6 | 源目录 `explorer.ts`、`ai-tools.ts`、`knowledge.ts` | 对象读取、工具注册与文档投影、经验存储适配和分析 |
+| 5 | 可选源目录 `execution.ts` | 仅有文本执行时声明 normalizeContext、prepareText、authorize；其他结构化服务复用 runOperation |
+| 6 | 按需声明 `explorer.ts`、`ai-tools.ts`、`knowledge.ts` | 仅实现真实支持能力；资源页可通过专属服务读取，不提供空执行/经验接口 |
 | 7 | `src/client/data-sources/<source>.tsx` 及源目录组件 | 表单、总览、编辑器、补全、结果、历史详情；返回 standard bindings |
 | 8 | 下表静态绑定及构建 | 两端声明一致、导入闭包、Worker 完整、测试源不进发布包 |
 
@@ -65,13 +65,15 @@ Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂�
 |---|---|
 | `src/shared/data-sources/registry.ts` | 纯描述导入、描述数组、支持 ID |
 | `src/client/data-sources/registry.ts` | 客户端模块导入及绑定数组 |
-| `src/host/data-sources/modules.ts` | Host 模块导入及绑定数组 |
-| `src/host/data-sources/runtime-registry.mjs` | runtime 导入及绑定数组 |
+| `src/host/data-sources/modules.ts` | Host 模块导入及绑定数组；runtime 注册由 hostModules 派生（`getSourceRuntime`／`registeredSourceRuntimes`） |
+| `src/host/data-sources/ai-modules.ts` | SQL 方言由 Shared 已注册方言自动加入现有 SQL 工具组；有专用工具的来源登记自身工具组 |
 | `src/host/knowledge-policy-registry.ts` | 非 SQL 经验分析策略及支持 ID；SQL 专属分析仍走原适配 |
 | `scripts/build.mjs` | 新 Worker 复制；源目录 mjs 已递归复制，检查所有外部相对导入 |
 | `package.json` 与锁文件 | 精确驱动版本、Worker 文件清单、专属验收命令；不要静默改变旧命令含义 |
 
-另核对 `src/host/data-sources/registry.mjs` 的底层 Provider 语义：它承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
+另核对 `src/host/data-sources/provider-registry.mjs`（Provider 工厂与形状校验）及其两张注册表 `sql-registry.mjs`／`redis-registry.mjs` 的底层 Provider 语义：它们承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
+
+`test/source-registry-consistency.test.mjs` 以 Shared 的 ID 和家族核对各注册图。Client 和 Host 分别绑定同一个 Shared 描述和同一个 Worker runtime 声明。驱动与底层 Provider 注册仅由 Worker 装配。SQL 工具组按 Shared 方言顺序派生，Host 每组登记一次。
 
 不保证“只改两个文件”。允许修改共享类型和根部静态绑定；不允许新增源时在公共查询、AI、经验或工作台流程加入产品 ID 特判。
 
@@ -87,7 +89,7 @@ AI：真实工具身份／callId → 源参数转换为实际文本 → 发布�
 
 参考 `src/host/data-sources/kafka/` 和 `src/client/data-sources/kafka.tsx`。Kafka 仅有现有读取能力，PLAIN 可不启用 TLS，启用 TLS 必须验证证书。Redis 保持命令 ACL、默认空黑名单和环境权限；SQL 保持批量、维护确认、网格、事务及恢复。
 
-Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI 参数格式化和经验校验；`result.mjs` 限制最终结果与列表分页；`completion.ts`/`name-cache.ts` 只提供中文输入辅助和当前连接已读名称。AI 工具经标准执行链和模块 `projectLiveResult` 发布一次结果，不能再手工发布第二个完成事件。只读元数据操作使用 Kafka 专属 scope，不关闭共享 Admin；PEEK 独立 Consumer 不提交 offset。新源可参考这些边界，不应复制整套页面。
+Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI 参数格式化和经验校验；`result.mjs` 限制最终结果与列表分页；`completion.ts`/`name-cache.ts`（均位于 `src/client/kafka/`）只提供中文输入辅助和当前连接已读名称。AI 工具经标准执行链和模块 `projectLiveResult` 发布一次结果，不能再手工发布第二个完成事件。只读元数据操作使用 Kafka 专属 scope，不关闭共享 Admin；PEEK 独立 Consumer 不提交 offset。新源可参考这些边界，不应复制整套页面。
 
 ## 5. 可运行的接入验收
 
@@ -98,7 +100,8 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 | 认证／目标校验 | 未认证 401，非法上下文拒绝 |
 | 公共查询 | 真实标准挂载、ConnectionService 和 Worker，单次只产生一条记录 |
 | AI | 发布／执行，输入接管拒绝 AI，交还后执行及 execution ID |
-| 经验 | 正式存储保存不执行，试运行正常执行且单一记录 |
+| 结构化 Explorer | 使用模拟源的 native 端口，经认证入口读对象并完成 Worker 请求 |
+| 经验 | 从查询页保存，正式存储保存不执行。重新打开保存的命令并运行后产生一条记录 |
 | 页面 | 420／768／1200 宽度，浏览器无 pageerror |
 
 `test/source-module-contract.test.mjs` 只证明注册契约、缺项／重复／未知 ID 拒绝；不能代替上述闭环。新源另补自身协议、ACL、取消、超时、断线、二进制、分页及结果上限实连测试。
@@ -113,7 +116,7 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 
 ## Redis 命令作为标准执行参考（2026-10-01）
 
-Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/execution.ts`；SCAN、Key 补全／浏览／编辑及读取工具继续保留专属结构化入口，不能将它们描述为已统一。
+Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/execution.ts`。SCAN、Key 补全／浏览／编辑和命令元数据走 `HostSourceModule.native`。四个结构化 HTTP 动作绑定 Redis 目标与人工身份。Explorer 可以登记 `nativeActions`，由公共传输层路由到源端口。
 
 `PreparedTextOperation` 可以提供 `classifyInterruption(error, { aborted, dispatched })` 和 `completedResultIsDefinitive`。生命周期由 Host 提供；不能从浏览器上传可信派发状态。`runOperation` 回调的 `markDispatched()` 必须在 Worker 的 postMessage 成功后调用。未提供中断分类的模块沿用已有分类。结果事件使用实际记录终态，释放取消监听器及控制器；每次调用只有一条主记录。
 
@@ -147,8 +150,47 @@ SQL source-execute 支持 `{ text, context?: { schema?: string } }`，返回原 
 
 ## 结构化 AI 读取复用生命周期的参考
 
-Redis `read-operation.ts` 和 `ConnectionService.executeRedisReadTool()` 展示了不转换为命令文本的结构化读取适配。只允许确定的工具操作及只读 Worker 请求；参数、对象读取和分页归源实现，记录／取消／派发／终态清理由 `runOperation()` 提供。不要给同一工具再创建另一条记录或叠加配额队列。
+Redis `native.ts` 和 `read-operation.ts` 展示了结构化读取适配。现有 `ConnectionService.executeRedisReadTool()` 把实际工具身份转交 Redis 端口。源端口只接受已登记的 AI 读取操作，将控制权及版本复核交给派发前钩子，使用 AI 配额和 `runOperation()` 的单条记录。浏览器读取及 Key 修改使用人工配额。Worker 继续区分共享读取与写入中断，保留各自的取消、清理与回执规则。
 
 公共外围可选 `summarizeFailure(error, lifecycle, status)` 仅提供安全持久摘要，未提供时保留默认行为。Redis 读取固定摘要不保存原始 Key／match／结果，保留当前 SHA-256 Key 目标摘要；工具输出不增加内部终态字段。读取不发布虚构文本或编辑器结果事件。
 
 Key 补全不写记录，总览刷新不增加历史噪声。`test/redis-target.test.mjs` 用显式释放队列的 Worker 验证接管、改文、切库、代次与取消；`scripts/redis-read-ui-acceptance.mjs` 挂载实际公共工作台与工具注册，由 `test:workspace-ui` 调用。这是受控 Worker 证据；真实 Redis 普通／TLS 的取消和断线由 `test:redis` 的透明 TCP 中继另行验证。
+
+## 公共框架与资源型来源（2026-10-10）
+
+Host 模块只要求 id、runtime 和 connection；execution、explorer、knowledge、ai 按需声明。客户端只要求 id/descriptor、connection 和 workspace，tree/history 按需声明。注册器验证已声明能力，入口在缺少能力时明确拒绝。runtime.documentKind 只由有执行文档的来源声明。Nacos 是资源型 pages 的参考，不为其添加 command 文档、SQL 方言或数据库池。
+
+连接行由公共 ConnectionTreeBranch 管理。tree.render 提供来源资源子树并通过 onSelect 绑定导航；SQL 的子树与 schema/navigation/cache 控制分别位于 client/sql/connection-tree.tsx 和 catalog-controller.ts。导航状态按连接隔离，重连时在新资源请求启动前失效旧缓存。SQL TreePaneActions 仍是 SQL 内部协议，不能扩展为全局事件总线。
+
+请求使用 createRequestScope.latest(key)：同 key 替换，其他 key 可并发；invalidate 清理整个连接范围。usePagedList 显式传资源 identity，保留来源游标解释。资源页的页码接口可以直接复用 request scope，不强制转换为追加列表。ResourceList 只负责搜索/刷新/状态/分页外壳；源提供控件与数据。SearchTree 被迁移到该外壳，Redis/Kafka 与 Nacos 都实际使用它。
+
+DialogFrame 处理可访问性、关闭与遮罩；ConfirmWriteDialog/连接确认和 Nacos 预览复用它。navigation.beforeClose 覆盖按钮及程序关闭；useNavigationGuard 在连接/会话等动作边界保护脏草稿并提供 beforeunload。只注册真实未保存资源，不给已自动保存的 SQL 文本虚构 dirty 状态。编辑器复用 useEditorHost 与 textEditorExtensions，限制由调用方声明，SQL 补全仍独立。
+
+workerExchange 负责 requestId 匹配、超时、监听清理与单次结束；ConnectionService 保留来源派发、缓存、进度、事务、取消/回执策略。生产 SQL/Redis family registry 分层保留，旧合并 registry 已移除；测试聚合真实 registry。可信 AI owner 统一由 ai-tool-context 获取，Redis/Kafka 知识操作复用 knowledge-dispatch，不创建新工具编排。
+
+Nacos UI/AI → Host NacosService → 既有 Worker 通信 → ConfigurationService/NamingService → NacosHttpClient。写入预览签名无状态；写回执使用现有 operation-runtime/ExecutionStore。完整边界见 [Nacos 指南](datasource/nacos.md)。
+
+## SQL 方言扩展点（2026-12-11 起）
+
+新增一个 SQL 方言时，以下能力已经声明化；不允许为新 id 在公共流程加分支。
+
+| 扩展点 | 位置 | 约定 |
+| --- | --- | --- |
+| `identifierQuote` | `shared/data-sources/types.ts` | 取值 `` '`' \| '"' \| '[]' ``；`quoteWith` 对 `[]` 只把 `]` 加倍为 `]]` |
+| `formatterLanguage` | 同上 + `shared/sql-format.ts` | 六档 `mysql/plsql/postgresql/transactsql/mariadb/snowflake`；`FORMATTERS` 映射未登记语言直接抛错 |
+| `pageClauseNeedsOrder` | `shared/workbench.ts` | 为真时 `composeTableSelect`/`draftSelects`/`selectTable` 在无 `ORDER BY` 时补 `ORDER BY (SELECT NULL)` |
+| `ownerFromSchema` | 同上 | 为真时对象选择语句用 schema 作 owner，否则沿用 `connection.database` |
+| `alterColumn` | `host/data-sources/<id>/…` | `structureMaintenance !== false` 时必填；`ddl-plan.mjs` 不再写死 `MODIFY` |
+| `commentColumn` | 同上 | 同上；不支持独立语句的方言在 hook 内抛出明确错误 |
+| `supportsDollarQuote` | `shared/sql-lex.ts` | 为真才识别 `$$…$$` / `$tag$…$tag$`，`$1` 绑定不受影响 |
+| 目录展示语句 | `host/sql-catalog-operation.ts` | 必须在该文件登记；**不得**改走 `getSqlDataSource`，否则 `driver.mjs` 会进入 Host 主包并触发边界校验 |
+
+新增方言的检查点：
+
+1. `test/sql-provider-contract.test.mjs` 会在注册期校验 hook 齐备、`sql-rules` 覆盖、目录语句登记。
+2. `test/sql-statement-split.test.mjs` 用合成 `LexProfile` 覆盖 `[]` 与 dollar-quote；真实方言行为由既有用例锁定。
+3. 客户端仍只需一个 descriptor + `useSqlWorkspaceBindings`，不新增页面。
+
+新 family（MongoDB / HBase）目前只有调研结论，`DataSourceId` 联合仍为 7 个；实现时需同时补 Host 模块、客户端模块与 worker，不允许先加 id 再补空实现。
+
+

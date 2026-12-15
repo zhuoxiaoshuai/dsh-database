@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { saveDmlOperations, type DmlOp, type UnknownGridWrite } from '../execute-dml.ts'
+import { runDmlSubmission, saveDmlOperations, type DmlOp, type UnknownGridWrite } from '../execute-dml.ts'
 
 /** SQL grid submission owns confirmation, pending receipts and uncertainty in one place. */
 export function useGridSave() {
@@ -17,12 +17,10 @@ export function useGridSave() {
   }
   const discard = () => { saveOps.current = []; setConfirmWrite(false); return uncertainSave.current }
   const verifiedRead = () => { uncertainSave.current = false; setUnknownWrite(undefined) }
-  const submit = async (options: {
+  const submit = (options: {
     current(): boolean; execute(op: DmlOp): Promise<void>; committed(op: DmlOp): void;
     success(): void; failure(error: unknown): void
-  }) => {
-    if (inFlight.current) return
-    inFlight.current = true
+  }) => runDmlSubmission(inFlight, async () => {
     setSaving(true)
     try {
       if (uncertainSave.current) throw new Error('上次写入结果未知，不能再次提交旧草稿。')
@@ -37,7 +35,7 @@ export function useGridSave() {
         setUnknownWrite((error as { unknownWrite?: UnknownGridWrite }).unknownWrite)
       }
       options.failure(error)
-    } finally { inFlight.current = false; setConfirmWrite(false); setSaving(false) }
-  }
+    } finally { setConfirmWrite(false); setSaving(false) }
+  })
   return { saving, confirmWrite, setConfirmWrite, saveOps, uncertainSave, unknownWrite, prepare, discard, verifiedRead, submit }
 }

@@ -38,18 +38,24 @@ test('dragging the dock down only shrinks the dock', () => {
 
 test('stealing editor pixels stops at three editor lines', () => {
   assert.equal(SQL_EDITOR_MIN, 66)
+  // 分隔条 4px 线 + 1px 边框 = 5（SQL_PANE_GUTTER），可分配高度 = 514 - 5 = 509。
   const { stolen, ratio } = stealEditorPixels(0.6, 514, 400)
-  assert.equal(ratio, 66 / 500)
-  assert.ok(Math.abs(stolen - (204 - 66)) < 0.0001)
+  assert.equal(ratio, 66 / 509)
+  assert.ok(Math.abs(stolen - (213 - 66)) < 0.0001)
   assert.equal(stealEditorPixels(ratio, 514, 80).stolen, 0)
 })
 
-test('detail head keeps a compact search field on the same row', () => {
+test('detail head keeps the find entry in the action group and caps the find popover', () => {
   const css = readFileSync(new URL('../src/client/style.css', import.meta.url), 'utf8')
   const viewer = readFileSync(new URL('../src/client/cell-detail-viewer.tsx', import.meta.url), 'utf8')
-  assert.match(viewer, /db-cell-detail-head[\s\S]*db-cell-detail-search[\s\S]*db-cell-detail-actions/)
-  assert.doesNotMatch(viewer, /<\/header>\s*<input className="db-cell-detail-search"/)
-  const search = css.match(/\.db-workbench \.db-cell-detail-search\{[^}]+\}/)?.[0] || ''
-  assert.match(search, /width:11em/)
-  assert.match(search, /flex:none/)
+  // 查找入口仍是 head 动作组的最后一个按钮，查找输入框收在展开的浮层里；header 之后不再有常驻搜索框。
+  assert.match(viewer, /db-cell-detail-head[\s\S]*db-cell-detail-actions[\s\S]*aria-label="查找替换"[\s\S]*db-cell-find-popover/)
+  assert.match(viewer, /db-cell-find-popover[\s\S]{0,400}aria-label="查找内容"[\s\S]{0,600}db-cell-find-count/)
+  assert.doesNotMatch(viewer, /<\/header>\s*<input/)
+  // 宽度上限是硬约束：浮层不超过 360px、也不超出详情宽度，输入框在字段内收缩，不把视图/动作挤出视野。
+  const popover = css.match(/\.db-cell-find-popover\{[^}]+\}/)?.[0] || ''
+  assert.match(popover, /width:min\(360px,calc\(100% - 16px\)\)/)
+  const field = css.match(/\.db-cell-find-field>input\{[^}]+\}/)?.[0] || ''
+  assert.match(field, /flex:1 1 auto/)
+  assert.match(field, /min-width:0/)
 })

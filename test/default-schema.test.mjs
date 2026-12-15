@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { connectionOwnsSchema, pickDefaultSchema, takePendingSchema } from '../src/shared/workbench.ts'
+import { connectionOwnsSchema, defaultExecutionSchema, pickDefaultSchema } from '../src/shared/workbench.ts'
+
+test('text execution default never uses the Oracle Service Name as a schema', () => {
+  assert.equal(defaultExecutionSchema({ dialect: 'oracle', database: 'ORCLPDB1', settings: { username: 'system' } }), 'system')
+  assert.equal(defaultExecutionSchema({ dialect: 'oracle', database: 'ORCLPDB1' }), '')
+  assert.equal(defaultExecutionSchema({ dialect: 'mysql', database: 'app', settings: { username: 'root' } }), 'app')
+  // OceanBase Oracle 的 database 就是默认 Schema，不能照搬 Oracle 的 Service Name 语义。
+  assert.equal(defaultExecutionSchema({ dialect: 'oceanbase-oracle', database: 'APP', settings: { username: 'reader' } }), 'APP')
+  assert.equal(defaultExecutionSchema({ dialect: 'redis', database: '0' }), '')
+})
 
 test('saved workbench schema wins when still listed', () => {
   assert.equal(pickDefaultSchema({
@@ -55,25 +64,28 @@ test('Oracle ignores a saved schema that is not in the catalog list', () => {
   }), 'HR')
 })
 
-test('pending schema applies only to the connection it was picked on', () => {
-  const pending = { connectionId: 'risk', schema: 'nl_risk' }
-  assert.deepEqual(takePendingSchema(pending, 'deb'), { schema: '', rest: pending })
-  assert.deepEqual(takePendingSchema(pending, 'risk'), { schema: 'nl_risk' })
-  assert.deepEqual(takePendingSchema(undefined, 'deb'), { schema: '' })
-})
 
-test('connectionOwnsSchema rejects another connection database even when SHOW DATABASES listed it', () => {
+test('connectionOwnsSchema allows every schema in the known database list and rejects others', () => {
   const deb = { dialect: 'mysql', database: 'nl_cl_dev', databases: ['information_schema', 'nl_cl_dev', 'nl_om_dev'], settings: { username: 'npl_dev' } }
   assert.equal(connectionOwnsSchema(deb, 'nl_cl_dev'), true)
+  assert.equal(connectionOwnsSchema(deb, 'nl_om_dev'), true)
   assert.equal(connectionOwnsSchema(deb, 'information_schema'), true)
   assert.equal(connectionOwnsSchema(deb, 'nl_risk'), false)
 })
 
-test('connectionOwnsSchema with empty databases only allows login identity', () => {
-  assert.equal(connectionOwnsSchema({ dialect: 'mysql', database: 'app', databases: [] }, 'nl_risk'), false)
-  assert.equal(connectionOwnsSchema({ dialect: 'mysql', database: 'app', databases: [] }, 'app'), true)
-  assert.equal(connectionOwnsSchema({ dialect: 'oracle', database: 'ORCL', databases: [], settings: { username: 'HR' } }, 'hr'), true)
-  assert.equal(connectionOwnsSchema({ dialect: 'oracle', database: 'ORCL', databases: [], settings: { username: 'HR' } }, 'OTHER'), false)
+test('connectionOwnsSchema rejects a non-login Oracle schema when the list is known', () => {
+  // Oracle 的 database 是 Service Name 而非 schema，归属只由登录账号同名 schema 和已读回的 schema 列表决定。
+  const conn = { dialect: 'oracle', database: 'ORCL', databases: ['HR', 'APP'], settings: { username: 'HR' } }
+  assert.equal(connectionOwnsSchema(conn, 'hr'), true)
+  assert.equal(connectionOwnsSchema(conn, 'APP'), true)
+  assert.equal(connectionOwnsSchema(conn, 'OTHER'), false)
+})
+
+test('connectionOwnsSchema treats an unread schema list as unknown instead of denying', () => {
+  // 连接未指定默认库时握手只带回空列表，此时尚未读取库列表，不能据此判定“无权限”。
+  assert.equal(connectionOwnsSchema({ dialect: 'mysql', database: '', databases: [] }, 'app'), true)
+  assert.equal(connectionOwnsSchema({ dialect: 'oracle', database: '', databases: [], settings: { username: 'HR' } }, 'OTHER'), true)
+  // 已确认库列表后，未列出的库仍然拒绝（见上一条用例）。
 })
 
 test('connectionOwnsSchema always allows the login database even if SHOW DATABASES omitted it', () => {

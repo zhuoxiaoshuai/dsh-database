@@ -9,13 +9,15 @@ test('SQL split ratio reserves visible space for both panes', () => {
 })
 
 test('SQL split drag uses only the split tracks, not toolbar height', () => {
-  assert.equal(ratioAfterDrag(0.5, 250, 514), 1 - 296 / 500)
-  assert.equal(ratioAfterDrag(0.5, -250, 514), 66 / 500)
+  // 分隔条 4px 线 + 1px 边框 = 5（SQL_PANE_GUTTER），可分配高度 = 514 - 5 = 509。
+  assert.equal(ratioAfterDrag(0.5, 250, 514), 1 - 296 / 509)
+  assert.equal(ratioAfterDrag(0.5, -250, 514), 66 / 509)
 })
 
 test('SQL split rows cover expanded and collapsed states', () => {
-  assert.equal(splitGridRows(true, true, 0.6, 514), '204px 14px minmax(0,1fr)')
-  assert.equal(splitGridRows(true, false, 0.6, 514), 'minmax(0,1fr) 14px')
-  assert.equal(splitGridRows(false, true, 0.6, 514), '14px minmax(0,1fr)')
-  assert.equal(splitGridRows(true, true, 0.6, 0), '0.6fr 14px 0.4fr')
+  assert.equal(splitGridRows(true, true, 0.6, 514), '213px 5px minmax(0,1fr)')
+  // 结果收起后是 24px 整条恢复条（SQL_RESULT_RESTORE），不是 14px 拖拽缝。
+  assert.equal(splitGridRows(true, false, 0.6, 514), 'minmax(0,1fr) 24px')
+  assert.equal(splitGridRows(false, true, 0.6, 514), '5px minmax(0,1fr)')
+  assert.equal(splitGridRows(true, true, 0.6, 0), '0.6fr 5px 0.4fr')
 })

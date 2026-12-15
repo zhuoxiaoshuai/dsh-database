@@ -1,20 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { shouldRetryReadonlySelect } from '../src/host/query-pool.mjs'
+import { createReadonlyQueryPool } from '../src/host/query-pool.mjs'
+import { executeSelect } from '../src/host/query.mjs'
 
-test('shouldRetryReadonlySelect retries connection-loss and not timeout, cancel, or SQL errors', () => {
-  assert.equal(shouldRetryReadonlySelect(Object.assign(new Error('lost'), { code: 'PROTOCOL_CONNECTION_LOST' })), true)
-  assert.equal(shouldRetryReadonlySelect(new Error('ECONNRESET')), true)
-  assert.equal(shouldRetryReadonlySelect(new Error('Connection lost')), true)
-  assert.equal(shouldRetryReadonlySelect(Object.assign(new Error('PROTOCOL_SEQUENCE_TIMEOUT'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' })), false)
-  assert.equal(shouldRetryReadonlySelect(new Error('query timed out')), false)
-  assert.equal(shouldRetryReadonlySelect(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })), false)
-  assert.equal(shouldRetryReadonlySelect(Object.assign(new Error('读取已取消。'), { cancelled: true })), false)
-  assert.equal(shouldRetryReadonlySelect(new Error('lost'), { aborted: true }), false)
-  assert.equal(shouldRetryReadonlySelect(new Error('lost'), { cancelled: true }), false)
-  assert.equal(shouldRetryReadonlySelect(new Error('无权读取此库。')), false)
-  assert.equal(shouldRetryReadonlySelect(new Error('syntax error')), false)
+for (const mode of ['lost', 'timeout', 'cancel', 'database-rejection']) test(`actual SELECT never replays after ${mode}`, async () => {
+  let dispatched = 0, created = 0, destroyed = 0
+  const abort = new AbortController()
+  const pool = createReadonlyQueryPool({ size: 1,
+    create: async () => { created++; return {
+      break: async () => {},
+      execute: async () => {
+        dispatched++
+        if (mode === 'cancel') abort.abort()
+        throw Object.assign(new Error(mode), { code: mode === 'lost' ? 'NJS-500' : mode === 'database-rejection' ? 'ORA-00942' : 'ORA-12170' })
+      },
+    } }, prepare: async () => {}, reset: async () => {}, destroy: async () => { destroyed++ },
+  })
+  try {
+    await assert.rejects(executeSelect({ schema: 'HR', sql: 'SELECT V FROM T' }, { dialect: 'oracle' }, abort.signal,
+      { pool, authorized: { kind: 'select', sql: 'SELECT V FROM T' } }))
+    assert.equal(dispatched, 1, 'one business request reaches the real driver once')
+    assert.equal(created, 1)
+    assert.equal(destroyed, mode === 'database-rejection' ? 0 : 1)
+    const lease = await pool.acquire('HR')
+    await lease.release()
+    assert.equal(created, mode === 'database-rejection' ? 1 : 2, 'repair may replace a broken resource')
+    assert.equal(dispatched, 1, 'resource repair must not dispatch the original statement again')
+  } finally { await pool.close() }
 })
 
 test('Oracle select fetches rows in batches instead of one at a time', () => {

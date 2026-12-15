@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analyzeContext, buildCompletion, buildSuggestions, enumerateStatements, isInsideCommentOrLiteral, locateStatement, opensTableSlot, resolveScope, shouldOfferCompletions, suggestionMatches, suggestionScore } from '../src/client/sql/completion/engine.ts'
+import { analyzeContext, buildCompletion, enumerateStatements, isInsideCommentOrLiteral, locateCompletionStatement, locateStatement, opensTableSlot, resolveScope, shouldOfferCompletions, suggestionMatches, suggestionScore } from '../src/client/sql/completion/engine.ts'
+
+const suggestionsOf = input => buildCompletion(input).suggestions
 
 const tables = [{ name: 'user', kind: 'table' }, { name: 'order_info', kind: 'table' }, { name: 'v_user', kind: 'view' }]
 const columns = {
@@ -10,7 +12,7 @@ const columns = {
 
 test('FROM completes tables and views', () => {
   const sql = 'SELECT *\nFROM '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -22,7 +24,7 @@ test('FROM completes tables and views', () => {
 
 test('JOIN also suggests views', () => {
   const sql = 'SELECT * FROM user JOIN '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -34,7 +36,7 @@ test('JOIN also suggests views', () => {
 
 test('INSERT INTO does not suggest views', () => {
   const sql = 'INSERT INTO '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -47,7 +49,7 @@ test('INSERT INTO does not suggest views', () => {
 test('alias qualifier only returns that table columns', () => {
   const sql = 'SELECT u.\nFROM user u'
   const offset = sql.indexOf('.') + 1
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, offset),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -59,23 +61,24 @@ test('alias qualifier only returns that table columns', () => {
 
 test('unqualified SELECT uses scoped alias.column', () => {
   const sql = 'SELECT \nFROM user u\nJOIN order_info o ON o.user_id = u.id'
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, 'SELECT '.length),
     scope: resolveScope(sql),
     schema: 'biz',
     tables,
     columnsOf: name => columns[name],
   })
+  // 插入文本仍带别名前缀；label 自「防截断」改动起只显示列名，来源别名移到 detail（engine.ts columnSuggestion）。
   assert.ok(suggestions.some(item => item.insert === 'u.id'))
   assert.ok(suggestions.some(item => item.insert === 'o.order_no'))
-  assert.ok(suggestions.some(item => item.label === 'u.id'))
-  assert.ok(suggestions.some(item => item.label === 'o.id'))
+  assert.ok(suggestions.some(item => item.insert === 'u.id' && (item.detail || '').startsWith('u ·')))
+  assert.ok(suggestions.some(item => item.insert === 'o.id' && (item.detail || '').startsWith('o ·')))
   assert.ok(!suggestions.some(item => item.insert === 'id'))
 })
 
 test('should complete bare column names when the single table has no alias', () => {
   const sql = 'SELECT \nFROM user\nWHERE '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, 'SELECT '.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -89,7 +92,7 @@ test('should complete bare column names when the single table has no alias', () 
 
 test('should complete alias-prefixed columns when the single table has an alias', () => {
   const sql = 'SELECT \nFROM user u'
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, 'SELECT '.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -102,7 +105,7 @@ test('should complete alias-prefixed columns when the single table has an alias'
 
 test('AND after WHERE completes alias.column', () => {
   const sql = "SELECT * FROM hotels a WHERE id = '1' AND n"
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'XIE_CHENG',
@@ -124,7 +127,7 @@ test('partial alias.column still uses qualifier columns', () => {
   const ctx = analyzeContext(sql, offset)
   assert.equal(ctx.type, 'column')
   assert.equal(ctx.qualifier, 'u')
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: ctx,
     scope: resolveScope(sql),
     schema: 'biz',
@@ -154,7 +157,7 @@ test('qualified FROM table then space leaves the table slot', () => {
   const sql = 'SELECT * FROM biz.user '
   const ctx = analyzeContext(sql, sql.length)
   assert.equal(ctx.type, 'keyword')
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: ctx,
     scope: resolveScope(sql),
     schema: 'biz',
@@ -166,7 +169,7 @@ test('qualified FROM table then space leaves the table slot', () => {
 
 test('FROM partial token still completes tables', () => {
   const sql = 'SELECT * FROM use'
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -179,7 +182,7 @@ test('FROM partial token still completes tables', () => {
 
 test('SELECT list offers FROM keyword and table-opening keywords insert a trailing space', () => {
   const sql = 'SELECT * '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -199,7 +202,7 @@ test('SELECT list offers FROM keyword and table-opening keywords insert a traili
 
 test('INSERT and UPDATE keywords also open a table slot', () => {
   const insertSql = 'INSERT '
-  const insert = buildSuggestions({
+  const insert = suggestionsOf({
     context: analyzeContext(insertSql, insertSql.length),
     scope: resolveScope(insertSql),
     schema: 'biz',
@@ -221,7 +224,7 @@ test('multi-word keywords match on any word', () => {
 
 test('WHERE suggests IS NOT NULL', () => {
   const sql = 'SELECT * FROM user WHERE '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -263,6 +266,64 @@ test('enumerateStatements splits executable statements and keeps comment/string 
   assert.equal(ranges.filter(item => item.sql.trim()).length, 2)
 })
 
+test('statements without a semicolon do not share table scope', () => {
+  const sql = 'SELECT * FROM user\nSELECT * FROM order_info WHERE '
+  const second = locateCompletionStatement(sql, sql.length)
+  assert.doesNotMatch(second.sql, /user/)
+  assert.match(second.sql, /order_info/)
+  assert.deepEqual(resolveScope(second.sql, 'mysql', sql.length - second.start).tables.map(item => item.table), ['order_info'])
+  const firstAt = 'SELECT * FROM user'.length
+  const first = locateCompletionStatement(sql, firstAt)
+  assert.match(first.sql, /user/)
+  assert.doesNotMatch(first.sql, /order_info/)
+})
+
+test('unrelated statement tables do not pollute completion candidates', () => {
+  const sql = 'SELECT * FROM user\nSELECT * FROM order_info WHERE '
+  const found = locateCompletionStatement(sql, sql.length)
+  const offset = sql.length - found.start
+  const suggestions = suggestionsOf({
+    context: analyzeContext(found.sql, offset),
+    scope: resolveScope(found.sql, 'mysql', offset),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  })
+  assert.deepEqual(suggestions.filter(item => item.kind === 'column').map(item => item.label), ['id', 'user_id', 'order_no'])
+  assert.ok(!suggestions.some(item => item.label === 'username'))
+})
+
+test('completion statement boundary keeps INSERT...SELECT, UNION and subqueries intact', () => {
+  const insert = 'INSERT INTO user SELECT * FROM order_info\nSELECT * FROM user'
+  assert.match(locateCompletionStatement(insert, 'INSERT INTO user SELECT * FROM order_info'.length).sql, /INSERT INTO user/)
+  assert.equal(locateCompletionStatement(insert, insert.length).sql.trim(), 'SELECT * FROM user')
+
+  const union = 'SELECT * FROM user UNION SELECT * FROM order_info'
+  assert.equal(locateCompletionStatement(union, union.length).sql.trim(), union)
+  const unionAll = 'SELECT * FROM user UNION ALL SELECT * FROM order_info'
+  assert.equal(locateCompletionStatement(unionAll, unionAll.length).sql.trim(), unionAll)
+
+  const derived = 'SELECT * FROM user\nWHERE id IN (SELECT id FROM order_info)\n'
+  assert.match(locateCompletionStatement(derived, derived.length).sql, /user/)
+
+  const locked = 'SELECT * FROM user FOR UPDATE'
+  assert.equal(locateCompletionStatement(locked, locked.length).sql.trim(), locked)
+  const duplicate = 'INSERT INTO user VALUES (1) ON DUPLICATE KEY UPDATE id = 2'
+  assert.equal(locateCompletionStatement(duplicate, duplicate.length).sql.trim(), duplicate)
+
+  const withCte = 'WITH c AS (SELECT * FROM order_info) SELECT * FROM c\nSELECT * FROM user'
+  assert.match(locateCompletionStatement(withCte, withCte.length).sql, /user/)
+  assert.match(locateCompletionStatement(withCte, 'WITH c AS (SELECT * FROM order_info) SELECT * FROM c'.length).sql, /^WITH c/)
+
+  const setVar = 'SET @x = 1\nSELECT * FROM user'
+  assert.equal(locateCompletionStatement(setVar, setVar.length).sql.trim(), 'SELECT * FROM user')
+})
+
+test('semicolon-separated statements keep the existing boundary', () => {
+  const sql = 'SELECT * FROM user;\nSELECT * FROM order_info WHERE '
+  assert.equal(locateCompletionStatement(sql, sql.length).sql.trim(), 'SELECT * FROM order_info WHERE')
+})
+
 const oracleTables = [{ name: 'EMP', kind: 'table' }, { name: 'DEPT', kind: 'table' }, { name: 'V_EMP', kind: 'view' }]
 const oracleColumns = {
   EMP: [{ name: 'EMPNO', type: 'NUMBER' }, { name: 'ENAME', type: 'VARCHAR2(10)' }],
@@ -270,7 +331,7 @@ const oracleColumns = {
   V_EMP: [{ name: 'EMPNO', type: 'NUMBER' }],
 }
 function oracleSuggest(sql, offset = sql.length) {
-  return buildSuggestions({
+  return suggestionsOf({
     context: analyzeContext(sql, offset, 'oracle'),
     scope: resolveScope(sql, 'oracle'),
     schema: 'HR',
@@ -319,7 +380,7 @@ test('Oracle qualified names only load columns for the current schema', () => {
 
 test('qualified columns require the table to be in scope', () => {
   const sql = 'SELECT user.'
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -328,7 +389,7 @@ test('qualified columns require the table to be in scope', () => {
   })
   assert.deepEqual(suggestions, [])
   const other = 'SELECT user. FROM order_info'
-  assert.deepEqual(buildSuggestions({
+  assert.deepEqual(suggestionsOf({
     context: analyzeContext(other, other.indexOf('.') + 1),
     scope: resolveScope(other),
     schema: 'biz',
@@ -380,7 +441,7 @@ test('quoted identifiers still complete', () => {
 test('quoted table names stay in scope', () => {
   const sql = 'SELECT u.\nFROM `user` u'
   const offset = sql.indexOf('.') + 1
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, offset),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -402,7 +463,7 @@ test('MySQL hash comments block completion and are not aliases', () => {
   assert.equal(isInsideCommentOrLiteral(hash, hash.indexOf('#')), false)
   assert.equal(isInsideCommentOrLiteral('SELECT 1 # n', 'SELECT 1 # n'.length, 'oracle'), false)
   const sql = 'SELECT * FROM user # hidden\nWHERE '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -422,7 +483,7 @@ test('USING is not taken as a table alias', () => {
   const scope = resolveScope(sql)
   assert.equal(scope.tables.find(item => item.table === 'order_info')?.alias, undefined)
   assert.equal(scope.aliases.using, undefined)
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, 'SELECT '.length),
     scope,
     schema: 'biz',
@@ -437,7 +498,7 @@ test('comma FROM includes later tables', () => {
   const sql = 'SELECT \nFROM user, order_info o'
   const scope = resolveScope(sql)
   assert.deepEqual(scope.tables.map(item => [item.table, item.alias]), [['user', undefined], ['order_info', 'o']])
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, 'SELECT '.length),
     scope,
     schema: 'biz',
@@ -449,7 +510,7 @@ test('comma FROM includes later tables', () => {
 })
 
 function suggestAt(sql, offset = sql.length, dialect = 'mysql') {
-  return buildSuggestions({
+  return suggestionsOf({
     context: analyzeContext(sql, offset, dialect),
     scope: resolveScope(sql, dialect, offset),
     schema: dialect === 'oracle' ? 'HR' : 'biz',
@@ -576,7 +637,7 @@ test('MySQL dash-dash comments require whitespace', () => {
 
 test('no table scope means no column guessing', () => {
   const sql = 'SELECT '
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -646,7 +707,7 @@ test('derived star and CTE column lists project columns', () => {
 
 test('FROM other.table completes columns from that schema', () => {
   const sql = 'SELECT \nFROM other.user'
-  const suggestions = buildSuggestions({
+  const suggestions = suggestionsOf({
     context: analyzeContext(sql, 'SELECT '.length),
     scope: resolveScope(sql),
     schema: 'biz',
@@ -655,7 +716,7 @@ test('FROM other.table completes columns from that schema', () => {
   })
   assert.ok(suggestions.some(item => item.insert === 'remote_id'))
   const dotted = 'SELECT user.\nFROM other.user'
-  const qualified = buildSuggestions({
+  const qualified = suggestionsOf({
     context: analyzeContext(dotted, dotted.indexOf('.') + 1),
     scope: resolveScope(dotted),
     schema: 'biz',

@@ -1,4 +1,3 @@
-import React from 'react'
 import { mysqlSource } from '../../shared/data-sources/mysql.ts'
 import { mysqlConnectionForm } from '../workspace/connection/connection-form-mysql.tsx'
 import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'

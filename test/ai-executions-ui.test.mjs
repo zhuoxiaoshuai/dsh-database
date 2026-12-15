@@ -1,9 +1,8 @@
-import { emptyExecutionDocument, updateExecutionDocument, controlExecutionDocument } from '../src/shared/execution-document.ts'
+import { emptyExecutionDocument, updateExecutionDocument } from '../src/shared/execution-document.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EXECUTION_STATUS_LABELS, executionChain, executionChainNewestFirst, executionConclusion, executionLocalDayLabel, executionOutcomeSummary, executionTitle, groupExecutionsByLocalDay, inferExecutionType, isTerminalStatus } from '../src/shared/execution.ts'
 import { DATABASE_OPERATIONS } from '../src/shared/database-actions.ts'
-import { emptySharedQuery } from '../src/shared/workbench.ts'
 import { structureStatusLabel } from '../src/shared/structure-outcome.ts'
 
 test('AI execution labels and terminal states match the plugin UI contract', () => {

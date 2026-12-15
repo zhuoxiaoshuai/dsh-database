@@ -1,46 +1,65 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, existsSync } from 'node:fs'
-import { dirname, resolve, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import {readFileSync} from 'node:fs'
+import {resolve,dirname} from 'node:path'
+import {build} from 'esbuild'
+import {emitRuntime,verifyHostBoundary} from '../scripts/runtime-output-map.mjs'
+import {EXPECTED_NODE_ENGINES} from '../scripts/lib/package-policy.mjs'
+import { assertNoWorkerAssembly } from './helpers/dependency-boundaries.mjs'
 
-test('published package includes every copied host module imported at runtime', () => {
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  const build = readFileSync(new URL('../scripts/build.mjs', import.meta.url), 'utf8')
-  const shipped = path => pkg.files.some(entry => entry === path || path.startsWith(entry.replace(/\/?$/, '/')))
-  const hostCopyLoop = build.match(/for \(const file of \[([^\]]+)\]\) \{\s*await copyFile\('src\/host\/'/)
-  assert.ok(hostCopyLoop, 'build.mjs host copy loop not found')
-  const copiedHostModules = [...hostCopyLoop[1].matchAll(/'([a-z][a-z-]+\.mjs)'/g)].map(match => match[1])
-
-  for (const module of copiedHostModules) {
-    const source = readFileSync(new URL(`../src/host/${module}`, import.meta.url), 'utf8')
-    assert.ok(shipped(`lib/${module}`), `package.json omits lib/${module}`)
-    for (const match of source.matchAll(/from\s+['"]\.\/([a-z][a-z-]+\.mjs)['"]/g)) {
-      const dependency = match[1]
-      assert.ok(copiedHostModules.includes(dependency), `${module} imports ${dependency}, but build.mjs does not copy it`)
-      assert.ok(shipped(`lib/${dependency}`), `${module} imports ${dependency}, but package.json does not ship it`)
-    }
-  }
+test('runtime output mapping ships each source once with complete relative dependencies',async()=>{
+ const result=await emitRuntime(),pkg=JSON.parse(readFileSync('package.json','utf8'))
+ const files=new Set(result.outputFiles.map(file=>resolve(file.path)))
+ assert.equal(new Set(result.mapping.values()).size,result.mapping.size)
+ for(const output of result.mapping.values()){
+  assert.ok(files.has(output))
+  const file=output.slice(resolve('.') .length+1).replaceAll('\\','/')
+  assert.ok(pkg.files.some(entry=>entry===file||file.startsWith(entry.replace(/\/$/,'')+'/')),file+' omitted from package')
+ }
+ for(const [output,meta]of Object.entries(result.metafile.outputs))for(const item of meta.imports)if(item.path.startsWith('.'))assert.ok(files.has(resolve(dirname(output),item.path)),output+' -> '+item.path)
+ for(const name of ['connection','redis','kafka','nacos'])assert.ok(files.has(resolve('lib/'+name+'-worker.mjs')))
+ assert.ok(files.has(resolve('lib/shared/sql-lex.mjs')))
 })
 
-test('isolated provider tree is copied and every relative runtime import is shipped', () => {
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
-  const build = readFileSync(resolve(root, 'scripts/build.mjs'), 'utf8')
-  assert.match(build, /copyTree\('src\/host\/data-sources', 'lib\/data-sources'\)/)
-  assert.ok(pkg.files.includes('lib/data-sources'))
-  const copiedHost = new Set([...build.matchAll(/'([a-z][a-z-]+\.mjs)'/g)].map(match => match[1]))
-  const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const path = resolve(dir, entry.name)
-    return entry.isDirectory() ? walk(path) : entry.name.endsWith('.mjs') ? [path] : []
-  })
-  for (const source of walk(resolve(root, 'src/host/data-sources'))) {
-    const code = readFileSync(source, 'utf8')
-    for (const match of code.matchAll(/(?:from\s*|import\()\s*['"](\.{1,2}\/[^'"]+\.mjs)['"]/g)) {
-      const dependency = resolve(dirname(source), match[1])
-      assert.ok(existsSync(dependency), `${source} imports missing ${match[1]}`)
-      const modulePath = relative(resolve(root, 'src/host'), dependency).replaceAll('\\', '/')
-      if (!modulePath.startsWith('data-sources/')) assert.ok(copiedHost.has(modulePath), `${modulePath} is not in the host copy list`)
-    }
+test('manifest keeps the canonical patch and no DSH version gate',()=>{
+ const pkg=JSON.parse(readFileSync('package.json','utf8'))
+ assert.equal(pkg.name,'dsh-db-suite')
+ assert.equal(pkg.engines.node,EXPECTED_NODE_ENGINES)
+ assert.equal(pkg.engines.dsh,undefined)
+ assert.equal(pkg.dsh.manifestVersion,1)
+ assert.equal(pkg.dsh.bundle.patch,'./cordis.patch.yml')
+ assert.ok(pkg.files.includes('lib/**/*.js.map'))
+ assert.ok(pkg.files.includes('lib/**/*.mjs.map'))
+ assert.equal(pkg.devDependencies['@deepseek-ai/dsh-client-ui-sidebar-right'],'0.2.3-alpha.2')
+ for(const section of ['devDependencies','peerDependencies'])for(const [name,version]of Object.entries(pkg[section]))if(name.startsWith('@deepseek-ai/dsh-'))assert.doesNotMatch(version,/0\.1\./)
+ const lock=JSON.parse(readFileSync('package-lock.json','utf8'))
+ assert.equal(lock.packages[''].engines.node,EXPECTED_NODE_ENGINES)
+ for(const [path,entry]of Object.entries(lock.packages))if(path.startsWith('node_modules/@deepseek-ai/dsh-'))assert.doesNotMatch(entry.version,/^0\.1\./)
+})
+
+test('actual Host closure excludes native assembly and dynamic driver imports',async()=>{
+ const result=await build({entryPoints:['src/index.ts','src/serve.ts'],bundle:true,splitting:true,write:false,metafile:true,outdir:'lib',platform:'node',format:'esm',packages:'external',sourcemap:true,define:{__PLUGIN_VERSION__:'"test"'}})
+ verifyHostBoundary(result.metafile)
+ assertNoWorkerAssembly(result.metafile)
+ assert.ok(Object.keys(result.metafile.outputs).some(file=>file.endsWith('/index.js.map')))
+ assert.throws(()=>verifyHostBoundary({inputs:{},outputs:{x:{imports:[{path:'mysql2/promise',kind:'dynamic-import',external:true}]}}}),/driver leaked/)
+ const entries=Object.values(result.metafile.outputs).filter(value=>value.entryPoint)
+ assert.equal(entries.length,2)
+})
+
+test('Host and SQL rules gate rejects Worker transport and the built-in SQLite driver', async t => {
+  const faults = [
+    ["export * from './data-sources/nacos/http-client.mjs'", /Worker assembly leaked .*src\/host\/data-sources\/nacos\/http-client\.mjs/],
+    ["export const sqlite = import('node:sqlite')", /Worker assembly leaked .*node:sqlite/],
+  ]
+  for (const [contents, expected] of faults) {
+    await t.test(contents, async () => {
+      const { metafile } = await build({
+        bundle: true, write: false, metafile: true, platform: 'node', format: 'esm', packages: 'external',
+        stdin: { contents, resolveDir: resolve('src/host'), sourcefile: 'src/host/assembly-probe.mjs' },
+      })
+      verifyHostBoundary(metafile)
+      assert.throws(() => assertNoWorkerAssembly(metafile), expected)
+    })
   }
 })

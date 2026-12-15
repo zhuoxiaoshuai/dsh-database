@@ -1,13 +1,17 @@
 import type { CompletionSource } from '@codemirror/autocomplete'
 
 const HELP = [
+  { label: 'TOPIC_GROUPS', detail: '查找 Topic 关联消费组', help: '按当前分配和历史提交关联，按需分页；结果不完整时不能断言没有关联。示例：TOPIC_GROUPS "orders" CURSOR 100' },
   { label: 'TOPICS', detail: '搜索、分页列出账号可见的 Topic', help: 'SEARCH 按名称片段匹配，CURSOR 使用上一页返回的位置。列表变化可能重复或遗漏。示例：TOPICS SEARCH "orders" CURSOR 100' },
   { label: 'DESCRIBE', detail: '查看 Topic 分区、水位与副本', help: 'Topic 使用 JSON 双引号；点击分区可创建有界读取草稿。示例：DESCRIBE "orders"' },
   { label: 'PEEK', detail: '有界读取单个分区消息', help: '指定 Topic、分区、起点和数量；不提交消费位置。示例：PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20' },
   { label: 'PRODUCE', detail: 'SIT 发布单条文本或 Base64 消息', help: '示例：PRODUCE {"topic":"orders","key":"test-1","value":"hello"}；二进制值用 {"base64":"..."}。单条最多 64 KiB。草稿保存内容，未知结果先核对。' },
   { label: 'PRODUCE_BATCH', detail: 'SIT 限量顺序发布', help: '示例：PRODUCE_BATCH {"topic":"orders","messages":[{"value":"a"},{"value":"b"}]}。最多 10 条、合计 256 KiB；部分成功逐条显示。' },
   { label: 'TOMBSTONE', detail: 'SIT 发布压缩 Topic 墓碑', help: '示例：TOMBSTONE {"topic":"dsh-test-events","key":"k"}。需 compact 策略；清理异步发生。' },
-  { label: 'CREATE_TOPIC', detail: '创建 SIT 测试 Topic', help: '示例：CREATE_TOPIC {"topic":"dsh-test-events","partitions":1,"replicationFactor":1,"cleanupPolicy":"delete"}。' },
+  { label: 'CREATE_TOPIC', detail: 'SIT 创建 Topic', help: '示例：CREATE_TOPIC {"topic":"orders-events","partitions":1,"replicationFactor":1,"cleanupPolicy":"delete"}。分区 1～32、副本 1～3；执行前二次确认。' },
+  { label: 'CREATE_PARTITIONS', detail: 'SIT 增加 Topic 分区', help: '示例：CREATE_PARTITIONS {"topic":"orders-events","partitions":12}。partitions 是扩容后的目标总数，只能增不能减。' },
+  { label: 'CREATE_ACLS', detail: 'SIT 为 Topic 创建 ACL', help: '示例：CREATE_ACLS {"topic":"orders-events","principal":"User:app","operations":["read","write"],"permission":"allow"}。host 默认 *。' },
+  { label: 'DELETE_TOPIC', detail: 'SIT 删除 Topic', help: '示例：DELETE_TOPIC {"topic":"orders-events"}。不可恢复，且依赖 Broker 的 delete.topic.enable；执行前二次确认。' },
   { label: 'SET_GROUP_OFFSETS', detail: 'SIT 调整无成员消费组位点', help: '填写 groupId、topic、expected，及 offsets 或 timestamp/partitions；执行前比对已提交旧位置。' },
   { label: 'TOPIC_CONFIG', detail: '查看 Topic 配置', help: '示例：TOPIC_CONFIG "orders"。查看清理、保留和副本相关配置。' },
   { label: 'TIME_OFFSETS', detail: '按时间定位各分区', help: '示例：TIME_OFFSETS {"topic":"orders","timestamp":1760000000000}。时间单位毫秒。' },
@@ -24,7 +28,6 @@ const HELP = [
   { label: 'SEARCH', detail: '按名称片段筛选列表', help: '后面填写 JSON 双引号字符串；不是正则或通配符。必须放在 CURSOR 之前。示例：SEARCH "orders"' },
   { label: 'CURSOR', detail: '读取列表的下一页', help: '填写上一页的 nextCursor；每页最多 100 项。列表变化时建议从第一页刷新。示例：CURSOR 100' },
 ] as const
-export const kafkaHelp = HELP
 export type KafkaNames = { topics: readonly string[]; groups: readonly string[] }
 type Token = { from: number; to: number; text: string; quoted: boolean }
 
@@ -55,8 +58,10 @@ export function kafkaCompletionSlot(text: string, pos: number): { from: number; 
   const command = tokens[0]?.text.toUpperCase() || ''
   const previous = tokens.slice(0, index).map(item => item.text.toUpperCase())
   let names: 'topics' | 'groups' | undefined, keywords: string[] = []
-  if (index === 0) keywords = ['TOPICS', 'DESCRIBE', 'PEEK', 'GROUPS', 'GROUP', 'PRODUCE', 'PRODUCE_BATCH', 'TOMBSTONE', 'CREATE_TOPIC', 'SET_GROUP_OFFSETS', 'TOPIC_CONFIG', 'TIME_OFFSETS', 'SCAN']
-  else if (['DESCRIBE', 'PEEK', 'TOPIC_CONFIG'].includes(command) && index === 1) names = 'topics'
+  if (index === 0) keywords = ['TOPICS', 'TOPIC_GROUPS', 'DESCRIBE', 'PEEK', 'GROUPS', 'GROUP', 'PRODUCE', 'PRODUCE_BATCH', 'TOMBSTONE',
+    'CREATE_TOPIC', 'CREATE_PARTITIONS', 'CREATE_ACLS', 'DELETE_TOPIC', 'SET_GROUP_OFFSETS', 'TOPIC_CONFIG', 'TIME_OFFSETS', 'SCAN']
+  else if (['DESCRIBE', 'PEEK', 'TOPIC_CONFIG', 'TOPIC_GROUPS'].includes(command) && index === 1) names = 'topics'
+  else if (command === 'TOPIC_GROUPS' && index === 2) keywords = ['CURSOR']
   else if (command === 'GROUP' && index === 1) names = 'groups'
   else if (command === 'GROUP' && index === 2) keywords = ['TOPIC', 'TOPICS']
   else if (command === 'GROUP' && previous[2] === 'TOPIC' && index === 3) names = 'topics'

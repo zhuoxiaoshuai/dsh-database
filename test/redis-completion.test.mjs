@@ -26,7 +26,31 @@ test('Redis fixed arguments are offered while free values are only hinted', () =
   assert.match(redisParameterHint('GET '), /读取一个.*参数：写一个 Key/)
   assert.match(redisParameterHint('SET key "unfinished'), /写入或覆盖.*参数：先写 Key 和值/)
   assert.equal(redisCompletionAt('GET mykey', 9), null)
-  assert.equal(redisParameterHint('SOMENEWCOMMAND x'), undefined)
+  assert.match(redisParameterHint('SOMENEWCOMMAND x'), /未收录该命令/)
+  assert.match(redisParameterHint('MULTI'), /独立连接/)
+})
+
+test('KEYS offers glob pattern examples instead of pretending the argument is a Key name', () => {
+  const examples = redisCompletionAt('KEYS ', 5, true)
+  assert.ok(examples?.options.some(item => item.label === '*'))
+  assert.ok(examples?.options.some(item => item.label === 'user:*'))
+  assert.ok(redisCompletionAt('KEYS u', 6)?.options.some(item => item.label === 'user:*'))
+  assert.equal(redisKeySlot('KEYS user:*', 10), null)
+  assert.match(redisParameterHint('KEYS '), /用法：KEYS pattern/)
+  assert.match(redisParameterHint('KEYS '), /glob 模式/)
+})
+
+test('server command metadata extends names, usage and key slots beyond the static table', () => {
+  const metadata = { source: 'docs', commands: {
+    strlen: { name: 'STRLEN', summary: 'Get the length of the string value.', arguments: [{ name: 'key', type: 'key' }] },
+    config: { name: 'CONFIG', summary: 'A container for server configuration commands.', subcommands: { get: { name: 'CONFIG GET', arguments: [{ name: 'parameter', type: 'string' }] } } },
+  } }
+  const command = redisCompletionAt('str', 3, false, [], metadata)
+  assert.ok(command?.options.some(item => item.label === 'STRLEN'))
+  assert.ok(redisCompletionAt('CONFIG G', 8, false, [], metadata)?.options.some(item => item.label === 'GET'))
+  assert.equal(redisKeySlot('STRLEN my', 9, metadata)?.prefix, 'my')
+  assert.match(redisParameterHint('STRLEN my', metadata), /用法：STRLEN key/)
+  assert.match(redisParameterHint('STRLEN my', metadata), /Get the length/)
 })
 
 test('every listed Redis command, subcommand and fixed option has Chinese help', () => {
@@ -64,8 +88,11 @@ test('cached and remote Key completion replaces only the active argument and rou
     const encoded = encodeRedisKey(key)
     assert.equal(parseRedisCommand(`GET ${encoded}`)[1], key)
   }
-  assert.equal(encodeRedisKey('\u0000bad'), null)
+  assert.equal(encodeRedisKey('\u0000bad'), '\\x00bad')
   assert.equal(encodeRedisKey('\ufffdbad'), null)
+  // 二进制 Key 补全后必须能被命令台还原成同样的字节
+  const binary = String.fromCharCode(0xac, 0xed, 0x00, 0x05) + 'java'
+  assert.equal(parseRedisCommand(`GET ${encodeRedisKey(binary)}`)[1], binary)
   assert.equal(redisCompletionAt('GET ', 4, true, ['space key'])?.options[0].apply, '"space key"')
 })
 

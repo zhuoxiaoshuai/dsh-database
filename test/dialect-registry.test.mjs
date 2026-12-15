@@ -1,10 +1,11 @@
+import { registeredDataSources } from '../src/host/data-sources/sql-registry.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getDialect, getSqlDialect, registeredDialects } from '../src/host/dialects/registry.mjs'
+import { getDialect, getSqlDialect } from '../src/host/dialects/registry.mjs'
 
 test('dialect registry exposes stable driver and SQL contracts', () => {
-  assert.deepEqual(registeredDialects(), ['mysql', 'oracle'])
-  for (const id of registeredDialects()) {
+  assert.deepEqual(registeredDataSources(), ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql'])
+  for (const id of registeredDataSources()) {
     const adapter = getDialect(id)
     assert.equal(adapter.id, id)
     assert.equal(adapter.sql, getSqlDialect(id))

@@ -1,5 +1,6 @@
 import type { Dialect } from './workbench.ts'
 import { dialectCapabilities } from './dialect-capabilities.ts'
+import { stripLeadingComments } from './sql-text.ts'
 
 type SqlRegionKind = 'comment' | 'string' | 'quotedIdent'
 
@@ -17,9 +18,51 @@ function skipQQuote(sql: string, start: number): { index: number; skipped: boole
   return { index: sql.length, skipped: true }
 }
 
-export function skipRegion(sql: string, start: number, dialect: Dialect = 'mysql'): { index: number; kind: SqlRegionKind | null; closed: boolean } {
-  let i = start
+/**
+ * 识别 PostgreSQL dollar-quote 定界符：`$$` 或 `$tag$`（tag 不以数字开头）。
+ * 返回定界符本身；`$1` 这类位置绑定返回 null，不能被当成函数体。
+ */
+function dollarDelimiter(sql: string, start: number): string | null {
+  let i = start + 1
+  while (i < sql.length) {
+    const char = sql[i]
+    if (char === '$') return sql.slice(start, i + 1)
+    if (!/[A-Za-z0-9_]/.test(char)) return null
+    if (i === start + 1 && /[0-9]/.test(char)) return null
+    i += 1
+  }
+  return null
+}
+
+/** 词法扫描只需要这几个开关；独立出来是为了让方括号/dollar-quote 能被直接单测。 */
+export type LexProfile = {
+  doubleDashNeedsSpace: boolean
+  supportsHashComment: boolean
+  supportsQQuote: boolean
+  supportsDollarQuote?: boolean
+  identifierQuote: string
+  /** 字符串内反斜杠转义（MySQL 系）。 */
+  backslashEscapes: boolean
+}
+
+export function lexProfileOf(dialect: Dialect): LexProfile {
   const source = dialectCapabilities(dialect)
+  return {
+    doubleDashNeedsSpace: source.doubleDashNeedsSpace,
+    supportsHashComment: source.supportsHashComment,
+    supportsQQuote: source.supportsQQuote,
+    supportsDollarQuote: source.supportsDollarQuote === true,
+    identifierQuote: source.identifierQuote,
+    backslashEscapes: dialect === 'mysql',
+  }
+}
+
+export function skipRegion(sql: string, start: number, dialect: Dialect = 'mysql'): { index: number; kind: SqlRegionKind | null; closed: boolean } {
+  return scanRegion(sql, start, lexProfileOf(dialect))
+}
+
+export function scanRegion(sql: string, start: number, source: LexProfile): { index: number; kind: SqlRegionKind | null; closed: boolean } {
+  let i = start
   if (sql.startsWith('--', i)) {
     if (!source.doubleDashNeedsSpace || i + 2 >= sql.length || /\s/.test(sql[i + 2])) {
       const end = sql.indexOf('\n', i)
@@ -38,13 +81,31 @@ export function skipRegion(sql: string, start: number, dialect: Dialect = 'mysql
     const quoted = skipQQuote(sql, i)
     if (quoted.skipped) return { index: quoted.index, kind: 'string', closed: quoted.index < sql.length }
   }
+  if (source.supportsDollarQuote && sql[i] === '$') {
+    const delimiter = dollarDelimiter(sql, i)
+    if (delimiter) {
+      const end = sql.indexOf(delimiter, i + delimiter.length)
+      return end === -1
+        ? { index: sql.length, kind: 'string', closed: false }
+        : { index: end + delimiter.length, kind: 'string', closed: true }
+    }
+  }
+  if (source.identifierQuote === '[]' && sql[i] === '[') {
+    let cursor = i + 1
+    while (cursor < sql.length) {
+      if (sql[cursor] !== ']') { cursor += 1; continue }
+      if (sql[cursor + 1] === ']') { cursor += 2; continue }
+      return { index: cursor + 1, kind: 'quotedIdent', closed: true }
+    }
+    return { index: sql.length, kind: 'quotedIdent', closed: false }
+  }
   const quote = sql[i]
   if (quote === "'" || quote === '"' || quote === '`') {
     const identQuote = source.identifierQuote
     const kind: SqlRegionKind = quote === "'" || quote !== identQuote ? 'string' : 'quotedIdent'
     i += 1
     while (i < sql.length) {
-      if (kind === 'string' && sql[i] === '\\' && quote !== '`') { i += 2; continue }
+      if (source.backslashEscapes && kind === 'string' && sql[i] === '\\' && quote !== '`') { i += 2; continue }
       if (sql[i] === quote) {
         if (sql[i + 1] === quote) { i += 2; continue }
         return { index: i + 1, kind, closed: true }
@@ -95,4 +156,26 @@ export function locateStatement(sql: string, offset: number, dialect: Dialect = 
   const ranges = enumerateStatements(sql, dialect)
   const point = Math.max(0, Math.min(offset, sql.length))
   return ranges.find(range => point >= range.start && point <= range.end) || ranges.at(-1) || { start: 0, end: sql.length, sql }
+}
+
+function leadKind(sql: string): string {
+  return stripLeadingComments(sql).trim()
+}
+
+/**
+ * Split a script into the statements the Host policy authorizes.
+ *
+ * Reuses `enumerateStatements`'s dialect-aware region scan (`--` only opens a
+ * comment where the dialect requires it, `#` is dialect-specific, backslash
+ * escapes apply inside quoted regions, Oracle q-quotes), so authorization and
+ * execution see the same boundaries as dialect parsing. Comment-only segments
+ * are dropped and leading comments stay attached.
+ */
+export function splitStatements(sql: string, dialect: Dialect = 'mysql'): string[] {
+  const parts: string[] = []
+  for (const range of enumerateStatements(String(sql || ''), dialect)) {
+    const part = range.sql.trim().replace(/;\s*$/, '')
+    if (part && leadKind(part)) parts.push(part)
+  }
+  return parts
 }

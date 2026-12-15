@@ -1,3 +1,4 @@
+import { launchBrowser } from './lib/browser.mjs'
 /** Boot the installed Harness with a disposable profile, never the user's profile. */
 import { mkdir, mkdtemp, writeFile, readFile, realpath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -5,10 +6,10 @@ import { resolve, join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { installedBusiness } from './installed-business.mjs'
 import { installedRedis } from './installed-redis.mjs'
+import { installedNacos } from './installed-nacos.mjs'
 import { installedKafka } from './installed-kafka.mjs'
 import { dismissHarnessOnboarding } from './harness-onboarding.mjs'
 
@@ -42,7 +43,7 @@ const packOutput = await command(process.execPath, [npmCli, 'pack', '--json', '-
 const jsonStart = Math.max(packOutput.lastIndexOf('\n['), packOutput.startsWith('[') ? 0 : -1)
 if (jsonStart < 0) throw new Error(`npm pack did not return JSON: ${packOutput.slice(-1000)}`)
 const [packed] = JSON.parse(packOutput.slice(jsonStart).trim())
-for (const file of packed.files) assert.ok(/^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
+for (const file of packed.files) assert.ok(/^(?:lib\/data-sources\/oceanbase-oracle\/(?:licenses\/)?[a-zA-Z0-9_.-]+\.(?:jar|txt|md)|lib\/shared\/(?:[a-z-]+\/)*[a-z-]+\.mjs|docs\/[a-zA-Z0-9_./-]+\.md|dsh-database\.cmd|lib\/(?:launch|serve|runtime-[a-zA-Z0-9_-]+)\.js|lib\/client\.js\.map|lib\/preview\/[a-zA-Z0-9_./-]+)$/.test(file.path) || /^(package\.json|README(?:\.zh)?\.md|LICENSE|cordis\.patch\.yml|icon\.svg|locale\/[a-z-]+\.json|lib\/(index\.js|client\.js|[a-z-]+\.mjs|dialects\/[a-z-]+\.mjs|shared\/[a-z-]+\.mjs|data-sources\/(?:[a-z-]+\/)*[a-z-]+\.mjs))$/.test(file.path), `Unexpected release file: ${file.path}`)
 const tarball = join(run, packed.filename)
 await mkdir(profile, { recursive: true })
 // Thin mode uses pure JS; explicitly decline the driver's optional native installation check.
@@ -52,11 +53,11 @@ if (process.env.DSH_TEST_ALLOW_VERSION) {
   await command(node, [cli, 'plugin', '--profile', 'web', 'allow-version', `${packed.name}@${packed.version}`, '--dsh-version', process.env.DSH_TEST_ALLOW_VERSION, '--accept-risk'], work, { ...process.env, DSH_HOME: run, DSH_TELEMETRY_DISABLED: '1' })
 }
 await writeFile(join(run, 'install.log'), await command(node, [cli, 'plugin', '--profile', 'web', 'add', tarball], work, { ...process.env, DSH_HOME: run, DSH_TELEMETRY_DISABLED: '1' }))
-const installedPath = await realpath(join(profile, 'node_modules/dsh-database'))
+const installedPath = await realpath(join(profile, 'node_modules/dsh-db-suite'))
 assert.ok(installedPath.startsWith(profile), 'Plugin must resolve inside the installed profile, never the source checkout')
 const timestamp = new Date().toISOString()
 await writeFile(join(run, 'storages/workspace.json'), JSON.stringify({ unit: { name: 'workspace', version: 2 }, global: { initialized: true, workspaceIds: ['database-acceptance'], archivedSessionIds: [] }, tables: { workspaces: { 'database-acceptance': { path: work, title: 'Database M0 验证', sessionIds: [], createdAt: timestamp, updatedAt: timestamp } } } }))
-assert.ok(JSON.parse(await readFile(join(profile, 'package.json'), 'utf8')).dsh.profile.bundles.includes('dsh-database'), 'CLI must register the plugin bundle')
+assert.ok(JSON.parse(await readFile(join(profile, 'package.json'), 'utf8')).dsh.profile.bundles.includes('dsh-db-suite'), 'CLI must register the plugin bundle')
 const reservation = createServer(); await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve)); const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve))
 const child = spawn(node, [...runtimeArguments, cli, 'web', '--no-open', '--host', '127.0.0.1', '--port', String(port)], { cwd: work, windowsHide: true, env: { ...process.env, ...runtimeEnvironment, DSH_HOME: run, DSH_TELEMETRY_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
 let log = '', failure, browser, page, stage = 'boot host'
@@ -80,7 +81,7 @@ try {
   const unauthorized = await fetch(`${origin}/plugins/database/status?conversationId=unknown`)
   assert.equal(unauthorized.status, 401)
   report.checks.push('Uncredentialed plugin HTTP request rejected by real host authentication')
-  browser = await chromium.launch({ channel: process.env.DSH_TEST_BROWSER || 'chrome', headless: true })
+  browser = await launchBrowser({  headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 980 } })
   page = await context.newPage()
   page.on('pageerror', error => pageErrors.push(error.message))
@@ -152,6 +153,7 @@ try {
   }
   if (process.env.DSH_TEST_REDIS === '1') report.checks.push(await installedRedis(page, sessionId))
   if (process.env.DSH_TEST_KAFKA === '1') report.checks.push(await installedKafka(page, sessionId))
+  if (process.env.DSH_TEST_NACOS === '1') report.checks.push(await installedNacos(page, sessionId, run))
   assert.deepEqual(pageErrors, [])
   assert.deepEqual(serverErrors, [])
   report.checks.push('No browser page errors')

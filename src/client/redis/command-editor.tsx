@@ -1,28 +1,30 @@
+import {duplicateSelectionOrLine, insertFlushNewline, textEditorExtensions} from '../workspace/parts/controls/text-editor-extensions.ts'
 import React, { useEffect, useRef } from 'react'
-import { EditorState } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { closeCompletion, completionStatus, startCompletion, type CompletionSource } from '@codemirror/autocomplete'
 import { createCompletionInteraction } from '../completion/interaction.ts'
-import { hasUserTextChange, useEditorHost } from '../workspace/source/editor-host.ts'
+import { hasUserTextChange, useEditorHost } from '../workspace/parts/hooks/editor-host.ts'
 import { createRedisCompletionSource, redisKeySlot, redisRemoteKeyCompletion } from './completion.ts'
+import type { RedisCommandMetadata } from './completion.ts'
 import type { RedisKeySuggestResult } from '../../shared/redis-result.ts'
 
 export function RedisCommandEditor(props: {
+  disabled?: boolean
   value: string
   onChange(value: string): void
   onCursorChange(pos: number): void
   onRun(command: string): void
   keys?: readonly string[]
   identity?: string
+  metadata?: RedisCommandMetadata
   suggestKeys?(prefix: string, signal: AbortSignal): Promise<RedisKeySuggestResult>
   onKeySuggestionStatus?(status: 'loading' | 'partial' | 'complete' | 'failed'): void
 }): React.ReactElement {
   const pending = useRef(new Set<AbortController>())
-  const { root, view, current } = useEditorHost(props, current => {
+  const { root, view } = useEditorHost(props, current => {
     const remoteSource: CompletionSource = async context => {
       const live = current.current
-      const slot = redisKeySlot(context.state.doc.toString(), context.pos)
+      const slot = redisKeySlot(context.state.doc.toString(), context.pos, current.current.metadata)
       if (!slot || !live.suggestKeys || Array.from(slot.prefix).length < 2 || new TextEncoder().encode(slot.prefix).length > 128) return null
       const cached = (live.keys || []).filter(key => key.startsWith(slot.prefix))
       if (cached.length >= 30) return null
@@ -46,14 +48,11 @@ export function RedisCommandEditor(props: {
         return null
       } finally { pending.current.delete(controller) }
     }
-    const interaction = createCompletionInteraction([createRedisCompletionSource(() => current.current.keys || []), remoteSource])
+    const interaction = createCompletionInteraction([createRedisCompletionSource(() => current.current.keys || [], () => current.current.metadata), remoteSource])
     return { extensions: [
-        history(), EditorView.lineWrapping, EditorState.changeFilter.of(transaction => transaction.newDoc.length <= 65536), ...interaction.extensions,
-        keymap.of([
-          { key: 'Mod-Enter', run: editor => { current.current.onRun(editor.state.doc.toString()); return true } },
-          ...defaultKeymap, ...historyKeymap,
-        ]),
-        EditorView.contentAttributes.of({ 'aria-label': 'Redis 命令', 'spellcheck': 'false' }),
+        // 与 SQL 编辑器一致：Ctrl+D 复制选区/整行，回车顶格换行。
+        keymap.of([{key:'Mod-d',run:duplicateSelectionOrLine},{key:'Enter',run:insertFlushNewline}]),
+        ...textEditorExtensions('Redis 命令',65536,text=>current.current.onRun(text)), ...interaction.extensions,
         EditorView.updateListener.of(update => {
           if (hasUserTextChange(update)) current.current.onChange(update.state.doc.toString())
           if (update.docChanged || update.selectionSet) current.current.onCursorChange(update.state.selection.main.head)
@@ -69,8 +68,12 @@ export function RedisCommandEditor(props: {
 
   useEffect(() => {
     const instance = view.current
-    if (instance?.hasFocus && completionStatus(instance.state) && redisKeySlot(instance.state.doc.toString(), instance.state.selection.main.head)) startCompletion(instance)
+    if (instance?.hasFocus && completionStatus(instance.state) && redisKeySlot(instance.state.doc.toString(), instance.state.selection.main.head, props.metadata)) startCompletion(instance)
   }, [props.keys])
+  useEffect(() => {
+    const instance = view.current
+    if (instance?.hasFocus && completionStatus(instance.state)) startCompletion(instance)
+  }, [props.metadata])
 
   return <div className="db-command-editor" ref={root} />
 }

@@ -1,38 +1,61 @@
-import React, { Children, useState } from 'react'
-import { RefreshCw, Search, X } from 'lucide-react'
+import {SearchField} from '../parts/controls/search-field.tsx'
+import {IconButton} from '../parts/controls/button.tsx'
+import type {ResourceAction} from '../parts/controls/resource-actions.tsx'
+import {DrawerBackdrop} from '../parts/layout/drawer-chrome.tsx'
+import {ResourceList} from '../parts/layout/resource-list.tsx'
+import React, { Children, useEffect, useId, useRef, useState } from 'react'
+import { Plus, RefreshCw, X } from 'lucide-react'
 import { PaneGutter } from '../shell/pane-gutter.tsx'
 import { TreeBranch } from './tree-branch.tsx'
+import { useDrawerFocus } from '../parts/overlay/use-drawer-focus.ts'
+import { usePanelSize } from '../parts/hooks/use-panel-size.ts'
+import { useTruncatedTitles } from './use-truncated-titles.ts'
 
 /** Searchable tree plus the detail pane. The tree does not know which data source it is showing. */
-export function SearchTreeSplit({ open, onOpenChange, openLabel, toggle, tree, title, actions, detail }: {
+export function SearchTreeSplit({ open, onOpenChange, openLabel, toggle, tree, available=true, detail }: {
   open: boolean
   onOpenChange(open: boolean): void
   openLabel: string
   toggle: React.ReactNode
   tree: React.ReactNode
-  title?: React.ReactNode
-  actions?: React.ReactNode
+  available?: boolean
   detail: React.ReactNode
 }): React.ReactElement {
-  return <div className={`db-search-tree-split${open ? ' is-open' : ''}`}>
-    {open && <button type="button" className="db-search-tree-backdrop" aria-label={openLabel.replace('打开', '关闭')} onClick={() => onOpenChange(false)} />}
-    {tree}
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const {width}=usePanelSize(root)
+  const [collapsed,setCollapsed]=useState(!available)
+  const userToggled=useRef(false)
+  // Initial offline chrome may collapse automatically. Readiness must reveal it,
+  // while a deliberate user choice survives later health transitions.
+  useEffect(()=>{if(available&&!userToggled.current)setCollapsed(false)},[available])
+  useDrawerFocus(open && width>0 && width<640,panel,trigger,()=>onOpenChange(false))
+  const wasOpen = useRef(false)
+  const drawerId = useId()
+  useEffect(() => {
+    if (open) root.current?.querySelector<HTMLInputElement>('.db-search-tree input')?.focus()
+    else if (wasOpen.current) trigger.current?.focus()
+    wasOpen.current = open
+  }, [open])
+  return <div ref={root} className={`db-search-tree-split${open ? ' is-open' : ''}${collapsed ? ' is-desktop-collapsed' : ''}`} onKeyDown={event => { if (open && event.key === 'Escape') { event.preventDefault(); onOpenChange(false) } }}>
+    {open && <DrawerBackdrop className="db-search-tree-backdrop" label={openLabel.replace('打开','关闭')} close={()=>onOpenChange(false)}/>}
+    <button type="button" className="db-object-list-toggle db-text-button" aria-label={collapsed?openLabel:openLabel.replace('打开','收起')} aria-expanded={!collapsed} onClick={()=>{userToggled.current=true;setCollapsed(!collapsed)}}>{collapsed?'展开列表':'收起列表'}</button>
+    <div ref={panel} tabIndex={-1} className="db-search-tree-slot" id={drawerId}>{tree}</div>
     <div className="db-search-tree-detail">
-      <button type="button" className="db-search-tree-toggle db-btn" aria-label={openLabel} onClick={() => onOpenChange(true)}>{toggle}</button>
-      {(title != null || actions != null) && <div className="db-object-head">
-        {title != null && <strong>{title}</strong>}
-        {actions}
-      </div>}
+      <button ref={trigger} type="button" className="db-search-tree-toggle db-btn" aria-label={openLabel} aria-expanded={open} aria-controls={drawerId} onClick={() => onOpenChange(true)}>{toggle}</button>
       {detail}
     </div>
   </div>
 }
 
-export function SearchTree({ label, title, action, search, searchPlaceholder, resetSearchValue = '', refreshLabel = '刷新', onSearch, onSubmitSearch, onRefresh, busy, disabled,
+export function SearchTree({ label, title, onClose, closeLabel='关闭列表', createAction, search, searchPlaceholder, resetSearchValue = '', refreshLabel = '刷新', onSearch, onSubmitSearch, onRefresh, busy, disabled,
   error, empty, children, footer, width, onResize }: {
   label: string
   title: React.ReactNode
-  action?: React.ReactNode
+  onClose?():void
+  closeLabel?:string
+  createAction?:ResourceAction
   search: string
   searchPlaceholder?: string
   resetSearchValue?: string
@@ -49,29 +72,34 @@ export function SearchTree({ label, title, action, search, searchPlaceholder, re
   width?: number
   onResize?: React.PointerEventHandler<HTMLDivElement>
 }): React.ReactElement {
-  return <div className="db-search-tree" aria-label={label} style={width === undefined ? undefined : { '--db-search-tree-width': `${width}px` } as React.CSSProperties}>
-    <div className="db-search-tree-head"><span>{title}</span>{action}</div>
+  const bodyRef = useRef<HTMLDivElement>(null)
+  useTruncatedTitles(bodyRef)
+  return <ResourceList title={label} className="db-search-tree" style={width === undefined ? undefined : { '--db-search-tree-width': `${width}px` } as React.CSSProperties}
+    header={<>
     <div className="db-sidebar-toolbar">
-      <div className="db-catalog-search"><Search size={15} /><input aria-label={label} placeholder={searchPlaceholder} value={search} onChange={event => onSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') onSubmitSearch() }} />{search && search !== resetSearchValue && <button className="db-icon-button" type="button" aria-label="重置匹配" onClick={() => onSearch(resetSearchValue)}><X size={12} /></button>}</div>
+      <SearchField label={label} title={typeof title==='string'?title:undefined} placeholder={searchPlaceholder||label} value={search} onChange={onSearch} onSubmit={onSubmitSearch} resetValue={resetSearchValue} clearLabel="重置匹配"/>
       <button className="db-icon-button" type="button" aria-label={refreshLabel} disabled={busy || disabled} onClick={onRefresh}><RefreshCw size={14} className={busy ? 'db-spin' : undefined} /></button>
+      {createAction&&createAction.visible!==false&&<IconButton label={createAction.label} disabled={createAction.disabled||!!createAction.disabledReason||createAction.busy} title={createAction.disabledReason||createAction.label} onClick={createAction.onClick}>{createAction.icon||<Plus size={14}/>}</IconButton>}
+      {onClose&&<IconButton className="db-search-tree-close" label={closeLabel} onClick={onClose}><X size={13}/></IconButton>}
     </div>
-    <div className="db-search-tree-body db-conn-tree" aria-busy={busy || undefined}>
-      {error && <p className="db-error" role="alert">{error}</p>}
-      {Children.count(children) ? children : empty}
-    </div>
-    {footer && <div className="db-search-tree-foot">{footer}</div>}
-    {onResize && <PaneGutter axis="x" onResize={onResize} />}
-  </div>
+</>} bodyClassName="db-search-tree-body db-conn-tree" bodyRef={bodyRef} error={error} loading={busy} loadingContent={null}
+    empty={!Children.count(children)} emptyContent={empty} paging={footer} pagingClassName="db-search-tree-foot"
+    extra={onResize && <PaneGutter axis="x" onResize={onResize} />}>
+    {Children.count(children) ? children : busy ? empty : null}
+  </ResourceList>
 }
 
 /** Connection-tree row inside a search shell. `depth` is kept for callers; indent comes from nested branches. */
-export function SearchTreeNode({ text, title, depth = 0, selected = false, count, icon, onSelect, folder = false, defaultOpen = false, onOpen, children }: {
+export function SearchTreeNode({ text, title, depth = 0, selected = false, icon, trailing, subline, onSelect, folder = false, defaultOpen = false, onOpen, children }: {
   text: string
   title?: string
   depth?: number
   selected?: boolean
-  count?: number
   icon?: React.ReactNode
+  /** 行内附加内容（如状态徽章），渲染在名称之后 */
+  trailing?: React.ReactNode
+  /** 第二行内容（如状态与积压徽章），与名称同在一个行框内换行显示 */
+  subline?: React.ReactNode
   onSelect?(): void
   folder?: boolean
   defaultOpen?: boolean
@@ -93,9 +121,10 @@ export function SearchTreeNode({ text, title, depth = 0, selected = false, count
     onToggle={toggle}
     onSelect={() => onSelect?.()}
     row={<>
-      {icon}
-      <button type="button" className="db-tree-label" title={title ?? text} onClick={event => { event.stopPropagation(); onSelect?.() }}>{text}</button>
-      {count === undefined ? null : <small className="db-search-tree-count">{count}</small>}
+      <span className="db-tree-mark">{icon}</span>
+      <button type="button" className="db-tree-label" data-title={title ?? text} onClick={event => { event.stopPropagation(); onSelect?.() }}>{text}</button>
+      {trailing}
+      {subline != null && <span className="db-tree-subline">{subline}</span>}
     </>}
   >
     {folder ? children : undefined}

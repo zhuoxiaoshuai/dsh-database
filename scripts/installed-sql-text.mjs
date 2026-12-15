@@ -14,23 +14,22 @@ export async function installedSqlText({ api, input, originalConnection, schema 
         : { sql, schema, limit: 7, lane: 'manual', authorized: { kind: 'write' } } })
       const note = async () => { const response = await call('query', 'SELECT note FROM text_flow WHERE id=1'); assert.equal(response.status, 200, response.body.error); return response.body.rows[0][0] }
       for (const action of ['query', 'manual-query', 'source-execute']) {
-        const count = (await items()).length, before = await note(), marker = `${environment}_${action}`
-        const allowed = true
+        const count = (await items()).length, marker = `${environment}_${action}`
         const updated = await call(action, `UPDATE text_flow SET note='${marker}' WHERE id=1`)
-        assert.equal(updated.status, allowed ? 200 : 400, updated.body.error)
-        if (allowed) { assert.equal(updated.body.affectedRows, 1); assert.equal(updated.body.executionId, undefined); assert.equal(updated.body.executionStatus, undefined) }
-        assert.equal(await note(), allowed ? marker : before)
+        assert.equal(updated.status, 200, updated.body.error)
+        assert.equal(updated.body.affectedRows, 1); assert.equal(updated.body.executionId, undefined); assert.equal(updated.body.executionStatus, undefined)
+        assert.equal(await note(), marker)
         const partial = `part_${marker}`
         const batch = await call(action, `UPDATE text_flow SET note='${partial}' WHERE id=1; DROP TABLE text_flow`)
         assert.equal(batch.status, 400)
-        assert.equal(await note(), allowed ? marker : before, 'whole-batch authorization must prevent an earlier write when a later statement is invalid')
+        assert.equal(await note(), marker, 'whole-batch authorization must prevent an earlier write when a later statement is invalid')
         assert.equal((await items()).length, count, 'ordinary and standard manual text must create no records')
       }
       const sql = `UPDATE text_flow SET note='shared_${environment}' WHERE id=1`
       const fresh = await api({ action: 'execution-document-get', ...target })
       const edited = await api({ action: 'execution-document-update', ...target, text: sql, context: { schema }, revision: fresh.body.document.revision })
       assert.equal(edited.status, 200)
-      const previous = new Set((await items()).map(item => item.executionId)), before = await note()
+      const previous = new Set((await items()).map(item => item.executionId))
       const executed = await api({ action: 'execution-document-run', ...target, revision: edited.body.document.revision })
       assert.equal(executed.status, 200, executed.body.error)
       assert.equal(await note(), `shared_${environment}`)

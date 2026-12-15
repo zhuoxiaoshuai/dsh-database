@@ -2,11 +2,12 @@ import type { ExecutionStore } from './execution-store.ts'
 import { nativeErrorText } from './connect-error.mjs'
 import type { ExecutionType, DocumentExecutionIdentity } from '../shared/execution.ts'
 import type { Result } from '../shared/workbench.ts'
+import type { ExecutionResultEnvelope } from '../shared/execution-result.ts'
 
 export type OperationStatus = 'succeeded' | 'failed' | 'cancelled' | 'unknown'
 export type OperationLifecycle = { aborted: boolean; dispatched: boolean }
 export type OperationMetadata = {
-  operation: string; title: string; initiator: 'user' | 'ai'; callId?: string; queryRevision?: number
+  operation: string; title: string; initiator: 'user' | 'ai'; taskId?: string; callId?: string; queryRevision?: number
   rootCallId?: string; type?: ExecutionType; historyVisible?: boolean
   schema?: string; tables?: string[]; sql?: string; executedSql?: string; draft?: Record<string, unknown>
   documentText?: string
@@ -16,7 +17,8 @@ export type OperationMetadata = {
 }
 export type OperationContext = { executionId?: string; markChecked(): void }
 export interface OperationBinding {
-  owner: string
+  /** 只有 AI 执行携带会话归属；工作台人工执行没有。 */
+  owner?: string
   connectionId: string
   generation: string
   connectionName: string
@@ -24,11 +26,13 @@ export interface OperationBinding {
   environment: string
 }
 export interface OperationOptions<T> {
+  onCreated?(executionId: string): void
   classifyInterruption?(error: unknown, lifecycle: OperationLifecycle): OperationStatus
   completedResultIsDefinitive?: boolean
   summarizeFailure?(error: unknown, lifecycle: OperationLifecycle, status: OperationStatus): string
   deferCheckPassed?: boolean
-  projectCompletion?(result: T): { message?: string; result?: Result; conclusion?: string }
+  projectCompletion?(result: T, status: OperationStatus): { message?: string; result?: Result; conclusion?: string; resultEnvelope?: ExecutionResultEnvelope }
+  recoverPartialResult?(error: unknown): T | undefined
   onFinished?(executionId: string | undefined, status: OperationStatus, result?: T, message?: string): void
 }
 
@@ -93,7 +97,7 @@ async function runLifecycle<T extends object>(executions: ExecutionStore | undef
   }
   const lifecycle = () => ({ aborted: controller.signal.aborted, dispatched })
   const isTerminal = () => {
-    const status = record && executions?.get?.(binding.owner, record.executionId)?.status
+    const status = record && executions?.get?.(record.executionId)?.status
     return !!status && ['succeeded', 'failed', 'cancelled', 'unknown'].includes(status)
   }
   const markChecked = () => {
@@ -115,19 +119,20 @@ async function runLifecycle<T extends object>(executions: ExecutionStore | undef
     if (record && !isTerminal()) executions?.annotate(record.executionId, { sql: patch.sql, draft: patch.draft })
   }
   const actualStatus = (proposed: OperationStatus): OperationStatus => {
-    const status = record && executions?.get?.(binding.owner, record.executionId)?.status
+    const status = record && executions?.get?.(record.executionId)?.status
     return status && ['succeeded', 'failed', 'cancelled', 'unknown'].includes(status) ? status as OperationStatus : proposed
   }
   try {
     record = executions?.create({ conversationId: binding.owner, connectionId: binding.connectionId, generation: binding.generation,
       connectionName: binding.connectionName, dialect: binding.sourceId, environment: binding.environment,
-      operation: metadata.operation, title: metadata.title, initiator: metadata.initiator, callId: metadata.callId, rootCallId: metadata.rootCallId,
+      operation: metadata.operation, title: metadata.title, initiator: metadata.initiator, taskId: metadata.taskId, callId: metadata.callId, rootCallId: metadata.rootCallId,
       queryRevision: metadata.queryRevision, historyVisible: metadata.historyVisible ?? true, type: metadata.type || 'query',
       documentText: metadata.documentText, context: metadata.context, identity: metadata.identity,
       schema: metadata.schema, tables: metadata.tables, sql: metadata.sql, executedSql: metadata.executedSql,
       draft: metadata.draft, reason: metadata.reason, conclusion: metadata.conclusion })
     if (record) {
       executions?.attachAbort(record.executionId, controller)
+      options.onCreated?.(record.executionId)
       if (!options.deferCheckPassed) markChecked()
       executions?.transition(record.executionId, 'checking')
     }
@@ -136,26 +141,29 @@ async function runLifecycle<T extends object>(executions: ExecutionStore | undef
     const proposed = controller.signal.aborted && !options.completedResultIsDefinitive
       ? options.classifyInterruption?.(undefined, lifecycle()) || 'cancelled'
       : classifyResult?.(result) || 'succeeded'
-    const completion = options.projectCompletion?.(result)
+    const completion = options.projectCompletion?.(result, proposed)
     if (record) {
-      if (completion) executions?.complete(record.executionId, proposed, completion.message, completion.result, completion.conclusion)
+      if (completion) executions?.complete(record.executionId, proposed, completion.message, completion.result, completion.conclusion, completion.resultEnvelope)
       else executions?.complete(record.executionId, proposed, summarize(result))
     }
     const executionStatus = actualStatus(proposed)
-    const actualMessage = record && executions?.get?.(binding.owner, record.executionId)?.message
+    const actualMessage = record && executions?.get?.(record.executionId)?.message
     publishFinished(executionStatus, result, actualMessage || completion?.message)
     return { ...result, ...(record ? { executionId: record.executionId } : {}), executionStatus }
   } catch (error) {
     const failure = options.projectFailure?.(error, lifecycle())
     const proposed = failure?.status || options.classifyInterruption?.(error, lifecycle()) || (controller.signal.aborted ? 'cancelled' : 'failed')
+    const native = nativeErrorText(error, '')
     const message = failure?.message ?? options.summarizeFailure?.(error, lifecycle(), actualStatus(proposed))
-      ?? (proposed === 'unknown' ? '操作结果未知，请核验。' : nativeErrorText(error, '操作失败。'))
+      ?? (proposed === 'unknown' ? (native ? `${native} 操作结果未知，请核验。` : '操作结果未知，请核验。') : native || '操作失败。')
     if (record && failure?.event && !isTerminal()) executions?.event(record.executionId, failure.event, message)
     const receipt = error as { steps?: Result['steps']; batch?: Result[] } | undefined
-    const partial = Array.isArray(receipt?.steps) ? { columns: [], rows: [], truncated: false, elapsedMs: 0, message, steps: receipt.steps, batch: receipt.batch } : undefined
-    if (record) executions?.complete(record.executionId, proposed, message, partial)
-    const actualMessage = record && executions?.get?.(binding.owner, record.executionId)?.message
-    publishFinished(actualStatus(proposed), undefined, actualMessage || message)
+    const partial = Array.isArray(receipt?.steps) || Array.isArray(receipt?.batch) ? { columns: [], rows: [], truncated: false, elapsedMs: 0, message, steps: receipt?.steps, batch: receipt?.batch } : undefined
+    const sourcePartial = options.recoverPartialResult?.(error)
+    const completion = sourcePartial && options.projectCompletion?.(sourcePartial, actualStatus(proposed))
+    if (record) executions?.complete(record.executionId, proposed, message, partial || completion?.result, completion?.conclusion, completion?.resultEnvelope)
+    const actualMessage = record && executions?.get?.(record.executionId)?.message
+    publishFinished(actualStatus(proposed), sourcePartial, actualMessage || message)
     const rejected = failure?.error ?? error
     if (!dispatched && rejected && typeof rejected === 'object') Object.assign(rejected, { effect: (rejected as {effect?: string}).effect || 'none', phase: (rejected as {phase?: string}).phase || 'check' })
     if (rejected && typeof rejected === 'object') Object.assign(rejected, { executionId: record?.executionId, executionStatus: actualStatus(proposed) })

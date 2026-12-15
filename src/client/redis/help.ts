@@ -23,6 +23,7 @@ export const REDIS_HELP: Record<string, RedisCommandHelp> = {
   HSET: { summary: '设置 Hash 中的一个或多个字段。', parameters: '先写 Hash Key，再按“字段 值”成对输入。', result: '返回本次新增的字段数量。', example: 'HSET user:1 name Alice' },
   INCR: { summary: '将 Key 保存的整数加一。', parameters: '写一个 Key；值需要是可解析的整数。', result: '返回增加后的整数。', example: 'INCR counter' },
   INFO: { summary: '读取 Redis 服务器运行信息。', parameters: '可选写一个信息分类，例如 MEMORY 或 STATS。', result: '返回所选分类的服务器状态文本。', example: 'INFO MEMORY' },
+  KEYS: { summary: '按模式查找当前 DB 的所有 Key。', parameters: '写一个 glob 模式，例如 user:*；KEYS 会遍历整个 DB，Key 很多时可能阻塞 Redis，批量浏览优先使用 SCAN。', result: '返回匹配的 Key 列表；数据量大时结果可能被工作台截断。', example: 'KEYS user:*' },
   LPOP: { summary: '从 List 左侧取出并删除元素。', parameters: '写 List Key；可选写取出数量。', result: '返回取出的元素，空 List 返回空值。', example: 'LPOP jobs' },
   LPUSH: { summary: '从 List 左侧插入一个或多个元素。', parameters: '先写 List Key，再写元素；多个元素会依次从左侧插入。', result: '返回插入后的 List 长度。', example: 'LPUSH jobs task-1' },
   LRANGE: { summary: '读取 List 中指定下标范围的元素。', parameters: '写 List Key、起始下标和结束下标；-1 表示最后一个元素。', result: '返回范围内的元素。', example: 'LRANGE jobs 0 -1' },

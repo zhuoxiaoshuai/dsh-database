@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { CompletionContext } from '@codemirror/autocomplete'
-import { createKafkaCompletionSource, kafkaCompletionSlot, kafkaHelp } from '../src/client/kafka/completion.ts'
+import { createKafkaCompletionSource, kafkaCompletionSlot } from '../src/client/kafka/completion.ts'
 import { mergeKafkaNames } from '../src/client/kafka/name-cache.ts'
 import { kafkaJsonPreview, kafkaExportText } from '../src/client/kafka/message-view.ts'
 
@@ -11,14 +11,14 @@ const complete = (text, pos = text.length) => source(new CompletionContext(Edito
 
 test('Kafka completion follows JSON tokens and exact parameter positions', () => {
   for (const [text, labels] of [
-    ['', ['TOPICS', 'DESCRIBE', 'PEEK', 'GROUPS', 'GROUP', 'PRODUCE', 'PRODUCE_BATCH', 'TOMBSTONE', 'CREATE_TOPIC', 'SET_GROUP_OFFSETS', 'TOPIC_CONFIG', 'TIME_OFFSETS', 'SCAN']],
+    ['', ['TOPICS', 'TOPIC_GROUPS', 'DESCRIBE', 'PEEK', 'GROUPS', 'GROUP', 'PRODUCE', 'PRODUCE_BATCH', 'TOMBSTONE', 'CREATE_TOPIC', 'CREATE_PARTITIONS', 'CREATE_ACLS', 'DELETE_TOPIC', 'SET_GROUP_OFFSETS', 'TOPIC_CONFIG', 'TIME_OFFSETS', 'SCAN']],
     ['PEEK "with spaces" ', ['PARTITION']], ['PEEK "x" PARTITION ', []],
     ['PEEK "x" PARTITION 0 ', ['FROM']], ['PEEK "x" PARTITION 0 FROM ', ['BEGINNING', 'LATEST', 'OFFSET']],
     ['PEEK "x" PARTITION 0 FROM OFFSET ', []], ['PEEK "x" PARTITION 0 FROM OFFSET 1 ', ['LIMIT']],
     ['GROUP "billing" ', ['TOPIC', 'TOPICS']], ['GROUP "billing" TOPICS ', ['CURSOR']],
     ['TOPICS SEARCH "order events" ', ['CURSOR']], ['TOPICS CURSOR ', []],
   ]) assert.deepEqual((complete(text)?.options || []).map(item => item.label), labels, text)
-  for (const item of kafkaHelp) assert.match(item.help + item.detail, /[\u4e00-\u9fff]/u)
+  for (const item of complete('').options) assert.match(item.detail, /[\u4e00-\u9fff]/u)
 })
 
 test('Kafka name candidates replace only the current parameter, with safe JSON escaping', () => {

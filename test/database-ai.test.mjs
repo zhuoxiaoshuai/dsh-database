@@ -1,8 +1,10 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerDatabase } from '../src/host/register.ts'
+import { registerAiTools } from '../src/host/ai-tools.ts'
 import { connectionInput, temporaryDirectory } from './helpers.mjs'
 import { format } from 'sql-formatter'
 
@@ -11,12 +13,15 @@ const input = connectionInput({ password: 'super-secret' })
 
 function fixture(t) {
   const oldHome = process.env.DSH_HOME
+  const oldAppdata = process.env.APPDATA
   const directory = temporaryDirectory(t, 'database-ai-')
+  // APPDATA 一并隔离：mergeLocalRoots 会把 APPDATA\dsh-desktop\harness 的真实本机连接并进临时根
   process.env.DSH_HOME = directory
+  process.env.APPDATA = join(directory, 'appdata')
   const routes = new Map(), tools = new Map()
   const ctx = {
     sessions: { get: id => id === 'conversation-a' || id === 'conversation-b' ? { id } : undefined },
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on() { return () => {} },
@@ -26,6 +31,8 @@ function fixture(t) {
     await registration.dispose()
     if (oldHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = oldHome
+    if (oldAppdata === undefined) delete process.env.APPDATA
+    else process.env.APPDATA = oldAppdata
   })
   return { routes, tools }
 }
@@ -66,12 +73,106 @@ const exec = (tool, args, extra = {}) => tool.execute(args, {
   signal: extra.signal || new AbortController().signal,
 })
 
+// R9：AI 工具失败统一返回信封，不再抛异常；断言仍校验原始错误文案与类别。
+async function fails(promise, pattern) {
+  const body = JSON.parse(await promise)
+  assert.equal(body.ok, false)
+  assert.equal(typeof body.category, 'string')
+  assert.equal(typeof body.retryable, 'boolean')
+  if (pattern) assert.match(body.message || body.error || '', pattern)
+  return body
+}
+
+test('AI DML executes directly in SIT without an approval step', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  for (const sql of ['INSERT INTO records (id) VALUES (2)', "UPDATE records SET note = 'x'", 'DELETE FROM records WHERE id = 3']) {
+    const output = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, taskId: 'task-20261202-sit-write', sql }))
+    assert.equal(output.status, 'succeeded', sql)
+    assert.equal(output.executed, true, sql)
+  }
+})
+
+test('database_execute_sql derives the default schema without a prior status call', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, sql: 'SELECT id FROM records' }))
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.schema, 'app')
+  assert.equal(run.resolvedSchema, 'app')
+  assert.equal(run.schemaSource, 'connection-default')
+})
+
+test('database_execute_sql keeps explicit schema and explains its source', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, schema: 'other', sql: 'SELECT id FROM records' }))
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.resolvedSchema, 'other')
+  assert.equal(run.schemaSource, 'explicit')
+})
+
+test('Oracle execute derives the login user, never the Service Name', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: connectionInput({ dialect: 'oracle', database: 'ORCLPDB1' }) } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, sql: 'SELECT id FROM records' }))
+  assert.equal(run.status, 'succeeded')
+  assert.equal(run.resolvedSchema, 'reader')
+  assert.notEqual(run.resolvedSchema, 'ORCLPDB1')
+})
+
+
+test('AI writes remain read-only outside SIT', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: connectionInput({ environment: 'uat' }) } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  const blocked = await fails(exec(tools.get('database_execute_sql'), { ...args, sql: 'INSERT INTO records (id) VALUES (2)' }), /只读权限连接不能提交写入/)
+  assert.equal(blocked.category, 'permission-denied')
+  const read = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }))
+  assert.equal(read.status, 'succeeded')
+})
+
+
+
+
+
+test('history returns stored results without a 20-row cap and stays queryable by task id', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const taskId = 'task-20261202-history'
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, generation: connected.generation, schema: 'app', taskId, sql: 'SELECT MANY_ROWS' }))
+  assert.equal(run.rowCount, 25)
+  const detail = JSON.parse(await exec(tools.get('database_history'), { executionId: run.executionId, includeResult: true }))
+  assert.equal(detail.entry.result.rows.length, 25)
+  assert.equal(detail.entry.result.truncated, false)
+  const listed = JSON.parse(await exec(tools.get('database_history'), { taskId }))
+  assert.equal(listed.total, 1)
+  assert.equal(listed.entries[0].taskId, taskId)
+})
+
+test('single history entry never ships both result and resultEnvelope', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const run = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, generation: connected.generation, schema: 'app', sql: 'SELECT id FROM records' }))
+  const detail = JSON.parse(await exec(tools.get('database_history'), { executionId: run.executionId, includeResult: true }))
+  assert.ok(detail.entry.result)
+  assert.equal(Object.hasOwn(detail.entry, 'resultEnvelope'), false)
+})
+
 test('registered local tool record is isolated by authenticated conversation and leaves ordinary queries unrecorded', async t => {
   const { routes, tools } = fixture(t), route = routes.get('/plugins/database/connections')
   const api = body => invoke(route, {method: 'POST', body})
   const connection = JSON.parse((await api({action: 'connect', input})).body)
   const before = JSON.parse((await api({action: 'shared-query-get', id: connection.id})).body)
-  const output = JSON.parse(await exec(tools.get('database_read_collab'), {}))
+  const output = JSON.parse(await exec(tools.get('database_execute_sql'), { action: 'read', scope: 'tabs' }))
   const detail = JSON.parse((await api({action: 'execution-get', executionId: output.executionId})).body)
   assert.equal(detail.status, 'succeeded'); assert.equal(detail.callId, 'call-1'); assert.equal(detail.rootCallId, 'root-1')
   assert.equal(detail.historyVisible, false); assert.equal(detail.type, 'tool')
@@ -160,6 +261,46 @@ test('authenticated explorer requests use the connection source and reject an ol
   assert.notEqual(stale.status, 200)
 })
 
+test('AI cannot publish or tidy experiences; the library stays human-owned', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  await fails(exec(tools.get('database_templates'), {
+    action: 'save', connectionId: connected.id, generation: connected.generation,
+    sql: 'SELECT id FROM records', title: 'AI 保存的经验',
+  }), /invalid arguments|只读/)
+  await fails(exec(tools.get('database_templates'), {
+    action: 'propose', connectionId: connected.id, generation: connected.generation, changes: [],
+  }), /invalid arguments|只读/)
+  const listed = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'template-search', connectionId: connected.id, dialect: 'mysql' } })).body)
+  assert.deepEqual(listed.items, [])
+})
+
+test('knowledge-template canonical action and template facade share one response', async t => {
+  const { routes } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const legacy = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'template-search', connectionId: connected.id, dialect: 'mysql' } })).body)
+  const canonical = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'knowledge-template-search', connectionId: connected.id, dialect: 'mysql' } })).body)
+  assert.deepEqual(canonical, legacy)
+})
+
+test('knowledge-template search without a connection returns the same empty list', async t => {
+  const { routes } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const body = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'knowledge-template-search' } })).body)
+  assert.deepEqual(body, { items: [] })
+})
+
+test('unregistered knowledge actions fail at admission instead of reaching a provider', async t => {
+  const { routes } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const response = await invoke(route, { method: 'POST', body: { action: 'knowledge-unknown' } })
+  assert.equal(response.status, 400)
+  assert.match(response.body, /知识动作未登记/)
+})
+
+
 test('database tool schemas stay short and route once from status', t => {
   const { tools } = fixture(t)
   const databaseTools = [...tools.values()].filter(tool => tool.name.startsWith('database_'))
@@ -167,11 +308,12 @@ test('database tool schemas stay short and route once from status', t => {
   assert.deepEqual(databaseTools.map(tool => tool.name).sort(), [
     'database_catalog',
     'database_execute_sql',
+    'database_history',
     'database_import_connections',
-    'database_read_collab',
     'database_status',
     'database_templates',
   ])
+  assert.equal(tools.has('database_read_collab'), false)
   assert.equal(tools.has('database_query_readonly'), false)
   assert.equal(tools.has('database_explain_plan'), false)
   assert.equal(tools.has('database_list_connections'), false)
@@ -181,6 +323,8 @@ test('database tool schemas stay short and route once from status', t => {
   const status = tools.get('database_status')
   assert.match(status.description, /查库用 database_\*/)
   assert.match(tools.get('database_execute_sql').description, /action=read/)
+  assert.match(JSON.stringify(tools.get('database_execute_sql').parameters), /最近活动的 SQL/)
+  assert.match(tools.get('database_execute_sql').description, /不要带 action/)
   assert.doesNotMatch(status.description, /topic=all/)
   const resident = databaseTools.reduce((sum, tool) => sum + String(tool.description || '').length, 0)
   assert.ok(resident < 400, `resident descriptions are ${resident} chars`)
@@ -192,6 +336,28 @@ test('database tool schemas stay short and route once from status', t => {
   }
 })
 
+test('database_status lists only live SQL connections and omits redis from next', async () => {
+  const tools = new Map()
+  const service = {
+    list: () => [
+      { id: 'sql1', dialect: 'mysql', generation: 'g1', live: true, name: 'sql', environment: 'sit', database: 'app', version: '', workbench: { sharedQuery: { controller: 'ai', revision: 1 } } },
+      { id: 'r1', dialect: 'redis', generation: 'g2', live: true, name: 'cache', environment: 'sit', database: '0', version: '' },
+    ],
+
+    storageDegraded: false,
+    templates: { list: () => [], libraryCount: () => 0 },
+  }
+  registerAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, service, { storageDegraded: false }, id => id === 'owner')
+  const status = JSON.parse(await tools.get('database_status').execute({}, { agent: { session: { id: 'owner' } } }))
+  assert.deepEqual(status.connections.map(item => item.connectionId), ['sql1'])
+  assert.equal(status.note, undefined)
+  assert.equal(status.next.every(item => typeof item === 'object' && String(item.tool).startsWith('database_')), true)
+  assert.equal(status.next.some(item => item.args?.connectionId === 'r1'), false)
+  const catalogAt = status.next.findIndex(item => item.tool === 'database_catalog')
+  const readAt = status.next.findIndex(item => item.tool === 'database_execute_sql')
+  assert.ok(catalogAt >= 0 && readAt > catalogAt)
+})
+
 test('database_status loads a call guide only when topic is set', async t => {
   const { tools } = fixture(t)
   const status = JSON.parse(await exec(tools.get('database_status'), {}))
@@ -200,10 +366,16 @@ test('database_status loads a call guide only when topic is set', async t => {
   assert.doesNotMatch(status.help, /topic=all/)
   const queryGuide = JSON.parse(await exec(tools.get('database_status'), { topic: 'database_execute_sql' }))
   assert.equal(queryGuide.topic, 'database_execute_sql')
-  assert.match(queryGuide.args, /purpose/)
-  assert.match(queryGuide.guide, /purpose=verify/)
+  assert.match(queryGuide.args, /publish/)
+  assert.match(queryGuide.guide, /publish=model/)
   assert.match(queryGuide.guide, /EXPLAIN/)
   assert.ok(queryGuide.guide.length <= 500)
+  const templateGuide = JSON.parse(await exec(tools.get('database_status'), { topic: 'database_templates' }))
+  assert.match(templateGuide.guide, /libraries/)
+  assert.match(templateGuide.guide, /只读/)
+  assert.match(templateGuide.guide, /cluster/)
+  assert.doesNotMatch(templateGuide.guide, /propose|save/)
+  assert.ok(templateGuide.guide.length <= 500)
   assert.equal(queryGuide.connections, undefined)
   const aliased = JSON.parse(await exec(tools.get('database_status'), { topic: 'database_query_readonly' }))
   assert.equal(aliased.topic, 'database_execute_sql')
@@ -240,6 +412,9 @@ test('AI metadata and readonly query share execution ids and return cell values'
   assert.equal(status.connections[0].connectionId, connected.id)
   assert.ok(status.next.some(item => item.tool === 'database_catalog' && item.args.connectionId === connected.id && item.args.generation === connected.generation && item.args.kind === 'schemas'))
   assert.ok(status.next.some(item => item.tool === 'database_execute_sql' && item.args.action === 'read' && item.args.connectionId === connected.id))
+  const catalogAt = status.next.findIndex(item => item.tool === 'database_catalog')
+  const readAt = status.next.findIndex(item => item.tool === 'database_execute_sql' && item.args.action === 'read')
+  assert.ok(catalogAt >= 0 && readAt > catalogAt)
   assert.equal(status.next.some(item => item.tool === 'database_search_tables'), false)
   assert.equal(JSON.stringify(status).includes('super-secret'), false)
   const schemas = JSON.parse(await exec(tools.get('database_catalog'), { ...args, kind: 'schemas' }))
@@ -247,10 +422,10 @@ test('AI metadata and readonly query share execution ids and return cell values'
   assert.match(schemas.sql, /SHOW DATABASES/)
   const tables = JSON.parse(await exec(tools.get('database_catalog'), { ...args, kind: 'tables', search: 'rec' }))
   assert.equal(tables.estimated, true)
-  assert.match(tables.sql, /SHOW FULL TABLES/)
+  assert.equal(tables.sql, 'SHOW FULL TABLES FROM `app`')
   const searchDetail = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'execution-get', executionId: tables.executionId } })).body)
   assert.equal(searchDetail.draft.kind, 'query')
-  assert.match(searchDetail.sql, /SHOW FULL TABLES/)
+  assert.equal(searchDetail.sql, 'SHOW FULL TABLES FROM `app`')
   assert.match(searchDetail.draft.sql, /SELECT \*/)
   assert.match(searchDetail.title, /查找 app 中匹配“rec”的表/)
   assert.match(searchDetail.reason, /定位/)
@@ -275,7 +450,14 @@ test('AI metadata and readonly query share execution ids and return cell values'
   assert.deepEqual(detail.result.rows[0], ['1', 'secret-value'])
   const deleted = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'DELETE FROM records' }))
   assert.equal(deleted.status, 'succeeded')
+  assert.equal(deleted.executed, true)
+  assert.equal(typeof deleted.published, 'boolean')
+  assert.equal(deleted.initiator, 'ai')
   assert.equal(deleted.sql.includes('DELETE'), true)
+  const quiet = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records', publish: 'model' }))
+  assert.equal(quiet.executed, true)
+  assert.equal(quiet.published, false)
+  assert.equal(quiet.publish, 'model')
   const script = 'SELECT id FROM records; SELECT 2'
   const multi = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: script }))
   assert.equal(multi.ok, true)
@@ -285,12 +467,13 @@ test('AI metadata and readonly query share execution ids and return cell values'
   assert.equal(multiDetail.operation, 'database_execute_sql')
   assert.equal(multiDetail.sql, script)
   assert.equal(multiDetail.result.batch.length, 2)
-  await assert.rejects(exec(tools.get('database_execute_sql'), { ...args, sql: Array.from({ length: 9 }, (_, index) => `SELECT ${index + 1}`).join('; ') }), /最多执行 8 条/)
-  await assert.rejects(exec(tools.get('database_execute_sql'), { ...args, sql: 'INSERT INTO records (id) VALUES (7); SELECT missing_column FROM records' }))
+  await fails(exec(tools.get('database_execute_sql'), { ...args, sql: Array.from({ length: 9 }, (_, index) => `SELECT ${index + 1}`).join('; ') }), /最多执行 8 条/)
+  await fails(exec(tools.get('database_execute_sql'), { ...args, sql: 'INSERT INTO records (id) VALUES (7); SELECT missing_column FROM records' }))
   const kept = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records WHERE id = 7' }))
   assert.equal(kept.rowCount, 1)
-  await assert.rejects(exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT * FROM records FOR UPDATE' }), /锁定/)
-  await assert.rejects(exec(tools.get('database_execute_sql'), { ...args, sql: 'SHOW INDEX FROM records' }), /暂不执行 SHOW/)
+  const locked = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT * FROM records FOR UPDATE' }))
+  assert.equal(locked.ok, true)
+  await fails(exec(tools.get('database_execute_sql'), { ...args, sql: 'SHOW INDEX FROM records' }), /暂不执行 SHOW/)
   const explained = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'EXPLAIN SELECT id FROM records' }))
   assert.equal(explained.ok, true)
   assert.ok(explained.executionId)
@@ -299,22 +482,111 @@ test('AI metadata and readonly query share execution ids and return cell values'
 test('database_execute_sql action=read reads the AI Query editor', async t => {
   const { routes, tools } = fixture(t)
   const route = routes.get('/plugins/database/connections')
-  await assert.rejects(exec(tools.get('database_execute_sql'), {}), /action=read/)
-  await assert.rejects(exec(tools.get('database_execute_sql'), { action: 'read' }), /请先连接/)
+  const wrongAction = await fails(exec(tools.get('database_execute_sql'), {}), /action=read/)
+  assert.equal(wrongAction.category, 'validation')
+  assert.equal(wrongAction.retryable, true)
+  assert.ok(Array.isArray(wrongAction.next) && wrongAction.next.length > 0)
+  const unread = JSON.parse(await exec(tools.get('database_execute_sql'), { action: 'read' }))
+  assert.equal(unread.ok, false)
+  assert.match(unread.help, /database_status/)
+  assert.match(unread.error, /请先连接/)
   const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
   const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
   const empty = JSON.parse(await exec(tools.get('database_execute_sql'), { action: 'read' }))
   assert.equal(empty.action, 'read')
-  assert.equal(empty.sql, '')
+  assert.equal(empty.empty, true)
+  assert.equal(empty.sql, undefined)
   assert.equal(empty.connectionId, connected.id)
   assert.equal(empty.ok, undefined)
+  assert.match(empty.help, /省略 action/)
   const ran = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }))
   assert.equal(ran.ok, true)
+  const mixed = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, action: 'read', sql: 'SELECT id FROM records' }))
+  assert.equal(mixed.ok, true)
+  const showTables = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, action: 'read', sql: 'SHOW TABLES' }))
+  assert.equal(showTables.ok, false)
+  assert.match(showTables.help, /database_catalog/)
+  const tables = JSON.parse(await exec(tools.get('database_catalog'), { kind: 'tables' }))
+  assert.ok(Array.isArray(tables.items))
   const seen = JSON.parse(await exec(tools.get('database_execute_sql'), { action: 'read' }))
   assert.equal(seen.action, 'read')
   assert.match(seen.sql, /SELECT id FROM records/)
   assert.equal(seen.ok, undefined)
   assert.equal(seen.rows, undefined)
+})
+
+test('database_execute_sql action=read heals handles and stays on SQL', async () => {
+  const tools = new Map()
+  const queries = new Map()
+  const connections = []
+  let lastActiveId
+  const reads = []
+  const service = {
+    list: () => connections,
+    snapshot: () => ({ lastActiveId, connections }),
+    getSharedQuery: id => {
+      reads.push(id)
+      return queries.get(id) || { sql: '', schema: '', revision: 1, controller: 'ai' }
+    },
+  }
+  registerAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, service, { storageDegraded: false }, id => id === 'owner')
+  const execution = { agent: { session: { id: 'owner' } }, callId: 'c', rootCallId: 'r', signal: new AbortController().signal }
+  const read = args => tools.get('database_execute_sql').execute({ action: 'read', ...args }, execution).then(JSON.parse)
+
+  const none = await read({})
+  assert.equal(none.ok, false)
+  assert.match(none.help, /database_status/)
+  assert.deepEqual(none.connections, [])
+  assert.equal(reads.length, 0)
+
+  connections.push(
+    { id: 'sql1', dialect: 'mysql', generation: 'g1', live: true, name: 'one', database: 'app' },
+    { id: 'cache', dialect: 'redis', generation: 'gr', live: true, name: 'cache', database: '0' },
+  )
+  lastActiveId = 'cache'
+  queries.set('sql1', { sql: 'SELECT 1', schema: 'app', revision: 2, controller: 'ai' })
+  const only = await read({})
+  assert.equal(only.connectionId, 'sql1')
+  assert.equal(only.sql, 'SELECT 1')
+  assert.deepEqual(reads, ['sql1'])
+
+  const stale = await read({ connectionId: 'sql1', generation: 'old' })
+  assert.equal(stale.ok, false)
+  assert.equal(stale.connections.find(item => item.connectionId === 'sql1').generation, 'g1')
+  assert.match(stale.help, /database_status/)
+  assert.deepEqual(reads, ['sql1'])
+
+  queries.set('sql1', { sql: '   ', schema: '', revision: 1, controller: 'ai' })
+  const blank = await read({ connectionId: 'sql1', generation: 'g1' })
+  assert.equal(blank.empty, true)
+  assert.equal(blank.sql, undefined)
+  assert.equal(blank.schema, undefined)
+  assert.equal(blank.ok, undefined)
+  assert.match(blank.help, /省略 action/)
+
+  connections.push({ id: 'sql2', dialect: 'oracle', generation: 'g2', live: true, name: 'two', database: 'APP' })
+  queries.set('sql2', { sql: 'SELECT 2 FROM dual', schema: 'APP', revision: 1, controller: 'ai' })
+  lastActiveId = 'cache'
+  const mixed = await read({})
+  assert.equal(mixed.ok, false)
+  assert.deepEqual(mixed.connections.map(item => item.connectionId), ['sql1', 'sql2'])
+  assert.equal(reads.includes('cache'), false)
+  assert.equal(reads.at(-1), 'sql1')
+
+  lastActiveId = 'sql2'
+  const active = await read({})
+  assert.equal(active.connectionId, 'sql2')
+  assert.match(active.sql, /SELECT 2/)
+  assert.equal(reads.at(-1), 'sql2')
+
+  const foreign = await read({ connectionId: 'cache', generation: 'gr' })
+  assert.equal(foreign.ok, false)
+  assert.match(foreign.error, /SQL/)
+  assert.equal(foreign.connections.some(item => item.dialect === 'redis'), false)
+
+  const executeGuess = JSON.parse(await tools.get('database_execute_sql').execute({ sql: 'SELECT 1', schema: 'app' }, execution))
+  assert.equal(executeGuess.ok, false)
+  assert.deepEqual(executeGuess.connections.map(item => item.connectionId), ['sql1', 'sql2'])
 })
 
 test('AI cancel, conversation isolation, reconnect late results, and SIT writes', async t => {
@@ -345,9 +617,11 @@ test('AI cancel, conversation isolation, reconnect late results, and SIT writes'
   assert.equal(inserted.status, 'succeeded')
   assert.ok(inserted.sql)
   const prod = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: { ...input, name: 'prod', environment: 'prod' } } })).body)
-  await assert.rejects(exec(tools.get('database_execute_sql'), {
+  const readonly = await fails(exec(tools.get('database_execute_sql'), {
     connectionId: prod.id, generation: prod.generation, schema: 'app', sql: 'INSERT INTO records (id) VALUES (9)',
   }), /只读/)
+  assert.equal(readonly.category, 'permission-denied')
+  assert.equal(readonly.retryable, false)
 })
 
 test('shared AI query CAS, busy, controlLost, and isolated workbenches', async t => {
@@ -368,7 +642,8 @@ test('shared AI query CAS, busy, controlLost, and isolated workbenches', async t
   const userRun = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-run', id: connected.id, generation: connected.generation, schema: 'app', sql: collab.sharedQuery.sql, initiator: 'user' } })).body)
   assert.equal(userRun.status, 'succeeded')
   assert.ok(userRun.result.rows)
-  assert.equal(userRun.result.trustedAuthorization, true)
+  // 人工 SQL 不做语句授权，host 不下发 authorized，替身记录到 false 是预期行为。
+  assert.equal(userRun.result.trustedAuthorization, false)
   const listed = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'execution-list' } })).body)
   assert.ok(listed.items.some(item => item.initiator === 'user'))
   await invoke(route, { method: 'POST', body: { action: 'shared-query-control', id: connected.id, controller: 'ai' } })
@@ -376,7 +651,7 @@ test('shared AI query CAS, busy, controlLost, and isolated workbenches', async t
   assert.equal(systemWrite.status, 400)
   assert.equal(JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-get', id: connected.id } })).body).sharedQuery.controller, 'ai')
   await invoke(route, { method: 'POST', body: { action: 'shared-query-update', id: connected.id, source: 'user', patch: { sql: 'SELECT 1' } } })
-  await assert.rejects(exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }), /接管/)
+  await fails(exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }), /接管/)
   await invoke(route, { method: 'POST', body: { action: 'shared-query-control', id: connected.id, controller: 'ai' } })
   const write = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'INSERT INTO records (id) VALUES (1)' }))
   assert.equal(write.status, 'succeeded')
@@ -387,7 +662,9 @@ test('shared AI query CAS, busy, controlLost, and isolated workbenches', async t
   assert.equal(during.sharedQuery.sql.includes('SLEEP_TEST'), true)
   const waited = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'execution-wait', revision: 0 } })).body)
   assert.ok((waited.events || []).some(event => event.type === 'EXECUTION_DOCUMENT_CHANGED' && String(event.document?.text || '').includes('SLEEP_TEST')))
-  await assert.rejects(exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }, { callId: 'busy-2' }), /已有查询/)
+  const busy = await fails(exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records' }, { callId: 'busy-2' }), /已有查询/)
+  assert.equal(busy.category, 'busy')
+  assert.equal(busy.retryable, true)
   await invoke(route, { method: 'POST', body: { action: 'shared-query-update', id: connected.id, source: 'user', patch: { sql: 'SELECT taken' } } })
   const lost = JSON.parse(await pending)
   assert.equal(lost.controlLost, true)
@@ -408,12 +685,12 @@ test('AI verify COUNT does not overwrite published result SQL or lastRun', async
   assert.equal(counted.rowCount, 1)
   const afterCount = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-get', id: connected.id } })).body)
   assert.deepEqual(afterCount.sharedQuery, afterSelect.sharedQuery, 'verification preserves the published document and result projection')
-  const publishedCount = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT COUNT(*) FROM records', purpose: 'result' }))
+  const publishedCount = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT COUNT(*) FROM records', publish: 'workbench' }))
   assert.equal(publishedCount.rowCount, 1)
   const afterPublish = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-get', id: connected.id } })).body)
   assert.equal(afterPublish.sharedQuery.sql.includes('SELECT COUNT(*) FROM records'), true)
   assert.notEqual(afterPublish.sharedQuery.lastExecutionId, publishedId)
-  await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id, note FROM records', purpose: 'verify' })
+  await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id, note FROM records', publish: 'model' })
   const afterHidden = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-get', id: connected.id } })).body)
   assert.deepEqual(afterHidden.sharedQuery, afterPublish.sharedQuery, 'explicit verification does not publish SQL')
   assert.equal(afterHidden.sharedQuery.lastExecutionId, afterPublish.sharedQuery.lastExecutionId)
@@ -425,11 +702,11 @@ test('verify queries do not occupy the per-connection run lock', async t => {
   const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
   const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
   const controller = new AbortController()
-  const pending = exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records WHERE note = \'SLEEP_TEST\'', purpose: 'verify' }, { signal: controller.signal, callId: 'verify-slow' })
+  const pending = exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records WHERE note = \'SLEEP_TEST\'', publish: 'model' }, { signal: controller.signal, callId: 'verify-slow' })
   await new Promise(resolve => setTimeout(resolve, 40))
   const during = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-get', id: connected.id } })).body)
   assert.equal((during.sharedQuery.sql || '').includes('SLEEP_TEST'), false, 'verification must not publish into the editor')
-  const result = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records', purpose: 'result' }, { callId: 'result-during-verify' }))
+  const result = JSON.parse(await exec(tools.get('database_execute_sql'), { ...args, sql: 'SELECT id FROM records', publish: 'workbench' }, { callId: 'result-during-verify' }))
   assert.equal(result.ok, true)
   controller.abort()
   await pending.catch(() => {})
@@ -437,29 +714,29 @@ test('verify queries do not occupy the per-connection run lock', async t => {
 
 test('SIT query returns raw cell values without redaction', async t => {
   const oldHome = process.env.DSH_HOME
+  const oldAppdata = process.env.APPDATA
   const directory = temporaryDirectory(t, 'database-ai-rules-')
+  // APPDATA 一并隔离：mergeLocalRoots 会把 APPDATA\dsh-desktop\harness 的真实本机连接并进临时根
   process.env.DSH_HOME = directory
+  process.env.APPDATA = join(directory, 'appdata')
   const routes = new Map(), tools = new Map()
   const ctx = {
     sessions: { get: id => id === 'conversation-a' ? { id } : undefined },
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) },
     webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } },
     tools: { register: tool => tools.set(tool.name, tool) },
     on() { return () => {} },
   }
-  const registration = registerDatabase(ctx, workerUrl, {
-    rules: [
-      { column: 'id', action: 'allow' },
-      { column: 'note', action: 'mask' },
-    ],
-  })
+  const registration = registerDatabase(ctx, workerUrl)
   t.after(async () => {
     await registration.dispose()
     if (oldHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = oldHome
+    if (oldAppdata === undefined) delete process.env.APPDATA
+    else process.env.APPDATA = oldAppdata
   })
   const route = routes.get('/plugins/database/connections')
-  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input: connectionInput({ redactionRules: [{ column: 'note', action: 'mask' }] }) } })).body)
   const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
   const status = JSON.parse(await exec(tools.get('database_status'), {}))
   assert.equal(status.connections[0].environment, 'sit')
@@ -492,6 +769,35 @@ test('SQL tools fill the only live connection and return connections when the ha
   assert.equal(executed.ok, true)
 })
 
+test('database_status caps connections and next suggestions', async t => {
+  const { tools } = fixture(t)
+  const imported = JSON.parse(await exec(tools.get('database_import_connections'), {
+    connections: Array.from({ length: 25 }, (_, index) => ({ name: `m${index}`, dialect: 'mysql', host: `db${index}.test`, port: 3306, database: 'app', username: 'reader' })),
+  }))
+  assert.equal(imported.created.length, 25)
+  const status = JSON.parse(await exec(tools.get('database_status'), {}))
+  assert.equal(status.connections.length, 20)
+  assert.equal(status.connectionsOmitted, 5)
+  assert.equal(status.next.length, 6)
+  assert.equal(status.nextOmitted, status.connections.length * 2 - 6)
+  assert.equal(status.next.every(item => typeof item === 'object' && typeof item.tool === 'string'), true)
+})
+
+test('execute_sql without a derivable schema returns a copyable example instead of only prose', async t => {
+  const { routes, tools } = fixture(t)
+  const connected = JSON.parse((await invoke(routes.get('/plugins/database/connections'), { method: 'POST', body: { action: 'connect', input: connectionInput({ database: '' }) } })).body)
+  const missing = JSON.parse(await exec(tools.get('database_execute_sql'), { connectionId: connected.id, generation: connected.generation, sql: 'SELECT 1' }))
+  assert.equal(missing.ok, false)
+  assert.equal(missing.missing, 'schema')
+  assert.equal(missing.example.sql, 'SELECT 1')
+  assert.equal(missing.example.schema, '<库名>')
+  // 缺 schema 是参数问题，不是连接问题：以前报 connection-missing 会把人送去查连接。
+  assert.equal(missing.category, 'validation')
+  assert.equal(missing.code, 'SCHEMA_REQUIRED')
+  assert.equal(missing.next[0].tool, 'database_catalog')
+  assert.equal(missing.next[0].args.kind, 'schemas')
+})
+
 test('execution-latest hydrates the last displayable result for a connection', async t => {
   const { routes, tools } = fixture(t)
   const route = routes.get('/plugins/database/connections')
@@ -507,4 +813,68 @@ test('execution-latest hydrates the last displayable result for a connection', a
   assert.equal(takeover.sharedQuery.controller, 'user')
   const formatted = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'shared-query-update', id: connected.id, source: 'format', patch: { sql: 'SELECT id FROM records' } } })).body)
   assert.equal(formatted.sharedQuery.controller, 'user')
+})
+
+test('database expect returns pass/fail/unknown and persists the verdict with the task id', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  const taskId = 'task-20261202-db-expect'
+
+  const passed = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    taskId,
+    sql: 'SELECT id, note FROM records',
+    expect: { rowCount: 1, firstRow: { id: 1, note: 'secret-value' } },
+  }))
+  assert.equal(passed.verdict, 'pass')
+  assert.equal(passed.checks.length, 3)
+  assert.ok(passed.checks.every(check => check.pass === true))
+
+  const failed = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    taskId,
+    sql: 'SELECT id, note FROM records',
+    expect: { firstRow: { id: 2 } },
+  }))
+  assert.equal(failed.verdict, 'fail')
+
+  const unknown = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    sql: 'SELECT id, note FROM records',
+  }))
+  assert.equal(unknown.verdict, 'unknown')
+  assert.deepEqual(unknown.checks, [])
+
+  const listed = JSON.parse(await exec(tools.get('database_history'), { taskId }))
+  assert.equal(listed.entries.length, 2)
+  assert.deepEqual(new Set(listed.entries.map(entry => entry.verdict)), new Set(['pass', 'fail']))
+  const detail = JSON.parse(await exec(tools.get('database_history'), { executionId: passed.executionId }))
+  assert.equal(detail.entry.verdict, 'pass')
+  assert.equal(detail.entry.checks.length, 3)
+
+  const bad = JSON.parse(await exec(tools.get('database_execute_sql'), {
+    ...args,
+    sql: 'SELECT id FROM records',
+    expect: 'rowCount=1',
+  }))
+  assert.equal(bad.ok, false)
+  assert.match(bad.message || bad.error, /expect 必须是对象/)
+})
+
+test('failed database execution records an unknown verdict under the task id', async t => {
+  const { routes, tools } = fixture(t)
+  const route = routes.get('/plugins/database/connections')
+  const connected = JSON.parse((await invoke(route, { method: 'POST', body: { action: 'connect', input } })).body)
+  const args = { connectionId: connected.id, generation: connected.generation, schema: 'app' }
+  const taskId = 'task-20261202-failed-expect'
+  await fails(exec(tools.get('database_execute_sql'), {
+    ...args,
+    taskId,
+    sql: 'INSERT INTO records (id) VALUES (7); SELECT missing_column FROM records',
+  }))
+  const history = JSON.parse(await exec(tools.get('database_history'), { taskId }))
+  assert.equal(history.total, 1)
+  assert.equal(history.entries[0].verdict, 'unknown')
 })

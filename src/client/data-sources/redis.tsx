@@ -1,9 +1,9 @@
-import React from 'react'
 import { redisDatabaseIds, redisDatabaseLabel, redisSource } from '../../shared/data-sources/redis.ts'
 import { redisConnectionForm } from '../workspace/connection/connection-form-redis.tsx'
 import { useRedisBindings } from '../redis/workspace.tsx'
 import type { ClientSourceModule } from './types.ts'
 import { redisHistory } from '../redis/history-view.tsx'
+import { RedisCatalogTree } from '../redis/catalog-tree.tsx'
 
 const logo = { viewBox: '0 0 256 220', artwork: (
 <>
@@ -21,6 +21,15 @@ const logo = { viewBox: '0 0 256 220', artwork: (
 
 export const redisModule: ClientSourceModule = {
   id: 'redis', descriptor: redisSource, connection: redisConnectionForm, history: redisHistory, logo,
-  tree: { filterNoun: '数据库', nodes: connection => redisDatabaseIds(connection).map(id => ({ id, label: redisDatabaseLabel(id) })) },
-  workspace: { mode: 'standard', useBindings: ({ host, connection, refreshToken, catalogRoot }) => useRedisBindings(host, connection, refreshToken, catalogRoot) },
+  // db0/db1 后附带连接时统计的 Key 数量；INFO 被 ACL 拒绝时只显示库名。
+  // nodes 仍供筛选与默认根使用；树本身由 render 画，库下只挂「查询」。
+  tree: {
+    filterNoun: '数据库',
+    nodes: connection => redisDatabaseIds(connection).map(id => {
+      const count = connection.databaseKeyCounts?.[id]
+      return { id, label: count === undefined ? redisDatabaseLabel(id) : `${redisDatabaseLabel(id)} · ${count}` }
+    }),
+    render: RedisCatalogTree,
+  },
+  workspace: { mode: 'standard', useBindings: ({ host, connection, refreshToken, catalogRoot, onCatalogRoot }) => useRedisBindings(host, connection, refreshToken, catalogRoot, onCatalogRoot) },
 }
