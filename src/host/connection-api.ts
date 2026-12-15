@@ -210,7 +210,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         const id = requireId(input)
         if (id === undefined) return
         if (typeof input.revision !== 'number') { unsupported(); return }
-        send(200, await withResponseAbort(res, signal => service.runExecutionDocument(id, input.generation, input.revision as number, signal, typeof input.text === 'string' ? input.text : undefined)))
+        send(200, await withResponseAbort(res, signal => service.runExecutionDocument(id, input.generation, input.revision as number, signal, typeof input.text === 'string' ? input.text : undefined, input.snapshot)))
       },
       'shared-query-update': async input => {
         const id = requireId(input)

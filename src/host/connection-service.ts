@@ -16,6 +16,7 @@ import type { RedisReadTool } from './data-sources/redis/read-operation.ts'
 import { redisRequestDatabase } from './redis-request.ts'
 import { clientWorkspaceDescriptor } from '../shared/data-sources/registry.ts'
 import type { TextExecutionRequest } from './text-operation-runner.ts'
+import { draftSnapshotOf, type DraftSnapshot } from './execution-draft-snapshot.ts'
 import type { WriteIntent } from './write-approval.ts'
 
 import { connectionFailure } from './connection-failure.mjs'
@@ -360,15 +361,19 @@ export class ConnectionService {
   controlExecutionDocument(id: string, controller: 'ai' | 'user', reason = 'user-takeover', generation?: unknown, revision?: number): ExecutionDocument {
     return this.documents.control(id, controller, reason, generation, revision)
   }
-  async runExecutionDocument(id: string, generation: unknown, revision: number, signal?: AbortSignal, text?: string): Promise<Record<string, unknown>> {
+  async runExecutionDocument(id: string, generation: unknown, revision: number, signal?: AbortSignal, text?: string, snapshotInput?: unknown): Promise<Record<string, unknown>> {
     this.assertBrowserDocumentRequest(id, generation, revision)
     const document = this.getExecutionDocument(id, generation)
     if (document.controller !== 'user') throw new Error('请先接管 AI Query。')
-    if (getSourceRuntime(document.sourceId).documentKind === 'sql' && text !== undefined && !document.text.includes(unwrapExplainSql(text))) throw new Error('执行文本不属于当前文档。')
+    // 草稿快照（O3）：执行正文取页签草稿，锚点只落身份；会话文档保持原样，执行不触发同步。
+    const snapshot = draftSnapshotOf(snapshotInput, { revision: document.revision, generation: this.#entry(id)?.connection.generation })
+    if (!snapshot && getSourceRuntime(document.sourceId).documentKind === 'sql' && text !== undefined && !document.text.includes(unwrapExplainSql(text))) throw new Error('执行文本不属于当前文档。')
     if (getSourceRuntime(document.sourceId).documentKind === 'sql') return this.runSharedQuery({
-      connectionId: id, generation, schema: document.context.schema || '', sql: text ?? document.text, revision, initiator: 'user', purpose: 'result',
+      connectionId: id, generation, schema: document.context.schema || '', sql: snapshot?.text ?? text ?? document.text, revision, initiator: 'user', purpose: 'result',
+      ...(snapshot ? { draftSnapshot: snapshot } : {}),
     }, signal)
-    return this.executeText({ connectionId: id, generation, text: text ?? document.text, signal, initiator: 'user', queryRevision: revision, context: document.context })
+    return this.executeText({ connectionId: id, generation, text: snapshot?.text ?? text ?? document.text, signal, initiator: 'user', queryRevision: revision, context: document.context,
+      ...(snapshot ? { draftSnapshot: snapshot } : {}) })
   }
   updateSharedQuery(id: string, patch: Partial<SharedQuery>, source: QueryEditSource, revision?: number): SharedQuery {
     const previous = this.getExecutionDocument(id)
@@ -376,7 +381,7 @@ export class ConnectionService {
       patch.schema === undefined ? undefined : { schema: patch.schema })
     return this.getSharedQuery(id)
   }
-  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async runSharedQuery(input: { connectionId: string; generation: unknown; schema: string; sql: string; revision?: number; initiator: 'ai' | 'user'; taskId?: string; callId?: string; rootCallId?: string; limit?: number; purpose?: string; owner?: string; draftSnapshot?: DraftSnapshot; confirmWrite?: (intent: WriteIntent) => Promise<void> }, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const id = input.connectionId, document = this.getExecutionDocument(id, input.generation)
     const connection = this.#entry(id)?.connection
     if (!connection?.live || getSourceRuntime(document.sourceId).documentKind !== 'sql') throw new Error('请先连接数据库。')
@@ -388,13 +393,17 @@ export class ConnectionService {
         : new Error('请先接管 AI Query。')
     }
     const sql = input.sql || document.text, schema = input.schema || document.context.schema || defaultExecutionSchema(connection)
-    if (input.initiator === 'user' && !document.text.includes(unwrapExplainSql(sql))) throw new Error('执行文本不属于当前文档。')
+    // 草稿快照的正文本来就不在会话文档里（还没同步），不套「属于当前文档」的检查；基线由入口校验。
+    if (input.initiator === 'user' && !input.draftSnapshot && !document.text.includes(unwrapExplainSql(sql))) throw new Error('执行文本不属于当前文档。')
+    if (input.draftSnapshot && input.draftSnapshot.baseRevision > document.revision) throw new Error('草稿快照基线晚于当前文档，请刷新后重试。')
     if (input.initiator === 'ai' && splitStatements(sql, connection.dialect).length > MAX_AI_STATEMENTS) throw new Error(`一次最多执行 ${MAX_AI_STATEMENTS} 条 SQL。`)
     const surface = input.initiator === 'user' ? 'result' : sharedQuerySurface(sql, input.purpose)
     if (input.initiator === 'ai' && surface === 'result') this.updateExecutionDocument(id, sql, 'ai', document.revision, input.generation, { schema })
     else if (input.initiator === 'user' && schema !== document.context.schema) throw new Error('AI Query 执行目标已变化。')
     const published = this.getExecutionDocument(id)
-    return this.executeText({ owner: input.owner, taskId: input.taskId, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, context: { schema }, options: { type: inferExecutionType(input.initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query', surface),
+    return this.executeText({ owner: input.owner, taskId: input.taskId, connectionId: id, generation: input.generation, text: sql, signal, initiator: input.initiator, callId: input.callId, queryRevision: published.revision, rootCallId: input.rootCallId, context: { schema },
+        ...(input.draftSnapshot ? { draftSnapshot: input.draftSnapshot } : {}),
+        options: { type: inferExecutionType(input.initiator === 'ai' ? 'database_execute_sql' : 'workbench_shared_query', surface),
         sql: { sourceKind: 'sql', entry: 'shared-query', input: { sql, schema, limit: input.limit ?? DEFAULT_QUERY_ROW_LIMIT }, ...(input.confirmWrite ? { confirmWrite: input.confirmWrite } : {}) } } })
   }
   async explainPlan(id: string, generation: unknown, input: { schema: string; sql: string; revision?: number; initiator?: 'ai' | 'user'; callId?: string; rootCallId?: string; owner?: string }, signal?: AbortSignal): Promise<Result & { executionId?: string }> {

@@ -8,6 +8,14 @@ import { AI_RESULT_MAX_BYTES, RESULT_PREVIEW_MAX_BYTES, RESULT_PREVIEW_MAX_COLUM
 import { CONNECTION_ERROR_CODES, errorCodeOf, inferConnectionErrorCode } from './connection-errors.ts'
 import { sqlReceiptSteps } from './sql-receipts.ts'
 
+/** 页签草稿快照锚（O3）：执行正文取自页签草稿而不是已同步的会话文档时记在身份里。 */
+export interface ExecutionDraftSnapshot {
+  /** 草稿基线修订：执行发起时会话文档的修订号。 */
+  baseRevision: number
+  /** 执行正文的 sha256 前 16 位十六进制，用来核对落进执行记录的正文就是这份快照。 */
+  sqlDigest: string
+}
+
 /** Captured once before dispatch. Live replies must never reconstruct this from current state. */
 export interface DocumentExecutionIdentity {
   /** 只有 AI 执行记录保留会话归属；工作台人工执行不绑定会话。 */
@@ -20,6 +28,8 @@ export interface DocumentExecutionIdentity {
   documentText: string
   executedSql: string
   initiator: 'ai' | 'user'
+  /** 存在即表示本次执行走的是页签草稿快照，正文没有写回会话文档。 */
+  draftSnapshot?: ExecutionDraftSnapshot
 }
 
 export interface DocumentExecutionResult {

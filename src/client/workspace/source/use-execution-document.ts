@@ -195,21 +195,31 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
     const version = current.current.version, ticket = scope.current.begin()
     let executionIdentity: ResultIdentity | undefined
     commit({ type: 'operation', busy: true, error: '' })
+    // 草稿快照（O3）：执行读页签当前草稿，不先把草稿写回会话文档。
+    // 执行窗口内暂缓编辑器自动保存，避免文档修订被推进让回执落空；结束后仍按原来的 debounce 链同步草稿。
+    const pendingSave = scheduler.current.phase !== 'saved'
+    scheduler.current.cancel()
     try {
-      await flush()
+      await queue.current.catch(() => {})
       if (!scope.current.isCurrent(ticket)) return
       if (version !== current.current.version) throw new Error('内容已变化，请重新执行。')
       await control('user')
       if (!scope.current.isCurrent(ticket)) return
-      if (version !== current.current.version || dirty(current.current)) throw new Error('内容已变化，请重新执行。')
+      if (version !== current.current.version) throw new Error('内容已变化，请重新执行。')
       const controlled = current.current.confirmed!
       if (executionContextKey && !sameStringMap(controlled.context, contextRef.current)) throw new Error('当前执行目标尚未保存，不能执行。')
-      if (!controlled.text.trim()) throw new Error('请先输入命令。')
-      executionIdentity = { ...resultOwner(), documentText: controlled.text, executedSql: executionText ?? controlled.text, initiator: 'user' }
-      const reply = await bridge.executions('execution-document-run', { id: connection.id, generation: connection.generation, revision: controlled.revision, ...(executionText !== undefined ? { text: executionText } : {}) }, ticket.signal)
+      const draft = current.current.draft
+      const snapshot = { text: executionText ?? draft.text, revision: draft.revision, baseRevision: controlled.revision,
+        connectionGeneration: connectionRef.current.generation || '' }
+      if (!snapshot.text.trim()) throw new Error('请先输入命令。')
+      // 回执归属按快照正文算：会话文档此时还是旧正文，拿文档正文比较会把本次回执判成别人的。
+      executionIdentity = { ...resultOwner(), documentText: snapshot.text, executedSql: snapshot.text, initiator: 'user',
+        draftSnapshot: { baseRevision: snapshot.baseRevision } }
+      const reply = await bridge.executions('execution-document-run', { id: connection.id, generation: connection.generation,
+        revision: controlled.revision, snapshot }, ticket.signal)
       if (!reply || typeof reply !== 'object' || !('identity' in reply)) throw new Error('缺少有效执行身份，结果未接收。')
-      if (scope.current.isCurrent(ticket) && !dirty(current.current) && version === current.current.version
-        && matchesResultOwner((reply as {identity: ResultIdentity}).identity, { ...resultOwner(), context: controlled.context })) {
+      if (scope.current.isCurrent(ticket) && version === current.current.version
+        && matchesResultOwner((reply as {identity: ResultIdentity}).identity, { ...resultOwner(), context: controlled.context, sql: snapshot.text, queryRevision: controlled.revision })) {
         return reply
       }
     } catch (caught) {
@@ -222,7 +232,12 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
           return reply
         }
       }
-    } finally { if (scope.current.isCurrent(ticket)) commit({ type: 'operation', busy: false }); scope.current.finish(ticket) }
+    } finally {
+      if (scope.current.isCurrent(ticket)) commit({ type: 'operation', busy: false })
+      scope.current.finish(ticket)
+      // 被暂缓的那次自动保存照旧补上：这是编辑器的 debounce，不是执行触发的同步。
+      if (pendingSave && !blocked(current.current) && dirty(current.current)) saveDraft(current.current.draft.text, false, current.current.draft.context)
+    }
   }
   const applyEvent = (event: WorkbenchEvent) => {
     const binding = connectionRef.current

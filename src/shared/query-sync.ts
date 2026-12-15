@@ -8,6 +8,7 @@ export type ResultIdentity = {
   conversationId?: string; connectionId?: string; generation?: string
   context?: Record<string, string>
   queryRevision?: number; documentText?: string; executedSql?: string; initiator?: 'ai' | 'user'
+  draftSnapshot?: { baseRevision: number; sqlDigest?: string }
 }
 /** Ownership only ever compares the complete target context; a schema-only owner is not an owner. */
 type ResultOwner = {
@@ -54,6 +55,16 @@ export function sameDocumentResultTarget(identity: DocumentExecutionIdentity, ow
 export function ownsDocumentResult(identity: DocumentExecutionIdentity, owner: {
   connectionId: string; generation?: string; conversationId?: string; document: ExecutionDocument; unsaved?: boolean
 }): boolean {
+  // 草稿快照执行（O3）：正文就是页签草稿，不要求草稿先同步进文档；
+  // 判据改为「执行时的正文仍等于页签当前内容」，用户改了草稿后旧结果照常转陈旧。
+  if (identity.draftSnapshot) {
+    return identity.sourceId === owner.document.sourceId
+      && identity.connectionId === owner.connectionId && identity.generation === owner.generation
+      && sameStringMap(identity.context, owner.document.context)
+      && identity.documentText === owner.document.text
+      && (!owner.conversationId || identity.conversationId === owner.conversationId
+        || (identity.initiator === 'user' && identity.conversationId === undefined))
+  }
   return !owner.unsaved && identity.sourceId === owner.document.sourceId
     && matchesResultOwner(identity, { connectionId: owner.connectionId, generation: owner.generation,
       conversationId: owner.conversationId, context: owner.document.context, sql: owner.document.text,

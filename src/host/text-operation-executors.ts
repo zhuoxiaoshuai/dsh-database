@@ -29,7 +29,7 @@ export async function runSqlTextOperation(c:Context,prepared:SqlPrepared):Promis
   if(prepared.record==='none')return send(await authorize(signal),signal)
   let tables:string[]=[],kind:'query'|'write'|'explain'=options?.type==='explain'?'explain':'query'
   const show=options?.type!=='verify',lease=show?port.acquireRun(id):undefined
-  const metadata=sqlOperationMetadata({schema:normalized.schema,sql:prepared.text,revision:queryRevision!,initiator,type:options?.type||'query',taskId,callId,rootCallId,documentText:document?.text,explain:options?.type==='explain'})
+  const metadata=sqlOperationMetadata({schema:normalized.schema,sql:prepared.text,revision:queryRevision!,initiator,type:options?.type||'query',taskId,callId,rootCallId,documentText:r.draftSnapshot?.text ?? document?.text,explain:options?.type==='explain'})
   try {
     const response=await runOperation(port.executions,sqlOperationBinding(owner,connection),{...metadata,...(knowledge?{operation:'knowledge_sql_execute',historyVisible:false,reason:'用户在经验库执行当前 SQL。'}:{}),identity,context:normalized},async(workSignal,onDispatched,operation)=>{
       const plan=await authorize(workSignal)

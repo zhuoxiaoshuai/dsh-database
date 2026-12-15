@@ -23,6 +23,8 @@ export type TextExecutionRequest = {
   queryRevision?: number
   rootCallId?: string
   context?: unknown
+  /** 页签草稿快照：正文取自草稿，身份记录基线修订与摘要，不写回会话文档。 */
+  draftSnapshot?: { text: string; baseRevision: number; sqlDigest: string }
   options?: { type?: ExecutionType; sql?: TextEntryOptions; onCreated?(executionId: string): void }
 }
 
@@ -51,10 +53,13 @@ export class TextOperationRunner {
     const normalized = execution.normalizeContext(rawContext, entry.connection)
     const document = queryRevision === undefined ? undefined : this.port.document(id, generation)
     const prepared = await prepareTextOperation(execution, text, normalized, options?.sql, signal)
+    const snapshot = request.draftSnapshot
     // 只有 AI 执行携带会话归属；人工执行的身份里不出现 conversationId 键，落盘/回读保持同形。
+    // 草稿快照执行时 documentText 记快照正文：会话文档还是旧正文，回执归属要看页签实际执行的内容。
     const identity: DocumentExecutionIdentity | undefined = document ? {...(session ? { conversationId: session } : {}),
       connectionId:id,generation:entry.connection.generation!,sourceId:entry.connection.dialect,
-      context:{...normalized},queryRevision:document.revision,documentText:document.text,executedSql:prepared.text,initiator}:undefined
+      context:{...normalized},queryRevision:document.revision,documentText:snapshot?.text ?? document.text,executedSql:prepared.text,initiator,
+      ...(snapshot ? { draftSnapshot: { baseRevision: snapshot.baseRevision, sqlDigest: snapshot.sqlDigest } } : {})}:undefined
     const validate=()=>{
       if(!document)return
       // 载体断开或代次已退出后不允许再发布结果：迟到的回执不能落到新连接的工作台上。
