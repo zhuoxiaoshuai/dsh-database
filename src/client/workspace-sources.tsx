@@ -33,6 +33,8 @@ export type WorkspaceSourceContext = {
   /** 对象列表状态唯一写入通道：只更新唯一对象页签的 state.lists，不激活。 */
   onHomeList?(list: ObjectListState): void
   onWorkbench?(id: string, patch: ConnectionWorkbench): void
+  /** 页签草稿锚点（O3）：只写本页签记录，回写会话文档仍走各自显式动作。 */
+  onPaneDraft?(draft: import('../shared/workbench.ts').PaneDraft): void
 
 }
 

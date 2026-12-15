@@ -28,6 +28,7 @@ import { canReuseSavedLogin } from '../shared/connection-input.ts'
 import { publicConnection, SavedDatabaseConnections, type StoredDatabaseConnection } from './saved-connections.ts'
 import { type ConnectionRef } from './connection-view.ts'
 import { ConversationWorkbenchStore, type ConversationLayout } from './conversation-workbench-store.ts'
+import { PaneStore } from './pane-store.ts'
 import { SqlTemplateStore } from './sql-template-store.ts'
 import { normalizeSourceConnection } from './connection-import.ts'
 import { ConnectionImport } from './connection-import-service.ts'
@@ -115,6 +116,7 @@ export class ConnectionService {
   private sessionValid: (session: string) => boolean
   private readonly store: SavedDatabaseConnections
   private readonly conversations: ConversationWorkbenchStore
+  private readonly panes: PaneStore
   private readonly documents: ExecutionDocumentService
   private readonly workerUrl: URL
   #cleanups = new WeakMap<Worker, Map<string, Promise<void>>>()
@@ -141,6 +143,7 @@ export class ConnectionService {
     this.store = new SavedDatabaseConnections(options.storageDirectory, options.protector)
     this.#catalogPersist = new CatalogPersistStore({ root: this.store.root })
     this.conversations = new ConversationWorkbenchStore(this.store.root)
+    this.panes = new PaneStore(this.store.root)
     this.templates = options.templates || new SqlTemplateStore(this.store.root)
     this.knowledge = new KnowledgeService(this.templates)
     this.stateStore = new ConnectionStateStore({
@@ -231,6 +234,7 @@ export class ConnectionService {
       ensure: () => this.ensure(),
       layout: rows => this.#layout(rows),
       bump: () => this.#bump(),
+      panes: this.panes,
       entry: id => this.#entry(id),
       liveConnection: id => this.#entry(id)?.connection ?? this.#runtime.get(id)?.lastConnection,
       project: (row, layout, records, include) => this.#projectConnection(row, layout, records, include),
@@ -262,8 +266,8 @@ export class ConnectionService {
   }
   list(): Connection[] { return this.workspace.list() }
   refs(): ConnectionRef[] { return this.workspace.refs() }
-  snapshot(includeSharedQuery = true) { return this.workspace.snapshot(includeSharedQuery) }
-  state(id: string) { return this.workspace.state(id) }
+  snapshot(includeSharedQuery = true, paneId?: string) { return this.workspace.snapshot(includeSharedQuery, paneId) }
+  state(id: string, paneId?: string) { return this.workspace.state(id, paneId) }
   connectionSettings(id:string) {
     if(this.#closed)throw new Error('插件已关闭。')
     const row=this.ensure().get(id)
@@ -293,11 +297,13 @@ export class ConnectionService {
   importQueries(items: unknown) { return this.imports.importQueries(items) }
   organizeWorkspace(input: unknown) { return this.imports.organizeWorkspace(input) }
   moveConnection(input: unknown) { return this.imports.moveConnection(input) }
-  activate(id?: string): void { this.workspace.activate(id) }
-  saveWorkbenchTabs(input: unknown) { return this.workspace.saveWorkbenchTabs(input) }
-  saveWorkbench(id: string, patch: unknown) { return this.workspace.saveWorkbench(id, patch) }
-  saveVisibleSchemas(id: string, value: unknown) { return this.workspace.saveVisibleSchemas(id, value) }
-  get storageDegraded(): boolean { return this.conversations.storageDegraded }
+  activate(id?: string, paneId?: string): void { this.workspace.activate(id, paneId) }
+  saveWorkbenchTabs(input: unknown, paneId?: string) { return this.workspace.saveWorkbenchTabs(input, paneId) }
+  saveWorkbench(id: string, patch: unknown, paneId?: string) { return this.workspace.saveWorkbench(id, patch, paneId) }
+  saveVisibleSchemas(id: string, value: unknown, paneId?: string) { return this.workspace.saveVisibleSchemas(id, value, paneId) }
+  savePaneDraft(paneId: string, input: unknown) { return this.workspace.savePaneDraft(paneId, input) }
+  closePane(paneId: string) { return this.workspace.closePane(paneId) }
+  get storageDegraded(): boolean { return this.conversations.storageDegraded || this.panes.storageDegraded }
   getSharedQuery(id: string): SharedQuery {
     const d = this.getExecutionDocument(id)
     const run = this.#lastRun(id, d, this.#executions?.recordsFor(id) || [])

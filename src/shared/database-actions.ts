@@ -3,7 +3,7 @@ export const SQL_PAYLOAD_MAX_BYTES = 16 * 1024 * 1024
 
 export function acceptsManualSqlPayload(action: unknown): boolean {
   return typeof action === 'string' && ['query', 'manual-query', 'sql-knowledge-run', 'source-execute',
-    'shared-query-update', 'shared-query-run', 'shared-query-explain', 'execution-document-update', 'execution-document-run', 'workbench', 'workbench-tabs'].includes(action)
+    'shared-query-update', 'shared-query-run', 'shared-query-explain', 'execution-document-update', 'execution-document-run', 'workbench', 'workbench-tabs', 'pane-draft'].includes(action)
 }
 
 /** Actions exposed through WorkspaceBridge.executions. */
@@ -64,6 +64,9 @@ export const CONNECTION_API_ACTIONS = [
   'workbench-tabs',
   'connection-visible-schemas',
   'connection-state',
+  /** L3 页签记录：关闭即删、草稿锚点；只认 paneId。 */
+  'pane-close',
+  'pane-draft',
   'organize',
   'connection-move',
   'import-connections',

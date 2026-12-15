@@ -259,6 +259,17 @@ export type WorkspaceStorageStatus = {
   executionHistory?: { degraded: boolean; retrying: boolean }
   workspace?: { degraded: boolean }
 }
+/**
+ * 页签草稿的锚点：只带会话文档 revision、派生基线与连接代次，不含 conversationId。
+ * 执行用草稿快照，回写时 baseRevision 落后即走冲突分支。
+ */
+export interface PaneDraft {
+  text: string
+  revision: number
+  baseRevision: number
+  connectionGeneration: string
+}
+
 export interface DatabaseWorkspaceSnapshot {
   storage?: WorkspaceStorageStatus
   connections: Connection[]
@@ -267,6 +278,8 @@ export interface DatabaseWorkspaceSnapshot {
   /** 工作台级查询页签：与连接无关，每项自带连接与库。 */
   tabs?: PersistedWorkbenchTab[]
   activeTabId?: string
+  /** 当前 paneId 的页签记录投影：布局已按页签隔离，草稿锚点供未同步标记使用。 */
+  pane?: { paneId: string; draft?: PaneDraft; draftBehind?: boolean; documentRevision?: number }
   passwordStorage: boolean
   revision?: number
   structureRevision?: number
@@ -378,6 +391,10 @@ export interface WorkspaceBridge {
   saveWorkbench?(id: string, workbench: ConnectionWorkbench): Promise<ConnectionWorkbench>
   /** 工作台级页签：不挂在任何连接下，删连接不影响页签正文。 */
   saveWorkbenchTabs?(input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }): Promise<{ tabs: PersistedWorkbenchTab[]; activeTabId?: string }>
+  /** 页签草稿锚点：只落本页签记录，不写会话文档。 */
+  savePaneDraft?(draft: PaneDraft): Promise<unknown>
+  /** 关闭页签：删该 paneId 的记录，晚到的写请求按「记录不存在」拒绝。 */
+  closePane?(): Promise<void>
   activate?(id?: string): Promise<void>
   catalog?(connection: Connection, input: CatalogRequest, signal?: AbortSignal): Promise<CatalogResult>
   /** 后台表统计；与 catalog 解耦，走查询池的 background 通道。 */

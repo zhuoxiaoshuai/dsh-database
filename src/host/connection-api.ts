@@ -30,7 +30,7 @@ async function withResponseAbort<T>(res: ServerResponse, work: (signal: AbortSig
   finally { res.off('close', cancel) }
 }
 
-async function dispatchConnectionApi(service: ConnectionService, executions: ExecutionStore, executionOwner: string, req: IncomingMessage, res: ServerResponse) {
+async function dispatchConnectionApi(service: ConnectionService, executions: ExecutionStore, executionOwner: string, req: IncomingMessage, res: ServerResponse, paneId?: string) {
   const send = (status: number, body: unknown) => { if (!res.destroyed) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)) } }
   if (typeof executionOwner !== 'string' || executionOwner.length > 160 || /[\0\r\n]/.test(executionOwner)) {
     send(404, { error: '当前对话已失效。' })
@@ -41,7 +41,8 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
     try {
       // 快照协商：新客户端带 compact=1 时省略 sharedQuery.sql；旧标签页不带仍拿全量。
       const compact = new URL(req.url ?? '/', 'http://x').searchParams.get('compact') === '1'
-      send(200, { ...service.snapshot(!compact), storage: storage() })
+      // 带 paneId 时布局来自该页签记录（L3），不带时退回遗留工作区布局（AI 工具与窗口页）。
+      send(200, { ...service.snapshot(!compact, paneId), storage: storage() })
     } catch (error) {
       const message = error instanceof Error ? error.message : '工作区数据暂时不可用，请稍后重试。'
       // GET 只读取快照：能走到这里说明存储读失败或插件正在关闭，不是请求格式错误。
@@ -246,16 +247,25 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         send(200, await withResponseAbort(res, signal => service.explainPlan(id, input.generation, explainInput, signal)))
       },
       activate: async input => {
-        service.activate(typeof input.id === 'string' ? input.id : undefined)
+        service.activate(typeof input.id === 'string' ? input.id : undefined, paneId)
         send(200, { saved: true })
+      },
+      'pane-close': async () => {
+        if (!paneId) { unsupported(); return }
+        send(200, service.closePane(paneId))
+      },
+      'pane-draft': async input => {
+        if (!paneId) { unsupported(); return }
+        const pane = service.savePaneDraft(paneId, input.draft ?? input)
+        send(200, { pane: { paneId: pane.paneId, ...(pane.draft ? { draft: pane.draft } : {}) } })
       },
       'connection-visible-schemas': async input => {
         const id = requireId(input)
-        if (id !== undefined) send(200, { workbench: service.saveVisibleSchemas(id, input.visibleSchemas), ...service.state(id) })
+        if (id !== undefined) send(200, { workbench: service.saveVisibleSchemas(id, input.visibleSchemas, paneId), ...service.state(id, paneId) })
       },
       'connection-state': async input => {
         const id = requireId(input)
-        if (id !== undefined) send(200, service.state(id))
+        if (id !== undefined) send(200, service.state(id, paneId))
       },
       workbench: async input => {
         const id = requireId(input)
@@ -263,11 +273,11 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         const patch = input.workbench && typeof input.workbench === 'object' ? input.workbench as Record<string, unknown> : {}
         if (Object.hasOwn(patch, 'visibleSchemas')) {
           if (Object.keys(patch).some(key => key !== 'visibleSchemas')) throw new Error('请分别保存共享过滤设置和草稿。')
-          send(200, { workbench: service.saveVisibleSchemas(id, patch.visibleSchemas), ...service.state(id) })
-        } else send(200, { workbench: service.saveWorkbench(id, input.workbench) })
+          send(200, { workbench: service.saveVisibleSchemas(id, patch.visibleSchemas, paneId), ...service.state(id, paneId) })
+        } else send(200, { workbench: service.saveWorkbench(id, input.workbench, paneId) })
       },
       'workbench-tabs': async input => {
-        send(200, service.saveWorkbenchTabs(input.input ?? input))
+        send(200, service.saveWorkbenchTabs(input.input ?? input, paneId))
       },
       organize: async input => {
         if (!input.input || typeof input.input !== 'object' || Array.isArray(input.input)) { unsupported(); return }
@@ -300,13 +310,13 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         const id = requireId(input)
         if (id === undefined) return
         await service.disconnect(id)
-        send(200, { disconnected: true, ...service.state(id) })
+        send(200, { disconnected: true, ...service.state(id, paneId) })
       },
       remove: async input => {
         const id = requireId(input)
         if (id === undefined) return
         await service.remove(id)
-        send(200, { removed: true, ...service.state(id) })
+        send(200, { removed: true, ...service.state(id, paneId) })
       },
       update: async input => {
         const id = requireId(input)
@@ -322,19 +332,19 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         const id=requireId(input)
         if(id===undefined)return
         await service.stopRecovery(id)
-        send(200,{paused:true,...service.state(id)})
+        send(200,{paused:true,...service.state(id, paneId)})
       },
       'connection-resume-recovery': async input => {
         const id=requireId(input)
         if(id===undefined)return
         service.resumeRecovery(id)
-        send(200,{paused:false,...service.state(id)})
+        send(200,{paused:false,...service.state(id, paneId)})
       },
       'connection-cancel': async input => {
         const id = requireId(input)
         if (id === undefined || typeof input.operationId !== 'string') { unsupported(); return }
         await service.cancelConnection(id, input.operationId)
-        send(200, { cancelled: true, ...service.state(id) })
+        send(200, { cancelled: true, ...service.state(id, paneId) })
       },
       test: openConnection(true),
       connect: openConnection(false),
@@ -370,8 +380,8 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
 }
 
 /** Every HTTP/standalone caller gets a terminal outcome, including failures while serializing an error. */
-export async function connectionApi(service: ConnectionService, executions: ExecutionStore, executionOwner: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  try { await dispatchConnectionApi(service, executions, executionOwner, req, res) }
+export async function connectionApi(service: ConnectionService, executions: ExecutionStore, executionOwner: string, req: IncomingMessage, res: ServerResponse, paneId?: string): Promise<void> {
+  try { await dispatchConnectionApi(service, executions, executionOwner, req, res, paneId) }
   catch {
     if (res.destroyed || res.writableEnded) return
     if (res.headersSent) { res.destroy(); return }

@@ -37,22 +37,28 @@ export function apply(ctx: Context): void {
       h('path', { d: 'M2.8 4.2v7.6c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8V4.2', stroke: 'currentColor', strokeWidth: 1.2, fill: 'none' }),
       h('path', { d: 'M2.8 8c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8', stroke: 'currentColor', strokeWidth: 1.2, fill: 'none' }))
     const uiCurrent = getUiSession(ctx).adapter.current
-    const LiveWorkspaceBody = (props: { fallbackSessionId?: string; visible?: boolean; onCloseSelf?: () => void }) => {
+    const LiveWorkspaceBody = (props: { fallbackSessionId?: string; visible?: boolean; onCloseSelf?: () => void; paneId?: string }) => {
       const uiSnapshot: UiCurrentSnapshot = useSyncExternalStore(uiCurrent.subscribe, uiCurrent.getSnapshot)
       const rawUiKey = uiSnapshot.key
       const uiKey = typeof rawUiKey === 'string' && rawUiKey.trim() ? rawUiKey.trim() : ''
       // 会话只用于 AI 执行历史归属；工作台本身不依赖对话，未选对话也可直接使用。
       // 0.2.x 的 SessionListState 不再携带 current（导航归视图层），当前会话取宿主页签 sessionId 或 UI 快照 key。
       const conversationId = props.fallbackSessionId || uiKey || ''
+      // 页签状态的根键是宿主 tab.id。取不到时降级为 local-<uiKey>，再取不到用 local-default：
+      // 降级只保证「同一次运行内唯一」，宿主重载/浏览器版入口可能对不上，所以不能 throw 让页签白屏；
+      // 对应记录按独立页签处理，最差退回改造前的「一份共享布局」。
+      const paneId = props.paneId || (uiKey ? `local-${uiKey}` : 'local-default')
       return h('div', { style: { height: '100%', minHeight: 0 } },
-        h(WorkspaceErrorBoundary, {resetKey:conversationId, children:
-          h(DatabaseWorkspace, { conversationId, visible: props.visible !== false, onActive: () => {}, onDialogChange: () => {}, onCloseSelf: props.onCloseSelf })}))
+        h(WorkspaceErrorBoundary, {resetKey: conversationId, children:
+          h(DatabaseWorkspace, { conversationId, paneId, visible: props.visible, onActive: () => {}, onDialogChange: () => {}, onCloseSelf: props.onCloseSelf })}))
     }
     const NativeSidebarBody = (props: TabBodyProps) => {
       const { tab } = props.useTabInfo()
       return h(LiveWorkspaceBody, {
         fallbackSessionId: props.sessionId,
+        // 三态透传：false=隐藏（停轮询停写盘）、true=可见、undefined=旧宿主（降频 10s，不判隐藏）。
         visible: tab.visible,
+        paneId: tab.id,
         onCloseSelf: () => { ctx.sidebarRight.close(tab.id) },
       })
     }

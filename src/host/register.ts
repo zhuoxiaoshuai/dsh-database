@@ -14,6 +14,7 @@ import { aiToolRegistration } from './ai-tool-registration.ts'
 import { createWriteApprover } from './write-approval.ts'
 import { createAuditLog } from './audit-log.ts'
 import { sharedDatabaseRoot } from './dsh-home.ts'
+import { normalizePaneId } from './pane-store.ts'
 import { defaultAssetsDir } from './assets.ts'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -243,8 +244,10 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
   }
   try {
     const requestedConversation = (req: IncomingMessage): string => new URL(req.url || '', 'http://localhost').searchParams.get('conversationId') || ''
-    const handleConnections = (req: IncomingMessage, res: ServerResponse, executionOwner: string): void => {
-      void connectionApi(service, executions, executionOwner, req, res)
+    /** 页签身份：宿主 tab.id，取不到时客户端降级为 local-<uiKey>；非法值按「没有页签」处理。 */
+    const requestedPane = (req: IncomingMessage): string | undefined => normalizePaneId(new URL(req.url || '', 'http://localhost').searchParams.get('paneId'))
+    const handleConnections = (req: IncomingMessage, res: ServerResponse, executionOwner: string, paneId?: string): void => {
+      void connectionApi(service, executions, executionOwner, req, res, paneId)
     }
     const rejectConversation = (res: ServerResponse): void => {
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -256,7 +259,7 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
       handler(req, res, _peer) {
         const conversation = requestedConversation(req)
         if (conversation && !liveOwner(conversation)) { rejectConversation(res); return }
-        handleConnections(req, res, conversation)
+        handleConnections(req, res, conversation, requestedPane(req))
       },
     })
     // 系统浏览器没有 DSH 会话 cookie，只有独立匿名入口接受 admit 或一次性委托 token。
@@ -276,11 +279,11 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
         }
         if (auth.grant) {
           // The window credential is authoritative; a query-string conversation cannot switch owners.
-          handleConnections(req, res, auth.grant.conversationId)
+          handleConnections(req, res, auth.grant.conversationId, requestedPane(req))
           return
         }
         if (requested && !liveOwner(requested)) { rejectConversation(res); return }
-        handleConnections(req, res, requested)
+        handleConnections(req, res, requested, requestedPane(req))
       },
     }))
     // 浏览器窗口页：复用自包含的 preview 产物；窗口 API 使用独立匿名路由与一次性委托 token。

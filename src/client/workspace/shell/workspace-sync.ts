@@ -21,6 +21,8 @@ export type WorkspaceSyncOptions = {
   hasOperations: () => boolean
   onError: (error: unknown) => void
   isHidden?: () => boolean
+  /** 空闲轮询间隔；返回 undefined 用默认 4s。旧宿主没有 visible 时降频到 10s。 */
+  idleMs?: () => number | undefined
   clock?: SyncClock
 }
 
@@ -57,7 +59,8 @@ export function createWorkspaceSync(options: WorkspaceSyncOptions): WorkspaceSyn
   let following: { id: string; deadline: number; attempt: number; onDone?: () => void } | undefined
 
   const hidden = () => options.isHidden ? options.isHidden() : typeof document !== 'undefined' && document.hidden
-  const idleDelay = () => activeUntil > clock.now() || options.hasOperations() ? ACTIVE_MS : IDLE_MS
+  const idleMs = () => options.idleMs?.() ?? IDLE_MS
+  const idleDelay = () => activeUntil > clock.now() || options.hasOperations() ? ACTIVE_MS : idleMs()
 
   const schedule = (delay: number) => {
     if (timer !== undefined) clock.clearTimeout(timer)

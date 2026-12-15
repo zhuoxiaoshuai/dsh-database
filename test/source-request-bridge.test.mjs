@@ -21,10 +21,13 @@ test('connection bridge separates required host, delegated window, and standalon
     await connectionBridge('conversation 1', base).listWorkspace()
     await connectionBridge('conversation 1', base, false, true).listWorkspace()
     await connectionBridge('local-preview', base, true).listWorkspace()
+    // 布局请求只带页签身份：会话 id 只出现在执行侧动作里，切/删会话不影响页签。
+    await connectionBridge('conversation 1', base, false, false, 'tab-7').listWorkspace()
     assert.deepEqual(urls, [
-      '/plugins/database/connections?conversationId=conversation%201&compact=1',
-      '/plugins/database/window/connections?conversationId=conversation%201&compact=1',
-      '/api/database/connections?conversationId=local-preview&compact=1',
+      '/plugins/database/connections?compact=1',
+      '/plugins/database/window/connections?compact=1',
+      '/api/database/connections?compact=1',
+      '/plugins/database/connections?paneId=tab-7&compact=1',
     ])
   } finally { globalThis.fetch = previousFetch }
 })
@@ -37,14 +40,16 @@ test('source request bridge binds action to saved connection identity and genera
     return { ok: true, json: async () => ({ ok: true }) }
   }
   try {
-    const bridge = connectionBridge('conversation 1', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
+    const bridge = connectionBridge('conversation 1', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) }, false, false, 'tab-7')
     const connection = { id: 'connection-1', generation: 'generation-2', dialect: 'redis', database: '0', live: true }
     assert.deepEqual(await bridge.sourceRequest(connection, 'redis-scan', { cursor: '0' }), { ok: true })
     assert.deepEqual(await bridge.redis(connection, 'redis-key', { key: 'a' }), { ok: true })
     assert.equal(calls.length, 2)
     assert.deepEqual(calls[0].body, { action: 'redis-scan', id: 'connection-1', generation: 'generation-2', input: { cursor: '0' } })
     assert.deepEqual(calls[1].body, { action: 'redis-key', id: 'connection-1', generation: 'generation-2', input: { key: 'a' } })
-    assert.match(calls[0].url, /conversationId=conversation%201/)
+    // 数据源读写不是会话侧数据：只带 paneId，不再带 conversationId。
+    assert.match(calls[0].url, /paneId=tab-7/)
+    assert.doesNotMatch(calls[0].url, /conversationId/)
     assert.equal(calls[0].options.credentials, 'same-origin')
   } finally { globalThis.fetch = previousFetch }
 })

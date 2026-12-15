@@ -47,7 +47,7 @@ import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, ensureHomeTab, newQu
 
 export function WorkbenchShell({
   bridge, connection, connections, folders, busyConnections, onPick, onAdd, onEdit, onCopy, onConnect, onCancelConnect, onRecovery, onDisconnect, onDelete, onDeleteMany, onUnavailable, onWorkbench, onVisibleSchemas, onArrange, onOpenBrowser, onReturnDsh,
-  tabs: persistedTabs, activeTabId: persistedActiveTabId, onSaveTabs,
+  tabs: persistedTabs, activeTabId: persistedActiveTabId, onSaveTabs, onPaneDraft, draftBehind, draftBaseRevision, documentRevision,
 }: {
   bridge: WorkspaceBridge
   connection: Connection
@@ -78,6 +78,12 @@ export function WorkbenchShell({
   tabs?: PersistedWorkbenchTab[]
   activeTabId?: string
   onSaveTabs?(input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }): void
+  /** 页签草稿锚点：由 AI Query 编辑处回传，只落本页签记录。 */
+  onPaneDraft?(draft: import('../../../shared/workbench.ts').PaneDraft): void
+  /** 页签草稿落后于会话文档（O3 未同步标记）。 */
+  draftBehind?: boolean
+  draftBaseRevision?: number
+  documentRevision?: number
 }) {
   const gestureTarget = useRef<string>()
   const [search, setSearch] = useState('')
@@ -398,7 +404,7 @@ export function WorkbenchShell({
   const objectListTab: WorkspaceTab = { id: OBJECT_LIST_TAB_ID, kind: OBJECT_LIST_TAB_KIND, closable: false, pinned: true, label: '对象', title: connection.name }
   const aiTab = workbenchTabs.tabs.find(item => (item as { kind?: string; ownerConnectionId?: string }).kind === 'ai' && (item as { ownerConnectionId?: string }).ownerConnectionId === connection.id)
   const aiStripTab: WorkspaceTab | undefined = aiTab
-    ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connection.name}` }
+    ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connection.name}${draftBehind ? ' •' : ''}` }
     : undefined
   const stripTabs = [objectListTab, ...(aiStripTab ? [aiStripTab] : []), ...ownedStrip]
   // 拖拽排序只回填可见页签的槽位：钉住页签与其他未出条的页签位置不变，序号也不动。
@@ -416,6 +422,8 @@ export function WorkbenchShell({
     return [{ id: 'query', label: '新建查询', disabled: !connection.live || (family === 'sql' && !schema), hidden: family === 'nacos', onOpen: () => openQuery() }]
   })()
   // 页签容器按需创建：活跃页签可能指向左侧从未选中的连接，不能只在当前连接上建上下文。
+  const paneConnectionIdRef = useRef(connection.id)
+  paneConnectionIdRef.current = connection.id
   const buildContext = (item: Connection) => {
     const family = clientWorkspaceDescriptor(item.dialect).family
     const usesList = family === 'sql' || family === 'kafka'
@@ -432,6 +440,8 @@ export function WorkbenchShell({
       registerSaveHandle: (tabId: string, handler?: () => Promise<boolean>) => { if (handler) tabSavers.current.set(tabId, handler); else tabSavers.current.delete(tabId) },
       onCatalogObject: (root: string, selection: CatalogObjectSelection) => { if (family === 'kafka') selectCatalogObject(item, root, selection) },
       onWorkbench: (_id: string, patch: ConnectionWorkbench) => onWorkbench?.(item.id, patch),
+      // 页签记录里只有一份草稿：只有本页签的激活连接能写，保留挂载的其它连接不得覆盖。
+      onPaneDraft: (draft: import('../../../shared/workbench.ts').PaneDraft) => { if (item.id === paneConnectionIdRef.current) onPaneDraft?.(draft) },
     }
   }
   contexts.current.set(contextKey, buildContext(connection))
@@ -561,6 +571,9 @@ export function WorkbenchShell({
         </div>}
         {foreignBinding && <div className="db-info-note" role="status">
           已绑定查询《{foreignBinding.title}》，条目属于「{foreignBinding.owner}」。保存会在当前目标连接下新建条目，原条目保持不变。
+        </div>}
+        {draftBehind && <div className="db-info-note" role="status">
+          AI 文档已更新到 r{documentRevision}，本页签草稿基于 r{draftBaseRevision}。执行使用本页签草稿，不会自动覆盖会话文档。
         </div>}
         <RetainedWorkspaces scope={visibleScope} connectionId={visibleScope} knownIds={connections.map(row=>row.id)} mounted={[contextKey]} render={key=>{
           const existing = contexts.current.get(key)

@@ -9,11 +9,29 @@ import { ConnectionRequestError, inferConnectionErrorCode, transportRequestError
 import { acceptsManualSqlPayload, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES } from '../shared/database-actions.ts'
 import type { RedisResponse } from '../shared/redis-result.ts'
 
-export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false): WorkspaceBridge {
+/** 需要会话归属的动作：执行记录与 AI 知识库执行。其余（布局、目录、只读）只带 paneId。 */
+const CONVERSATION_SCOPED_ACTIONS = new Set<string>([
+  'execution-list', 'execution-get', 'execution-cancel', 'execution-wait', 'execution-latest', 'sql-knowledge-run',
+])
+
+export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false, paneId?: string): WorkspaceBridge {
   const path = preview ? '/api/database/connections' : windowMode ? '/plugins/database/window/connections' : '/plugins/database/connections'
-  const endpoint = `${path}?conversationId=${encodeURIComponent(conversationId)}`
+  /** 页签身份随每次请求带上；会话 id 只在会话侧动作里出现，页签布局请求不带。 */
+  const href = (conversation: boolean, compact: boolean) => {
+    const params: string[] = []
+    if (paneId) params.push(`paneId=${encodeURIComponent(paneId)}`)
+    if (conversation && conversationId) params.push(`conversationId=${encodeURIComponent(conversationId)}`)
+    if (compact) params.push('compact=1')
+    return params.length ? `${path}?${params.join('&')}` : path
+  }
+  const needsConversation = (body?: unknown): boolean => {
+    const action = body && typeof body === 'object' ? (body as { action?: unknown }).action : undefined
+    return typeof action === 'string' && CONVERSATION_SCOPED_ACTIONS.has(action)
+  }
+  // 知识库执行由 executeKnowledgeRequest 直接 fetch 这个地址：它属于执行侧，保留会话归属。
+  const endpoint = href(true, false)
   const request = async (body?: unknown, signal?: AbortSignal, compact = false) => {
-    const url = compact ? `${endpoint}&compact=1` : endpoint
+    const url = href(needsConversation(body), compact)
     const input = body && typeof body === 'object' ? body as { id?: string; action?: string; input?: { kind?: string; operation?:string } } : undefined
     const connectionId = typeof input?.id === 'string' ? input.id : undefined
     const nacosOperation = input?.action === 'nacos-request' ? String(input.input?.operation || '') : ''
@@ -119,6 +137,9 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     saveVisibleSchemas: async (id, visibleSchemas) => await request({ action: 'connection-visible-schemas', id, visibleSchemas }) as VisibleSchemasReceipt,
     saveWorkbench: async (id, workbench) => ((await request({ action: 'workbench', id, workbench })) as { workbench: ConnectionWorkbench }).workbench,
     saveWorkbenchTabs: async input => await request({ action: 'workbench-tabs', input }) as { tabs: import('../shared/workbench-tabs.ts').PersistedWorkbenchTab[]; activeTabId?: string },
+    savePaneDraft: async draft => await request({ action: 'pane-draft', draft }) as { pane?: unknown },
+    /** 关闭即删除：页签记录直接删掉，之后不再有该 paneId 的布局请求。 */
+    closePane: async () => { await request({ action: 'pane-close' }) },
     activate: async id => { await request({ action: 'activate', ...(id ? { id } : {}) }) },
     executions: (action, body, signal) => request({ action, ...body }, signal),
     templates: (action, body, signal) => request({ action, ...body }, signal),

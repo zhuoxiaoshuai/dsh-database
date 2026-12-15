@@ -7,8 +7,11 @@ import type { ConversationLayout } from './conversation-workbench-store.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { sanitizeWorkbenchTabs, type PersistedWorkbenchTab } from '../shared/workbench-tabs.ts'
 import { sanitizeConversationWorkbench } from './conversation-workbench-store.ts'
+import type { PaneRecord, PaneStore } from './pane-store.ts'
 
 export interface ConnectionWorkspaceHost {
+  /** L3 页签记录：布局只按 paneId 存取。 */
+  panes?: PaneStore
   closed(): boolean
   ensure(): Map<string, StoredDatabaseConnection>
   layout(rows: Map<string, StoredDatabaseConnection>): ConversationLayout
@@ -46,48 +49,79 @@ export class ConnectionWorkspaceProjection {
     return [...rows.values()].map(row => toConnectionRef(row, this.host.liveConnection(row.id), row.id === lastActiveId))
   }
 
-  snapshot(includeSharedQuery = true): DatabaseWorkspaceSnapshot {
+  snapshot(includeSharedQuery = true, paneId?: string): DatabaseWorkspaceSnapshot {
     if (this.host.closed()) throw new Error('插件已关闭。')
     const rows = this.host.ensure()
     const layout = this.host.layout(rows)
+    const pane = this.#pane(paneId)
     const byConnection = this.host.executions?.recordsByConnection() || new Map()
+    const connections = [...rows.values()].map(row => withPaneWorkbench(this.host.project(row, layout, byConnection.get(row.id) || [], includeSharedQuery), pane))
     return {
-      connections: [...rows.values()].map(row => this.host.project(row, layout, byConnection.get(row.id) || [], includeSharedQuery)),
+      connections,
       ...(this.host.folders.length ? { folders: this.host.folders.map(folder => ({ ...folder })) } : {}),
-      lastActiveId: layout.lastActiveId && rows.has(layout.lastActiveId) ? layout.lastActiveId : undefined,
-      ...(layout.tabs?.length ? { tabs: layout.tabs } : {}),
-      ...(layout.activeTabId ? { activeTabId: layout.activeTabId } : {}),
+      // 布局来源跟着调用方走：带 paneId 读页签记录，不带（AI / 旧客户端）读遗留工作区布局。
+      lastActiveId: pane
+        ? (pane.connectionId && rows.has(pane.connectionId) ? pane.connectionId : undefined)
+        : (layout.lastActiveId && rows.has(layout.lastActiveId) ? layout.lastActiveId : undefined),
+      ...(pane ? (pane.queryTabs.length ? { tabs: pane.queryTabs } : {}) : (layout.tabs?.length ? { tabs: layout.tabs } : {})),
+      ...(pane ? (pane.activeTabId ? { activeTabId: pane.activeTabId } : {}) : (layout.activeTabId ? { activeTabId: layout.activeTabId } : {})),
+      ...(pane ? { pane: paneSummary(pane, layout) } : {}),
       passwordStorage: this.host.passwordStorage,
       revision: this.host.revision,
       structureRevision: this.host.structureRevision,
     }
   }
 
-  state(id: string): ConnectionStateReceipt {
+  state(id: string, paneId?: string): ConnectionStateReceipt {
     if (this.host.closed()) throw new Error('插件已关闭。')
     const rows = this.host.ensure()
     const row = rows.get(id)
-    const connection = row ? this.host.project(row, this.host.layout(rows), this.host.executions?.recordsFor(id) || []) : undefined
+    const connection = row ? withPaneWorkbench(this.host.project(row, this.host.layout(rows), this.host.executions?.recordsFor(id) || []), this.#paneRead(paneId)) : undefined
     return { ...(connection ? { connection } : {}), revision: this.host.revision, structureRevision: this.host.structureRevision }
   }
 
-  activate(id?: string): void {
+  /** 读页签记录但不在回执路径上建记录：只有挂载快照允许惰性创建。 */
+  #paneRead(paneId?: string): PaneRecord | undefined {
+    if (!paneId || !this.host.panes) return undefined
+    return this.host.panes.read(paneId)
+  }
+
+  #pane(paneId?: string): PaneRecord | undefined {
+    if (!paneId || !this.host.panes) return undefined
+    return this.host.panes.ensure(paneId)
+  }
+
+  #updatePane(paneId: string, patch: Parameters<PaneStore['update']>[1]): PaneRecord {
+    if (!this.host.panes) throw new Error('页签存储不可用。')
+    return this.host.panes.update(paneId, patch)
+  }
+
+  activate(id?: string, paneId?: string): void {
     if (this.host.closed()) throw new Error('插件已关闭。')
     const rows = this.host.ensure()
     if (id && !rows.has(id)) throw new Error('连接不存在。')
+    if (paneId) {
+      // 激活连接属于页签自有状态：只写本页签记录，不改全局布局、不 bump 全局 revision。
+      this.#updatePane(paneId, { connectionId: id })
+      return
+    }
     const layout = this.host.layout(rows)
     layout.lastActiveId = id || null
     this.host.conversations.save(layout, new Set(rows.keys()))
     this.host.bump()
   }
 
-  saveWorkbenchTabs(input: unknown): { tabs: PersistedWorkbenchTab[]; activeTabId?: string } {
+  saveWorkbenchTabs(input: unknown, paneId?: string): { tabs: PersistedWorkbenchTab[]; activeTabId?: string } {
     if (this.host.closed()) throw new Error('插件已关闭。')
     const rows = this.host.ensure()
-    const layout = this.host.layout(rows)
     const source = input && typeof input === 'object' ? input as { tabs?: unknown; activeTabId?: unknown } : {}
     const tabs = sanitizeWorkbenchTabs(source.tabs)
     const activeTabId = typeof source.activeTabId === 'string' && tabs.some(tab => tab.id === source.activeTabId) ? source.activeTabId : undefined
+    if (paneId) {
+      const saved = this.#updatePane(paneId, { queryTabs: tabs, activeTabId })
+      return { tabs: saved.queryTabs, ...(saved.activeTabId ? { activeTabId: saved.activeTabId } : {}) }
+    }
+    const layout = this.host.layout(rows)
     layout.tabs = tabs
     layout.activeTabId = activeTabId
     this.host.conversations.save(layout, new Set(rows.keys()))
@@ -95,12 +129,20 @@ export class ConnectionWorkspaceProjection {
     return { tabs, ...(activeTabId ? { activeTabId } : {}) }
   }
 
-  saveWorkbench(id: string, patch: unknown): ConnectionWorkbench {
+  saveWorkbench(id: string, patch: unknown, paneId?: string): ConnectionWorkbench {
     if (this.host.closed() || !this.host.ensure().has(id)) throw new Error('连接不存在。')
     const rows = this.host.ensure()
     const incoming = patch && typeof patch === 'object' ? patch as ConnectionWorkbench : {}
     if (Object.hasOwn(incoming, 'visibleSchemas')) throw new Error('请单独保存共享过滤设置。')
     const { sharedQuery: _ignored, aiDocument: _document, aiCollab: _legacy, ...rest } = incoming
+    if (paneId) {
+      // schema / view 是页签私有布局：写页签记录，连接行上的旧值不再被页签改写。
+      const saved = this.#updatePane(paneId, {
+        ...(typeof rest.schema === 'string' ? { schema: rest.schema } : {}),
+        ...(rest.view ? { view: rest.view } : {}),
+      })
+      return { ...(saved.schema ? { schema: saved.schema } : {}), ...(saved.view ? { view: saved.view } : {}) }
+    }
     const current = this.host.layout(rows)
     const workbench = sanitizeConversationWorkbench({ ...current.workbenches[id], ...rest })
     current.workbenches[id] = workbench
@@ -108,15 +150,59 @@ export class ConnectionWorkspaceProjection {
     return publicConnection(rows.get(id)!, undefined, workbench).workbench || workbench
   }
 
-  saveVisibleSchemas(id: string, value: unknown): ConnectionWorkbench {
+  saveVisibleSchemas(id: string, value: unknown, paneId?: string): ConnectionWorkbench {
     if (this.host.closed() || !this.host.ensure().has(id)) throw new Error('连接不存在。')
+    const visible = coerceVisibleSchemas(value)
+    if (paneId) {
+      // 可见库过滤是页签私有的：同一连接在两个页签里可以勾不同的库。
+      const saved = this.#updatePane(paneId, { visibleSchemas: visible })
+      return { visibleSchemas: saved.visibleSchemas ?? [] }
+    }
     const candidate = new Map(this.host.ensure())
     const next = { ...candidate.get(id)! }
-    const visible = coerceVisibleSchemas(value)
     if (visible.length) next.visibleSchemas = visible
     else delete next.visibleSchemas
     candidate.set(id, next)
     this.host.commit(candidate)
     return publicConnection(next, undefined, this.host.layout(candidate).workbenches[id]).workbench || {}
   }
+
+  /** 页签草稿：只落本页签记录，不碰会话文档（回写由显式动作驱动）。 */
+  savePaneDraft(paneId: string, input: unknown): PaneRecord {
+    if (this.host.closed()) throw new Error('插件已关闭。')
+    const source = input && typeof input === 'object' ? input as Record<string, unknown> : {}
+    return this.#updatePane(paneId, { draft: source as unknown as PaneRecord['draft'] })
+  }
+
+  /** 关闭即删除：记录不存在时保持幂等，不重建。 */
+  closePane(paneId: string): { closed: true } {
+    if (this.host.closed()) throw new Error('插件已关闭。')
+    if (this.host.panes) this.host.panes.remove(paneId)
+    return { closed: true }
+  }
+}
+
+/**
+ * 页签摘要：草稿锚点 + 是否落后于会话文档（O3 的分层在页签侧只做「不互相覆盖」的最小保护）。
+ * 回写文档仍走原路径，这里只回答「本页签草稿基于哪一版、文档是不是已经往前走了」。
+ */
+function paneSummary(pane: PaneRecord, layout: ConversationLayout): { paneId: string; draft?: PaneRecord['draft']; draftBehind?: boolean; documentRevision?: number } {
+  const document = pane.connectionId ? layout.workbenches[pane.connectionId]?.aiDocument : undefined
+  const documentRevision = document && typeof document.revision === 'number' ? document.revision : undefined
+  return {
+    paneId: pane.paneId,
+    ...(pane.draft ? { draft: pane.draft } : {}),
+    ...(documentRevision === undefined ? {} : { documentRevision }),
+    ...(pane.draft && documentRevision !== undefined ? { draftBehind: documentRevision > pane.draft.baseRevision } : {}),
+  }
+}
+
+function withPaneWorkbench(connection: Connection, pane: PaneRecord | undefined): Connection {
+  if (!pane || pane.connectionId !== connection.id) return connection
+  const workbench: ConnectionWorkbench = { ...connection.workbench }
+  if (pane.schema) workbench.schema = pane.schema
+  if (pane.view) workbench.view = pane.view
+  // 页签没存过滤等价于「全部显示」：不能回落到连接行上的全局旧值，否则一个页签的过滤会串到别的页签。
+  workbench.visibleSchemas = pane.visibleSchemas ? [...pane.visibleSchemas] : []
+  return { ...connection, workbench }
 }

@@ -14,6 +14,8 @@ export const UNSCOPED_CONNECTION_ACTIONS = [
   'import-connections', 'sync-navicat', 'import-queries', 'navicat-scan', 'disconnect', 'remove', 'update', 'test', 'connect',
   'connection-start', 'connection-cancel', 'connection-stop-recovery', 'connection-resume-recovery',
   'execution-persistence-retry', 'sqlite-pick',
+  // L3 页签记录：宿主按 paneId 直接处理，不经过任何连接右侧面板。
+  'pane-close', 'pane-draft',
 ] as const
 
 const SOURCE = new Set<string>(CONNECTION_SOURCE_API_ACTIONS)

@@ -53,7 +53,7 @@ type KbDialog =
   | { kind: 'archive'; row: QuerySummary }
 
 export function useSqlWorkspaceBindings({
-  host, connection, sql: catalog, onWorkbench, navigation, openQuery, connections, hostFor, requestCloseTab, registerSaveHandle,
+  host, connection, sql: catalog, onWorkbench, navigation, openQuery, connections, hostFor, requestCloseTab, registerSaveHandle, onPaneDraft,
 }: WorkspaceSourceContext): StandardSourceBindings {
   if (!catalog) throw new Error('SQL 工作台缺少目录控制器。')
   const {cache,actionsRef} = catalog
@@ -146,14 +146,27 @@ export function useSqlWorkspaceBindings({
   useEffect(() => {
     setSchemaFilter(coerceVisibleSchemas(connection.workbench?.visibleSchemas))
   }, [connection.id, connection.workbench?.visibleSchemas])
+  // 关闭页签 = 删除记录：不做事后回写。挂起的 debounce 由 useEffect 清理函数取消，
+  // 未落盘的改动直接丢弃（要长期留下的 SQL 走知识库或模板显式保存，不靠页签记录兜底）。
+  // 页签草稿锚点（O3）：把 AI 文档正文连同派生基线写进本页签记录。
+  // 只记三个锚，不存 conversationId；关闭页签后记录被删，晚到的写由服务端按「记录不存在」拒绝。
+  const paneDraftRef = useRef(onPaneDraft)
+  paneDraftRef.current = onPaneDraft
   useEffect(() => {
-    const id = connection.id
-    const save = onWorkbenchRef.current
-    return () => {
-      const patch = persistPatch.current
-      if (patch) save?.(id, patch)
+    const save = paneDraftRef.current
+    // 只有真的写过东西才留草稿：空文档留 r0 草稿会让页面误报「文档已更新、本页签基于 r0」。
+    if (!save || (!collab.unsaved && !collab.text.trim())) return
+    const payload = {
+      text: collab.text,
+      revision: collab.document.revision,
+      // 未保存内容的派生基线就是本页签最后确认到的文档修订；文档被别处推进后 baseRevision 自然落后。
+      baseRevision: collab.document.revision,
+      connectionGeneration: connection.generation || '',
     }
-  }, [connection.id])
+    // 与布局写同量级 debounce：每次按键都发请求会把回环打满，卸载时清掉定时器即「不做事后回写」。
+    const timer = window.setTimeout(() => save(payload), 800)
+    return () => window.clearTimeout(timer)
+  }, [collab.text, collab.unsaved, collab.document.revision, connection.id, connection.generation])
   useEffect(() => {
     if (schemaSeen.current && schemaSeen.current !== schema) {
       setTreeFocus(current => (current && 'schema' in current && current.schema === schema)

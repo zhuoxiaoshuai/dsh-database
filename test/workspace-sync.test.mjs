@@ -78,3 +78,16 @@ test('hidden tab does not poll the workspace', async () => {
   await f.clock.advance(0)
   assert.equal(f.snapshots(), 0, '隐藏页签不应拉取快照')
 })
+
+test('old host without tab.visible polls at 10s instead of 4s', async () => {
+  // 宿主没给 visible 时不能当「不可见」销毁工作台，也不能按 4s 打满：降频到 10s。
+  const f = fixture({ idleMs: () => 10_000 })
+  f.sync.start()
+  await f.clock.advance(0)
+  assert.equal(f.snapshots(), 1)
+  f.bumpRevision()
+  await f.clock.advance(4_100)
+  assert.equal(f.snapshots(), 1, '4s 时不该再拉一次')
+  await f.clock.advance(6_000)
+  assert.equal(f.snapshots(), 2, '10s 那一拍应补一次')
+})

@@ -44,9 +44,12 @@ test('sidebar tab keeps the workbench mounted and follows host visibility', () =
   assert.ok(registration.includes('keepMounted: true'))
   const body = entry.slice(entry.indexOf('const NativeSidebarBody'), entry.indexOf('const openWorkbench'))
   assert.ok(body.includes('props.useTabInfo()'))
+  // 可见性按三态透传：false=隐藏（停轮询）、true=可见、undefined=旧宿主（降频 10s）。
+  // 曾经这里折成 `props.visible !== false`，把旧宿主的 undefined 当成可见，永远 4s 轮询。
   assert.ok(body.includes('visible: tab.visible'))
+  assert.ok(body.includes('paneId: tab.id'))
   assert.equal(body.includes('visible: true'), false)
-  assert.ok(entry.includes('visible: props.visible !== false'))
+  assert.ok(entry.includes('visible: props.visible'))
 })
 
 test('AI hydration is single-flight and aborts its long poll', () => {

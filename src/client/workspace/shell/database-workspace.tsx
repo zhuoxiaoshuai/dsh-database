@@ -9,7 +9,7 @@ import { ConnectionForm } from '../connection/connection-form.tsx'
 import { NavicatImportDialog } from '../connection/navicat-import.tsx'
 import { connectionBridge } from '../../connection-bridge.ts'
 import { mergeSnapshotConnections, blendLiveConnection } from '../../schema/refresh.ts'
-import { coerceVisibleSchemas, unavailableBridge, type Connection, type ConnectionFolder, type ConnectionStateReceipt, type ConnectionWorkbench, type WorkspaceBridge } from '../../../shared/workbench.ts'
+import { coerceVisibleSchemas, unavailableBridge, type Connection, type ConnectionFolder, type ConnectionStateReceipt, type ConnectionWorkbench, type PaneDraft, type WorkspaceBridge } from '../../../shared/workbench.ts'
 import { canReuseSavedLogin } from '../../../shared/connection-input.ts'
 import { shortVersion } from '../../../shared/connection-test-text.ts'
 import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
@@ -32,6 +32,9 @@ type WorkspaceToast = { text: string; kind: ToastKind }
 
 type Props = {
   conversationId: string
+  /** 宿主页签 id：页签状态的根键（L3）。缺省表示窗口页/预览，退回遗留工作区布局。 */
+  paneId?: string
+  /** 三态：false=隐藏；true=可见；undefined=旧宿主（降频照常工作，不判隐藏）。 */
   visible?: boolean
   preview?: boolean
   /** 独立窗口页：工具栏显示「收回 DSH」而不是「在浏览器打开」。 */
@@ -91,8 +94,10 @@ function deleteCopy(targets: { connections: Connection[]; folders: ConnectionFol
 const readStoredRecentDialects = () => {
   try { return parseRecentDialects(window.localStorage.getItem(RECENT_DIALECTS_KEY)) } catch { return [] }
 }
+/** 旧宿主没有 tab.visible：轮询降频到 10s，既不停刷新也不按 4s 打满请求。 */
+const IDLE_WITHOUT_VISIBILITY_MS = 10_000
 
-export function DatabaseWorkspace({ conversationId, visible = true, preview = false, windowMode = false, onActive, onDialogChange, bridge: bridgeOverride }: Props): React.ReactElement {
+export function DatabaseWorkspace({ conversationId, paneId, visible, preview = false, windowMode = false, onActive, onDialogChange, bridge: bridgeOverride }: Props): React.ReactElement {
   ensureStyle()
   const [connections, setConnections] = useState<Connection[]>([])
   const connectionsRef = useRef(connections); connectionsRef.current = connections
@@ -118,6 +123,8 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   /** 最近一次本地发起保存的时刻：用于区分「别的窗口改了」和「本地还没存」的竞态。 */
   const lastTabSaveAt = useRef(0)
   const [workbenchActiveTabId, setWorkbenchActiveTabId] = useState<string>()
+  /** 本页签记录投影：草稿锚点与「文档已前进」标记。 */
+  const [paneInfo, setPaneInfo] = useState<{ draftBehind?: boolean; baseRevision?: number; documentRevision?: number }>()
   /** folderId：从这个文件夹里发起新建连接（建好后自动归位）。 */
   const [form, setForm] = useState<{ editing?: Connection; folderId?: string }>()
   const [importOpen, setImportOpen] = useState(false)
@@ -150,7 +157,14 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   const dark = theme.dark
   const [passwordStorage, setPasswordStorage] = useState(() => typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent))
   const alive = useRef(true)
-  const bridge = useMemo(() => bridgeOverride ?? connectionBridge(conversationId, unavailableBridge, preview, windowMode), [bridgeOverride, conversationId, preview, windowMode])
+  // 页签闭包：关闭即删，之后一律不再发布局写（晚到的写由服务端按「记录不存在」拒绝）。
+  const paneClosed = useRef(false)
+  /** 宿主可见性：隐藏时保留内存态但停写盘；undefined（旧宿主）不判隐藏。 */
+  const visibilityRef = useRef(visible)
+  visibilityRef.current = visible
+  const bridge = useMemo(() => bridgeOverride ?? connectionBridge(conversationId, unavailableBridge, preview, windowMode, paneId), [bridgeOverride, conversationId, preview, windowMode, paneId])
+  /** 页签布局写入的唯一门禁：已关闭或隐藏时只更新内存态，不发请求。 */
+  const canPersistLayout = useCallback(() => !paneClosed.current && visibilityRef.current !== false, [])
   const showToast = useCallback((text: string, kind: ToastKind) => {
     if (!text.trim()) { setToast(undefined); return }
     setToast({ text, kind })
@@ -158,6 +172,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   toastRef.current = showToast
   /** 工作台级页签保存：整份替换，页签与连接无关。 */
   const saveWorkbenchTabs = useCallback((input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }) => {
+    if (!canPersistLayout()) return
     lastTabSaveAt.current = Date.now()
     void bridge.saveWorkbenchTabs?.(input).then(reply => {
       // 服务端裁剪后的结果作为下一轮恢复值；当前页签状态仍以工作台为准。
@@ -165,20 +180,38 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       setWorkbenchTabs(reply.tabs)
       setWorkbenchActiveTabId(reply.activeTabId)
     }).catch(error => showToast(error instanceof Error ? error.message : '无法保存查询页签。', 'error'))
-  }, [bridge, showToast])
+  }, [bridge, canPersistLayout, showToast])
   const rememberActive = useCallback((id?: string) => {
     setActiveId(id)
+    if (!canPersistLayout()) return
     void bridge.activate?.(id).catch(error => {
       showToast(error instanceof Error ? error.message : '无法保存当前连接。', 'error')
     })
-  }, [bridge, showToast])
-  useEffect(() => () => { alive.current = false }, [])
+  }, [bridge, canPersistLayout, showToast])
+  /** 页签草稿锚点：只写本页签记录，不碰会话文档；写失败不打扰用户（下次编辑会重写）。 */
+  const savePaneDraft = useCallback((draft: PaneDraft) => {
+    if (!paneId || !bridge.savePaneDraft || !canPersistLayout()) return
+    void Promise.resolve(bridge.savePaneDraft(draft)).catch(() => {})
+  }, [bridge, canPersistLayout, paneId])
+  /** 卸载时要调用的关闭动作：放进 ref，切会话换 bridge 不触发（切会话不关页签）。 */
+  const closePaneRef = useRef<() => void>(() => {})
+  closePaneRef.current = () => {
+    if (!paneId || preview || windowMode) return
+    void bridge.closePane?.().catch(() => { /* 关闭失败不影响页签消失 */ })
+  }
+  useEffect(() => () => {
+    alive.current = false
+    // 关闭即删除：先立闭包标志（后续布局写一律丢弃），再删本页签记录。
+    // 窗口页/预览没有 paneId，不删任何记录。
+    paneClosed.current = true
+    closePaneRef.current()
+  }, [])
   useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(undefined), 5000)
     return () => window.clearTimeout(timer)
   }, [toast])
-  const applySnapshot = useCallback((snapshot: { connections?: Connection[]; folders?: ConnectionFolder[]; passwordStorage?: boolean; lastActiveId?: string; revision?: number; structureRevision?: number; tabs?: PersistedWorkbenchTab[]; activeTabId?: string }, mode: 'full' | 'merge', requestMutation = mutationRef.current) => {
+  const applySnapshot = useCallback((snapshot: { connections?: Connection[]; folders?: ConnectionFolder[]; passwordStorage?: boolean; lastActiveId?: string; revision?: number; structureRevision?: number; tabs?: PersistedWorkbenchTab[]; activeTabId?: string; pane?: { draftBehind?: boolean; draft?: PaneDraft; documentRevision?: number } }, mode: 'full' | 'merge', requestMutation = mutationRef.current) => {
     if (requestMutation !== mutationRef.current) return
     if (typeof snapshot.revision === 'number' && snapshot.revision < revisionRef.current) return
     if (typeof snapshot.structureRevision === 'number' && snapshot.structureRevision < structureRevisionRef.current) return
@@ -214,6 +247,8 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       setWorkbenchTabs(nextTabs)
       setWorkbenchActiveTabId(typeof snapshot.activeTabId === 'string' ? snapshot.activeTabId : undefined)
     }
+    // 页签草稿锚点：只有本页签记录里才有，用于「未同步」标记与冲突提示。
+    if (snapshot.pane) setPaneInfo({ draftBehind: !!snapshot.pane.draftBehind, baseRevision: snapshot.pane.draft?.baseRevision, documentRevision: snapshot.pane.documentRevision })
   }, [advanceRevision, advanceStructureRevision])
   const updateConnection = useCallback((connection: Connection) => {
     setConnections(previous => previous.some(row => row.id === connection.id)
@@ -271,13 +306,17 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       applyReceipt: (id, receipt) => applyReceiptRef.current(id, receipt),
       hasOperations: () => hasOperationsRef.current,
       onError: error => toastRef.current(error instanceof Error ? error.message : '无法读取保存的数据库连接。', 'error'),
+      // 旧宿主没有 visible：降频到 10s 而不是停轮询，避免「面板在但数据不刷新」。
+      idleMs: () => visibilityRef.current === undefined ? IDLE_WITHOUT_VISIBILITY_MS : undefined,
     })
     syncRef.current = sync
     return () => { sync.stop(); syncRef.current = null }
   }, [bridge])
   useEffect(() => {
     const sync = syncRef.current
-    if (!visible) { sync?.stop(); return }
+    // false=隐藏页签：停 4s 轮询（隐藏不销毁工作台，脏态留内存）；
+    // undefined=旧宿主：轮询降频到 10s 继续，不能当「不可见」处理。
+    if (visible === false) { sync?.stop(); return }
     sync?.start()
     const onVisible = () => { if (!document.hidden) sync?.pollNow() }
     document.addEventListener('visibilitychange', onVisible)
@@ -447,9 +486,9 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       const workbench = { ...row.workbench, ...next }
       return { ...row, workbench }
     }))
-    if (!bridge.saveWorkbench) { workbenchSaves.current.delete(id); return }
+    if (!bridge.saveWorkbench || !canPersistLayout()) { workbenchSaves.current.delete(id); return }
     void pending
-  }, [bridge, showToast, beginMutation])
+  }, [bridge, showToast, beginMutation, canPersistLayout])
   /** 整理文件夹/排序：先乐观更新，再按服务端快照校准；失败回滚并提示。 */
   const arrange = async (nextConnections: Connection[], nextFolders: ConnectionFolder[], localIds?: readonly string[]): Promise<boolean> => {
     if (localIds?.length === 1) {
@@ -533,7 +572,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     })()
   } : undefined
 
-  return <div className={`db-workbench ${dark ? 'db-dark' : ''}`} {...theme.attributes} data-conversation={conversationId} style={{ ...theme.style, height: '100%', containerType: 'inline-size' }}>
+  return <div className={`db-workbench ${dark ? 'db-dark' : ''}`} {...theme.attributes} data-conversation={conversationId} data-pane={paneId} style={{ ...theme.style, height: '100%', containerType: 'inline-size' }}>
     <WorkbenchTooltips/>
     {toast && <div
       className={`db-toast db-workspace-toast db-toast-${toast.kind}`}
@@ -543,7 +582,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       <span>{toast.text}</span>
       <button type="button" className="db-toast-close db-icon-button" aria-label="关闭提示" onClick={() => setToast(undefined)}><X size={14} /></button>
     </div>}
-    {connections.length ? <WorkbenchShell bridge={bridge} connection={active || connections[0]} connections={connections} folders={folders} tabs={workbenchTabs} activeTabId={workbenchActiveTabId} onSaveTabs={saveWorkbenchTabs} onArrange={arrange} onOpenBrowser={openInBrowser} onReturnDsh={returnToDsh} busyConnections={busy} onPick={pick} onAdd={folderId => setForm({ folderId })} onEdit={id => {
+    {connections.length ? <WorkbenchShell bridge={bridge} connection={active || connections[0]} connections={connections} folders={folders} tabs={workbenchTabs} activeTabId={workbenchActiveTabId} onSaveTabs={saveWorkbenchTabs} onPaneDraft={savePaneDraft} draftBehind={paneInfo?.draftBehind} draftBaseRevision={paneInfo?.baseRevision} documentRevision={paneInfo?.documentRevision} onArrange={arrange} onOpenBrowser={openInBrowser} onReturnDsh={returnToDsh} busyConnections={busy} onPick={pick} onAdd={folderId => setForm({ folderId })} onEdit={id => {
       const target = connections.find(row => row.id === id) || active || connections[0]
       if (target) setForm({ editing: target })
     }} onCopy={command => { void copy(command) }} onConnect={id => {
