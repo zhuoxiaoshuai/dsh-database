@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { SlidersHorizontal } from 'lucide-react'
 import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/live-render.ts'
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
@@ -9,13 +10,13 @@ import type { ExplorerNode } from '../../shared/explorer.ts'
 import { createRequestScope } from '../workspace/parts/request-scope.ts'
 import { KafkaGroupOffsetDraft, KafkaGroupTopicDetail } from './group-detail.tsx'
 import { KafkaTopicPartitions } from './topic-partitions.tsx'
-import {kafkaInternalTopic, kafkaPeekCommand, type KafkaPartitionRow} from './describe.ts'
+import {kafkaInternalTopic, type KafkaPartitionRow} from './describe.ts'
 import type { KafkaGroupResult, KafkaGroupTopicResult } from './results.tsx'
+import type { KafkaGroupSummary } from '../../shared/kafka-inspection.ts'
 import { KafkaTopicGroups, KafkaGroupTopics, KafkaGroupMembers } from './inspection-panels.tsx'
 import { KafkaCatalogList } from './catalog-list.tsx'
 import { KafkaTopicGroupDrilldown } from './topic-group-drilldown.tsx'
-import { kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
-import { ResourceMetrics } from '../workspace/parts/layout/resource-metrics.tsx'
+import { kafkaLowerBound, kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
 import { KafkaTableToolbar } from './table-toolbar.tsx'
 import type { CatalogObjectSelection } from '../workspace/workspace-action.ts'
 
@@ -63,6 +64,8 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   // 关联消费组页签上报的积压汇总，供 Topic 指标条直接显示
   const [topicLag, setTopicLag] = useState<{ knownLag: string; complete: boolean; groupCount: number; loaded: number }>()
   const [detailVersion, setDetailVersion] = useState(0)
+  const [groupSummary, setGroupSummary] = useState<KafkaGroupSummary>()
+  useEffect(() => { setGroupSummary(undefined) }, [selected?.ref])
   const [publishKey, setPublishKey] = useState('')
   const [publishValue, setPublishValue] = useState('')
   const [publishEncoding, setPublishEncoding] = useState<'utf8' | 'base64'>('utf8')
@@ -195,6 +198,12 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   type ObjectKind = 'topic' | 'group' | 'relation'
   const kind: ObjectKind = selected?.kind === 'group-topic' ? 'relation' : selected?.kind === 'group' ? 'group' : 'topic'
   // 页签槽位固定为「明细 | 关系」，文案随对象类型变；正文里只有一张表，切换时容器高度不变。
+  // 计数是页签的一部分：数字到位再显示，没读到就不占位，避免 0 与「还没读」混为一谈
+  const tabCount = (id: string): number | undefined => {
+    if (kind === 'topic') return id === 'partitions' ? undefined : topicLag?.groupCount
+    if (kind === 'group') return id === 'members' ? (groupDetail?.members?.length ?? undefined) : undefined
+    return id === 'partitions' ? (relationPartitions.length || undefined) : (groupTopicDetail ? relationHosts.size : undefined)
+  }
   const tabSpec: readonly (readonly [string, string])[] = kind === 'topic' ? [['partitions', '分区'], ['consumption', '消费概览']]
     : kind === 'group' ? [['members', '成员'], ['topics', 'Topic 汇总']]
     : [['partitions', '分区'], ['consumers', '消费方']]
@@ -208,41 +217,21 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   }
   const tabGroupLabel = kind === 'topic' ? 'Topic 详情页签' : kind === 'group' ? '消费组详情页签' : '消费组 Topic 详情页签'
 
-  // 关系对象（组 × Topic）的指标口径与分区明细同源：分区数 / 积压 / 有积压分区 / 消费 IP / 已提交分区
+  // 关系对象（组 × Topic）只保留积压与消费 IP 两个汇总口径，指标条已收成标题行。
   const relationPartitions = groupTopicDetail?.partitions || []
   let relationLag = 0n
   let relationComplete = true
-  let relationQueued = 0
-  let relationHosted = 0
-  let relationCommitted = 0
   const relationHosts = new Set<string>()
   for (const row of relationPartitions) {
     if (row.lag == null || row.lag === '') relationComplete = false
     else { try { relationLag += BigInt(row.lag) } catch { relationComplete = false } }
-    if (row.lag != null && row.lag !== '0') relationQueued++
-    if (row.host) { relationHosted++; relationHosts.add(row.host) }
-    if (row.current != null) relationCommitted++
+    if (row.host) relationHosts.add(row.host)
   }
-  // 第一块（分区消费）看「位点与积压」，第二块（消费方 IP）看「谁在消费、哪些分区没人接」——
-  // 两块的指标不重复，切换对象时格数与位置仍固定。
-  const relationMetrics = [
-    { id: 'partitions', label: '分区', value: groupTopicDetail ? relationPartitions.length : '-', emphasis: true },
-    { id: 'lag', label: '积压', value: groupTopicDetail ? (relationComplete ? relationLag.toString() : `≥${relationLag}`) : '-', warning: relationLag > 0n },
-    { id: 'queued', label: '有积压分区', value: groupTopicDetail ? relationQueued : '-', warning: relationQueued > 0 },
-    { id: 'hosts', label: '消费 IP', value: groupTopicDetail ? relationHosts.size : '-' },
-    { id: 'committed', label: '已提交分区', value: groupTopicDetail ? relationCommitted : '-' },
-  ]
-  const consumerMetrics = [
-    { id: 'hosts', label: '消费 IP', value: groupTopicDetail ? relationHosts.size : '-', emphasis: true },
-    { id: 'hosted', label: '有消费方分区', value: groupTopicDetail ? relationHosted : '-' },
-    { id: 'idle', label: '无消费方分区', value: groupTopicDetail ? relationPartitions.length - relationHosted : '-', warning: groupTopicDetail ? relationPartitions.length > relationHosted : false },
-    { id: 'committed', label: '已提交分区', value: groupTopicDetail ? relationCommitted : '-' },
-    { id: 'pending', label: '未提交分区', value: groupTopicDetail ? relationPartitions.length - relationCommitted : '-' },
-  ]
   const relationTopic = groupTopicDetail?.topic || String(selected?.metadata?.topic || selected?.title || '')
   const relationSummary = groupTopicDetail ? `${relationPartitions.length} 个分区 · ${relationHosts.size} 个消费 IP` : undefined
+  const groupMeta = groupDetail && groupSummary ? `${kafkaStateLabel(groupDetail.state)}${groupDetail.protocol ? ` · ${groupDetail.protocol}` : ''} · ${groupSummary.memberCount ?? groupDetail.members.length} 个成员 · ${groupSummary.partitionCount} 个分区` : undefined
 
-  return <section className="db-kafka-overview-detail">
+  return <section className={`db-kafka-overview-detail${!topic && !selected ? ' is-catalog' : ''}`}>
     {/* 列表 ↔ 详情是同一区域的两种状态：返回列表不清搜索、不重置分页以外的东西 */}
     {(onReturn || selected) && <div className="db-kafka-detail-nav">
       {onReturn && <button className="db-text-button" onClick={onReturn}>返回来源 Topic</button>}
@@ -250,17 +239,23 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     </div>}
     <ResourceHeading actionLabel={selected ? '更多 Kafka 操作' : undefined}
       title={headingTitle || (selected ? (mode === 'groups' ? '消费组总览' : 'Topic 总览') : (mode === 'groups' ? '消费组列表' : 'Topic 列表'))}
-      trailing={internalTopicNote
-        ? <span className="db-kafka-system-row"><ResourceStatus tone="info">系统 Topic</ResourceStatus><span className="db-kafka-system-note">请勿直接消费或修改</span></span>
-        : kind === 'relation' && groupTopicDetail?.state
-          ? <ResourceStatus tone={kafkaStateTone(groupTopicDetail.state)} title={groupTopicDetail.state}>{kafkaStateLabel(groupTopicDetail.state)}</ResourceStatus>
-          : detailBusy && detail ? <span className="db-muted" role="status">刷新中…</span> : undefined}
-      summary={selected ? (kind === 'topic' ? topicSummary : kind === 'relation' ? relationSummary : undefined) : (mode === 'groups' ? '单击选中，双击查看成员与 Topic 汇总。' : '单击选中，双击查看详情。')}
+      trailing={<>
+        {internalTopicNote && <span className="db-kafka-system-row"><ResourceStatus tone="info">系统 Topic</ResourceStatus><span className="db-kafka-system-note">请勿直接消费或修改</span></span>}
+        {kind === 'topic'
+          ? <span className="db-kfk-hero" title={`各关联组在该 Topic 的积压之和${topicLag && !topicLag.complete ? '；部分分区未读到，这是下限' : ''}`}>
+              <em>积压</em><strong>{topicLag ? kafkaLowerBound(topicLag.knownLag, topicLag.complete) : detailBusy ? '…' : '-'}</strong>
+            </span>
+          : kind === 'group'
+            ? <span className="db-kfk-hero" title="该消费组在全部 Topic 上的积压合计；≥N 表示部分分区未读到。"><em>积压</em><strong>{groupSummary ? kafkaLowerBound(groupSummary.knownLag, groupSummary.complete) : detailBusy ? '…' : '-'}</strong></span>
+          : kind === 'relation'
+            ? <><span className="db-kfk-hero" title="该消费组在这个 Topic 上的积压；≥N 表示部分分区未读到。"><em>积压</em><strong>{groupTopicDetail ? kafkaLowerBound(relationLag.toString(), relationComplete) : detailBusy ? '…' : '-'}</strong></span>
+                {groupTopicDetail?.state && <ResourceStatus tone={kafkaStateTone(groupTopicDetail.state)} title={groupTopicDetail.state}>{kafkaStateLabel(groupTopicDetail.state)}</ResourceStatus>}</>
+            : detailBusy && detail ? <span className="db-muted" role="status">刷新中…</span> : null}
+      </>}
+      summary={selected ? (kind === 'topic' ? topicSummary : kind === 'relation' ? relationSummary : kind === 'group' ? groupMeta : undefined) : (mode === 'groups' ? '单击选中，双击查看成员与 Topic 汇总。' : '单击选中，双击查看详情。')}
       summaryTitle={selected ? topicSummaryTitle : undefined}
-      actionItems={selected ? [
+      actionItems={selected && kind !== 'topic' ? [
         // 刷新/草稿属于操作，不占首屏按钮位；需要时从“更多 Kafka 操作”进入。
-        {id:'refresh',label:'刷新当前详情',priority:'overflow',disabled:detailBusy,onClick:()=>selected&&void open(selected,true)},
-        {id:'read',label:'读取消息草稿',title:'临时消费组读取，不提交业务消费位置。',priority:'overflow',visible:selected.kind==='topic'&&partitions.length>0,onClick:()=>onUse(kafkaPeekCommand(topicName,partitions[0].partition))},
         {id:'command',label:'查看命令',priority:'overflow',onClick:showCommand},
         {id:'config',label:'查看 Topic 配置草稿',priority:'overflow',visible:selected.kind==='topic',onClick:()=>onUse(`TOPIC_CONFIG ${JSON.stringify(topicName)}`)},
         {id:'time',label:'按时间定位草稿',priority:'overflow',visible:selected.kind==='topic',onClick:()=>onUse(`TIME_OFFSETS ${JSON.stringify({topic:topicName,timestamp:Date.now()})}`)},
@@ -275,7 +270,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     {kind !== 'group' && (detail as { warning?: string } | undefined)?.warning && <p className="db-warning-note">{(detail as { warning: string }).warning}</p>}
 
     {/* 列表页常驻挂载，只切显隐：从详情返回时不再重新拉一遍列表（也不会闪）；object 详情页签不挂列表。 */}
-    {!topic && <div hidden={!!selected}>
+    {!topic && <div className="db-kafka-catalog-host" hidden={!!selected}>
       <KafkaCatalogList bridge={bridge} connection={connection} mode={mode} refreshToken={refreshToken} active={active}
         onOpen={node => {
           // 交给外层上报：左树据此展开分类 + 高亮 + 滚动，详情由 selection 变化统一打开
@@ -295,35 +290,20 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
           onClick={() => {setCreating(false);onUse(`CREATE_TOPIC ${JSON.stringify({ topic: createName.trim(), partitions: createPartitions, replicationFactor: createReplication, cleanupPolicy: createCleanup })}`)}}>填入创建草稿</button></div>
     </DialogFrame>}
     {selected && <>
-      <div className="db-catalog-tools db-kafka-tabs" role="group" aria-label={tabGroupLabel}>{tabSpec.map(([id, label]) => <button className="db-text-button" aria-pressed={activeTab === id} key={id} onClick={() => selectTab(id)}>{label}</button>)}</div>
-      {/* 两个正文都常驻挂载、只切显隐：切页签时数据早已就绪，不会先空白再出内容；
-          也不做整块淡入（那会看起来像闪烁），切换是瞬时的、位置不动。 */}
-      <div className="db-kafka-tab-body" hidden={activeTab !== primaryTab}>
-        {kind === 'topic' && (detailBusy && !partitions.length
-          ? <div aria-busy="true" aria-label="正在读取分区"/>
-          : <KafkaTopicPartitions bridge={bridge} connection={connection} topic={topicName} partitions={partitions} onUse={onUse} lag={topicLag} refreshToken={detailVersion}
-            active={active} collectedAt={(detail as { collectedAt?: string })?.collectedAt}
-            onRefresh={() => selected && void open(selected, true)} refreshBusy={detailBusy} />)}
-        {kind === 'group' && <KafkaGroupMembers key={groupId} bridge={bridge} connection={connection} groupId={groupId} refreshToken={detailVersion} heading={false} onTopic={openGroupTopic} active={active}/>}
-        {kind === 'relation' && <>
-          <div className="db-kafka-lead-metrics"><ResourceMetrics items={relationMetrics}/></div>
-          {groupTopicDetail
-            ? <KafkaGroupTopicDetail key={`${groupTopicDetail.groupId}:${groupTopicDetail.topic}`} detail={groupTopicDetail} heading={false} onUse={onUse} canWrite={connection.environment === 'sit'} offsetDraft={false}/>
-            : <div aria-busy="true" aria-label="正在读取分区消费"/>}
-        </>}
-      </div>
-      {/* 关系页签：另一侧的关系（谁在消费我 / 我在消费谁 / 这条关系的消费方） */}
-      <div className="db-kafka-tab-body" hidden={activeTab !== secondaryTab}>
-        {kind === 'topic' && <KafkaTopicGroups key={topicName} bridge={bridge} connection={connection} topic={topicName} refreshToken={detailVersion} active={active} onNavigate={onNavigate || (()=>{})} onLagSummary={setTopicLag}/>}
-        {kind === 'group' && <KafkaGroupTopics key={groupId} bridge={bridge} connection={connection} groupId={groupId} onTopic={openGroupTopic} refreshToken={detailVersion} active={active}/>}
-        {kind === 'relation' && <>
-          <div className="db-kafka-lead-metrics is-bare"><ResourceMetrics items={consumerMetrics}/></div>
-          <KafkaTableToolbar title="消费方 IP" summary="按 IP + 客户端聚合，含持有分区与积压"/>
-          <div className="db-kafka-table-scroll"><KafkaTopicGroupDrilldown bare bridge={bridge} connection={connection} topic={relationTopic} groupId={groupId} refreshToken={detailVersion} active={active}/></div>
-        </>}
-      </div>
-      {/* 操作区固定在页签下方：切页签时不参与重排，也不顶动上面的表格 */}
-      {kind === 'topic' && <details className="db-resource-disclosure db-kafka-tools"><summary>操作</summary>
+      <div className="db-catalog-tools db-kafka-tabs" role="group" aria-label={tabGroupLabel}>{tabSpec.map(([id, label]) => {
+        const count = tabCount(id)
+        return <button className="db-text-button" aria-pressed={activeTab === id} key={id} onClick={() => selectTab(id)}>{label}
+          {count != null && <span className={activeTab === id ? 'db-kfk-tab-count is-on' : 'db-kfk-tab-count'} aria-hidden="true">{count}</span>}
+        </button>
+      })}
+      {/* 操作挂在页签行右端：点开是一层面板，不占正文高度，也不顶动表格 */}
+      {kind === 'topic' && <details className="db-resource-disclosure db-kafka-tools"><summary><SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true"/>操作</summary><div className="db-kafka-tools-panel">
+        <div className="db-kfk-command-row">
+          <button type="button" className="db-text-button" onClick={showCommand}>查看命令</button>
+          <button type="button" className="db-text-button" onClick={() => onUse(`TOPIC_CONFIG ${JSON.stringify(topicName)}`)}>Topic 配置</button>
+          <button type="button" className="db-text-button" onClick={() => onUse(`TIME_OFFSETS ${JSON.stringify({ topic: topicName, timestamp: Date.now() })}`)}>按时间定位</button>
+          <button type="button" className="db-text-button" disabled={connection.environment !== 'sit'} onClick={beginCreate}>创建 Topic</button>
+        </div>
         <div className="db-kafka-operation-picker"><label className="db-resource-inline-field">操作类型<select aria-label="Kafka 操作类型" value={operation} onChange={event => setOperation(event.target.value)}><option value="scan">跨分区有界扫描</option>{connection.environment === 'sit' && <><option value="produce">发布单条消息</option><option value="batch">限量批量发布</option><option value="tombstone">发布压缩墓碑</option></>}</select></label></div>
         <div hidden={operation !== 'scan'}><div className="db-resource-form db-resource-form-columns">
         <label>分区（逗号分隔，最多 8 个）<input value={scanPartitions} onChange={event => setScanPartitions(event.target.value)} /></label>
@@ -355,7 +335,32 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
         <p className="db-muted">仅 compact Topic；Broker 确认发布不代表历史消息已立即清理。</p>
         <label>Key<input value={tombstoneKey} onChange={event => setTombstoneKey(event.target.value)} /></label>
         <button type="button" className="db-primary" onClick={() => onUse(`TOMBSTONE ${JSON.stringify({ topic: topicName, key: tombstoneKey })}`)}>填入墓碑草稿</button>
-      </div></div>}</details>}
+      </div></div>}</div></details>}</div>
+      {/* 两个正文都常驻挂载、只切显隐：切页签时数据早已就绪，不会先空白再出内容；
+          也不做整块淡入（那会看起来像闪烁），切换是瞬时的、位置不动。 */}
+      <div className="db-kafka-tab-body" hidden={activeTab !== primaryTab}>
+        {kind === 'topic' && (detailBusy && !partitions.length
+          ? <div aria-busy="true" aria-label="正在读取分区"/>
+          : <KafkaTopicPartitions bridge={bridge} connection={connection} topic={topicName} partitions={partitions} onUse={onUse} lag={topicLag} refreshToken={detailVersion}
+            active={active} collectedAt={(detail as { collectedAt?: string })?.collectedAt}
+            onRefresh={() => selected && void open(selected, true)} refreshBusy={detailBusy} />)}
+        {kind === 'group' && <div className="db-kfk-card"><KafkaGroupMembers key={groupId} bridge={bridge} connection={connection} groupId={groupId} refreshToken={detailVersion} heading={false} onTopic={openGroupTopic} onSummary={setGroupSummary} active={active}/></div>}
+        {kind === 'relation' && <>
+          {groupTopicDetail
+            ? <KafkaGroupTopicDetail key={`${groupTopicDetail.groupId}:${groupTopicDetail.topic}`} detail={groupTopicDetail} heading={false} onUse={onUse} canWrite={connection.environment === 'sit'} offsetDraft={false}/>
+            : <div aria-busy="true" aria-label="正在读取分区消费"/>}
+        </>}
+      </div>
+      {/* 关系页签：另一侧的关系（谁在消费我 / 我在消费谁 / 这条关系的消费方） */}
+      <div className="db-kafka-tab-body" hidden={activeTab !== secondaryTab}>
+        {kind === 'topic' && <KafkaTopicGroups key={topicName} bridge={bridge} connection={connection} topic={topicName} refreshToken={detailVersion} active={active} onNavigate={onNavigate || (()=>{})} onLagSummary={setTopicLag}/>}
+        {kind === 'group' && <KafkaGroupTopics key={groupId} bridge={bridge} connection={connection} groupId={groupId} onTopic={openGroupTopic} onSummary={setGroupSummary} refreshToken={detailVersion} active={active}/>}
+        {kind === 'relation' && <>
+          <KafkaTableToolbar title="消费方 IP" summary="按 IP + 客户端聚合，含持有分区与积压"/>
+          <div className="db-kafka-table-scroll"><KafkaTopicGroupDrilldown bare bridge={bridge} connection={connection} topic={relationTopic} groupId={groupId} refreshToken={detailVersion} active={active}/></div>
+        </>}
+      </div>
+
       {kind === 'relation' && groupTopicDetail && <KafkaGroupOffsetDraft detail={groupTopicDetail} onUse={onUse} canWrite={connection.environment === 'sit'}/>}
     </>}
   </section>
@@ -365,3 +370,4 @@ const MemoKafkaOverview = memo(KafkaOverviewContents, sameDisplayProps)
 export function KafkaOverview(props: Parameters<typeof KafkaOverviewContents>[0]) {
   return <MemoKafkaOverview {...useLiveCallbacks(props)} />
 }
+

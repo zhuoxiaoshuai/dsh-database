@@ -38,7 +38,7 @@ export function KafkaTopicGroupDrilldown({ bridge, connection, topic, groupId, r
     {group?.warning && <p className="db-warning-note">{group.warning}</p>}
     {detail?.warning && <p className="db-warning-note">{detail.warning}</p>}
     {group
-      // 列集合恒定：位点未返回时「积压量」列照常存在，只把单元格留空
+      // 列集合恒定：位点未返回时「积压」列照常存在，只把单元格留空
       ? <KafkaGroupAssignmentOverview plain heading={false} topic={topic} group={group}
         lagByPartition={lagByPartition} lagPending={!detail && !detailState.error}/>
       : <KafkaGroupAssignmentOverview plain heading={false} topic={topic} hideWhenEmpty={false}

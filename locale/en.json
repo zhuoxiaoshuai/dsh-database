@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH DB Suite",
-    "description": "MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle in one DeepSeek Harness sidebar. You and AI share one query document; writes follow the environment label."
+    "description": "MySQL, Oracle, PostgreSQL, SQL Server, SQLite, OceanBase, Redis, Kafka and Nacos in one DeepSeek Harness sidebar. You and AI share one query document; writes follow the environment label."
   }
 }

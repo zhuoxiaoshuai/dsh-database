@@ -2,6 +2,7 @@ import {EmptyState} from '../workspace/parts/feedback/empty-state.tsx'
 import {ResourceHeading} from '../workspace/parts/layout/resource-list.tsx'
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import React, { useEffect, useMemo, useState } from 'react'
+import { Search } from 'lucide-react'
 import { DbTable } from '../workspace/parts/layout/db-table.tsx'
 import { compareDbIntegers } from '../workspace/parts/layout/db-table.ts'
 import { formatDate } from '../object-detail-pane.tsx'
@@ -12,6 +13,10 @@ import { KafkaTableToolbar } from './table-toolbar.tsx'
 
 export function kafkaMetric(value: string | null | undefined): string {
   return value == null || value === '' ? '-' : value
+}
+
+export function kafkaNumber(value: string | null | undefined): string {
+  return value == null || value === '' ? '-' : value.replace(/\d+/g, digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
 }
 
 /** 分区列表紧凑渲染：连续区间合并为 0-11；散列超过 8 个时折叠为前 6 个 +N，完整列表进悬浮提示。 */
@@ -52,16 +57,17 @@ function memberLagTotal(member: KafkaGroupResult['members'][number], lagByPartit
 
 /**
  * 成员表：一行一个成员，是消费组「成员」页签的唯一列表。
- * 消费方 IP / 客户端 / 持有分区 / 分区数 / 积压量 与 Consumer ID 同源（Kafka 只给 clientHost / clientId / memberId），
+ * 消费方 IP / 客户端 / 持有分区 / 分区数 / 积压 与 Consumer ID 同源（Kafka 只给 clientHost / clientId / memberId），
  * 因此不再另起一张按 IP 聚合的重复表；组级汇总（活跃数、未分配分区）并入小节标题摘要。
  */
-export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpenTopic, lagByPartition, lagPending = false, loading = false }: {
+export function KafkaGroupDetail({ group, heading = true, partitionCount, topicCount, onOpenTopic, lagByPartition, lagPending = false, loading = false }: {
   group?: KafkaGroupResult
   heading?: boolean
   /** 组内分区总数：用于摘要里的「未分配分区」，缺省则不显示该项。 */
   partitionCount?: number
+  topicCount?: number
   onOpenTopic?(topic: string): void
-  /** 分区级积压（key 见 kafkaPartitionLagKey）：提供后按成员汇总出「积压量」列。 */
+  /** 分区级积压（key 见 kafkaPartitionLagKey）：提供后按成员汇总出「积压」列。 */
   lagByPartition?: Record<string, string | null | undefined>
   /** 积压位点尚未返回：列照常保留、单元格留空，避免列数变化导致表格重排。 */
   lagPending?: boolean
@@ -73,6 +79,10 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpen
     ? '无活跃成员，元数据即将被清理；重新上线后会重建消费组。'
     : '暂无活跃成员；历史位点仍保留，重新上线后可继续消费。'
   const members = group?.members || []
+  const [filter, setFilter] = useState('')
+  useEffect(() => { setFilter('') }, [group?.groupId])
+  const q = filter.trim().toLowerCase()
+  const visibleMembers = q ? members.filter(member => `${member.clientHost || ''} ${member.clientId || ''}`.toLowerCase().includes(q)) : members
   const countText = group?.resultTruncated ? `已显示 ${members.length} 个成员（部分）` : `${members.length} 个成员`
   const activeCount = members.filter(member => memberPartitionTotal(member) > 0).length
   const assigned = members.reduce((sum, member) => sum + memberPartitionTotal(member), 0)
@@ -88,6 +98,7 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpen
     <span className="db-muted">{countText}</span>
     <span className="db-muted" title="活跃成员数 / 组内成员总数；活跃 = 在线且当前持有分区">活跃 {activeCount}/{members.length}</span>
     {unassigned !== undefined && <span className="db-muted">未分配 {unassigned} 个分区</span>}
+    {topicCount !== undefined && <span className="db-muted">Topic {topicCount}</span>}
     {collected}
   </>
   return <div className="db-kafka-results db-kafka-group-detail" aria-busy={loading || undefined}>
@@ -96,28 +107,35 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpen
       : group?.complete === false && <p className="db-warning-note">成员或分区分配信息不完整。</p>}
     {heading && group && <ResourceHeading title={group.groupId} summary={<>{stateBadge}{countText}</>}/>}
     <div className="db-resource-section">
-      <KafkaTableToolbar title="成员" summary={summary}/>
+      <KafkaTableToolbar title="成员" tail={<span className="db-muted">{visibleMembers.length}/{members.length}</span>}>
+        <div className="db-kafka-filter-bar"><label className="db-kafka-search"><Search size={13} strokeWidth={1.8} aria-hidden="true"/><input aria-label="筛选成员" placeholder="按 IP 或客户端筛选" value={filter} onChange={event => setFilter(event.target.value)}/></label></div>
+      </KafkaTableToolbar>
       {!loading && members.length === 0
         ? <EmptyState><b>当前没有成员</b><br/>{emptyNote}</EmptyState>
-        : <div className="db-kafka-table-scroll"><DbTable fixed rows={members} rowKey={(member,index)=>`${member.memberId || member.clientId}:${index}`} empty={loading ? '' : undefined} columns={[
-            {key:'clientHost',title:'消费方 IP',width:'12%',render:member=>member.assignmentKnown === false || !member.clientHost
-              ? <span className="db-muted">{member.clientHost || '-'}</span>
-              : <strong className="db-kafka-owner-host">{member.clientHost}</strong>},
-            {key:'clientId',title:'客户端',width:'14%',render:member=>member.clientId || '-'},
-            {key:'state',title:'消费状态',width:'9%',render:member=>member.assignmentKnown === false
+        : <div className="db-kafka-table-scroll"><DbTable fixed rows={visibleMembers} rowKey={(member,index)=>`${member.memberId || member.clientId}:${index}`} empty={loading ? '' : (filter ? '没有匹配的成员。' : undefined)} columns={[
+            {key:'clientHost',title:'消费方 IP',width:'16%',render:member=>{
+              const host = member.clientHost ? member.clientHost.replace(/^\//, '') : '-'
+              const sub = [member.clientId || '-', member.assignmentKnown === false ? '分配未知' : `${memberPartitionTotal(member)} 个分区`].join(' · ')
+              return <div className="db-kfk-cell-stack">
+                {member.assignmentKnown === false || !member.clientHost ? <span className="db-muted">{host}</span> : <strong className="db-kafka-owner-host">{host}</strong>}
+                <span className="db-kfk-cell-sub">{sub}</span>
+              </div>
+            }},
+            {key:'clientId',title:'客户端',width:'18%',className:'db-kfk-col-optional',render:member=>member.clientId || '-'},
+            {key:'state',title:'消费状态',width:'10%',render:member=>member.assignmentKnown === false
               ? <ResourceStatus tone="idle">状态未知</ResourceStatus>
               : memberPartitionTotal(member) > 0
                 ? <ResourceStatus tone="ok">活跃消费</ResourceStatus>
                 : <ResourceStatus tone="warn">在线待分配</ResourceStatus>},
-            {key:'assignment',title:'持有分区',width:'20%',render:member=>member.assignmentKnown === false
+            {key:'assignment',title:'持有分区',width:'auto',className:'db-kfk-col-optional',render:member=>member.assignmentKnown === false
               ? <span className="db-muted">未知（解析失败）</span>
               : <div className="db-kafka-assignment">{Object.entries(member.assignment || {}).filter(([,partitions])=>partitions?.length).map(([topic,partitions])=>
                 <div key={topic}>{onOpenTopic
                   ? <button type="button" className="db-text-button" title={`查看 ${topic} 的分区消费`} onClick={()=>onOpenTopic(topic)}>{topic}</button>
                   : topic} · <KafkaPartitionList partitions={[...partitions].sort((left,right)=>left-right)}/></div>)}
                 {memberPartitionTotal(member) === 0 && <span className="db-muted">尚未分配</span>}</div>},
-            {key:'partitionCount',title:'分区数',width:'6%',render:member=>member.assignmentKnown === false ? '-' : memberPartitionTotal(member)},
-            {key:'lag',title:<span title="该成员持有分区的积压之和；Lag=0 不等于下游已处理。">积压量</span>,width:'8%',align:'right',sortable:true,compare:compareDbIntegers,
+            {key:'partitionCount',title:'分区数',width:'8%',className:'db-kfk-col-optional',render:member=>member.assignmentKnown === false ? '-' : memberPartitionTotal(member)},
+            {key:'lag',title:<span title="该成员持有分区的积压之和；Lag=0 不等于下游已处理。">积压</span>,width:'10%',align:'right',sortable:true,compare:compareDbIntegers,
               render:(member:KafkaGroupResult['members'][number])=>{
                 if (member.assignmentKnown === false || memberPartitionTotal(member) === 0) return <span className="db-muted">-</span>
                 // 位点未回：先留空，等数字一起出来，不写「读取中」
@@ -127,15 +145,16 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, onOpen
                 const text = kafkaLowerBound(known, missing === 0)
                 const hint = missing > 0 ? `部分持有分区的积压未读到，已知下限 ${known}。` : undefined
                 if (text === '-') return <span className="db-muted" title={hint}>-</span>
-                return text === '0'
-                  ? <span className="db-kafka-lag-zero">0</span>
-                  : <span className="db-kafka-lag-chip" title={hint}>{text}</span>
+                if (text === '0') return <span className="db-kafka-lag-zero">0</span>
+                return Number(text.replace(/[^\d]/g, '')) >= 5000
+                  ? <span className="db-kfk-lag is-hot" title={hint}><i aria-hidden="true"/>{text}</span>
+                  : <span className="db-kfk-lag" title={hint}>{text}</span>
               }},
-            {key:'memberId',title:<span title="Kafka memberId（成员标识），由客户端生成，重启后会变。">Consumer ID</span>,width:'31%',render:member=>member.memberId
-              ? <span title={member.memberId}>{member.memberId}</span>
-              : '-'},
           ]}/></div>}
     </div>
+    {!loading && <div className="db-kfk-status" role="status" aria-label="成员概览">
+      {summary}
+    </div>}
   </div>
 }
 
@@ -153,7 +172,7 @@ export function KafkaGroupAssignmentOverview({ group, partitionCount, onOpenTopi
   heading?: boolean
   /** 只看该 Topic 的分配：持有分区只显示当前 Topic，分区数同步收窄。 */
   topic?: string
-  /** 分区级积压（当前 Topic，来自 gtopic 位点）：提供后按 IP 汇总显示「积压量」列。 */
+  /** 分区级积压（当前 Topic，来自 gtopic 位点）：提供后按 IP 汇总显示「积压」列。 */
   lagByPartition?: Record<number, string | null | undefined>
   /** 位点尚未返回：列照常保留，单元格显示“读取中”，避免列数变化导致表格重排。 */
   lagPending?: boolean
@@ -216,31 +235,35 @@ export function KafkaGroupAssignmentOverview({ group, partitionCount, onOpenTopi
     {heading && <ResourceHeading level="section" title="消费方 IP" summary={summary}
       summaryTitle="活跃消费 = 在线成员当前持有至少一个分区；在线待分配 = 在线但暂无分区；状态未知 = 分配信息无法解析。这不代表真实业务任务状态。"/>}
     <DbTable rows={rows} rowKey={row => `${row.host}:${row.clientId}`} empty={empty} fixed columns={[
-      { key: 'host', title: '消费方 IP', width: '30%', render: row => <strong className="db-kafka-owner-host">{row.host}</strong> },
-      { key: 'clientId', title: '客户端', width: '20%', render: row => row.clientId || <span className="db-muted">-</span> },
+      { key: 'host', title: '消费方 IP', width: '30%', render: row => <div className="db-kfk-cell-stack">
+        <strong className="db-kafka-owner-host">{row.host}</strong>
+        <span className="db-kfk-cell-sub">{(row.clientId || '-')} · {row.total} 个分区</span>
+      </div> },
+      { key: 'clientId', title: '客户端', width: '20%', className: 'db-kfk-col-optional', render: row => row.clientId || <span className="db-muted">-</span> },
       { key: 'state', title: '消费状态', width: '14%', render: row => <ResourceStatus tone={row.state === 'active' ? 'ok' : row.state === 'idle' ? 'warn' : 'idle'}>
         {row.state === 'active' ? '活跃消费' : row.state === 'idle' ? '在线待分配' : '状态未知'}
       </ResourceStatus> },
-      { key: 'partitions', title: '持有分区', width: '24%', render: row => row.topics.length ? <div className="db-kafka-assignment">
+      { key: 'partitions', title: '持有分区', width: '24%', className: 'db-kfk-col-optional', render: row => row.topics.length ? <div className="db-kafka-assignment">
         {row.topics.map(([entryTopic, list]) => <div key={entryTopic}>{topic && entryTopic === topic
           ? <KafkaPartitionList partitions={list}/>
           : <>{onOpenTopic
             ? <button type="button" className="db-text-button" title={`查看 ${entryTopic} 的分区消费`} onClick={() => onOpenTopic(entryTopic)}>{entryTopic}</button>
             : <span className="db-muted">{entryTopic}</span>} · <KafkaPartitionList partitions={list}/></>}</div>)}
       </div> : <span className="db-muted">尚未分配</span> },
-      ...(lagByPartition ? [{ key: 'lag', title: <span title="该 IP 持有分区的积压之和（当前 Topic）；Lag=0 不等于下游已处理。">积压量</span>, width: '8%', sortable: true, compare: compareDbIntegers,
+      ...(lagByPartition ? [{ key: 'lag', title: <span title="该 IP 持有分区的积压之和（当前 Topic）；Lag=0 不等于下游已处理。">积压</span>, width: '8%', sortable: true, compare: compareDbIntegers,
         render: (row: (typeof rows)[number]) => lagPending
           ? null
           : (() => {
             const text = kafkaLowerBound(row.lag, row.lagMissing === 0)
             const hint = row.lagMissing > 0 ? `部分持有分区的积压未读到，已知下限 ${row.lag}。` : undefined
             if (text === '-') return <span className="db-muted" title={hint}>-</span>
-            return text === '0'
-              ? <span className="db-kafka-lag-zero">0</span>
-              : <span className="db-kafka-lag-chip" title={hint}>{text}</span>
+            if (text === '0') return <span className="db-kafka-lag-zero">0</span>
+            return Number(text.replace(/[^\d]/g, '')) >= 5000
+              ? <span className="db-kfk-lag is-hot" title={hint}><i aria-hidden="true"/>{text}</span>
+              : <span className="db-kfk-lag" title={hint}>{text}</span>
           })()
       }] : []),
-      { key: 'count', title: '分区数', width: '4%', render: row => row.total },
+      { key: 'count', title: '分区数', width: '4%', className: 'db-kfk-col-optional', render: row => row.total },
     ]}/>
   </div>
 }
@@ -273,31 +296,59 @@ export function KafkaGroupOffsetDraft({ detail, onUse, canWrite = false }: { det
 
 export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite = false, focusLag = false, plain = false, offsetDraft = true }: { detail: KafkaGroupTopicResult; heading?: boolean; onUse?(text: string): void; canWrite?: boolean; focusLag?: boolean; plain?: boolean; /** 位点草稿是否内联在这张表下面；详情页改为放到底部，避免撑动第二张表。 */ offsetDraft?: boolean }): React.ReactElement {
   const [onlyLag, setOnlyLag] = useState(focusLag)
-  useEffect(() => { setOnlyLag(focusLag) }, [focusLag, detail.groupId, detail.topic])
+  const [selectedPartition, setSelectedPartition] = useState<number | null>(null)
+  useEffect(() => { setOnlyLag(focusLag); setSelectedPartition(null) }, [focusLag, detail.groupId, detail.topic])
   const rows = onlyLag ? detail.partitions.filter(item => kafkaPartitionLagOverZero(item.lag)) : detail.partitions
+  const selected = rows.find(item => item.partition === selectedPartition) || rows[0]
   const stateBadge = detail.state && <ResourceStatus tone={kafkaStateTone(detail.state)} title={detail.state}>{kafkaStateLabel(detail.state)}</ResourceStatus>
   return <div className="db-kafka-results db-kafka-panel">
     {heading && <ResourceHeading title={detail.groupId} summary={<>{detail.topic}{stateBadge}</>}/>}
     <div className={plain ? 'db-kafka-subsection' : 'db-resource-section'}>
       <KafkaTableToolbar title="分区消费"
-        summary={<>{!heading && stateBadge}<span>{detail.partitions.length} 个分区</span></>}
+        summary={heading ? stateBadge : undefined}
         tail={detail.collectedAt ? <span className="db-kafka-collected" title={`采集时间：${formatDate(detail.collectedAt)}`}>{formatDate(detail.collectedAt)}</span> : undefined}>
         <label className="db-kafka-filter-check"><input type="checkbox" aria-label="仅看积压分区" checked={onlyLag} onChange={event => setOnlyLag(event.target.checked)}/>仅看积压分区</label>
         {onlyLag && <span className="db-muted">{rows.length}/{detail.partitions.length} 个分区有积压</span>}
       </KafkaTableToolbar>
       <div className="db-kafka-table-scroll"><DbTable columns={[
-        { key: 'partition', title: '分区', sortable: true, render: item => onUse && item.current != null && (!item.status || item.status === 'normal')
-          ? <button type="button" className="db-text-button" title="从积压起点查看" onClick={() => onUse(kafkaPeekCommand(detail.topic, item.partition, { fromOffset: String(item.current) }))}>{item.partition}</button>
-          : item.partition },
-        { key: 'current', title: '已提交位点', sortable: true, compare: compareDbIntegers, render: item => kafkaMetric(item.current) },
-        { key: 'end', title: '末尾位点', sortable: true, compare: compareDbIntegers, render: item => kafkaMetric(item.end) },
-        { key: 'lag', title: <span title="Offset 差值，不代表精确消息条数；Lag=0 也不等于下游已处理。">积压量</span>, sortable: true, compare: compareDbIntegers, render: item => item.lag == null || item.lag === ''
+        { key: 'partition', title: '分区', width: 64, sortable: true, render: item => <div className="db-kfk-cell-stack">
+          {onUse && item.current != null && (!item.status || item.status === 'normal')
+            ? <button type="button" className="db-text-button" title="从积压起点查看" onClick={() => onUse(kafkaPeekCommand(detail.topic, item.partition, { fromOffset: String(item.current) }))}>{item.partition}</button>
+            : <span>{item.partition}</span>}
+          <span className="db-kfk-cell-sub" title={`已提交位点 ${kafkaNumber(item.current)} · 末尾位点 ${kafkaNumber(item.end)}`}>{kafkaNumber(item.current)} → {kafkaNumber(item.end)}</span>
+        </div> },
+        { key: 'current', title: '已提交位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => kafkaNumber(item.current) },
+        { key: 'end', title: '末尾位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => kafkaNumber(item.end) },
+        { key: 'lag', title: <span title="Offset 差值，不代表精确消息条数；Lag=0 也不等于下游已处理。">积压</span>, width: 96, sortable: true, compare: compareDbIntegers, render: item => item.lag == null || item.lag === ''
           ? '-'
           : item.lag === '0'
             ? <span className="db-kafka-lag-zero">0</span>
-            : <span className="db-kafka-lag-chip">{item.lag}</span> },
-        { key: 'host', title: '消费 IP', render: item => kafkaMetric(item.host) },
-      ]} rows={rows} rowKey={item => item.partition} empty={onlyLag ? '当前没有积压分区。' : '这个 Topic 没有可见的分区消费记录。'} /></div>
+            : Number(item.lag) >= 5000
+              ? <span className="db-kfk-lag is-hot"><i aria-hidden="true"/>{kafkaNumber(item.lag)}</span>
+              : <span className="db-kfk-lag">{kafkaNumber(item.lag)}</span> },
+        { key: 'water', title: <span title="已提交位点在 [Earliest, End] 中的位置：色条到 committed，右端游标为 End。">位点水位</span>, width: 'auto', className: 'db-kfk-col-optional', render: item => {
+          try {
+            const low = BigInt(item.earliest || '0'), high = BigInt(item.end || '0'), committed = BigInt(item.current || '0'), span = high - low
+            if (span <= 0n) return <span className="db-muted">-</span>
+            const ratio = committed <= low ? 0 : committed >= high ? 100 : Number(((committed - low) * 1000n) / span) / 10
+            return <span className="db-kfk-water-wrap"><span className="db-kfk-water"><i className="db-kfk-water-fill" style={{ width: `${ratio}%` }}/></span><i className="db-kfk-water-cursor" style={{ left: `calc(${ratio}% - 1px)` }}/></span>
+          } catch { return <span className="db-muted">-</span> }
+        }},
+        { key: 'host', title: '消费 IP', width: 180, render: item => <span title={kafkaMetric(item.host)}>{kafkaMetric(item.host)}</span> },
+      ]} rows={rows} rowKey={item => item.partition} activeKey={selected?.partition} onRowClick={item => setSelectedPartition(item.partition)}
+        empty={onlyLag ? '当前没有积压分区。' : '这个 Topic 没有可见的分区消费记录。'} /></div>
+    </div>
+    <div className="db-kfk-status" role="status" aria-label="选中分区详情">
+      {selected
+        ? <>
+            <strong className="db-kfk-status-no">#{selected.partition}</strong>
+            <span><em>已提交</em>{kafkaNumber(selected.current)}</span>
+            <span><em>末尾</em>{kafkaNumber(selected.end)}</span>
+            <span><em>积压</em>{kafkaNumber(selected.lag)}</span>
+            <span><em>消费 IP</em>{kafkaMetric(selected.host)}</span>
+            {onUse && <button type="button" className="db-text-button db-kfk-status-action" onClick={() => onUse(kafkaPeekCommand(detail.topic, selected.partition, { fromOffset: String(selected.current ?? '') }))}>读取消息</button>}
+          </>
+        : <span className="db-muted">选中一行，这里给出位点与消费方。</span>}
     </div>
     {offsetDraft && <KafkaGroupOffsetDraft detail={detail} onUse={onUse} canWrite={canWrite}/>}
   </div>

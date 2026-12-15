@@ -1,3 +1,5 @@
+import { KAFKA_READ_DEFAULT, SOURCE_READ_MAX } from './limits.mjs';
+
 export const KAFKA_PAGE_CURSOR_MAX = 1_000_000;
 /** Shared Kafka syntax and validation. No Node dependencies or execution side effects. */
 export const KAFKA_DOCUMENT_MAX_LENGTH = 512 * 1024;
@@ -263,8 +265,8 @@ export function parseKafkaCommand(text) {
   if (!peek) throw new Error('不支持此 Kafka 命令。');
   const partition = decimal(peek[2], 'Partition');
   if (partition > 2147483647n) throw new Error('Partition 超出范围');
-  const limit = peek[4] === undefined ? 20 : Number(decimal(peek[4], 'LIMIT'));
-  if (limit < 1 || limit > 200) throw new Error('LIMIT 必须在 1 到 200 之间');
+  const limit = peek[4] === undefined ? KAFKA_READ_DEFAULT : Number(decimal(peek[4], 'LIMIT'));
+  if (limit < 1 || limit > SOURCE_READ_MAX) throw new Error(`LIMIT 必须在 1 到 ${SOURCE_READ_MAX} 之间`);
   const fromText = peek[3].toUpperCase();
   const from = fromText.startsWith('OFFSET ') ? 'offset' : fromText.toLowerCase();
   const operation = { kind: 'peek', topic: parseTopic(peek[1]), partition: Number(partition), from, limit };
@@ -311,7 +313,7 @@ export function formatKafkaCommand(operation) {
   } else if (operation.kind === 'peek') {
     assertKafkaTopic(operation.topic);
     const from = operation.from === 'offset' ? `OFFSET ${operation.offset}` : String(operation.from).toUpperCase();
-    command = `PEEK ${JSON.stringify(operation.topic)} PARTITION ${operation.partition} FROM ${from} LIMIT ${operation.limit ?? 20}`;
+    command = `PEEK ${JSON.stringify(operation.topic)} PARTITION ${operation.partition} FROM ${from} LIMIT ${operation.limit ?? KAFKA_READ_DEFAULT}`;
   } else throw new Error('未知 Kafka 操作');
   if (operation.kind === 'topics' || operation.kind === 'groups') {
     if (operation.search !== undefined) command += ` SEARCH ${JSON.stringify(operation.search)}`;

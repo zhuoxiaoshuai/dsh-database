@@ -2816,3 +2816,459 @@ body.db-tree-dragging,body.db-tree-dragging *{cursor:grabbing !important}
 .db-conn-preview-fields{display:grid;grid-template-columns:46px minmax(0,1fr);column-gap:6px;row-gap:3px;align-items:baseline;margin:7px 0 0;padding-top:7px;border-top:1px solid var(--db-line)}
 .db-conn-preview-fields dt{font-size:11px;line-height:16px;color:var(--db-muted)}
 .db-conn-preview-fields dd{margin:0;font-size:12px;line-height:16px;color:var(--db-text);word-break:break-all;font-variant-numeric:tabular-nums}
+/* ── Kafka 工作台 · 青色与陶土（2026-12-13 重设计） ─────────────
+   只在 Kafka 详情根节点内改令牌，不动全局主题：同一套组件在 MySQL/Redis
+   里仍是蓝灰，Kafka 里换成深青强调 + 陶土积压 + 账本式水位条。 */
+.db-workbench .db-kafka-overview-detail{
+  --db-page:#F2F5F4;--db-panel:#FFFFFF;--db-surface:#F7FAF9;--db-hover:#EEF4F2;
+  --db-line:#D8E1DE;--db-line-strong:#C3D0CC;--db-grid-line:#E4EBE8;
+  --db-accent:#176C6B;--db-accent-hover:#125A59;--db-accent-active:#0E4B4A;--db-tint:#E3EFED;
+  --db-radius-panel:3px;--db-radius-control:6px;--db-radius-overlay:8px;
+  --db-shadow:0 10px 28px #16211F14;--db-shadow-soft:0 1px 2px #16211F0F;
+  gap:0;padding:0;background:var(--db-page);
+}
+.db-workbench .db-kafka-overview-detail>.db-kafka-detail-nav{gap:8px;padding:8px 18px 0;background:var(--db-page)}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading{align-items:flex-end;gap:2px 10px;min-height:0;padding:12px 18px 10px;background:var(--db-page)}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title h3{font-size:20px;font-weight:650;line-height:26px;letter-spacing:-.01em;color:var(--db-text)}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title h3 .db-text-button{font-size:20px;font-weight:650;color:var(--db-text)}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-summary{margin:0;font-size:12px;line-height:17px;color:var(--db-muted)}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-summary::before{content:none}
+
+/* 页签：下划线不是胶囊；计数跟在文案后，切页签不改行高 */
+.db-workbench .db-kafka-overview-detail>.db-kafka-tabs{display:flex;gap:20px;width:100%;max-width:none;min-height:0;padding:0 18px;border:0;border-bottom:1px solid var(--db-line);border-radius:0;background:var(--db-page)}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tabs>.db-text-button{position:relative;display:inline-flex;flex-direction:row;align-items:center;gap:6px;height:28px;padding:0 1px;border:0;border-radius:0;background:none;color:var(--db-muted);font-size:12px;font-weight:500;line-height:28px}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tabs>.db-text-button:hover{background:none;color:var(--db-text)}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tabs>.db-text-button[aria-pressed=true]{background:none;color:var(--db-text);font-weight:600;box-shadow:none}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tabs>.db-text-button[aria-pressed=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--db-accent)}
+.db-kfk-tab-count{margin-left:6px;padding:1px 5px;border-radius:999px;background:var(--db-hover);color:var(--db-muted);font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.db-kfk-tab-count.is-on{background:var(--db-tint);color:var(--db-accent)}
+
+/* 正文：页签外壳常驻，切页签只换内容，起点不移动 */
+.db-workbench .db-kafka-overview-detail>.db-kafka-tab-body{padding:14px 18px 18px;background:var(--db-page);animation:kfkVin .18s cubic-bezier(.2,.7,.3,1)}
+@keyframes kfkVin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.db-workbench .db-kafka-overview-detail>.db-kafka-tab-body{animation:none}}
+
+/* 指标条：数字是主语，标签退到 12px；格间只用竖发丝线 */
+.db-workbench .db-kafka-overview-detail .db-resource-metrics{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;min-height:0;margin:0 0 12px;padding:10px 14px;border:1px solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel);box-shadow:none;overflow:visible}
+.db-workbench .db-kafka-overview-detail .db-resource-metric{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:3px;min-width:0;padding:0 14px;border:0;border-left:1px solid var(--db-line);border-radius:0;background:none;box-shadow:none}
+.db-workbench .db-kafka-overview-detail .db-resource-metric:first-child{padding-left:0;border-left:0}
+.db-workbench .db-kafka-overview-detail .db-resource-metric-label{font-size:12px;line-height:16px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-workbench .db-kafka-overview-detail .db-resource-metric-value{margin:0;font-size:24px;font-weight:600;line-height:28px;letter-spacing:-.02em;color:var(--db-text);font-variant-numeric:tabular-nums}
+.db-workbench .db-kafka-overview-detail .db-resource-metric.is-warn .db-resource-metric-value{color:var(--db-warn)}
+.db-workbench .db-kafka-overview-detail .db-resource-metric.is-hero{box-shadow:none}
+.db-workbench .db-kafka-overview-detail .db-resource-metric.is-hero .db-resource-metric-value{font-weight:650;font-size:24px}
+
+/* 表面：表格与小节都落在白卡上，卡与卡之间只用 12px 间距 */
+.db-workbench .db-kafka-overview-detail .db-kafka-panel{padding:0;border:1px solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel)}
+.db-workbench .db-kafka-overview-detail .db-kafka-panel>.db-resource-heading{padding:10px 14px 8px}
+.db-workbench .db-kafka-overview-detail .db-resource-section{padding:0}
+.db-workbench .db-kafka-overview-detail .db-kafka-table-toolbar{gap:10px;min-height:38px;padding:8px 12px;border-bottom:1px solid var(--db-line)}
+.db-workbench .db-kafka-overview-detail .db-kafka-toolbar-title{font-size:13px;font-weight:600;color:var(--db-text)}
+.db-workbench .db-kafka-overview-detail .db-kafka-toolbar-summary{font-size:12px;color:var(--db-muted)}
+.db-workbench .db-kafka-overview-detail .db-kafka-toolbar-tail{font-size:12px;color:var(--db-muted)}
+
+/* 表格：28px 行高（门限内），表头用底色与字重分层，不画竖线 */
+.db-workbench .db-kafka-overview-detail .db-grid{font-size:12px}
+.db-workbench .db-kafka-overview-detail .db-grid thead th{height:30px;padding:0 10px;border-bottom:1px solid var(--db-line);background:var(--db-surface);color:var(--db-muted);font-size:12px;font-weight:500;white-space:nowrap}
+.db-workbench .db-kafka-overview-detail .db-grid tbody td{height:28px;padding:0 10px;border-bottom:1px solid var(--db-grid-line);color:var(--db-text);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-workbench .db-kafka-overview-detail .db-grid tbody tr:last-child td{border-bottom:0}
+.db-workbench .db-kafka-overview-detail .db-grid tbody tr:hover td{background:var(--db-hover)}
+.db-workbench .db-kafka-overview-detail .db-grid tbody tr.is-active td{background:var(--db-tint)}
+.db-workbench .db-kafka-overview-detail .db-grid tbody tr.is-active td:first-child{box-shadow:inset 2px 0 0 var(--db-accent)}
+.db-workbench .db-kafka-overview-detail .db-grid tbody td:first-child{font-weight:600}
+
+/* 积压：陶土只给「大于 0」，0 回到墨色；位点水位条是唯一定制件 */
+.db-workbench .db-kafka-overview-detail .db-kafka-lag-chip{padding:1px 7px;border-radius:999px;background:#F4E4DC;color:#A34A2C;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.db-workbench .db-kafka-overview-detail .db-kafka-lag-zero{padding:0;border:0;background:none;color:var(--db-muted);font-variant-numeric:tabular-nums}
+.db-kfk-water{display:block;width:100%;height:6px;border-radius:999px;background:#E1E9E6;overflow:hidden}
+.db-kfk-water-fill{display:block;height:100%;border-radius:999px;background:#8FB8B2}
+.db-kfk-water-cursor{position:absolute;top:-2px;width:1.5px;height:10px;border-radius:1px;background:var(--db-text)}
+.db-kfk-water-wrap{position:relative;display:flex;align-items:center;min-width:0}
+
+/* 卡片底注与页脚 */
+.db-workbench .db-kafka-overview-detail .db-kafka-card-foot{padding:6px 12px;border-top:1px solid var(--db-line);color:var(--db-muted);font-size:12px}
+
+/* 操作区：收在页脚，展开后是表单卡，不顶动上方表格 */
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools{margin:12px 18px 18px;border:1px solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel)}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools>summary{padding:8px 12px;color:var(--db-text);font-size:12px;font-weight:600}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools .db-resource-form{padding:0 12px 12px}
+
+/* 深色：同一套角色，换成暗底与亮青，陶土降饱和 */
+.db-workbench.db-dark .db-kafka-overview-detail,body[data-ds-dark-theme] .db-workbench .db-kafka-overview-detail,html.dark .db-workbench .db-kafka-overview-detail,html[data-theme=dark] .db-workbench .db-kafka-overview-detail{
+  --db-page:#121816;--db-panel:#1A211F;--db-surface:#1E2624;--db-hover:#242E2B;
+  --db-line:#2A3431;--db-line-strong:#3A4642;--db-grid-line:#242D2A;
+  --db-accent:#6FBDB6;--db-accent-hover:#8ACEC7;--db-accent-active:#A5DCD5;--db-tint:#1E3330;
+}
+.db-workbench.db-dark .db-kafka-overview-detail .db-kafka-lag-chip,body[data-ds-dark-theme] .db-workbench .db-kafka-overview-detail .db-kafka-lag-chip{background:#3A2620;color:#ECA184}
+.db-workbench.db-dark .db-kfk-water,body[data-ds-dark-theme] .db-workbench .db-kfk-water,html.dark .db-workbench .db-kfk-water{background:#2C3835}
+.db-workbench.db-dark .db-kfk-water-fill,body[data-ds-dark-theme] .db-workbench .db-kfk-water-fill,html.dark .db-workbench .db-kfk-water-fill{background:#4E7E78}
+
+@media (max-width:760px){
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading{padding:10px 12px 8px}
+  .db-workbench .db-kafka-overview-detail>.db-kafka-tabs{padding:0 12px;gap:16px;overflow-x:auto}
+  .db-workbench .db-kafka-overview-detail>.db-kafka-tab-body{padding:12px}
+  .db-workbench .db-kafka-overview-detail .db-resource-metrics{grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:1fr 1fr;gap:10px 0}
+  .db-workbench .db-kafka-overview-detail .db-resource-metric{padding:0 10px}
+  .db-workbench .db-kafka-overview-detail .db-resource-metric:nth-child(odd){padding-left:0;border-left:0}
+}
+
+.db-kfk-card{border:1px solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel);overflow:hidden}
+.db-kfk-card>.db-kafka-table-toolbar{border-bottom:1px solid var(--db-line)}
+.db-kfk-card>.db-kafka-results,.db-kfk-card .db-kafka-panel>.db-kafka-results{flex:1;min-height:0;display:flex;flex-direction:column}
+.db-kfk-card>.db-kafka-panel{flex:1;min-height:0}
+.db-kfk-status .db-kafka-collected{margin-left:auto}
+.db-kfk-catalog-state.is-hot{color:var(--db-warn);font-weight:600}
+.db-kfk-card>.db-kafka-table-scroll{border:0}
+
+/* 分区检视：宽屏时表格与检视栏并排，窄屏收成一列并隐藏检视（表格仍可横向滚动） */
+.db-kfk-split{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:12px;align-items:start}
+.db-kfk-split>.db-kafka-table-scroll{min-width:0;max-height:none;border:0}
+.db-kfk-split>.db-kafka-table-scroll>.db-table{min-width:0}
+.db-kfk-inspect{min-width:0;padding:12px 14px 14px;border:1px solid var(--db-line);border-radius:3px;background:var(--db-panel)}
+.db-kfk-inspect-head{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--db-muted)}
+.db-kfk-inspect-no{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border-radius:3px;background:var(--db-tint);color:var(--db-accent);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.db-kfk-inspect-leader{margin-left:auto;font-size:12px;color:var(--db-muted)}
+.db-kfk-inspect-list{margin:10px 0 12px;padding:0}
+.db-kfk-inspect-list>div{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:26px;border-bottom:1px solid var(--db-grid-line);font-size:12px}
+.db-kfk-inspect-list>div:last-child{border-bottom:0}
+.db-kfk-inspect-list dt{color:var(--db-muted)}
+.db-kfk-inspect-list dd{margin:0;color:var(--db-text);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
+.db-kfk-inspect-water{margin:0 0 12px}
+.db-kfk-inspect-action{display:inline-flex;align-items:center;height:28px;padding:0 10px;border:1px solid var(--db-line-strong);border-radius:6px;font-size:12px;color:var(--db-text);background:var(--db-panel)}
+.db-kfk-inspect-action:hover{background:var(--db-hover)}
+.db-kfk-inspect-note{margin:8px 0 0;font-size:12px;line-height:18px;color:var(--db-muted)}
+.db-kfk-inspect-empty{display:flex;align-items:center;min-height:96px;margin:0;font-size:12px;line-height:18px;color:var(--db-muted)}
+@media (max-width:1180px){.db-kfk-split{grid-template-columns:minmax(0,1fr)}.db-kfk-inspect{display:none}}
+
+/* 第二版：把详情做成「填满工作区」的一屏 —— 顶部信息固定，表格吃掉剩余高度，
+   次要诊断字段移出主表；操作收成右下角按钮，不再用一条通栏空条占位。 */
+.db-workbench .db-kafka-overview-detail{overflow:hidden}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tab-body{flex:1;min-height:0;display:flex;flex-direction:column;min-width:0}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tab-body>.db-kafka-panel{flex:1;min-height:0}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tab-body>.db-kfk-card{flex:1;min-height:0;display:flex;flex-direction:column}
+.db-workbench .db-kafka-overview-detail .db-kafka-panel>.db-resource-section{flex:1;min-height:0;display:flex;flex-direction:column}
+.db-workbench .db-kafka-overview-detail .db-kafka-panel>.db-resource-section>.db-kafka-table-scroll{flex:1;min-height:0;overflow:auto}
+.db-workbench .db-kafka-overview-detail .db-kfk-card>.db-kafka-table-scroll,.db-workbench .db-kafka-overview-detail .db-kfk-card .db-kafka-table-scroll{flex:1;min-height:0;overflow:auto}
+.db-workbench .db-kafka-overview-detail .db-kfk-card>div{min-height:0}
+.db-workbench .db-kafka-overview-detail .db-kfk-split{flex:1;min-height:0;align-items:stretch}
+.db-workbench .db-kafka-overview-detail .db-kfk-split>.db-kafka-table-scroll{min-height:0}
+
+/* 主次：积压是唯一的大数字，其余读数回到 20px；指标带压到 74px 内 */
+.db-workbench .db-kafka-overview-detail .db-resource-metrics{padding:8px 14px}
+.db-workbench .db-kafka-overview-detail .db-resource-metric-value{font-size:20px;line-height:24px}
+.db-workbench .db-kafka-overview-detail .db-resource-metric.is-hero .db-resource-metric-value{font-size:30px;line-height:32px;letter-spacing:-.03em}
+.db-workbench .db-kafka-overview-detail .db-resource-metric{gap:2px}
+.db-workbench .db-kafka-overview-detail .db-resource-metric-label{line-height:15px}
+
+/* 操作：右侧一枚按钮，展开才成为整行表单 */
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools{align-self:flex-end;width:max-content;max-width:calc(100% - 36px);margin:8px 18px 10px;border:0;background:none}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools>summary{display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:0 11px;border:1px solid var(--db-line-strong);border-radius:999px;background:var(--db-panel);color:var(--db-muted);font-size:12px;font-weight:500;list-style:none}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools>summary::-webkit-details-marker{display:none}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools>summary::after{content:"⌄";font-size:12px;color:var(--db-muted)}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools[open]{width:auto;border:1px solid var(--db-line);border-radius:var(--db-radius-panel);background:var(--db-panel)}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools[open]>summary{border:0;border-bottom:1px solid var(--db-line);border-radius:0;width:100%}
+.db-workbench .db-kafka-overview-detail>.db-kafka-tools .db-resource-form{padding:10px 12px 12px}
+
+@media (max-width:760px){
+  .db-workbench .db-kafka-overview-detail{overflow:auto}
+  .db-workbench .db-kafka-overview-detail>.db-kafka-tab-body{flex:none;display:block}
+  .db-workbench .db-kafka-overview-detail>.db-kafka-tab-body>.db-kafka-panel{flex:none}
+  .db-workbench .db-kafka-overview-detail .db-kafka-panel>.db-resource-section{display:block}
+  .db-workbench .db-kafka-overview-detail .db-kfk-split{display:block}
+  .db-workbench .db-kafka-overview-detail>.db-kafka-tools{align-self:stretch;width:auto;margin:10px 12px}
+}
+
+/* 第三版：一条线分层，不开盒子。标题行 = 名称 + 元信息 + 唯一的大数字（积压），
+   页签行右边挂操作；表格只留横线；选中分区的解释全部收进底部一行。 */
+.db-workbench .db-kafka-overview-detail{padding:12px 24px 8px;background:var(--db-page)}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading{padding:0 0 8px;min-height:0}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title{display:flex;align-items:baseline;gap:10px;min-width:0}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading h3{font-size:17px;line-height:24px;font-weight:600;letter-spacing:-.01em}
+.db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-summary{font-size:12px;line-height:18px;margin:0;color:var(--db-muted)}
+
+/* 唯一的主数字：积压。别处只给文字，不再复述。 */
+.db-kfk-hero{display:inline-flex;align-items:baseline;gap:7px;margin-left:auto;padding:0 4px 0 16px;white-space:nowrap}
+.db-kfk-hero em{font-style:normal;font-size:11px;letter-spacing:.04em;color:var(--db-muted)}
+.db-kfk-hero strong{font-size:26px;line-height:30px;font-weight:600;color:#A34A2C;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+
+/* 页签：只有一条底线，页签行右侧就是操作入口 */
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs{display:flex;align-items:center;gap:18px;min-height:34px;margin:0;padding:0;border-bottom:1px solid var(--db-line)}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs .db-text-button{min-height:34px;padding:0;border:0;background:none;font-size:12.5px;color:var(--db-muted)}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs .db-text-button[aria-pressed="true"]{color:var(--db-text);font-weight:600;box-shadow:inset 0 -2px 0 var(--db-accent)}
+.db-workbench .db-kafka-overview-detail .db-kfk-tab-count{background:none;color:var(--db-muted);font-size:11px;padding:0 0 0 5px}
+.db-workbench .db-kafka-overview-detail .db-kfk-tab-count.is-on{color:var(--db-accent)}
+
+.db-workbench .db-kafka-overview-detail .db-kafka-tab-body{padding:0;min-height:0}
+.db-workbench .db-kafka-overview-detail .db-kafka-panel{background:transparent;border:0;border-radius:0;box-shadow:none;padding:0}
+.db-workbench .db-kafka-overview-detail .db-resource-section{background:transparent;border:0;border-radius:0;padding:0;flex:1;min-height:0;display:flex;flex-direction:column}
+.db-workbench .db-kafka-overview-detail .db-kafka-table-toolbar{min-height:38px;padding:0;border:0;gap:12px}
+.db-workbench .db-kafka-overview-detail .db-kafka-toolbar-tail{font-size:11.5px;color:var(--db-muted);font-variant-numeric:tabular-nums}
+.db-workbench .db-kafka-overview-detail .db-kafka-search{background:transparent;border:0;padding-left:0;min-height:26px}
+.db-workbench .db-kafka-overview-detail .db-kafka-table-scroll{flex:1;min-height:0;overflow:auto}
+
+/* 表格：只有横线，没有外框与竖线 */
+.db-workbench .db-kafka-overview-detail .db-grid th{height:28px;padding:0 8px;background:transparent;border-bottom:1px solid var(--db-line);font-size:12px;font-weight:500;color:var(--db-muted);white-space:nowrap}
+.db-workbench .db-kafka-overview-detail .db-grid td{height:28px;padding:0 8px;border-bottom:1px solid var(--db-grid-line);font-size:13px;font-variant-numeric:tabular-nums}
+.db-workbench .db-kafka-overview-detail .db-grid tbody tr:hover td{background:var(--db-hover)}
+.db-workbench .db-kafka-overview-detail .db-grid tr.is-active td{background:var(--db-tint)}
+.db-workbench .db-kafka-overview-detail .db-grid tr.is-active td:first-child{box-shadow:inset 2px 0 0 var(--db-accent)}
+
+/* 积压量：一个数字，超过阈值的行前面点一颗陶土点，不再每行套胶囊 */
+.db-kfk-lag{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.db-kfk-lag.is-hot{color:#A34A2C;font-weight:600}
+.db-kfk-lag i{width:5px;height:5px;border-radius:50%;background:#B8583A}
+
+/* 选中分区：一行解释完位点、份额、副本，不再开右栏 */
+.db-kfk-status{display:flex;align-items:center;gap:16px;height:34px;margin-top:auto;padding:0;border-top:1px solid var(--db-line);font-size:12px;color:var(--db-text);white-space:nowrap;overflow:hidden;flex:none}
+.db-kfk-status.is-empty{color:var(--db-muted)}
+.db-kfk-status>span{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
+.db-kfk-status em{font-style:normal;font-size:11px;color:var(--db-muted)}
+.db-kfk-status-no{font-size:13px;font-weight:600;color:var(--db-accent)}
+.db-kfk-status-action{display:inline-flex;align-items:center;gap:5px;margin-left:auto;min-height:24px;color:var(--db-accent);font-size:12px}
+
+/* 操作：页签行右侧一枚图标按钮，点开浮一层表单，不占正文高度 */
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs>.db-kafka-tools{position:relative;margin-left:auto;padding:0;border:0;background:none;width:auto;max-width:none;align-self:center}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs>.db-kafka-tools>summary{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0 8px;border:0;border-radius:3px;background:none;color:var(--db-muted);font-size:12px;list-style:none}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs>.db-kafka-tools>summary:hover{background:var(--db-hover);color:var(--db-text)}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs>.db-kafka-tools>summary::after{content:none}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs>.db-kafka-tools[open]{position:static;border:0;background:none}
+.db-workbench .db-kafka-overview-detail .db-kafka-tabs>.db-kafka-tools[open]>summary{border:0;width:auto}
+.db-workbench .db-kafka-overview-detail .db-kafka-tools-panel{position:absolute;top:calc(100% + 6px);right:24px;width:min(720px,calc(100vw - 120px));max-height:min(62vh,520px);overflow:auto;z-index:70;padding:12px 14px;background:var(--db-panel);border:1px solid var(--db-line);border-radius:4px;box-shadow:0 18px 44px rgba(14,36,32,.16)}
+.db-workbench .db-kafka-overview-detail .db-kafka-tools-panel .db-resource-form{padding:0}
+
+@media (max-width:760px){
+  .db-workbench .db-kafka-overview-detail{padding:10px 14px 6px}
+  .db-kfk-status{gap:12px;overflow-x:auto}
+  .db-workbench .db-kafka-overview-detail .db-kafka-tools-panel{right:0;width:calc(100vw - 40px)}
+}
+
+/* 第三版续：表格吃满高度，搜索/筛选退成文字控件，操作面板内部先给命令入口 */
+.db-workbench .db-kafka-overview-detail .db-kafka-table-scroll{max-height:none}
+.db-workbench .db-kafka-overview-detail .db-grid{box-shadow:none}
+.db-workbench .db-kafka-overview-detail .db-kafka-search{flex:0 1 240px}
+.db-workbench .db-kafka-overview-detail .db-kafka-search>input{background:transparent;border:0;border-bottom:1px solid transparent;border-radius:0;padding-left:22px;font-size:12px}
+.db-workbench .db-kafka-overview-detail .db-kafka-search>input:hover{border-bottom-color:var(--db-line)}
+.db-workbench .db-kafka-overview-detail .db-kafka-search>input:focus{outline:none;border-bottom-color:var(--db-accent)}
+.db-workbench .db-kafka-overview-detail .db-kafka-search>svg{left:2px}
+.db-workbench .db-kafka-overview-detail .db-kafka-filter-check{border:0;border-radius:0;background:none;padding:0 2px;color:var(--db-muted);font-weight:500}
+.db-workbench .db-kafka-overview-detail .db-kafka-filter-check:has(>input:checked){background:none;color:var(--db-accent)}
+.db-workbench .db-kafka-overview-detail .db-kafka-filter-check>input{width:12px;height:12px;margin:0}
+
+.db-kfk-command-row{display:flex;align-items:center;gap:16px;padding:0 0 10px;margin:0 0 10px;border-bottom:1px solid var(--db-line)}
+.db-kfk-command-row .db-text-button{min-height:24px;font-size:12px;color:var(--db-muted)}
+.db-kfk-command-row .db-text-button:hover{color:var(--db-accent)}
+
+/* 关键修复：正文两块都常驻挂载，flex 的 display 会盖掉 [hidden]，必须显式收起；
+   同时去掉全局 80px 列最小宽与 894px 表最小宽，四列才随容器自适应。 */
+.db-workbench .db-kafka-overview-detail>.db-kafka-tab-body[hidden]{display:none}
+.db-workbench .db-kafka-overview-detail .db-grid{min-width:0;width:100%}
+.db-workbench .db-kafka-overview-detail .db-grid:has(.db-kafka-hosts-column){min-width:0}
+.db-workbench .db-kafka-overview-detail .db-grid th{min-width:0;resize:none;overflow:hidden}
+.db-workbench .db-kafka-overview-detail .db-grid td{overflow:hidden;text-overflow:ellipsis}
+.db-workbench .db-kafka-overview-detail .db-grid th.db-kafka-hosts-column,
+.db-workbench .db-kafka-overview-detail .db-grid td.db-kafka-hosts-column{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-workbench .db-kafka-overview-detail .db-kafka-table-scroll{overflow-x:auto}
+
+/* 第四版：指标只在一条元信息行里出现（值在左、标签在右），不再是一排卡；
+   组详情与 Topic 详情共用同一套扁平表面。 */
+.db-workbench .db-kafka-overview-detail .db-resource-metrics{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 24px;min-height:0;margin:0;padding:2px 0 8px;border:0;border-radius:0;background:none;box-shadow:none;overflow:visible}
+.db-workbench .db-kafka-overview-detail .db-resource-metric{display:inline-flex;flex-direction:row;align-items:baseline;gap:6px;flex:none;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+.db-workbench .db-kafka-overview-detail .db-resource-metric-label{order:2;font-size:11px;line-height:16px;color:var(--db-muted);white-space:nowrap}
+.db-workbench .db-kafka-overview-detail .db-resource-metric-value{order:1;margin:0;font-size:14px;line-height:20px;font-weight:600;letter-spacing:0;color:var(--db-text);font-variant-numeric:tabular-nums}
+.db-workbench .db-kafka-overview-detail .db-resource-metric.is-hero .db-resource-metric-value{font-size:18px;line-height:22px;color:#A34A2C;font-weight:650}
+.db-workbench .db-kafka-overview-detail .db-resource-metric.is-warn .db-resource-metric-value{color:#A34A2C}
+
+.db-workbench .db-kafka-overview-detail .db-kfk-card{border:0;border-radius:0;background:none;box-shadow:none;overflow:visible}
+.db-workbench .db-kafka-overview-detail .db-kafka-card-foot{display:none}
+.db-workbench .db-kafka-overview-detail .db-kafka-table-toolbar>.db-kafka-toolbar-title{display:none}
+.db-workbench .db-kafka-overview-detail .db-kafka-table-toolbar{padding:0;min-height:36px;border:0}
+.db-workbench .db-kafka-overview-detail .db-kafka-toolbar-summary{font-size:12px;color:var(--db-muted)}
+
+/* 组详情状态：去掉药丸，只留一颗点和文字 */
+.db-kafka-group-detail .db-grid .db-resource-badge{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;border-radius:0;background:none;font-size:12px;font-weight:500}
+.db-kafka-group-detail .db-grid .db-resource-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+
+/* ── 查询工作台：查询 / 构建同一页（2026-12-14 v5.3） ─────────────
+   两个模式共用页头、页签与右栏宽度；查询保留 SQL 编辑器与结果，构建复用现有
+   字段控件并在右栏生成只读草稿。构建不执行、不跳页。 */
+.db-workbench .db-kfk-query-page{
+  --db-page:#F2F5F4;--db-panel:#FFFFFF;--db-surface:#F7FAF9;--db-hover:#EEF4F2;
+  --db-line:#D8E1DE;--db-line-strong:#C3D0CC;--db-grid-line:#E4EBE8;
+  --db-accent:#176C6B;--db-accent-hover:#125A59;--db-accent-active:#0E4B4A;--db-tint:#E3EFED;
+  flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--db-page);
+}
+.db-kfk-query-head{flex:none;padding:12px 18px 0;background:var(--db-page)}
+.db-kfk-query-title{display:flex;align-items:baseline;gap:10px;min-width:0;min-height:26px}
+.db-kfk-query-title h3{margin:0;font-size:17px;line-height:24px;font-weight:650;letter-spacing:-.01em;color:var(--db-text)}
+.db-kfk-query-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;line-height:16px;color:var(--db-muted)}
+.db-kfk-query-tabs{display:flex;align-items:center;gap:18px;min-height:34px;border-bottom:1px solid var(--db-line)}
+.db-kfk-query-tabs>button{position:relative;height:34px;padding:0 1px;border:0;background:none;color:var(--db-muted);font-size:12.5px;line-height:34px;cursor:pointer}
+.db-kfk-query-tabs>button:hover{color:var(--db-text)}
+.db-kfk-query-tabs>button[aria-selected="true"]{color:var(--db-text);font-weight:600;box-shadow:inset 0 -2px 0 var(--db-accent)}
+.db-kfk-query-hint{margin-left:auto;font-size:11px;color:var(--db-muted);font-variant-numeric:tabular-nums}
+.db-kfk-query-page .db-sql-run-workspace{flex:1;min-height:0}
+.db-workbench .db-kfk-query-page .db-sql-toolbar.db-kfk-query-toolbar{min-height:38px;padding:0 18px;gap:8px;background:var(--db-panel);border-bottom:1px solid var(--db-line)}
+.db-workbench .db-kfk-query-page .db-kfk-query-toolbar .db-sql-toolbar-btn,
+.db-workbench .db-kfk-query-page .db-kfk-query-toolbar .db-primary{height:26px;min-height:26px;padding:0 10px;font-size:12px;border-radius:2px}
+.db-workbench .db-kfk-query-page .db-kfk-query-toolbar .db-text-button{min-height:26px;height:26px;font-size:12px}
+.db-kfk-query-page>.db-command-hint{flex:none;margin:0;padding:4px 18px 8px;border-top:1px solid var(--db-line);background:var(--db-panel);font-size:11.5px}
+
+/* 构建：左侧参数、右侧 340px 只读草稿；与查询共用同一页头和页签。 */
+.db-kfk-build{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;background:var(--db-panel);overflow:hidden}
+.db-kfk-build-main{min-width:0;min-height:0;overflow:auto;padding:0 18px 18px}
+.db-kfk-build-side{min-width:0;min-height:0;display:flex;flex-direction:column;padding:0 14px 12px;border-left:1px solid var(--db-line);background:var(--db-surface)}
+.db-kfk-qhead{display:flex;align-items:center;gap:10px;flex:none;height:38px;margin:0 0 10px;border-bottom:1px solid var(--db-grid-line)}
+.db-kfk-qhead>b{font-size:12.5px;line-height:18px;font-weight:600;color:var(--db-text)}
+.db-kfk-qhead-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--db-muted)}
+.db-kfk-qhead>.db-kfk-primary,.db-kfk-qhead>.db-text-button{margin-left:auto;flex:none}
+.db-kfk-primary{display:inline-flex;align-items:center;justify-content:center;height:26px;padding:0 11px;border:1px solid var(--db-accent);border-radius:2px;background:var(--db-accent);color:#fff;font-size:12px;line-height:1;cursor:pointer}
+.db-kfk-primary:hover:not(:disabled){background:var(--db-accent-hover);border-color:var(--db-accent-hover)}
+.db-kfk-primary:disabled{opacity:.45;cursor:not-allowed}
+.db-kfk-build-form{max-width:760px}
+.db-kfk-build-form .db-form-field{min-width:0;gap:4px}
+.db-kfk-build-form .db-form-label{font-size:11.5px;line-height:16px;color:var(--db-muted)}
+.db-kfk-build-form input,.db-kfk-build-form select{height:30px;min-height:30px;font-size:12px}
+.db-kfk-build-form textarea{min-height:64px;font-size:12px;line-height:18px}
+.db-kfk-build-form .db-kafka-builder-stack{gap:10px}
+.db-kfk-build-form .db-kafka-builder-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.db-kfk-build-form .db-kafka-builder-actions{display:flex;gap:12px}
+.db-kfk-draft{flex:1;min-height:0;margin:0;padding:12px 14px;border:1px solid var(--db-line);border-radius:3px;background:var(--db-panel);color:var(--db-text);font-family:var(--db-mono);font-size:12px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;tab-size:2}
+.db-kfk-build-note{flex:none;margin:10px 0 0;font-size:11.5px;line-height:18px;color:var(--db-muted)}
+
+.db-workbench.db-dark .db-kfk-query-page,body[data-ds-dark-theme] .db-workbench .db-kfk-query-page,html.dark .db-workbench .db-kfk-query-page,html[data-theme=dark] .db-workbench .db-kfk-query-page{
+  --db-page:#121816;--db-panel:#1A211F;--db-surface:#1E2624;--db-hover:#242E2B;
+  --db-line:#2A3431;--db-line-strong:#3A4642;--db-grid-line:#242D2A;
+  --db-accent:#6FBDB6;--db-accent-hover:#8ACEC7;--db-accent-active:#A5DCD5;--db-tint:#1E3330;
+}
+.db-workbench.db-dark .db-kfk-primary,body[data-ds-dark-theme] .db-workbench .db-kfk-primary{color:#0F1A18}
+
+@media (max-width:900px){
+  .db-kfk-build{grid-template-columns:minmax(0,1fr)}
+  .db-kfk-build-side{border-left:0;border-top:1px solid var(--db-line);min-height:240px}
+  .db-kfk-query-head{padding:10px 12px 0}
+  .db-kfk-query-page .db-sql-toolbar.db-kfk-query-toolbar{padding:0 12px}
+}
+/* 构建表单：占满左栏，字段宽度跟列走，避免固定 180px 输入框留下大片空白 */
+.db-kfk-build-form{max-width:none}
+.db-kfk-build-form .db-form-field>input,
+.db-kfk-build-form .db-form-field>select,
+.db-kfk-build-form .db-form-field>textarea,
+.db-kfk-build-form .db-search-select,
+.db-kfk-build-form .db-search-select>input,
+.db-kfk-build-form .db-search-select-input{width:100%;min-width:0;max-width:none;box-sizing:border-box}
+.db-kfk-build-form .db-kafka-builder-grid>.db-form-field,
+.db-kfk-build-form .db-kafka-builder-grid>[data-builder-field]{min-width:0}
+/* ── Topic / 消费组目录：标题 + 总积压、工具栏、表格、采集状态行 ───────────── */
+.db-workbench .db-kafka-catalog-list{
+  --db-page:#F2F5F4;--db-panel:#FFFFFF;--db-surface:#F7FAF9;--db-hover:#EEF4F2;
+  --db-line:#D8E1DE;--db-line-strong:#C3D0CC;--db-grid-line:#E4EBE8;
+  background:var(--db-page);padding:0;
+}
+.db-workbench .db-kafka-catalog-list .db-object-list-head{padding:10px 18px 0;gap:0;min-height:0;border-bottom:0;background:var(--db-page)}
+.db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-heading{flex:1 1 100%;align-items:baseline;min-height:32px;padding:0 0 6px;gap:2px 10px}
+.db-workbench .db-kafka-catalog-list .db-object-list-head .db-resource-title h3{font-size:17px;line-height:24px;font-weight:650;letter-spacing:-.01em}
+.db-workbench .db-kafka-catalog-list .db-object-list-head .db-resource-summary{font-size:11.5px;line-height:18px;color:var(--db-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-toolbar{flex:1 1 100%;min-height:38px;padding:0;border-bottom:1px solid var(--db-line)}
+.db-workbench .db-kafka-catalog-list .db-object-list-tabs{gap:18px;min-height:38px}
+.db-workbench .db-kafka-catalog-list .db-object-list-tabs .db-text-button{min-height:38px;padding:0;font-size:12.5px;color:var(--db-muted)}
+.db-workbench .db-kafka-catalog-list .db-object-list-tabs .db-text-button[aria-selected="true"]{color:var(--db-text);font-weight:600;box-shadow:inset 0 -2px 0 var(--db-accent)}
+.db-workbench .db-kafka-catalog-list .db-object-list-body{padding:0 18px}
+/* 目录主体里只有表格容器拉伸；状态行固定 34px（见 .db-kfk-catalog-status） */
+.db-workbench .db-kafka-catalog-list .db-grid thead th{height:28px;padding:0 8px;font-size:11.5px;font-weight:500;background:transparent;border-bottom:1px solid var(--db-line)}
+.db-workbench .db-kafka-catalog-list .db-grid tbody td{height:28px;padding:0 8px;font-size:13px;border-bottom:1px solid var(--db-grid-line)}
+.db-workbench .db-kafka-catalog-list .db-grid tbody tr:hover td{background:var(--db-hover)}
+.db-workbench .db-kafka-catalog-list .db-kafka-filter-check{border:0;background:none;padding:0 2px;height:26px;color:var(--db-muted);font-weight:500}
+.db-workbench .db-kafka-catalog-list .db-kafka-filter-check:has(>input:checked){background:none;color:var(--db-accent)}
+.db-workbench .db-kafka-catalog-list .db-kafka-filter-check>input{width:12px;height:12px;margin:0}
+.db-kfk-catalog-status{margin:0 -18px;padding:0 18px;border-top:1px solid var(--db-line);background:var(--db-panel);flex:none}
+.db-kfk-catalog-status .db-kfk-status-tail{margin-left:auto}
+.db-workbench .db-kafka-catalog-list .db-kfk-hero{margin-left:auto;padding-right:0}
+.db-workbench .db-kafka-catalog-list .db-object-list-paging{padding:4px 18px;border-top:1px solid var(--db-grid-line)}
+
+@media (max-width:760px){
+  .db-workbench .db-kafka-catalog-list .db-object-list-head{padding:10px 12px 0}
+  .db-workbench .db-kafka-catalog-list .db-object-list-body{padding:0 12px}
+  .db-kfk-catalog-status{margin:0 -12px;padding:0 12px;overflow-x:auto}
+}
+.db-workbench .db-kafka-catalog-list{--db-accent:#176C6B;--db-accent-hover:#125A59;--db-tint:#E3EFED}
+.db-workbench.db-dark .db-kafka-catalog-list,body[data-ds-dark-theme] .db-workbench .db-kafka-catalog-list,html.dark .db-workbench .db-kafka-catalog-list,html[data-theme=dark] .db-workbench .db-kafka-catalog-list{
+  --db-page:#121816;--db-panel:#1A211F;--db-surface:#1E2624;--db-hover:#242E2B;
+  --db-line:#2A3431;--db-line-strong:#3A4642;--db-grid-line:#242D2A;
+  --db-accent:#6FBDB6;--db-accent-hover:#8ACEC7;--db-tint:#1E3330;
+}
+/* 目录状态行与工具栏：搜索靠左、刷新靠右；状态行固定 34px，不被表格 flex 拉伸 */
+.db-workbench .db-kafka-overview-detail.is-catalog>.db-resource-heading{display:none}
+.db-workbench .db-kafka-catalog-list .db-object-list-body>.db-kafka-catalog-table{flex:1;min-height:0;display:flex;flex-direction:column}
+.db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-toolbar .db-resource-toolbar-tools{margin-left:0}
+.db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-toolbar .db-resource-actions{margin-left:auto}
+.db-kfk-catalog-status{display:flex;flex-direction:row;align-items:center;gap:16px;height:34px;min-height:34px;flex:none;margin:0 -18px;padding:0 18px;border-top:1px solid var(--db-line);background:var(--db-panel);white-space:nowrap;overflow:hidden}
+.db-kfk-catalog-status>span{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
+.db-kfk-catalog-status em{font-style:normal;font-size:11px;color:var(--db-muted)}
+.db-kfk-catalog-status .db-kfk-status-no{font-size:13px;font-weight:600;color:var(--db-accent)}
+.db-workbench .db-kafka-catalog-list .db-kafka-catalog-table>.db-table{flex:1;min-height:0;overflow:hidden}
+/* 消费组汇总压成一行：积压主数字 + 四项解释，替代五格卡片 */
+.db-kfk-group-summary{display:flex;align-items:baseline;gap:20px;min-height:34px;flex:none;padding:0 0 2px;border-bottom:1px solid var(--db-line);font-size:12px;color:var(--db-text);white-space:nowrap;overflow:hidden}
+.db-kfk-group-summary>span{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
+.db-kfk-group-summary em{font-style:normal;font-size:11px;color:var(--db-muted)}
+.db-kfk-group-summary .db-kfk-hero{margin-left:0}
+.db-kfk-group-summary .db-kfk-hero strong.is-hot{color:#B23B2C}
+.db-kfk-build-form{max-width:780px}
+.db-workbench .db-kafka-catalog-list .db-catalog-search{width:200px;min-width:160px}
+.db-workbench .db-kafka-catalog-list .db-catalog-search input{height:26px;min-height:26px}
+.db-workbench .db-kafka-catalog-list .db-kfk-catalog-refresh{width:26px;height:26px;margin-left:auto;color:var(--db-muted)}
+.db-workbench .db-kafka-overview-detail.is-catalog>.db-kafka-catalog-host{display:flex;flex:1;min-height:0;flex-direction:column}
+.db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-toolbar .db-resource-toolbar-tools{flex:1;min-width:0}
+.db-kfk-mode-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.db-kfk-mode-pane[hidden]{display:none!important}
+
+
+/* 详情栏 520–760px：六列表格也放不下，先收次要列，避免右侧列被裁掉。 */
+@container db-kafka-detail (max-width:760px){
+  .db-workbench .db-kafka-overview-detail .db-grid{table-layout:auto!important}
+  .db-workbench .db-kafka-overview-detail .db-grid th.db-kfk-col-optional,
+  .db-workbench .db-kafka-overview-detail .db-grid td.db-kfk-col-optional{display:none}
+}
+
+
+/* 展开行必须按内容撑高：共享 .db-grid td 固定 27px + overflow:hidden 会把二级消费方表裁到只剩表头。 */
+.db-kafka-panel .db-grid tr.db-row-expanded>td,
+.db-kafka-drilldown .db-grid tr.db-row-expanded>td,
+.db-kafka-overview-detail .db-grid tr.db-row-expanded>td{height:auto;min-height:0;overflow:visible;padding-top:0;padding-bottom:0}
+.db-kafka-panel .db-grid tr.db-row-expanded>td>.db-kafka-drilldown-slot,
+.db-kafka-drilldown .db-grid tr.db-row-expanded>td>.db-kafka-drilldown-slot{max-height:none;height:auto;overflow:visible}
+/* 窄详情栏（侧栏/小窗）：Kafka 表只留主列，次要列并到主单元格副行；状态行换行，不再横向挤出画面。 */
+.db-kfk-cell-stack{display:flex;flex-direction:column;justify-content:center;min-width:0;gap:1px}
+.db-kfk-cell-stack>.db-text-button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:left;white-space:nowrap}
+.db-kfk-cell-sub{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--db-muted);font-size:11px;line-height:15px;font-weight:400}
+.db-kfk-cell-sub[data-sub]::after{content:attr(data-sub)}
+@container db-kafka-detail (max-width:520px){
+  .db-workbench .db-kafka-overview-detail .db-grid th.db-kfk-col-optional,
+  .db-workbench .db-kafka-overview-detail .db-grid td.db-kfk-col-optional{display:none}
+  .db-workbench .db-kafka-overview-detail .db-grid td{height:auto;min-height:36px;line-height:1.35;padding-top:4px;padding-bottom:4px;vertical-align:middle}
+  .db-workbench .db-kafka-overview-detail .db-grid tbody td>.db-kfk-cell-stack{max-height:none;overflow:visible}
+  .db-kfk-cell-sub{display:block}
+  .db-kfk-status,.db-kfk-catalog-status{height:auto;min-height:34px;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:2px;padding-top:6px;padding-bottom:6px}
+  .db-kfk-status>.db-kafka-collected,.db-kfk-catalog-status>.db-kafka-collected{flex-basis:100%;margin-left:0}
+  .db-workbench .db-kafka-overview-detail .db-kafka-table-toolbar{flex-wrap:wrap;row-gap:6px;position:relative}
+  .db-workbench .db-kafka-overview-detail .db-kafka-table-toolbar>.db-kafka-toolbar-tail{position:absolute;right:12px;bottom:8px;margin-left:0}
+  .db-workbench .db-kafka-overview-detail .db-kafka-filter-bar{flex:1 1 100%;width:100%}
+  .db-workbench .db-kafka-overview-detail .db-kafka-filter-bar .db-kafka-search{flex:1 1 100%;width:100%;max-width:none}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-heading{flex-wrap:wrap;align-items:flex-start}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head .db-resource-title{flex-wrap:wrap;flex:1 1 auto;min-width:0}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head .db-resource-title h3{font-size:16px;white-space:nowrap}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head .db-resource-summary{flex:1 1 100%;white-space:normal;overflow:visible;text-overflow:clip}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head .db-resource-summary::before{content:none}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-heading>.db-kfk-hero{flex:0 0 auto;margin-left:auto}
+  .db-workbench .db-kafka-catalog-list .db-object-list-head>.db-resource-toolbar{flex-wrap:wrap;row-gap:6px}
+  .db-workbench .db-kafka-catalog-list .db-resource-toolbar-tools{flex-wrap:wrap;row-gap:6px}
+  .db-workbench .db-kafka-catalog-list .db-catalog-search{flex:1 1 100%;width:100%;max-width:none}
+  .db-workbench .db-kafka-catalog-list .db-kafka-catalog-table .db-kfk-col-lag{width:88px;min-width:88px}
+  .db-workbench .db-kafka-catalog-list .db-kafka-catalog-table .db-kfk-col-status{width:84px;min-width:84px}
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading{flex-wrap:wrap;row-gap:4px}
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading>.db-resource-title{flex:1 1 auto;min-width:0}
+  .db-workbench .db-kafka-overview-detail>.db-resource-heading .db-resource-title>h3{white-space:normal;overflow:visible;text-overflow:clip}
+}
+
+@container db-kafka-detail (max-width:760px){
+  .db-kfk-cell-sub{display:block}
+}

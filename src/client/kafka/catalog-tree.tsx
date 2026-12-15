@@ -149,7 +149,7 @@ export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject,
     const listed = Number(node.metadata?.members)
     const members = stat?.members ?? (Number.isFinite(listed) ? listed : null)
     return [
-      `${members ?? pending} 消费者`,
+      `${members ?? pending} 消费方`,
       `${stat ? stat.topics : pending} topic`,
       `积压 ${lagText(stat?.lag, stat?.partial, pending)}`,
     ].join(' · ')
@@ -178,7 +178,7 @@ export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject,
               <span className="db-tree-label" data-title={node.title} data-object-ref={node.ref}>{node.title}</span>
               <span className="db-kafka-row-meta" title={root.id === 'topics'
                 ? '分区数 · 关联消费组数 · 这些组在本 Topic 上的积压合计（统计前 40 个消费组，数据不完整时带 +）'
-                : '消费者数 · Topic 数 · 全部 Topic 的积压合计（数据不完整时带 +）'}>{objectMeta(root.id, node)}</span>
+                : '消费方数 · Topic 数 · 全部 Topic 的积压合计（数据不完整时带 +）'}>{objectMeta(root.id, node)}</span>
             </span>
           </>} />)}
         {page && !page.nodes.length && !loading && <p className="db-muted db-tree-hint">{PAGE_HINT[root.id]}</p>}

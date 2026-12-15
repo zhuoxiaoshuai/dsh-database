@@ -79,12 +79,17 @@ export function kafkaLagStateLabel(state: KafkaLagState): string {
  * 此前同屏并存四种记号（列表 56+ / 卡片 ≥7 / 标签「（已知）」/ 成员表 7*），
  * 还会叠成 7+*，读者无法判断哪个是精确值。
  */
+/** 位点类数字统一千分位：六位数不分组读不出量级；≥ 前缀与非数字原样保留。 */
+export function kafkaCountText(value: string): string {
+  return value.replace(/\d+/g, digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
+}
+
 export function kafkaLowerBound(value: string | null | undefined, complete: boolean): string {
   if (value == null || value === '') return '-'
-  if (complete) return value
+  if (complete) return kafkaCountText(value)
   try {
     if (BigInt(value) === 0n) return '-'
-    return `≥${value}`
+    return `≥${kafkaCountText(value)}`
   } catch {
     return value
   }

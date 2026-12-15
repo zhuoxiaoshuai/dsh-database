@@ -9,7 +9,7 @@ import { useKafkaInspection } from './use-kafka-inspection.ts'
 const CONSUMPTION_GROUP_LIMIT = 12
 
 /**
- * Topic 的「分区」页签：在 DESCRIBE 分区表上叠加各关联消费组的分区积压与消费者 IP。
+ * Topic 的「分区」页签：在 DESCRIBE 分区表上叠加各关联消费组的分区积压与消费方 IP。
  * 关联组列表复用消费概览已缓存的 topic-groups 读取，单组 gtopic 失败只降级该组数据。
  */
 export function KafkaTopicPartitions({ bridge, connection, topic, partitions, onUse, refreshToken = 0, active = true, collectedAt, lag, onRefresh, refreshBusy = false }: {
@@ -106,10 +106,10 @@ export function KafkaTopicPartitions({ bridge, connection, topic, partitions, on
   }, [details, groupIds.length])
   const note = [
     groupsState.error ? `关联消费组读取失败：${groupsState.error}` : '',
-    Object.keys(failed).length ? `${Object.keys(failed).length} 个关联组读取失败，分区积压与消费者信息不完整。` : '',
-    truncated ? `关联组超过 ${CONSUMPTION_GROUP_LIMIT} 个，积压与消费者 IP 仅统计前 ${CONSUMPTION_GROUP_LIMIT} 个组。` : '',
+    Object.keys(failed).length ? `${Object.keys(failed).length} 个关联组读取失败，分区积压与消费方信息不完整。` : '',
+    truncated ? `关联组超过 ${CONSUMPTION_GROUP_LIMIT} 个，积压与消费方 IP 仅统计前 ${CONSUMPTION_GROUP_LIMIT} 个组。` : '',
   ].filter(Boolean).join(' ') || undefined
-  // 一个关联组都没有时不提供消费列：既没有「积压量/消费者 IP」可看，也不该摆两个永远筛空的开关
+  // 一个关联组都没有时不提供消费列：既没有「积压/消费方 IP」可看，也不该摆两个永远筛空的开关
   const consumptionValue = groupsSettled && !groupIds.length ? undefined : consumption
   // 指标条的三态：确实没有关联组 / 还没读完 / 读取失败。此前三者都渲染成「-」，读者分不清是空还是坏。
   const consumptionState: KafkaConsumptionState = groupsState.error && !Object.keys(details).length
@@ -119,5 +119,5 @@ export function KafkaTopicPartitions({ bridge, connection, topic, partitions, on
         : 'ready'
   return <KafkaDescribeTable topic={topic} partitions={partitions} onUse={onUse} lag={lagSummary ?? lag} heading={false} collectedAt={collectedAt}
     consumption={consumptionValue} consumptionReady={consumptionReady} consumptionBusy={consumptionBusy} consumptionState={consumptionState} consumptionNote={note}
-    onRefresh={onRefresh} refreshBusy={refreshBusy}/>
+    onRefresh={onRefresh} refreshBusy={refreshBusy} inspect/>
 }

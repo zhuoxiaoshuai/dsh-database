@@ -1,7 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
-import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
 import { FormField } from '../workspace/parts/controls/form-field.tsx'
 import { SearchSelect, type SearchSelectFieldProps } from '../workspace/parts/controls/search-select.tsx'
 import { KafkaNameInput, useKafkaPartitions } from './builder-candidates.tsx'
@@ -171,42 +169,72 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
   </div>
 }
 
-export function KafkaCommandBuilder({ bridge, connection, names, disabled, onGenerate }: { bridge: WorkspaceBridge; connection: Connection; names: KafkaNames; disabled: boolean; onGenerate(command: string): void }) {
-  const [open, setOpen] = useState(false), [kind, setKind] = useState<BuilderKind>('peek')
+/** 构建模式：与查询共用一页，左侧参数、右侧草稿；只生成本地草稿，不自动执行。 */
+export function KafkaCommandComposer({ bridge, connection, names }: { bridge: WorkspaceBridge; connection: Connection; names: KafkaNames }) {
+  const [kind, setKind] = useState<BuilderKind>('peek')
   const [drafts, setDrafts] = useState<Partial<Record<BuilderKind, BuilderDraft>>>({ peek: newBuilderDraft('peek') })
-  const [submitted, setSubmitted] = useState(false), [appendError, setAppendError] = useState('')
+  const [submitted, setSubmitted] = useState(false), [stamp, setStamp] = useState(''), [copied, setCopied] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
   const draft = drafts[kind] || newBuilderDraft(kind)
   const generated = useMemo(() => generateKafkaCommand(kind, draft), [kind, draft])
   const writeDisabled = connection.environment !== 'sit' && isKafkaWrite(kind)
   const showErrors = submitted ? generated.errors : {}
-  const submit = () => {
-    setSubmitted(true); setAppendError('')
-    if (writeDisabled) { setAppendError('Kafka 写操作仅在 SIT 开放。'); return }
-    if (Object.keys(generated.errors).length) {
-      const path = Object.keys(generated.errors)[0]
-      const field = [...(root.current?.querySelectorAll<HTMLElement>('[data-builder-field]') || [])].find(item => item.dataset.builderField === path)
-      if (field) {
-        for (let parent = field.parentElement; parent; parent = parent.parentElement) if (parent instanceof HTMLDetailsElement) parent.open = true
-        field.scrollIntoView({ block: 'nearest' }); field.querySelector<HTMLElement>('input,select,textarea,button')?.focus()
-      }
-      return
-    }
-    try { onGenerate(generated.command); setOpen(false) }
-    catch (caught) { setAppendError(caught instanceof Error ? caught.message : '追加命令失败。') }
+  const change = (next: BuilderDraft) => {
+    // 输入框失焦时可能补发一次同值 change；若照单全收，会把刚点「生成草稿」置上的
+    // submitted 立刻清掉，表现为点了没反应、也不报错。只在值真正变化时重置。
+    if (JSON.stringify(next) === JSON.stringify(draft)) return
+    setDrafts(previous => ({ ...previous, [kind]: next }))
+    setStamp(''); setCopied(false); setSubmitted(false)
   }
-  return <><button ref={trigger} type="button" className="db-sql-toolbar-btn" disabled={disabled} onClick={() => { setOpen(true); setSubmitted(false); setAppendError('') }}>生成命令</button>
-    {open && createPortal(<DialogFrame title="生成 Kafka 命令" size="wide" className="db-kafka-builder" context={`${connection.name} · ${connection.environment.toUpperCase()} · 生成后追加到当前查询，不自动执行`} close={() => setOpen(false)} onSubmit={event => { event.preventDefault(); submit() }}
-      footer={<><button type="button" onClick={() => setOpen(false)}>取消</button><button type="submit" className="db-primary" disabled={writeDisabled}>生成</button></>}>
-      <div ref={root} className="db-kafka-builder-stack">
-        <Field label="操作" path="kind" errors={{}}><select aria-label="Kafka 命令操作" value={kind} onChange={event => {
-          const next = event.target.value as BuilderKind; setKind(next); setDrafts(previous => ({ ...previous, [next]: previous[next] || newBuilderDraft(next) })); setSubmitted(false); setAppendError('')
-        }}>{['Topic', '消息', '消费组'].map(group => <optgroup key={group} label={group}>{kafkaBuilderOperations.filter(item => item.group === group).map(item => <option key={item.kind} value={item.kind} disabled={'write' in item && connection.environment !== 'sit'}>{item.label} · {item.command}{'write' in item ? '（仅 SIT）' : ''}</option>)}</optgroup>)}</select></Field>
-        <OperationForm key={kind} kind={kind} draft={draft} onChange={value => setDrafts(previous => ({ ...previous, [kind]: value }))} errors={showErrors} bridge={bridge} connection={connection} names={names} />
-        <div className="db-kafka-builder-preview"><strong>命令预览</strong><pre aria-label="生成命令预览">{generated.command || '填写有效参数后显示命令。'}</pre></div>
-        {(showErrors.form || appendError) && <p className="db-error" role="alert">{showErrors.form || appendError}</p>}
+  const focusFirstError = () => {
+    const path = Object.keys(generated.errors)[0]
+    if (!path) return
+    const field = [...(root.current?.querySelectorAll<HTMLElement>('[data-builder-field]') || [])].find(item => item.dataset.builderField === path)
+    if (!field) return
+    for (let parent = field.parentElement; parent; parent = parent.parentElement) if (parent instanceof HTMLDetailsElement) parent.open = true
+    field.scrollIntoView({ block: 'nearest' })
+    field.querySelector<HTMLElement>('input,select,textarea,button')?.focus()
+  }
+  const generate = () => {
+    setSubmitted(true); setCopied(false); setStamp('')
+    if (writeDisabled || !connection.live) return
+    if (Object.keys(generated.errors).length) { focusFirstError(); return }
+    if (!generated.command) return
+    setStamp(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
+  }
+  const copy = async () => {
+    if (!generated.command) return
+    try { await navigator.clipboard.writeText(generated.command); setCopied(true) } catch { setCopied(false) }
+  }
+  return <div className="db-kfk-build" onKeyDown={event => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); generate() }
+  }}>
+    <section className="db-kfk-build-main" ref={root} aria-label="命令参数">
+      <div className="db-kfk-qhead">
+        <b>命令参数</b>
+        <span className="db-kfk-qhead-note">{writeDisabled ? '写操作仅 SIT 开放' : '发布仅 SIT'}</span>
+        {/* mousedown 阻止默认：点按钮不夺焦，避免输入框失焦补发 change 把刚置上的错误态清掉。 */}
+        <button type="button" className="db-kfk-primary" disabled={writeDisabled || !connection.live} onMouseDown={event => event.preventDefault()} onClick={generate}>生成草稿</button>
       </div>
-    </DialogFrame>, trigger.current?.closest('.db-source-workspace') || document.body)}
-  </>
+      <div className="db-kfk-build-form">
+        <Field label="操作类型" path="kind" errors={{}}><select aria-label="Kafka 命令操作" value={kind} onChange={event => {
+          const next = event.target.value as BuilderKind
+          setKind(next)
+          setDrafts(previous => ({ ...previous, [next]: previous[next] || newBuilderDraft(next) }))
+          setSubmitted(false); setStamp(''); setCopied(false)
+        }}>{['Topic', '消息', '消费组'].map(group => <optgroup key={group} label={group}>{kafkaBuilderOperations.filter(item => item.group === group).map(item => <option key={item.kind} value={item.kind} disabled={'write' in item && connection.environment !== 'sit'}>{item.label} · {item.command}{'write' in item ? '（仅 SIT）' : ''}</option>)}</optgroup>)}</select></Field>
+        <OperationForm key={kind} kind={kind} draft={draft} onChange={change} errors={showErrors} bridge={bridge} connection={connection} names={names} />
+        {showErrors.form && <p className="db-error" role="alert">{showErrors.form}</p>}
+      </div>
+    </section>
+    <aside className="db-kfk-build-side" aria-label="命令草稿">
+      <div className="db-kfk-qhead">
+        <b>草稿</b>
+        <span className="db-kfk-qhead-note">{stamp ? `已生成 ${stamp}` : '执行前二次确认'}</span>
+        <button type="button" className="db-text-button" disabled={!generated.command} onClick={() => void copy()}>{copied ? '已复制' : '复制'}</button>
+      </div>
+      <pre className="db-kfk-draft" aria-label="命令草稿">{generated.command || '填写有效参数后生成草稿。'}</pre>
+      <p className="db-kfk-build-note">只读取、不提交业务消费位点；扫描上限 500 条或 5 秒。草稿不自动执行。</p>
+    </aside>
+  </div>
 }

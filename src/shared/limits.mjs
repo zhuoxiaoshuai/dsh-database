@@ -19,3 +19,10 @@ export const AI_RESULT_MAX_BYTES = 64 * 1024
 export const CONNECTION_REQUEST_MAX_BYTES = 512 * 1024
 /** SQL 目录分页允许的最大偏移；页大小另有定义。 */
 export const SQL_CATALOG_MAX_OFFSET = 100_000
+/**
+ * 单次读取的条数上限：Kafka 读取的硬上限与超时收窄建议共用这一份，避免两处各写 200。
+ * Kafka 命令层（`shared/kafka-command.mjs` 的 PEEK 解析）也引用它，校验区间因此只有一处来源。
+ */
+export const SOURCE_READ_MAX = 200
+/** Kafka 未指定 limit 时的默认读取条数；与 PEEK 命令的默认值同源。 */
+export const KAFKA_READ_DEFAULT = 20
