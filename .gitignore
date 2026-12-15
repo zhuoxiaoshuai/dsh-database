@@ -3,6 +3,7 @@ lib/
 artifacts/
 .env*
 *.tgz
+!vendor/*.tgz
 *.log
 .npm-cache/
 .cursor/*.log

@@ -2,6 +2,7 @@ import { build } from 'esbuild'
 import { readFile, writeFile, mkdir, copyFile, readdir, rm } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 const generated = spawnSync(process.execPath, ['scripts/gen-database-css.cjs'], { stdio: 'inherit' })
 if (generated.status !== 0) process.exit(generated.status ?? 1)
 await mkdir('lib/preview', { recursive: true })
@@ -16,7 +17,13 @@ async function copyTree(from, to) {
 }
 const css = await readFile('src/client/style.css', 'utf8')
 const pkg = JSON.parse(await readFile('package.json', 'utf8'))
-await build({ entryPoints: ['src/index.ts'], bundle: true, platform: 'node', format: 'esm', packages: 'external', outfile: 'lib/index.js', define: { __PLUGIN_VERSION__: JSON.stringify(pkg.version) } })
+// `packages: 'external'` 让宿主依赖保持外部；dsh-plugin-kit 是构建期公共库，必须打进 host 产物，
+// 否则安装后（devDependency 不随包发布）会 import 失败。
+const inlinePluginKit = {
+  name: 'inline-plugin-kit',
+  setup(b) { b.onResolve({ filter: /^dsh-plugin-kit(\/.*)?$/ }, args => ({ path: fileURLToPath(import.meta.resolve(args.path)) })) },
+}
+await build({ entryPoints: ['src/index.ts'], bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [inlinePluginKit], outfile: 'lib/index.js', define: { __PLUGIN_VERSION__: JSON.stringify(pkg.version) } })
 // Database drivers belong to source workers, not the always-loaded Host entry.
 if (/\b(?:from|require\()\s*['"](?:redis|mysql2(?:\/[^'"]*)?|oracledb|kafkajs)['"]/.test(await readFile('lib/index.js', 'utf8'))) throw new Error('Database driver leaked into Host entry')
 for (const file of ['redis-worker.mjs', 'kafka-worker.mjs', 'connection-worker.mjs', 'connect-error.mjs', 'catalog.mjs', 'query.mjs', 'query-pool.mjs', 'session-manager.mjs', 'query-policy.mjs', 'browse.mjs', 'maintenance.mjs', 'maintenance-capability.mjs', 'dml-plan.mjs', 'ddl-plan.mjs', 'primary-keys.mjs', 'oracle-temporal.mjs', 'request-timeouts.mjs', 'cell-value.mjs']) {

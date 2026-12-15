@@ -156,6 +156,11 @@ export class ConnectionService {
   list(session: string): Connection[] {
     return this.snapshot(session).connections
   }
+  /** 已保存连接（全局，不按会话分桶）：工作集目录用它列目标，不触发连接。 */
+  saved(): Connection[] {
+    if (this.#closed) return []
+    return [...this.ensure().values()].map(row => publicConnection(row, this.#entries.get(row.id)?.connection))
+  }
   snapshot(session: string): DatabaseWorkspaceSnapshot {
     if (this.#closed || !this.sessionValid(session)) throw new Error('当前对话已失效。')
     const rows = this.ensure()
