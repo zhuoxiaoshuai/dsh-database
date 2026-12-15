@@ -300,7 +300,7 @@ test('correctActiveTab: should 保留本源当前页签 when 它与 initialActiv
   assert.equal(correctActiveTab({ current: 'home:b', tabs, ownIds: new Set(['object:a']), initialActive: 'home:a', ownerConnectionId: 'a' }), 'object:a')
 })
 
-test('closeFallbackId: should 落到同源剩余末位 when 关闭当前源页签', () => {
+test('closeFallbackId: should 右邻优先再左邻 when 关闭当前源页签', () => {
   const tabs = [
     { id: 'home:a', kind: 'home', ownerConnectionId: 'a' },
     { id: 'object:a', kind: 'object', ownerConnectionId: 'a' },
@@ -308,17 +308,40 @@ test('closeFallbackId: should 落到同源剩余末位 when 关闭当前源页�
     { id: 'sql:b', kind: 'sql', ownerConnectionId: 'b' },
   ]
   const cases = [
-    { name: '关闭 A 源页签回退到 A 源末位，而非全局末位', closingId: 'object:a', fallback: 'home:a', expected: 'home:a' },
-    { name: '关闭 B 源页签回退到 B 源末位', closingId: 'sql:b', fallback: 'home:b', expected: 'home:b' },
-    { name: '无主页签只在无主组内回退', closingId: 'overview', fallback: 'overview', expected: 'overview' },
+    { name: '关闭 A 源页签无右邻时取左邻 home:a，而非全局末位', closingId: 'object:a', fallback: 'home:a', expected: 'home:a' },
+    { name: '关闭 B 源末尾页签时取左邻 home:b', closingId: 'sql:b', fallback: 'home:b', expected: 'home:b' },
+    { name: '关闭项不在表里时走 fallback', closingId: 'overview', fallback: 'overview', expected: 'overview' },
   ]
   for (const item of cases) {
     const result = closeFallbackId(tabs, item.closingId, item.fallback)
     assert.equal(result, item.expected, item.name)
   }
-  // 无主组场景：全局末位是别的源的页签，也不能落过去。
+  // 无主组场景：右邻是别的源的页签，也不能落过去。
   const mixed = [{ id: 'overview' }, { id: 'ai' }, { id: 'home:b', ownerConnectionId: 'b' }]
   assert.equal(closeFallbackId(mixed, 'ai', 'overview'), 'overview')
+})
+
+test('closeFallbackId: should 关中间落右邻 when 右侧还有同源页签', () => {
+  const tabs = [
+    { id: 'q1', kind: 'query', ownerConnectionId: 'a' },
+    { id: 'q2', kind: 'query', ownerConnectionId: 'a' },
+    { id: 'q3', kind: 'query', ownerConnectionId: 'a' },
+  ]
+  assert.equal(closeFallbackId(tabs, 'q2', 'q1'), 'q3')
+})
+
+test('closeFallbackId: should 关末尾落左邻 when 右侧没有同源页签', () => {
+  const tabs = [
+    { id: 'q1', kind: 'query', ownerConnectionId: 'a' },
+    { id: 'q2', kind: 'query', ownerConnectionId: 'a' },
+    { id: 'q3', kind: 'query', ownerConnectionId: 'a' },
+  ]
+  assert.equal(closeFallbackId(tabs, 'q3', 'q1'), 'q2')
+})
+
+test('closeFallbackId: should 走 fallback when 关闭本源唯一的页签', () => {
+  const tabs = [{ id: 'q1', kind: 'query', ownerConnectionId: 'a' }]
+  assert.equal(closeFallbackId(tabs, 'q1', 'home:a'), 'home:a')
 })
 
 test('closeFallbackId: should 回退到本源剩余页签 when fallback 属于别的源', () => {
@@ -327,7 +350,7 @@ test('closeFallbackId: should 回退到本源剩余页签 when fallback 属于�
     { id: 'object:a', kind: 'object', ownerConnectionId: 'a' },
     { id: 'home:b', kind: 'home', ownerConnectionId: 'b' },
   ]
-  // fallback 是别的连接的首页：必须忽略它，落到本源的剩余末位。
+  // fallback 是别的连接的首页：必须忽略它，落到本源的左邻。
   assert.equal(closeFallbackId(tabs, 'object:a', 'home:b'), 'home:a')
   // 关闭不存在的 id：没有关闭项可分组，只能落回 fallback。
   assert.equal(closeFallbackId(tabs, 'missing', 'home:a'), 'home:a')
