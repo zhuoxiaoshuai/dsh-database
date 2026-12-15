@@ -98,7 +98,7 @@ function GridApp() {
   api.setSchema = setSchema; api.schema = schema; api.generation = generation; api.reconnect = () => setGeneration('g2')
   return <SqlWorkspaceTab bridge={bridge} connection={{ ...base, generation }} schema={schema} schemas={['app']} cache={cache} initialSql={mode === 'grid-write' ? 'UPDATE demo SET value=1 WHERE id=1' : 'SELECT id,value FROM demo'} onSchemaChange={setSchema} onSql={() => {}} onStatus={() => {}} onSavedExperience={() => {}} />
 }
-const hostBridge = connectionBridge('owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
+const hostBridge = connectionBridge('owner', 'owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
 function HostChain({ connection }) {
   const doc = useExecutionDocument(hostBridge, connection)
   const bus = useDocumentResultBus({ bridge: hostBridge, connection, document: doc.document, unsaved: doc.unsaved })

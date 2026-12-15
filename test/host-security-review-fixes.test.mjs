@@ -154,10 +154,11 @@ test('conversation workbench migration skips invalid newer candidates', t => {
   utimesSync(valid, now - 20, now - 20)
   utimesSync(invalid, now, now)
   const store = new ConversationWorkbenchStore(root)
-  assert.equal(store.load().workbenches.c1.schema, 'valid')
-  assert.equal(store.load().workbenches.c2, undefined)
-  assert.equal(readdirSync(root).includes('workspace-workbench.json'), true)
-  assert.equal(JSON.parse(readFileSync(join(root, 'workspace-workbench.json'), 'utf8')).workbenches.c1.schema, 'valid')
+  assert.equal(store.load('pane-a', 'conv-a').workbenches.c1.schema, 'valid')
+  assert.equal(store.load('pane-a', 'conv-a').workbenches.c2, undefined)
+  const pane = JSON.parse(readFileSync(join(root, 'panes', createHash('sha256').update('pane-a').digest('hex') + '.json'), 'utf8'))
+  assert.equal(pane.workbenches.c1.schema, 'valid')
+  assert.equal(readdirSync(root).includes('conversation-workbenches'), false)
 })
 
 test('DDL reconciliation rejects observed columns that do not match the approved operation', async () => {

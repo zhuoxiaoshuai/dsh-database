@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import {
   applyVisibleOrder,
@@ -124,7 +125,7 @@ test('T-7 身份: 换连接或换库都产生新的执行身份', () => {
   assert.equal(id, tabRunIdentity('sql:1', same))
 })
 
-test('T-8 存储: v2 布局读成工作区级页签，保存后写 v3', t => {
+test('T-8 存储: v2 布局迁移成页签私有状态', t => {
   const root = temporaryDirectory(t, 'wb-tabs-')
   const path = join(root, 'workspace-workbench.json')
   writeFileSync(path, JSON.stringify({
@@ -136,7 +137,7 @@ test('T-8 存储: v2 布局读成工作区级页签，保存后写 v3', t => {
     lastActiveId: 'c1',
   }))
   const store = new ConversationWorkbenchStore(root)
-  const loaded = store.load()
+  const loaded = store.load('pane-t8', 'conv-t8')
   assert.deepEqual(loaded.tabs, [
     { id: 'sql:1', name: 'A', sql: 'SELECT 1', target: { connectionId: 'c1', schema: 'shop' }, sequence: 1 },
     { id: 'sql:2', name: 'B', sql: 'SELECT 2', target: { connectionId: 'c2', schema: 'APP' }, sequence: 2 },
@@ -144,30 +145,28 @@ test('T-8 存储: v2 布局读成工作区级页签，保存后写 v3', t => {
   assert.equal(loaded.activeTabId, 'sql:1')
   assert.equal('queryTabs' in loaded.workbenches.c1, false)
 
-  store.save({ ...loaded, activeTabId: 'sql:2' }, new Set(['c1', 'c2']))
-  const disk = JSON.parse(readFileSync(path, 'utf8'))
-  assert.equal(disk.version, 3)
-  assert.deepEqual(disk.tabs, loaded.tabs)
-  assert.equal(disk.activeTabId, 'sql:2')
-  // 迁移前留一份原文件，回滚只需放回。
-  assert.equal(JSON.parse(readFileSync(`${path}.v2.bak`, 'utf8')).version, 2)
-  // 过渡投影：旧读取路径仍能从 workbench.queryTabs 看到页签，单一真相是顶层 tabs。
-  assert.deepEqual(disk.workbenches.c1.queryTabs, [{ id: 'sql:1', name: 'A', sql: 'SELECT 1' }])
+  store.save({ ...loaded, activeTabId: 'sql:2' }, new Set(['c1', 'c2']), 'pane-t8', 'conv-t8')
+  const pane = JSON.parse(readFileSync(join(root, 'panes', createHash('sha256').update('pane-t8').digest('hex') + '.json'), 'utf8'))
+  assert.equal(pane.version, 1)
+  assert.deepEqual(pane.tabs, loaded.tabs)
+  assert.equal(pane.activeTabId, 'sql:2')
+  // 导入成功后旧布局不再保留。
+  assert.equal(existsSync(path), false)
 })
 
 test('T-9 存储: 连接被删除后指向它的页签仍保留', t => {
   const root = temporaryDirectory(t, 'wb-tabs-keep-')
-  const path = join(root, 'workspace-workbench.json')
   const store = new ConversationWorkbenchStore(root)
   store.save({
     workbenches: {},
     tabs: [{ id: 'sql:1', name: 'A', sql: 'SELECT 1', target: { connectionId: 'gone', schema: 'shop' } }],
     activeTabId: 'sql:1',
-  }, new Set(['gone']))
-  assert.deepEqual(store.load().tabs?.[0]?.target, { connectionId: 'gone', schema: 'shop' })
+  }, new Set(['gone']), 'pane-keep', 'conv-keep')
+  assert.deepEqual(store.load('pane-keep', 'conv-keep').tabs?.[0]?.target, { connectionId: 'gone', schema: 'shop' })
   // 保存时 knownIds 不再包含该连接：页签正文不能跟着连接一起消失。
-  store.save(store.load(), new Set([]))
-  assert.equal(JSON.parse(readFileSync(path, 'utf8')).tabs.length, 1)
+  store.save(store.load('pane-keep', 'conv-keep'), new Set([]), 'pane-keep', 'conv-keep')
+  const pane = JSON.parse(readFileSync(join(root, 'panes', createHash('sha256').update('pane-keep').digest('hex') + '.json'), 'utf8'))
+  assert.equal(pane.tabs.length, 1)
 })
 
 test('T-10 默认命名: should 用连接名缩写加编号 when 新建查询页签', () => {

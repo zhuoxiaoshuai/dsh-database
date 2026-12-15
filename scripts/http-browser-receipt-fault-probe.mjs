@@ -23,7 +23,7 @@ export async function checkBrowserReceiptFaults(input, schema, readValue) {
       import { connectionBridge } from './src/client/connection-bridge.ts'
       import { createSqlBatch, runSqlBatch } from './src/shared/sql-batch.ts'
       const connection = ${JSON.stringify({ ...connection, database: schema })}
-      const bridge = connectionBridge('http-probe', {})
+      const bridge = connectionBridge('http-probe', '', {})
       let steps
       window.run = async value => {
         steps = await runSqlBatch({ steps: createSqlBatch(['UPDATE row_limit SET value=' + value + ' WHERE id=1']),

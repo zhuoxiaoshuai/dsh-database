@@ -234,7 +234,7 @@ window.fetch=(url,options)=>{
  if(mode==='defer')return new Promise(resolve=>(window.runs||=[]).push({resolve:()=>resolve(request('success')),reject:()=>resolve(request('failure')),businessFailure:()=>resolve(request('business-failure'))}));
  return request(mode);
 };
-const commandBridge=connectionBridge('fixture',bridge,true);
+const commandBridge=connectionBridge('fixture','fixture',bridge,true);
 `,
     variant !== 'command-owner' ? `function Command({connection,active}){
 ` : `function Command({connection}){

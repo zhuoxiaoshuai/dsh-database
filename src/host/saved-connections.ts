@@ -358,8 +358,8 @@ export function publicConnection(row: StoredDatabaseConnection, live?: Connectio
     merged.sharedQuery = { sql: includeSharedQuerySql ? document.text : '', schema: document.context.schema || '', revision: document.revision, controller: document.controller, controllerReason: document.controllerReason,
       ...(lastRun ? { lastRun } : {}) }
   }
-  if (row.visibleSchemas?.length) merged.visibleSchemas = row.visibleSchemas
-  else delete merged.visibleSchemas
+  if (row.visibleSchemas?.length && !merged.visibleSchemas?.length) merged.visibleSchemas = row.visibleSchemas
+  if (!merged.visibleSchemas?.length) delete merged.visibleSchemas
   return {
     id: row.id,
     name: live?.name || row.settings.name,

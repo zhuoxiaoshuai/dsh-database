@@ -9,6 +9,8 @@ export interface ExecutionDocumentPort {
   layout(): ConversationLayout
   save(layout: ConversationLayout): void
   changed(id: string, document: ExecutionDocument): void
+  /** AI 默认连接指针跟会话走，供无显式 connectionId 的 AI 工具解析目标。 */
+  aiConnection?(id: string): void
 }
 
 /** Owns document revisions and control; manual tab drafts remain a separate concern. */
@@ -31,6 +33,7 @@ export class ExecutionDocumentService {
     const layout = this.port.layout()
     layout.workbenches[id] = sanitizeConversationWorkbench({ ...layout.workbenches[id], aiDocument: document })
     this.port.save(layout)
+    this.port.aiConnection?.(id)
     this.port.changed(id, document)
     return document
   }

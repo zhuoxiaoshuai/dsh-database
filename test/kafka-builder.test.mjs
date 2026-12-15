@@ -138,7 +138,7 @@ test('HTTP bridge retains partial Kafka publication receipts only with a trusted
   const saved=globalThis.fetch;t.after(()=>{globalThis.fetch=saved})
   const partial={kind:'produce-batch',executionStatus:'unknown',receipts:[{index:0,partition:0,baseOffset:'42',acknowledged:true}]}
   const connection={id:'k',generation:'g',dialect:'kafka'}
-  const bridge=connectionBridge('owner',{})
+  const bridge=connectionBridge('owner','owner',{})
   globalThis.fetch=async()=>new Response(JSON.stringify({error:'receipt lost',executionId:'e1',status:'unknown',effect:'unknown',phase:'receipt',sourceResult:partial}),{status:400})
   const steps=await runKafkaBatch({steps:createKafkaBatch('PRODUCE_BATCH {"topic":"x","messages":[{"value":"a"}]}\nTOPICS'),signal:new AbortController().signal,execute:(text,signal)=>bridge.executeText(connection,text,{},signal)})
   assert.equal(steps[0].status,'unknown');assert.equal(steps[0].result.receipts[0].baseOffset,'42');assert.equal(steps[1].status,'skipped')

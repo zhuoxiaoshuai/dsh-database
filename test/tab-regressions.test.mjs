@@ -818,7 +818,7 @@ test('工作台左树: should 在库下保留查询分组且不新建查询页�
   assert.ok(source.includes('db-queries-node'), '库节点下应渲染查询分组')
 
   const container = findElement(runtime.render(WorkbenchShell, props), node => node.type === retained)
-  const navigation = container.props.render('A', null).props.context.navigation
+  const navigation = findElement(container.props.render('A', null), node => node?.props?.context?.navigation)?.props.context.navigation
   assert.equal(navigation.active, 'sql:1', '展开连接不得改变当前激活')
   assert.ok(!navigation.tabs.some(tab => String(tab.id).startsWith('queries:')), '不得新建 queries 页签')
   assert.equal(navigation.tabs.filter(tab => tab.id === OBJECT_LIST_TAB_ID).length, 1, '对象页签仍唯一')
@@ -910,7 +910,7 @@ test('外层页签条: should 始终只有一条对象页签并可点击激活 w
 
   // Assert
   const container = findElement(runtime.render(WorkbenchShell, browse), node => node.type === retained)
-  const navigation = container.props.render('B', null).props.context.navigation
+  const navigation = findElement(container.props.render('B', null), node => node?.props?.context?.navigation)?.props.context.navigation
   assert.equal(navigation.active, OBJECT_LIST_TAB_ID, '只有点对象页签才切换激活')
   runtime.unmount()
 })
@@ -983,7 +983,7 @@ test('跨连接 focus: should 被隐藏挂载的浏览连接消费且不改变 a
   // Act：动作必须落到隐藏挂载的 B 容器，并由消费端写入对象列表。
   const container = findElement(runtime.render(WorkbenchShell, browse), node => node.type === retained)
   assert.deepEqual(container.props.mounted, ['B'], '浏览连接容器必须常驻挂载')
-  const content = container.props.render('B', null)
+  const content = findElement(container.props.render('B', null), node => node?.props?.action)
   assert.equal(content.props.action?.payload?.kind, 'focus')
   const inner = runtime.render(content.type, content.props)
   runtime.render(inner.type, inner.props)
@@ -1020,7 +1020,7 @@ test('未挂载连接的表详情: should 打开并激活对象页签 when 点�
   const browse = { ...props, connection: b }
   const container = findElement(runtime.render(WorkbenchShell, browse), node => node.type === retained)
   assert.deepEqual(container.props.mounted, ['B'], '点击后浏览连接必须常驻挂载')
-  const content = container.props.render('B', null)
+  const content = findElement(container.props.render('B', null), node => node?.props?.action)
   assert.equal(content.props.action?.payload?.kind, 'open-object')
   const inner = runtime.render(content.type, content.props)
   runtime.render(inner.type, inner.props)
@@ -1061,7 +1061,7 @@ test('未挂载连接的 Topic 详情: should 打开并激活对象页签 when �
   const browse = { ...props, connection: k }
   const container = findElement(runtime.render(WorkbenchShell, browse), node => node.type === retained)
   assert.deepEqual(container.props.mounted, ['K'], '点击后浏览连接必须常驻挂载')
-  const content = container.props.render('K', null)
+  const content = findElement(container.props.render('K', null), node => node?.props?.action)
   assert.equal(content.props.action?.payload?.kind, 'catalog')
   const inner = runtime.render(content.type, content.props)
   runtime.render(inner.type, inner.props)

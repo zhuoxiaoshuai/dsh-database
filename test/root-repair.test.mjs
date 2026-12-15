@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ConnectionService } from '../src/host/connection-service.ts'
@@ -41,8 +41,10 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} canonical document a
   assert.throws(() => service.controlExecutionDocument(id, 'user', undefined, gen), /修订/)
   const after = service.updateExecutionDocument(id, 'SELECT 1', 'user', before.revision, gen, { schema: 'other' })
   assert.equal(after.revision, before.revision + 1); assert.equal(service.getSharedQuery(id).schema, 'other')
-  const raw = JSON.parse(readFileSync(join(directory, 'workspace-workbench.json'), 'utf8'))
-  assert.equal(raw.version, 3); assert.equal(raw.workbenches[id].sharedQuery, undefined); assert.equal(raw.workbenches[id].aiDocument.text, 'SELECT 1')
+  const pane = JSON.parse(readFileSync(join(directory, 'panes', readdirSync(join(directory, 'panes'))[0]), 'utf8'))
+  assert.equal(pane.version, 1); assert.equal(pane.workbenches[id].sharedQuery, undefined); assert.equal(pane.workbenches[id].aiDocument, undefined)
+  const conversation = JSON.parse(readFileSync(join(directory, 'conversations', readdirSync(join(directory, 'conversations'))[0]), 'utf8'))
+  assert.equal(conversation.documents[id].text, 'SELECT 1')
   const save = service.conversations.save.bind(service.conversations)
   service.conversations.save = () => { throw new Error('disk failure') }
   assert.throws(() => service.updateExecutionDocument(id, 'SELECT 2', 'user', after.revision, gen, { schema: 'app' }), /disk failure/)
@@ -75,7 +77,7 @@ test('selected SQL leaves full document intact and records both texts', async t 
   await assert.rejects(service.runExecutionDocument(connection.id, connection.generation, document.revision, undefined, 'DELETE FROM records'), /不属于/)
 })
 
-test('v1 migration backs up and retains query tabs, drafts, history and selected target', async t => {
+test('v1 migration moves query tabs, drafts, history and selected target into a pane file', async t => {
   const f = await fixture(t), id = f.connection.id
   await f.service.dispose()
   const path = join(f.directory, 'workspace-workbench.json')
@@ -84,18 +86,25 @@ test('v1 migration backs up and retains query tabs, drafts, history and selected
   t.after(() => service.dispose())
   const document = service.getExecutionDocument(id)
   assert.equal(document.text, 'SELECT 1'); assert.equal(document.context.schema, 'collab'); assert.equal(document.revision, 7)
-  assert.ok(existsSync(path + '.v1.bak'))
-  const saved = JSON.parse(readFileSync(path, 'utf8'))
-  assert.equal(saved.workbenches[id].sharedQuery, undefined); assert.equal(saved.workbenches[id].queryTabs[0].sql, 'SELECT 2'); assert.deepEqual(saved.workbenches[id].history, ['SELECT 3'])
+  // 旧布局导入成功后即删除，不留回滚文件；页签状态进 panes/<hash>.json。
+  assert.equal(existsSync(path), false)
+  const paneFiles = readdirSync(join(f.directory, 'panes'))
+  assert.equal(paneFiles.length, 1)
+  const saved = JSON.parse(readFileSync(join(f.directory, 'panes', paneFiles[0]), 'utf8'))
+  assert.equal(saved.version, 1)
+  assert.equal(saved.workbenches[id].sharedQuery, undefined)
+  assert.equal(saved.tabs[0].sql, 'SELECT 2')
+  assert.deepEqual(saved.workbenches[id].history, ['SELECT 3'])
   assert.deepEqual(service.getExecutionDocument(id), document)
 })
 
-test('workspace layout lives in one file and callers cannot mutate cached truth', t => {
+test('workspace layout lives in one pane file and callers cannot mutate cached truth', t => {
   const directory = temporaryDirectory(t, 'root-lru-'), store = new ConversationWorkbenchStore(directory)
   store.save({ workbenches: { db: { aiDocument: { ...emptyExecutionDocument('mysql', { schema: 'app' }), text: 'SELECT 0', controller: 'user' } } } }, new Set(['db']))
   const loaded = store.load(); assert.equal(loaded.workbenches.db.aiDocument.text, 'SELECT 0'); assert.equal(loaded.workbenches.db.aiDocument.controller, 'user')
   loaded.workbenches.db.aiDocument.text = 'corrupted caller'; assert.equal(store.load().workbenches.db.aiDocument.text, 'SELECT 0')
-  assert.ok(existsSync(join(directory, 'workspace-workbench.json')))
+  assert.equal(readdirSync(join(directory, 'panes')).length, 1)
+  assert.equal(existsSync(join(directory, 'workspace-workbench.json')), false)
 })
 
 test('storage preserves ordinary dpapi business text and removes credential fields structurally', t => {

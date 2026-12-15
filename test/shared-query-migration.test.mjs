@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { legacySharedQueryDocument, sanitizeConnectionWorkbench } from '../src/shared/workbench.ts'
 import { ConnectionService } from '../src/host/connection-service.ts'
@@ -70,11 +70,17 @@ test('should 迁移并幂等回写 when 快照读取存量布局', async t => {
   for (const id of [idShared, idCollab, idBoth]) {
     assert.equal(service.getExecutionDocument(id).text, byId.get(id).workbench.aiDocument.text)
   }
-  const persisted = JSON.parse(readFileSync(join(directory, 'workspace-workbench.json'), 'utf8'))
+  // 迁移后旧全局布局删除：AI 文档进 conversations/，页签布局进 panes/。
+  assert.equal(readdirSync(directory).includes('workspace-workbench.json'), false)
+  const pane = JSON.parse(readFileSync(join(directory, 'panes', readdirSync(join(directory, 'panes'))[0]), 'utf8'))
   for (const id of [idShared, idCollab, idBoth]) {
-    assert.ok(persisted.workbenches[id].aiDocument, 'aiDocument 已回写')
-    assert.equal(persisted.workbenches[id].sharedQuery, undefined, '回写后 legacy 字段被剥离')
+    assert.equal(pane.workbenches[id].aiDocument, undefined, 'AI 文档不进页签记录')
+    assert.equal(pane.workbenches[id].sharedQuery, undefined, '回写后 legacy 字段被剥离')
   }
+  const conversation = JSON.parse(readFileSync(join(directory, 'conversations', readdirSync(join(directory, 'conversations'))[0]), 'utf8'))
+  assert.equal(conversation.documents[idShared].text, 'SELECT 1')
+  assert.equal(conversation.documents[idCollab].text, 'SELECT 2')
+  assert.equal(conversation.documents[idBoth].text, 'SELECT 3')
 
   // 二次加载幂等：新服务读同一文件，文档不变、不再触发迁移。
   const again = new ConnectionService(() => true, directory)

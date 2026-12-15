@@ -27,7 +27,7 @@ import { connectionBridge } from './src/client/connection-bridge.ts'
   import { StandardSourceMount } from './src/client/workspace-sources.tsx'
   import { clientModules } from './src/client/data-sources/registry.ts'
   import './src/client/style.css'
-  const host = connectionBridge('owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
+  const host = connectionBridge('owner', 'owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
   const connection = await startAndWait(host,{ dialect: 'redis', name: '读取测试', environment: 'sit', host: '127.0.0.1', port: 6379, username: '', password: '', database: '0' })
   const otherConnection = await startAndWait(host,{ dialect: 'redis', name: '独立连接', environment: 'sit', host: '127.0.0.1', port: 6379, username: '', password: '', database: '0' })
   window.fixture = { host, connection }

@@ -344,6 +344,8 @@ export type SqlitePickResult = { path: string } | { cancelled: true } | { unsupp
 
 export interface WorkspaceBridge {
   conversationId?: string
+  /** 宿主页签 id：所有页签私有状态按它落盘。 */
+  paneId?: string
   mode: 'preview' | 'host'
   tables(connection: Connection): Table[]
   execute(connection: Connection, sql: string, signal: AbortSignal): Promise<Result>
@@ -376,6 +378,8 @@ export interface WorkspaceBridge {
   updateConnection?(id: string, input: SourceConnectionInput): Promise<Connection>
   saveVisibleSchemas?(id: string, visibleSchemas: string[]): Promise<VisibleSchemasReceipt>
   saveWorkbench?(id: string, workbench: ConnectionWorkbench): Promise<ConnectionWorkbench>
+  /** 关闭页签：Host 删除该 paneId 的布局文件，晚到的写拒绝重建。 */
+  closePane?(): Promise<void>
   /** 工作台级页签：不挂在任何连接下，删连接不影响页签正文。 */
   saveWorkbenchTabs?(input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }): Promise<{ tabs: PersistedWorkbenchTab[]; activeTabId?: string }>
   activate?(id?: string): Promise<void>
@@ -665,6 +669,7 @@ export function sanitizeConnectionWorkbench(value: unknown): ConnectionWorkbench
   const schema = typeof input.schema === 'string' ? input.schema.slice(0, 128) : undefined
   const activeTabId = typeof input.activeTabId === 'string' && queryTabs.some(tab => tab.id === input.activeTabId) ? input.activeTabId : queryTabs[0]?.id
   const sharedQuery = migrateSharedQuery(input)
+  const visibleSchemas = coerceVisibleSchemas(input.visibleSchemas)
   const aiDocument = input.aiDocument && isDataSourceId(input.aiDocument.sourceId) && typeof input.aiDocument.text === 'string'
     && Number.isInteger(input.aiDocument.revision) && input.aiDocument.revision > 0
     && input.aiDocument.context && typeof input.aiDocument.context === 'object' && !Array.isArray(input.aiDocument.context)
@@ -677,6 +682,7 @@ export function sanitizeConnectionWorkbench(value: unknown): ConnectionWorkbench
     templates: clipSqlList(input.templates, 20),
     history: clipSqlList(input.history, 30),
     ...(sharedQuery ? { sharedQuery } : {}),
+    ...(visibleSchemas.length ? { visibleSchemas } : {}),
     ...(aiDocument ? { aiDocument } : {}),
   }
 }

@@ -7,6 +7,7 @@ import type { ConversationLayout } from './conversation-workbench-store.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import { sanitizeWorkbenchTabs, type PersistedWorkbenchTab } from '../shared/workbench-tabs.ts'
 import { sanitizeConversationWorkbench } from './conversation-workbench-store.ts'
+import { currentWorkspaceContext } from './workspace-context.ts'
 
 export interface ConnectionWorkspaceHost {
   closed(): boolean
@@ -17,7 +18,7 @@ export interface ConnectionWorkspaceHost {
   liveConnection(id: string): Connection | undefined
   project(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql?: boolean): Connection
   executions?: ExecutionStore
-  conversations: { save(layout: ConversationLayout, ids: Set<string>): void; peekLastActiveId?(): string | undefined }
+  conversations: { save(layout: ConversationLayout, ids: Set<string>, paneId?: string, conversationId?: string): void; peekLastActiveId?(paneId?: string, conversationId?: string): string | undefined }
   folders: ConnectionFolder[]
   passwordStorage: boolean
   revision: number
@@ -42,7 +43,8 @@ export class ConnectionWorkspaceProjection {
   refs(): ConnectionRef[] {
     if (this.host.closed()) throw new Error('插件已关闭。')
     const rows = this.host.ensure()
-    const lastActiveId = this.host.conversations.peekLastActiveId?.() ?? this.host.getLastActiveId()
+    const context = currentWorkspaceContext()
+    const lastActiveId = this.host.conversations.peekLastActiveId?.(context.paneId, context.conversationId) ?? this.host.getLastActiveId()
     return [...rows.values()].map(row => toConnectionRef(row, this.host.liveConnection(row.id), row.id === lastActiveId))
   }
 
@@ -77,7 +79,8 @@ export class ConnectionWorkspaceProjection {
     if (id && !rows.has(id)) throw new Error('连接不存在。')
     const layout = this.host.layout(rows)
     layout.lastActiveId = id || null
-    this.host.conversations.save(layout, new Set(rows.keys()))
+    const context = currentWorkspaceContext()
+    this.host.conversations.save(layout, new Set(rows.keys()), context.paneId, context.conversationId)
     this.host.bump()
   }
 
@@ -90,7 +93,8 @@ export class ConnectionWorkspaceProjection {
     const activeTabId = typeof source.activeTabId === 'string' && tabs.some(tab => tab.id === source.activeTabId) ? source.activeTabId : undefined
     layout.tabs = tabs
     layout.activeTabId = activeTabId
-    this.host.conversations.save(layout, new Set(rows.keys()))
+    const context = currentWorkspaceContext()
+    this.host.conversations.save(layout, new Set(rows.keys()), context.paneId, context.conversationId)
     this.host.bump()
     return { tabs, ...(activeTabId ? { activeTabId } : {}) }
   }
@@ -104,19 +108,24 @@ export class ConnectionWorkspaceProjection {
     const current = this.host.layout(rows)
     const workbench = sanitizeConversationWorkbench({ ...current.workbenches[id], ...rest })
     current.workbenches[id] = workbench
-    this.host.conversations.save(current, new Set(rows.keys()))
+    const context = currentWorkspaceContext()
+    this.host.conversations.save(current, new Set(rows.keys()), context.paneId, context.conversationId)
     return publicConnection(rows.get(id)!, undefined, workbench).workbench || workbench
   }
 
   saveVisibleSchemas(id: string, value: unknown): ConnectionWorkbench {
     if (this.host.closed() || !this.host.ensure().has(id)) throw new Error('连接不存在。')
-    const candidate = new Map(this.host.ensure())
-    const next = { ...candidate.get(id)! }
+    const rows = this.host.ensure()
+    const layout = this.host.layout(rows)
     const visible = coerceVisibleSchemas(value)
-    if (visible.length) next.visibleSchemas = visible
-    else delete next.visibleSchemas
-    candidate.set(id, next)
-    this.host.commit(candidate)
-    return publicConnection(next, undefined, this.host.layout(candidate).workbenches[id]).workbench || {}
+    const workbench = { ...(layout.workbenches[id] || {}) }
+    if (visible.length) workbench.visibleSchemas = visible
+    else delete workbench.visibleSchemas
+    layout.workbenches[id] = workbench
+    const context = currentWorkspaceContext()
+    this.host.conversations.save(layout, new Set(rows.keys()), context.paneId, context.conversationId)
+    this.host.bump()
+    // 可见库过滤是页签私有状态：只写页签布局，不动全局连接行。
+    return publicConnection(rows.get(id)!, undefined, workbench).workbench || {}
   }
 }

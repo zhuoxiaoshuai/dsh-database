@@ -6,6 +6,7 @@ import {SchemaCache} from '../../schema/schema-cache.ts'
 import type {WorkspaceSourceContext} from '../../workspace-sources.tsx'
 import {SearchField} from '../parts/controls/search-field.tsx'
 import {WorkbenchTooltips} from '../parts/overlay/tooltip.tsx'
+import {WorkspaceErrorBoundary} from '../parts/feedback/workspace-boundary.tsx'
 import {DrawerBackdrop,DrawerClose} from '../parts/layout/drawer-chrome.tsx'
 import type {MenuAnchor} from '../parts/overlay/floating-surface.tsx'
 import {SqlConnectionTree} from '../../sql/connection-tree.tsx'
@@ -570,7 +571,10 @@ export function WorkbenchShell({
           // 目标连接确实不存在时不建容器、也不解引用；给可见占位，正文仍可复制或另存。
           if (!context) return <div className="db-info-note" role="status">页签的目标连接已删除，内容已保留；请复制正文或另存后关闭此页签。</div>
           const latest=connections.find(row=>row.id===context.connection.id) || context.connection
-          return <ConnectionContent context={{...context,host:workspaceHostFor(latest),catalogRoot:catalogRoots[key] ?? preferredCatalogRoot(catalogChildren(latest),'',latest.workbench?.visibleSchemas),refreshToken:sourceRefresh[key] || 0,connection:latest}} action={actions[key]} register={registerController} acknowledge={acknowledge}/>
+          // source 级边界：单条连接的数据/渲染异常只影响这一块，不把整个面板打成白屏。
+          return <WorkspaceErrorBoundary resetKey={`${latest.id}\0${latest.generation || ''}`}>
+            <ConnectionContent context={{...context,host:workspaceHostFor(latest),catalogRoot:catalogRoots[key] ?? preferredCatalogRoot(catalogChildren(latest),'',latest.workbench?.visibleSchemas),refreshToken:sourceRefresh[key] || 0,connection:latest}} action={actions[key]} register={registerController} acknowledge={acknowledge}/>
+          </WorkspaceErrorBoundary>
         }}>{null}</RetainedWorkspaces>
 
       </div>

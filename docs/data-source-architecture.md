@@ -66,7 +66,7 @@ Kafka 的名称缓存由其 `useBindings()` 持有，通过既有 `editorContext
 - `SourceWorkspace` 使用同一 WorkspaceFrame 创建页签栏、页面容器和状态栏。命令型绑定使用内建查询／AI／经验流程；页面绑定提供 initialItems、initialActive、fallback、describe、content 和显式 keepMounted，不得返回另一套工作台。
 - `src/client/sql/workspace-bindings.tsx` 组合 ObjectHome、ObjectWorkspace、SqlWorkspaceTab、AI 与经验内容。查询页继续使用 SqlRunWorkspace／ExecutionWorkbench，维护与批量状态保留在 SQL 组件。
 - SQL 在工作台绑定层创建一份 useExecutionDocument。编辑器、历史套用、草稿恢复和经验保存共用其内容、目标与顺序队列；SharedQuery 展示类型只做纯投影。历史明确目标优先，缺失时沿用文档目标。queryBus 只处理执行记录、结果归属和跨连接提示，不恢复或修改文档。所有工作台订阅共享每个 bridge 的唯一 long polling；各源不另建恢复队列。
-- 关闭的 SQL 页签草稿缓存属于 SQL 绑定模块，以 bridge 为生命周期边界，按对话和连接隔离；公共 WorkspaceSourceContext 不携带 SQL 缓存。生产 Explorer／Knowledge 直接使用 hostModules，测试注册工厂仅存在于测试辅助目录。
+- 关闭的 SQL 页签草稿缓存属于 SQL 绑定模块，以 bridge 为生命周期边界，按宿主页签（paneId）和连接隔离；页签记录里不出现 conversationId。公共 WorkspaceSourceContext 不携带 SQL 缓存。生产 Explorer／Knowledge 直接使用 hostModules，测试注册工厂仅存在于测试辅助目录。
 - KnowledgeLibrary 接收展示行、元信息、分析区域和执行内容。SQL 的 useSqlKnowledge 保留每条经验会话、相似分析、版本与变体；SqlTemplateLibrary 是薄兼容入口，不创建第二份草稿状态。
 - 客户端 legacy-sql、ActiveConnectionPane 和 Host legacy-adapter 已移除。旧 HTTP action、SQL 草稿和经验存储格式保留。
 

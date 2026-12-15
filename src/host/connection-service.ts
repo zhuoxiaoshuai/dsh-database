@@ -56,6 +56,7 @@ import { ExecutionDocumentService } from './execution-document-service.ts'
 
 
 import type { ExecutionRecord } from '../shared/execution.ts'
+import { currentWorkspaceContext } from './workspace-context.ts'
 
 
 
@@ -254,7 +255,14 @@ export class ConnectionService {
         return publicConnection(saved, live)
       },
       layout: () => this.#layout(this.ensure()),
-      save: layout => this.conversations.save(layout, new Set(this.ensure().keys())),
+      save: layout => {
+        const context = currentWorkspaceContext()
+        this.conversations.save(layout, new Set(this.ensure().keys()), context.paneId, context.conversationId)
+      },
+      aiConnection: id => {
+        const context = currentWorkspaceContext()
+        if (context.conversationId) this.conversations.setAiConnection(context.conversationId, id)
+      },
       // 工作区文档只有一份：变更必须广播给所有在场对话，否则其他对话看不到 AI 写入。
       changed: (id, document) => this.#executions?.emitWorkbench(undefined, { type: 'EXECUTION_DOCUMENT_CHANGED', connectionId: id, generation: this.#entry(id)?.connection.generation, document }),
     })
@@ -1015,6 +1023,11 @@ export class ConnectionService {
       if(request.owner===session) controller.abort()
     // Accepted connection lifecycles belong to the Host; conversation removal only releases its documents.
     this.#executions?.releaseConversation(session)
+    this.conversations.releaseConversation(session)
+  }
+  /** 页签关闭：删除该页签的布局文件；晚到的保存按记录不存在拒绝。 */
+  closePane(paneId: string): void {
+    this.conversations.destroyPane(paneId)
   }
   async catalog(id: string, generation: unknown, input: CatalogRequest, signal?: AbortSignal, hooks?: { onDispatched?(): void }): Promise<CatalogResult> { return this.catalogGateway.catalog(id, generation, input, signal, hooks) }
   /** 原 Redis 命令 HTTP 动作仍把文本交给标准执行器。 */

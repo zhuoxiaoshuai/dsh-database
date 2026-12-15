@@ -33,7 +33,7 @@ for (const dialect of ['mysql', 'oracle']) {
   } finally { await service.dispose(); await executions.dispose() }
 }
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
-  import React, { useRef, useState } from 'react'
+  import React, { useLayoutEffect, useRef, useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { EditorView } from '@codemirror/view'
   import { EditorState, EditorSelection, StateEffect } from '@codemirror/state'
@@ -42,6 +42,7 @@ await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   import { clientModules } from './src/client/data-sources/registry.ts'
   import {useSqlCatalogController} from './src/client/sql/catalog-controller.ts'
 import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
+  import {useWorkspaceNavigation} from './src/client/workspace/source/workspace-navigation.ts'
   import { updateExecutionDocument, controlExecutionDocument } from './src/shared/execution-document.ts'
   import { validateBrowserFormat } from './src/host/sql-browser-request.ts'
   import './src/client/style.css'
@@ -173,7 +174,7 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
   }
   // 真实连接层：仅在停止用例里接管 executeManual，用来验证「在途 fetch 被中止」的传输层翻译
   // （src/client/connection-bridge.ts 的 fetch catch → transportRequestError(..., 'fetch')）。
-  const transport = connectionBridge('fixture', bridge)
+  const transport = connectionBridge('fixture', 'fixture', bridge)
   const nativeFetch = window.fetch
   window.fetch = (input, init) => {
     const url = String(input)
@@ -205,7 +206,46 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
     window.fixture = { addHistory: (id, text, target, status = 'succeeded') => history.push({ ...catalogRecord, executionId: id, title: id, operation: 'workbench_shared_query', type: 'write', connectionId: sourceId + '-fixture', generation: 'g1', schema: target, executedSql: text, status, events: [] }), calls, patches, publications, formats, remount: () => remount(), openObject: () => actionsRef.current.openObject(schema, 'demo', 'table'), openQueries: name => actionsRef.current.openQueries({ schema: name || schema }), inspect: () => ({ maxWaiters, documentCalls, sharedQuery: queryProjection(), reads, connectionId: connection.id, generation: connection.generation }), reconnect: () => setConnection(previous => ({ ...previous, generation: 'g2' })), switchConnection: () => { originalConnection.current = connection; setConnection(previous => ({ ...previous, id: sourceId + '-second', workbench: { schema, queryTabs: [{ id: 'sql:restored', name: '原查询', sql: 'SELECT 1' }], activeTabId: 'sql:restored' } })) }, restoreConnection: () => setConnection(originalConnection.current), entries: () => items, mutate: (id, changes) => { const old = items.find(item => item.id === id); if (!old) return; const next = { ...old, ...changes, version: changes.version ?? old.version + 1 }; items = [...items.filter(item => item.id !== id), next]; return next }, archive: id => { items = items.filter(item => item.id !== id) } }
     return <div className="db-workbench"><StandardSourceMount key={epoch} module={module} context={context} /></div>
   }
-  createRoot(document.getElementById('app')).render(<Fixture />)
+  function PaneMount({ name }) {
+    const module = clientModules.get(sourceId)
+    const label = name === 'a' ? 'Pane A' : 'Pane B'
+    const initial = { id: sourceId + '-' + name, generation: 'g1', name: label, dialect: sourceId, environment: 'sit', database: schema, live: true, health: 'ready',
+      workbench: { schema, queryTabs: [{ id: 'sql:' + name, name: label, sql: 'SELECT ' + name.toUpperCase() }], activeTabId: 'sql:' + name } }
+    const [connection, setConnection] = useState(initial)
+    const sql = useSqlCatalogController(connection, useWorkspaceCatalogs(bridge, [connection]).cache)
+    const navigation = useWorkspaceNavigation()
+    // 外部持有导航时标准挂载不会自行初始化：按该页签的初始页签显式初始化一次。
+    useLayoutEffect(() => {
+      navigation.configure({ initialItems: [
+        { id: 'object-list', kind: 'objects' },
+        { id: connection.id + ':sql:' + name, kind: 'sql', name: label, sql: 'SELECT ' + name.toUpperCase(), ownerConnectionId: connection.id },
+      ], initialActive: connection.id + ':sql:' + name, fallback: 'object-list' })
+      navigation.initialize()
+    }, [connection.id, name])
+    // 每个页签自己的状态与导航，模拟两个独立宿主页签；onWorkbench 只改自己的连接快照。
+    window.paneFixture = window.paneFixture || {}
+    window.paneFixture[name] = {
+      inspect: () => ({ connection, tabs: navigation.tabs, active: navigation.active }),
+      openQueries: nextSchema => sql.actionsRef.current?.openQueries({ schema: nextSchema }),
+      newQuery: () => sql.actionsRef.current?.openNewQuery(),
+      closeTab: id => navigation.close(id),
+    }
+    const context = { host: bridge, connection, connections: [connection], sql, navigation, refreshToken: 0, catalogRoot: '',
+      onPick() {}, onSchema() {}, onTreeBusy() {}, onTreeFocus() {},
+      onWorkbench(id, patch) { setConnection(previous => previous.id === id ? { ...previous, workbench: { ...previous.workbench, ...patch } } : previous) } }
+    return <div className={'pane-' + name}><StandardSourceMount module={module} context={context} /></div>
+  }
+  function PanePair() {
+    const [epochs, setEpochs] = useState({ a: 0, b: 0 })
+    window.paneFixture = window.paneFixture || {}
+    window.paneFixture.remount = name => setEpochs(previous => ({ ...previous, [name]: previous[name] + 1 }))
+    return <div style={{ display: 'flex', height: '100%' }}>
+      <div style={{ flex: 1, minWidth: 0 }}><PaneMount key={'a-' + epochs.a} name="a" /></div>
+      <div style={{ flex: 1, minWidth: 0 }}><PaneMount key={'b-' + epochs.b} name="b" /></div>
+    </div>
+  }
+  const paneMode = new URLSearchParams(location.search).has('panes')
+  createRoot(document.getElementById('app')).render(paneMode ? <PanePair /> : <Fixture />)
 ` }, bundle: true, format: 'esm', outdir: run, entryNames: 'fixture' })
 await writeFile(join(run, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>html,body,#app,.db-workbench{height:100%;margin:0}</style><div id="app"></div><script type="module" src="/fixture.js"></script>')
 const server = createServer(async (request, response) => {
@@ -218,7 +258,7 @@ await new Promise(done => server.listen(0, '127.0.0.1', done))
 const browser = await launchBrowser({ headless: true })
 const errors = [], checks = []
 try {
-  for (const source of ['mysql', 'oracle']) {
+  for (const source of (focus === 'panes' ? [] : ['mysql', 'oracle'])) {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
     page.on('pageerror', error => { errors.push(error.message); console.error(`[pageerror:${source}]`, error.message) })
     try {
@@ -994,6 +1034,53 @@ try {
     } catch (error) {
       await page.screenshot({ path: join(run, `${source}-failed.png`) })
       await writeFile(join(run, 'failure.json'), JSON.stringify({ status: 'FAIL', source, message: error.message, pageErrors: errors, visible: await page.locator('body').innerText() }, null, 2))
+      throw error
+    } finally { await page.close() }
+  }
+  // 页签隔离：同一会话下两个独立页签，schema / queryTabs / 关闭重开互不影响。
+  {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    page.on('pageerror', error => { errors.push(error.message); console.error('[pageerror:panes]', error.message) })
+    try {
+      await page.goto(`http://127.0.0.1:${server.address().port}/?source=mysql&panes=1`)
+      await page.waitForFunction(() => window.paneFixture?.a?.inspect().tabs.filter(tab => tab.kind === 'sql').length === 1 && window.paneFixture?.b?.inspect().tabs.filter(tab => tab.kind === 'sql').length === 1)
+      const inspect = name => page.evaluate(name => window.paneFixture[name].inspect(), name)
+      const sqlTabs = state => state.tabs.filter(tab => tab.kind === 'sql')
+      const initialA = await inspect('a'), initialB = await inspect('b')
+      assert.equal(initialA.connection.workbench.schema, 'app')
+      assert.equal(initialB.connection.workbench.schema, 'app')
+      assert.equal(sqlTabs(initialA).length, 1)
+      assert.equal(sqlTabs(initialB).length, 1)
+
+      await page.evaluate(() => window.paneFixture.a.openQueries('OTHER'))
+      await page.waitForFunction(() => window.paneFixture.a.inspect().connection.workbench.schema === 'OTHER')
+      assert.equal((await inspect('b')).connection.workbench.schema, 'app', '另一个页签的 schema 不受影响')
+
+      await page.evaluate(() => window.paneFixture.a.newQuery())
+      await page.waitForFunction(() => window.paneFixture.a.inspect().tabs.filter(tab => tab.kind === 'sql').length === 2)
+      assert.equal(sqlTabs(await inspect('b')).length, 1, '另一个页签的 queryTabs 不受影响')
+
+      // 关闭非末尾页签：保留的是刚新建的页签，另一个页签不变。
+      const firstTab = sqlTabs(await inspect('a'))[0].id
+      const keptTab = sqlTabs(await inspect('a'))[1].id
+      await page.evaluate(id => window.paneFixture.a.closeTab(id), firstTab)
+      await page.waitForFunction(() => window.paneFixture.a.inspect().tabs.filter(tab => tab.kind === 'sql').length === 1)
+      assert.equal(sqlTabs(await inspect('a'))[0].id, keptTab, '关闭非末尾页签后保留正确页签')
+      assert.equal(sqlTabs(await inspect('b')).length, 1, '同一会话的另一个页签不受关闭影响')
+
+      // 关闭页签再重开：页签状态回到初始，不继承旧 schema / tabs。
+      await page.evaluate(() => window.paneFixture.remount('a'))
+      await page.waitForFunction(() => window.paneFixture.a.inspect().tabs.filter(tab => tab.kind === 'sql').length === 1 && window.paneFixture.a.inspect().tabs.filter(tab => tab.kind === 'sql')[0].name === 'Pane A')
+      const reopened = await inspect('a')
+      assert.equal(reopened.connection.workbench.schema, 'app')
+      assert.equal(sqlTabs(reopened).length, 1)
+      assert.equal(sqlTabs(reopened)[0].name, 'Pane A')
+      assert.equal(await page.locator('.pane-a .cm-content').first().innerText(), 'SELECT A')
+      assert.equal(await page.locator('.pane-b .cm-content').first().innerText(), 'SELECT B')
+      checks.push('panes: two panes in one conversation keep schema/queryTabs isolated, closing a non-last tab keeps the right tab, and reopening a pane starts from a clean state')
+    } catch (error) {
+      await page.screenshot({ path: join(run, 'panes-failed.png') })
+      await writeFile(join(run, 'failure.json'), JSON.stringify({ status: 'FAIL', source: 'panes', message: error.message, pageErrors: errors, visible: await page.locator('body').innerText() }, null, 2))
       throw error
     } finally { await page.close() }
   }

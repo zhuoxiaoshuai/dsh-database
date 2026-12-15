@@ -22,7 +22,7 @@ await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   import { useWorkspaceNavigation } from './src/client/workspace/source/workspace-navigation.ts'
   import { WorkspaceTabs } from './src/client/workspace/parts/layout/workspace-tabs.tsx'
   import './src/client/style.css'
-  const host = connectionBridge('owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
+  const host = connectionBridge('owner', 'owner', { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) })
   const connection = await startAndWait(host,{ dialect: 'mock-source', name: '模拟连接', environment: 'sit', host: 'fixture', port: 1, username: '', password: '', database: '' })
   window.fixture = { host, connection }
   for (const id of supportedAllDataSources) {

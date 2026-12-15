@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { mkdirSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { temporaryDirectory as makeTemporaryDirectory, connectionInput } from './helpers.mjs'
 import { NacosPreviewConsumption } from '../src/host/nacos-preview-consumption.ts'
@@ -10,6 +10,7 @@ import { ConnectionService } from '../src/host/connection-service.ts'
 import { SqlTemplateStore } from '../src/host/sql-template-store.ts'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { runInWorkspaceContext } from '../src/host/workspace-context.ts'
 const resources = new Map()
 function temporaryDirectory(t, prefix) {
   const { directory, cleanup } = makeTemporaryDirectory(prefix)
@@ -67,16 +68,51 @@ test('active connection survives restart and activation failure preserves select
   // 工作台布局全局一份：后一次激活覆盖前一次。
   service.activate(a); service.activate(b)
   assert.equal(service.snapshot().lastActiveId, b)
-  const path = join(root, 'workspace-workbench.json')
-  rmSync(path); mkdirSync(path)
+  const path = join(root, 'panes')
+  rmSync(path, { recursive: true, force: true }); writeFileSync(path, 'not-a-directory')
   assert.throws(() => service.activate(a))
   assert.equal(service.snapshot().lastActiveId, b)
-  rmSync(path, { recursive: true }); service.activate(a)
+  rmSync(path, { force: true }); service.activate(a)
   const restart = new ConnectionService(() => true, root)
   disposeAfter(root, restart)
   assert.equal(restart.snapshot().lastActiveId, a)
   restart.activate()
   assert.equal(restart.snapshot().lastActiveId, undefined)
+})
+
+test('pane scoped layout and visibleSchemas do not leak across panes', async t => {
+  const root = temporaryDirectory(t, 'architecture-panes-')
+  const service = new ConnectionService(() => true, root)
+  disposeAfter(root, service)
+  const [a, b] = service.importConnections([connectionInput({ password: '', name: 'a' }), connectionInput({ password: '', name: 'b', host: 'b.test' })]).created.map(row => row.id)
+  const inPane = (paneId, run) => runInWorkspaceContext({ paneId, conversationId: '' }, run)
+
+  inPane('pane-a', () => { service.activate(a); service.saveWorkbench(a, { schema: 'shop' }); service.saveVisibleSchemas(a, ['shop']) })
+  inPane('pane-b', () => { service.activate(b); service.saveWorkbench(a, { schema: 'archive' }) })
+  inPane('pane-a', () => service.saveWorkbenchTabs({ tabs: [{ id: 'sql:1', name: 'S', sql: 'SELECT 1', target: { connectionId: a, schema: 'shop' } }], activeTabId: 'sql:1' }))
+
+  assert.equal(inPane('pane-a', () => service.snapshot().lastActiveId), a)
+  assert.equal(inPane('pane-b', () => service.snapshot().lastActiveId), b)
+  assert.equal(inPane('pane-a', () => service.snapshot().connections.find(row => row.id === a).workbench.schema), 'shop')
+  assert.equal(inPane('pane-b', () => service.snapshot().connections.find(row => row.id === a).workbench.schema), 'archive')
+  assert.deepEqual(inPane('pane-a', () => service.snapshot().connections.find(row => row.id === a).workbench.visibleSchemas), ['shop'])
+  assert.equal(inPane('pane-b', () => service.snapshot().connections.find(row => row.id === a).workbench.visibleSchemas), undefined)
+  // visibleSchemas 是页签私有状态，不能再写回全局连接定义；当前连接也不再写全局文件。
+  const workspaceFile = JSON.parse(readFileSync(join(root, 'database-workspace.json'), 'utf8'))
+  assert.equal(workspaceFile.connections.some(row => row.visibleSchemas), false)
+  assert.equal('lastActiveId' in workspaceFile, false)
+  assert.equal(readdirSync(join(root, 'panes')).length, 2)
+
+  // 删除连接是显式命令：页签布局、schema、草稿与当前连接指针原样保留，不自动换连接。
+  await inPane('pane-a', () => service.remove(a))
+  const afterDelete = inPane('pane-a', () => service.snapshot())
+  assert.equal(afterDelete.connections.some(row => row.id === a), false)
+  assert.equal(afterDelete.tabs?.[0]?.target.connectionId, a)
+  const paneAfterDelete = readdirSync(join(root, 'panes'))
+    .map(name => JSON.parse(readFileSync(join(root, 'panes', name), 'utf8')))
+    .find(pane => Object.values(pane.workbenches).some(workbench => workbench.schema === 'shop'))
+  assert.ok(paneAfterDelete, '删除连接不得清掉页签里的 schema')
+  assert.equal(paneAfterDelete.lastActiveId, a, '删除连接不得自动改当前连接指针')
 })
 
 test('failed SQL and native knowledge commits preserve memory, version, search and disk', async t => {

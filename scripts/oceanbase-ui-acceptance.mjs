@@ -20,7 +20,7 @@ import {clientModules} from './src/client/data-sources/registry.ts';
 import {useSqlCatalogController} from './src/client/sql/catalog-controller.ts';
 import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
 import './src/client/style.css';
-const host=connectionBridge('owner',{mode:'host',connections:[],tables:()=>[],execute:async()=>({})});
+const host=connectionBridge('owner','owner',{mode:'host',connections:[],tables:()=>[],execute:async()=>({})});
 window.fixture={host};
 function Workspace({connection}){const connections=[connection];const sql=useSqlCatalogController(connection,useWorkspaceCatalogs(host,connections).cache);return <StandardSourceMount module={clientModules.get('oceanbase-oracle')} context={{host,connection,connections,sql,refreshToken:0,catalogRoot:sql.schema,onPick:()=>{}}}/>}
 function App(){const [connection,setConnection]=useState();return <div className="db-workbench">{connection?<Workspace connection={connection}/>:<ConnectionForm bridge={host} onClose={()=>{}} onStarted={async started=>{for(let i=0;i<100;i++){const items=(await host.listWorkspace()).connections;const c=items.find(c=>c.id===started.connectionId && c.lifecycle?.operationId===started.operationId && c.live);if(c){window.fixture.connection=c;setConnection(c);return}await new Promise(r=>setTimeout(r,50))}}} onConnected={c=>{window.fixture.connection=c;setConnection(c)}}/>}</div>}

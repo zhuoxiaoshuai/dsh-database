@@ -11,6 +11,7 @@ import { announceWindowReady } from '../src/client/workspace/shell/browser-windo
 const pluginWindow = (window as Window & { __DB_WINDOW_MODE__?: string }).__DB_WINDOW_MODE__ === 'plugin'
 // 会话归属来自侧边栏页带过来的地址参数：与侧边栏页签共用同一份执行历史与 AI 协作视图。
 const windowConversationId = new URLSearchParams(location.search).get('conversationId') || ''
+const windowPaneId = new URLSearchParams(location.search).get('paneId') || (pluginWindow ? 'window' : 'preview')
 // 回执给侧边栏页：页面确实加载起来了，可以关掉它完成「搬家」。
 if (pluginWindow) announceWindowReady()
 
@@ -43,8 +44,8 @@ window.addEventListener('unhandledrejection', event => {
 const bootAt = performance.now()
 createRoot(document.getElementById('app')!).render(<WorkspaceErrorBoundary resetKey={windowConversationId} onError={error => { containedError = error }}>
   {pluginWindow
-    ? <DatabaseWorkspace conversationId={windowConversationId} windowMode />
-    : <DatabaseWorkspace conversationId="local-preview" preview />}
+    ? <DatabaseWorkspace conversationId={windowConversationId} paneId={windowPaneId} windowMode />
+    : <DatabaseWorkspace conversationId="local-preview" paneId="preview" preview />}
 </WorkspaceErrorBoundary>)
 if (pluginWindow) {
   // 打开耗时基线：HTML 到达 → bundle 执行 → 首帧。用 DevTools 对照优化前后。

@@ -147,14 +147,6 @@ export function useSqlWorkspaceBindings({
     setSchemaFilter(coerceVisibleSchemas(connection.workbench?.visibleSchemas))
   }, [connection.id, connection.workbench?.visibleSchemas])
   useEffect(() => {
-    const id = connection.id
-    const save = onWorkbenchRef.current
-    return () => {
-      const patch = persistPatch.current
-      if (patch) save?.(id, patch)
-    }
-  }, [connection.id])
-  useEffect(() => {
     if (schemaSeen.current && schemaSeen.current !== schema) {
       setTreeFocus(current => (current && 'schema' in current && current.schema === schema)
         ? current

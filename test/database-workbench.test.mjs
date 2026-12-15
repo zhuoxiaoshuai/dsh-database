@@ -101,9 +101,9 @@ test('catalogSchemaName reads common catalog row shapes', () => {
   assert.equal(catalogSchemaName({}), '')
 })
 
-test('session workbench drops visibleSchemas; coerce keeps a valid filter', () => {
+test('pane workbench keeps visibleSchemas; coerce keeps a valid filter', () => {
   const saved = sanitizeConnectionWorkbench({ visibleSchemas: ['app', 'hr'], schema: 'app' })
-  assert.equal(Object.hasOwn(saved, 'visibleSchemas'), false)
+  assert.deepEqual(saved.visibleSchemas, ['app', 'hr'])
   assert.equal(saved.schema, 'app')
   assert.deepEqual(coerceVisibleSchemas(['app', 'hr']), ['app', 'hr'])
   const mixed = coerceVisibleSchemas(['app', 1, '', null, '  ', 'hr'])

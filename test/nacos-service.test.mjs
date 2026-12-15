@@ -174,7 +174,7 @@ test('pre-dispatch version conflicts supply a definite no-write HTTP receipt',as
  assert.equal(writes,0)
  const {connectionBridge}=await import('../src/client/connection-bridge.ts')
  const original=globalThis.fetch;globalThis.fetch=async()=>new Response(JSON.stringify({error:'配置版本冲突',effect:'none',phase:'check'}),{status:400})
- try{await assert.rejects(connectionBridge('s',{}).sourceRequest(connection,'nacos-request',{operation:'nacos-write'}),e=>e.effect==='none'&&e.trustedReceipt===true)}finally{globalThis.fetch=original}
+ try{await assert.rejects(connectionBridge('s','s',{}).sourceRequest(connection,'nacos-request',{operation:'nacos-write'}),e=>e.effect==='none'&&e.trustedReceipt===true)}finally{globalThis.fetch=original}
 })
 
 test('credential values protect their fields while independent nonsecret edits remain available',()=>{

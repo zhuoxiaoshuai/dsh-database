@@ -60,6 +60,7 @@ export const CONNECTION_API_ACTIONS = [
   'explorer-list',
   'explorer-read',
   'activate',
+  'pane-close',
   'workbench',
   'workbench-tabs',
   'connection-visible-schemas',

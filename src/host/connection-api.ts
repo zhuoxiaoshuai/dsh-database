@@ -8,6 +8,7 @@ import { httpStatusForConnectionError, inferConnectionErrorCode, CONNECTION_ERRO
 import { acceptsManualSqlPayload, CONNECTION_API_ACTIONS, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES, type ConnectionApiAction, type ServiceRequestAction } from '../shared/database-actions.ts'
 import type { MaintenanceRequest } from '../shared/maintenance-contract.ts'
 import { knowledgeExecutionApi } from './knowledge-execution-api.ts'
+import { currentWorkspaceContext } from './workspace-context.ts'
 import { pickSqliteFile } from './sqlite-picker.ts'
 
 const CONNECTION_API_ACTION_SET = new Set<string>(CONNECTION_API_ACTIONS)
@@ -248,6 +249,10 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       activate: async input => {
         service.activate(typeof input.id === 'string' ? input.id : undefined)
         send(200, { saved: true })
+      },
+      'pane-close': async () => {
+        service.closePane(currentWorkspaceContext().paneId)
+        send(200, { closed: true })
       },
       'connection-visible-schemas': async input => {
         const id = requireId(input)

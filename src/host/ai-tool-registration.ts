@@ -4,6 +4,7 @@ import { resolveAiConnection, type AiConnectionFamily } from './ai-connection-re
 import { aiToolFailure, aiToolResult } from './ai-tool-contract.ts'
 import { aiResultMeta, aiResultView } from './ai-presentation.ts'
 import type { ResultFileFs } from './result-file.ts'
+import { DEFAULT_PANE_ID, runInWorkspaceContext } from './workspace-context.ts'
 
 type Tool = {name:string;output?:unknown;execute(args:Record<string,unknown>,execution:ToolExecution):Promise<unknown>}
 export type AiToolRoute = {kind:'local'} | {kind:'connection';family:AiConnectionFamily;requiresConnection?(args:Record<string,unknown>):boolean}
@@ -49,7 +50,8 @@ export function aiToolRegistration(register:(tool:unknown)=>void,service:Connect
       const dispatch:Dispatch=(next)=>{effective=next;return tool.execute(next,execution)}
       try{
         // 必须先 await 再读 effective：参数求值顺序是从左到右，先读会拿到未注入目标的原始 args。
-        const value=await run(args,execution,dispatch)
+        // 工具调用没有页签，只有会话：AI 文档与默认连接指针都按会话归属。
+        const value=await runInWorkspaceContext({ paneId: DEFAULT_PANE_ID, conversationId: execution.agent?.session?.id || '' }, () => run(args,execution,dispatch))
         return aiToolResult(tool.name,effective,value)
       }
       catch(error){return aiToolFailure(tool.name,error,effective)}

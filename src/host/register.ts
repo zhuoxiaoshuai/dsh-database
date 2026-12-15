@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { normalizePaneId, runInWorkspaceContext } from './workspace-context.ts'
 
 export interface DatabaseTargetChild {
   readonly id: string
@@ -243,8 +244,10 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
   }
   try {
     const requestedConversation = (req: IncomingMessage): string => new URL(req.url || '', 'http://localhost').searchParams.get('conversationId') || ''
+    const requestedPane = (req: IncomingMessage): string => normalizePaneId(new URL(req.url || '', 'http://localhost').searchParams.get('paneId'))
     const handleConnections = (req: IncomingMessage, res: ServerResponse, executionOwner: string): void => {
-      void connectionApi(service, executions, executionOwner, req, res)
+      // 页签私有状态按 paneId 落盘；conversationId 只在 AI 请求里出现，不进入页签记录。
+      void runInWorkspaceContext({ paneId: requestedPane(req), conversationId: executionOwner }, () => connectionApi(service, executions, executionOwner, req, res))
     }
     const rejectConversation = (res: ServerResponse): void => {
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })

@@ -5,7 +5,7 @@ import { Database } from 'lucide-react'
 import { DatabaseWorkspace } from './workspace/shell/database-workspace.tsx'
 import { AiResultCard } from './ai-result-card.tsx'
 import {WorkspaceErrorBoundary} from './workspace/parts/feedback/workspace-boundary.tsx'
-import { getUiSession, type UiCurrentSnapshot } from './current-resolver.ts'
+import { getUiSession, resolveConversationUid, type UiCurrentSnapshot } from './current-resolver.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -16,7 +16,7 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 
 export const name = 'database'
-export const inject = ['slots', 'uiSession', 'sidebarRightTabs', 'sidebarRight']
+export const inject = ['slots', 'uiSession', 'sessions', 'sidebarRightTabs', 'sidebarRight']
 
 type TabBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
 
@@ -37,22 +37,25 @@ export function apply(ctx: Context): void {
       h('path', { d: 'M2.8 4.2v7.6c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8V4.2', stroke: 'currentColor', strokeWidth: 1.2, fill: 'none' }),
       h('path', { d: 'M2.8 8c0 1 2.3 1.8 5.2 1.8s5.2-.8 5.2-1.8', stroke: 'currentColor', strokeWidth: 1.2, fill: 'none' }))
     const uiCurrent = getUiSession(ctx).adapter.current
-    const LiveWorkspaceBody = (props: { fallbackSessionId?: string; visible?: boolean; onCloseSelf?: () => void }) => {
+    const sessionsList = ctx.sessions.list
+    const LiveWorkspaceBody = (props: { paneId: string; sessionId?: string; visible?: boolean; closeSignal?: AbortSignal; onCloseSelf?: () => void }) => {
       const uiSnapshot: UiCurrentSnapshot = useSyncExternalStore(uiCurrent.subscribe, uiCurrent.getSnapshot)
-      const rawUiKey = uiSnapshot.key
-      const uiKey = typeof rawUiKey === 'string' && rawUiKey.trim() ? rawUiKey.trim() : ''
-      // 会话只用于 AI 执行历史归属；工作台本身不依赖对话，未选对话也可直接使用。
-      // 0.2.x 的 SessionListState 不再携带 current（导航归视图层），当前会话取宿主页签 sessionId 或 UI 快照 key。
-      const conversationId = props.fallbackSessionId || uiKey || ''
+      const sessionState = useSyncExternalStore(sessionsList.subscribe, sessionsList.getSnapshot)
+      // 会话身份只用于 AI 执行历史归属；工作台本身不依赖对话，未选对话也可直接使用。
+      const conversationId = resolveConversationUid(props.sessionId, uiSnapshot.key, sessionState?.byId as Record<string, unknown> | undefined)
       return h('div', { style: { height: '100%', minHeight: 0 } },
-        h(WorkspaceErrorBoundary, {resetKey:conversationId, children:
-          h(DatabaseWorkspace, { conversationId, visible: props.visible !== false, onActive: () => {}, onDialogChange: () => {}, onCloseSelf: props.onCloseSelf })}))
+        h(WorkspaceErrorBoundary, {resetKey:`${props.paneId}\0${conversationId}`, children:
+          h(DatabaseWorkspace, { conversationId, paneId: props.paneId, visible: props.visible !== false, closeSignal: props.closeSignal, onActive: () => {}, onDialogChange: () => {}, onCloseSelf: props.onCloseSelf })}))
     }
     const NativeSidebarBody = (props: TabBodyProps) => {
       const { tab } = props.useTabInfo()
+      // 页签是独立实体：paneId 取宿主 tab.id，不再按位置（next.at(-1) / index）猜当前页签。
+      const paneId = String(tab.id)
       return h(LiveWorkspaceBody, {
-        fallbackSessionId: props.sessionId,
+        paneId,
+        sessionId: props.sessionId,
         visible: tab.visible,
+        closeSignal: tab.signal,
         onCloseSelf: () => { ctx.sidebarRight.close(tab.id) },
       })
     }

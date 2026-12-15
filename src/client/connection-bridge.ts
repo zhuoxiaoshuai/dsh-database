@@ -6,14 +6,27 @@ import type { CatalogResult, Connection, ConnectionStateReceipt, ConnectionTest,
 import { executionTargetSchema } from '../shared/workbench.ts'
 import type { NavicatScanResult } from '../shared/navicat.ts'
 import { ConnectionRequestError, inferConnectionErrorCode, transportRequestError } from '../shared/connection-errors.ts'
-import { acceptsManualSqlPayload, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES } from '../shared/database-actions.ts'
+import { acceptsManualSqlPayload, EXECUTION_API_ACTIONS, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES } from '../shared/database-actions.ts'
 import type { RedisResponse } from '../shared/redis-result.ts'
 
-export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false): WorkspaceBridge {
+/** 只有 AI 请求附加会话身份；页签私有请求只带 paneId。 */
+const AI_REQUEST_ACTIONS = new Set<string>([
+  ...EXECUTION_API_ACTIONS,
+  'sql-knowledge-run',
+])
+
+function isAiRequest(action: unknown): boolean {
+  return typeof action === 'string' && (AI_REQUEST_ACTIONS.has(action) || action.startsWith('execution-') || action.startsWith('shared-query-'))
+}
+
+export function connectionBridge(paneId: string, conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false): WorkspaceBridge {
   const path = preview ? '/api/database/connections' : windowMode ? '/plugins/database/window/connections' : '/plugins/database/connections'
-  const endpoint = `${path}?conversationId=${encodeURIComponent(conversationId)}`
+  const paneQuery = `?paneId=${encodeURIComponent(paneId || 'default')}`
+  const endpointFor = (action?: unknown) => `${path}${paneQuery}${isAiRequest(action) && conversationId ? `&conversationId=${encodeURIComponent(conversationId)}` : ''}`
   const request = async (body?: unknown, signal?: AbortSignal, compact = false) => {
-    const url = compact ? `${endpoint}&compact=1` : endpoint
+    const action = body && typeof body === 'object' ? (body as { action?: string }).action : undefined
+    const base = endpointFor(action)
+    const url = compact ? `${base}&compact=1` : base
     const input = body && typeof body === 'object' ? body as { id?: string; action?: string; input?: { kind?: string; operation?:string } } : undefined
     const connectionId = typeof input?.id === 'string' ? input.id : undefined
     const nacosOperation = input?.action === 'nacos-request' ? String(input.input?.operation || '') : ''
@@ -27,7 +40,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     if (json && new TextEncoder().encode(json).byteLength > (sqlPayload ? SQL_PAYLOAD_MAX_BYTES : CONNECTION_REQUEST_MAX_BYTES)) throw new Error(sqlPayload ? '请求超过 16 MiB，不能提交。' : '请求超过 512 KiB，不能提交。')
     if (signal?.aborted) throw transportRequestError('未派发，请求已取消。', connectionId, 'before-fetch')
     let response: Response
-    try { response = await fetch(url, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
+    try { response = await fetch(url, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', ...(action === 'pane-close' ? { keepalive: true } : {}), headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
     catch { throw transportRequestError('未收到可信回执，请求结果未知；写入须先核验，不能重试原写入。', connectionId, 'fetch') }
     let parsed: unknown
     try { parsed = await response.json() } catch { throw transportRequestError('响应体不完整或不是有效 JSON，请求结果未知。', connectionId, 'response') }
@@ -62,10 +75,11 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
   }
   const sourceRequest = (connection: Connection, action: string, input: object, signal?: AbortSignal) =>
     request({ action, id: connection.id, generation: connection.generation, input }, signal)
-  return { ...base, conversationId,
+  return { ...base, conversationId, paneId,
+    closePane: async () => { await request({ action: 'pane-close' }) },
     sourceRequest,
     executeKnowledge: (connection, sql, options) => connection.live
-      ? executeKnowledgeRequest(endpoint, request, connection, sql, options)
+      ? executeKnowledgeRequest(endpointFor('sql-knowledge-run'), request, connection, sql, options)
       : (base.executeManual || base.execute)(connection, sql, options.stopSignal),
     executeText: (connection, text, context = {}, signal) => sourceRequest(connection, 'source-execute', { text, context }, signal),
     explorer: (connection, action, input, signal) => sourceRequest(connection, action === 'list' ? 'explorer-list' : 'explorer-read', input, signal) as Promise<any>,

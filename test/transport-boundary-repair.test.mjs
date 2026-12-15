@@ -6,7 +6,7 @@ import { createSqlBatch, runSqlBatch } from '../src/shared/sql-batch.ts'
 
 const connection = { id: 'c', generation: 'g', dialect: 'mysql', database: 'original', live: true }
 const base = { mode: 'host', connections: [], tables: () => [], execute: async () => ({}) }
-const bridge = () => connectionBridge('session', base)
+const bridge = () => connectionBridge('session','session',base)
 const run = (client, steps = createSqlBatch(['INSERT INTO demo VALUES (1)']), signal = new AbortController().signal) => runSqlBatch({ steps, signal, execute: (sql, signal) => client.executeManual(connection, sql, signal) })
 
 test('actual HTTP consumed write with dropped response is unknown and cannot send twice', async () => {

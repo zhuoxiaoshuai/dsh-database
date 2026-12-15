@@ -32,6 +32,10 @@ type WorkspaceToast = { text: string; kind: ToastKind }
 
 type Props = {
   conversationId: string
+  /** 宿主页签 id；页签私有状态按它隔离。 */
+  paneId?: string
+  /** 宿主页签被关闭时中止：只有这个信号触发才删除页签布局。 */
+  closeSignal?: AbortSignal
   visible?: boolean
   preview?: boolean
   /** 独立窗口页：工具栏显示「收回 DSH」而不是「在浏览器打开」。 */
@@ -92,7 +96,7 @@ const readStoredRecentDialects = () => {
   try { return parseRecentDialects(window.localStorage.getItem(RECENT_DIALECTS_KEY)) } catch { return [] }
 }
 
-export function DatabaseWorkspace({ conversationId, visible = true, preview = false, windowMode = false, onActive, onDialogChange, bridge: bridgeOverride }: Props): React.ReactElement {
+export function DatabaseWorkspace({ conversationId, paneId = 'default', closeSignal, visible = true, preview = false, windowMode = false, onActive, onDialogChange, bridge: bridgeOverride }: Props): React.ReactElement {
   ensureStyle()
   const [connections, setConnections] = useState<Connection[]>([])
   const connectionsRef = useRef(connections); connectionsRef.current = connections
@@ -150,7 +154,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   const dark = theme.dark
   const [passwordStorage, setPasswordStorage] = useState(() => typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent))
   const alive = useRef(true)
-  const bridge = useMemo(() => bridgeOverride ?? connectionBridge(conversationId, unavailableBridge, preview, windowMode), [bridgeOverride, conversationId, preview, windowMode])
+  const bridge = useMemo(() => bridgeOverride ?? connectionBridge(paneId, conversationId, unavailableBridge, preview, windowMode), [bridgeOverride, paneId, conversationId, preview, windowMode])
   const showToast = useCallback((text: string, kind: ToastKind) => {
     if (!text.trim()) { setToast(undefined); return }
     setToast({ text, kind })
@@ -173,6 +177,14 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     })
   }, [bridge, showToast])
   useEffect(() => () => { alive.current = false }, [])
+  // 关闭宿主页签：宿主移除页签记录时 abort signal，删除该 paneId 的布局文件。
+  useEffect(() => {
+    if (!closeSignal || preview || windowMode || bridgeOverride || !bridge.closePane) return
+    const close = () => { void bridge.closePane?.().catch(() => {}) }
+    if (closeSignal.aborted) { close(); return }
+    closeSignal.addEventListener('abort', close, { once: true })
+    return () => closeSignal.removeEventListener('abort', close)
+  }, [bridge, bridgeOverride, closeSignal, preview, windowMode])
   useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(undefined), 5000)
@@ -533,7 +545,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     })()
   } : undefined
 
-  return <div className={`db-workbench ${dark ? 'db-dark' : ''}`} {...theme.attributes} data-conversation={conversationId} style={{ ...theme.style, height: '100%', containerType: 'inline-size' }}>
+  return <div className={`db-workbench ${dark ? 'db-dark' : ''}`} {...theme.attributes} data-conversation={conversationId} data-pane={paneId} style={{ ...theme.style, height: '100%', containerType: 'inline-size' }}>
     <WorkbenchTooltips/>
     {toast && <div
       className={`db-toast db-workspace-toast db-toast-${toast.kind}`}

@@ -11,7 +11,7 @@ test('lost or malformed acceptance receipts reconcile through the operation ID',
       if (options.method === 'POST') {posts++; if (failure === 'lost') throw new TypeError('network'); return new Response('{}',{status:202})}
       gets++; return Response.json({revision:7,structureRevision:3,connections:[{id:'accepted',lifecycle:{operationId:'nonce'}}]})
     }
-    const receipt = await connectionBridge('owner',base).startConnection({},'nonce')
+    const receipt = await connectionBridge('owner','owner',base).startConnection({},'nonce')
     assert.deepEqual(receipt,{connectionId:'accepted',operationId:'nonce',revision:7,structureRevision:3})
     assert.deepEqual([posts,gets],[1,1])
   }
@@ -20,10 +20,10 @@ test('lost or malformed acceptance receipts reconcile through the operation ID',
 test('unknown acceptance survives a failed reconciliation, while definite rejection does not poll', async t => {
   const previous = globalThis.fetch; t.after(() => {globalThis.fetch = previous})
   globalThis.fetch = async () => {throw new TypeError('network')}
-  await assert.rejects(connectionBridge('owner',base).startConnection({},'nonce'), error => error.acceptanceUnknown === true)
+  await assert.rejects(connectionBridge('owner','owner',base).startConnection({},'nonce'), error => error.acceptanceUnknown === true)
   let requests = 0
   globalThis.fetch = async () => {requests++; return Response.json({error:'connection busy',code:'connection_busy'},{status:409})}
-  await assert.rejects(connectionBridge('owner',base).startConnection({},'nonce'), error => !error.acceptanceUnknown && error.code === 'connection_busy')
+  await assert.rejects(connectionBridge('owner','owner',base).startConnection({},'nonce'), error => !error.acceptanceUnknown && error.code === 'connection_busy')
   assert.equal(requests,1)
 })
 
@@ -34,7 +34,7 @@ test('a settled acceptance receipt carries the connection inline and skips recon
     if (options.method === 'POST') {posts++; return Response.json({connectionId:'fresh',operationId:'nonce',connection:{id:'fresh',live:true,health:'ready'}},{status:202})}
     gets++; return Response.json({connections:[]})
   }
-  const receipt = await connectionBridge('owner',base).startConnection({},'nonce')
+  const receipt = await connectionBridge('owner','owner',base).startConnection({},'nonce')
   assert.equal(receipt.connection?.live,true)
   assert.deepEqual([posts,gets],[1,0])
 })
@@ -46,7 +46,7 @@ test('a definite failure inside the wait window passes through without reconcili
     if (options.method === 'POST') {posts++; return Response.json({connectionId:'fresh',operationId:'nonce',failure:'拒绝访问，用户密码错误'},{status:202})}
     gets++; return Response.json({connections:[]})
   }
-  const receipt = await connectionBridge('owner',base).startConnection({},'nonce')
+  const receipt = await connectionBridge('owner','owner',base).startConnection({},'nonce')
   assert.equal(receipt.failure,'拒绝访问，用户密码错误')
   assert.deepEqual([posts,gets],[1,0])
 })

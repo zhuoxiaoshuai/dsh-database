@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ConnectionService } from '../src/host/connection-service.ts'
+import { runInWorkspaceContext } from '../src/host/workspace-context.ts'
 import { connectionOwnsSchema } from '../src/shared/workbench.ts'
 import { memoryPasswordProtector } from './helpers/memory-password-protector.ts'
 import { connectionInput, temporaryDirectory } from './helpers.mjs'
@@ -115,26 +116,34 @@ test('worker structured error codes survive Host dispatch without message infere
   }
 })
 
-test('query tabs and active connection are workspace-wide; visible schemas are shared', async t => {
+test('query tabs, active connection and visible schemas are pane scoped', async t => {
   const { service, directory } = setup(t, owner => owner === 'owner-a' || owner === 'owner-b')
   const connected = await service.open(input, false)
-  service.activate(connected.id)
-  service.saveWorkbench(connected.id, { queryTabs: [{ id: 'a', name: 'A', sql: 'SELECT a' }] })
-  const revision = service.snapshot().revision
+  const inPane = (paneId, run) => runInWorkspaceContext({ paneId, conversationId: '' }, run)
+  inPane('pane-a', () => {
+    service.activate(connected.id)
+    service.saveWorkbench(connected.id, { queryTabs: [{ id: 'a', name: 'A', sql: 'SELECT a' }] })
+    service.saveVisibleSchemas(connected.id, ['app'])
+  })
+  inPane('pane-b', () => {
+    service.saveWorkbench(connected.id, { queryTabs: [{ id: 'b', name: 'B', sql: 'SELECT b' }] })
+  })
   assert.throws(() => service.saveWorkbench(connected.id, { queryTabs: [], visibleSchemas: ['ghost'] }), /单独/)
-  service.saveVisibleSchemas(connected.id, ['app'])
-  assert.ok(service.snapshot().revision > revision)
-  const snapshot = service.snapshot()
+
+  const snapshot = inPane('pane-a', () => service.snapshot())
   assert.equal(Object.hasOwn(snapshot, 'openIds'), false)
   assert.equal(snapshot.lastActiveId, connected.id)
-  // 工作台全局一份：任何入口读到的都是同一份页签。
   assert.equal(snapshot.connections[0].workbench?.queryTabs?.[0].sql, 'SELECT a')
   assert.deepEqual(snapshot.connections[0].workbench?.visibleSchemas, ['app'])
-  assert.equal(service.snapshot().connections[0].workbench?.queryTabs?.[0].sql, 'SELECT a')
+  // 另一个页签读到自己的页签与过滤，不共享 pane-a 的状态。
+  const other = inPane('pane-b', () => service.snapshot())
+  assert.equal(other.connections[0].workbench?.queryTabs?.[0].sql, 'SELECT b')
+  assert.equal(other.connections[0].workbench?.visibleSchemas, undefined)
+  // 连接文件只放连接定义；当前连接与可见库过滤都在 panes/<hash>.json。
   const disk = JSON.parse(readFileSync(join(directory, 'database-workspace.json'), 'utf8'))
   assert.equal(disk.lastActiveId, undefined)
   assert.equal(disk.openIds, undefined)
-  assert.deepEqual(disk.connections[0].visibleSchemas, ['app'])
+  assert.equal(disk.connections[0].visibleSchemas, undefined)
   assert.equal(disk.connections[0].workbench, undefined)
 })
 
