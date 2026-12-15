@@ -1,6 +1,6 @@
 # AGENTS.md — dsh-database 开发约定
 
-本插件（dsh-database）运行在 DeepSeek Harness（dsh）宿主上。本文件沉淀与宿主对接的固定写法与升级约定，改宿主对接层（`src/host*`、`src/index.ts`、`package.json` 的 `dsh`/`engines` 字段）前先读这里。目标基线：**dsh >= 0.2.2-rc.2，只兼容 2.x**（2026-11-25 定）。
+本插件（dsh-database）运行在 DeepSeek Harness（dsh）宿主上。本文件沉淀与宿主对接的固定写法与升级约定，改宿主对接层（`src/host*`、`src/index.ts`、`package.json` 的 `dsh`/`engines` 字段）前先读这里。目标基线：**dsh 0.2.2-rc.2 起的 2.x 与 0.3.x**，当前已实测启动 **0.3.0-rc.1**（2026-12-15）；安装不做版本门禁，见 §3。
 
 **任何代码评审、冗余审计、架构审查及评审后的修复，先读 [docs/code-review-charter.md](docs/code-review-charter.md)。** 评审默认只读，报告不自动授权重构、删除或提交；不得混淆缺陷修复、行为保持重构、冗余清理和架构改造。
 
@@ -51,9 +51,11 @@
 
 `package.json` **不声明 `engines.dsh`，也不对 `@deepseek-ai/dsh*` 声明 peer 版本范围**。宿主只在缺少这两类声明时不做兼容性判定，安装与启动因此不会被版本区间拦下；环境不匹配时允许部分能力不可用，由运行时自行降级或报错。`engines.node` 统一为 `">=24"`（仅提示，不参与 DSH 安装判定），不保留 0.1.x 或 Node 20 兼容分支。
 
+兼容性结论只写进 `docs/compatibility.md`（跑过 `npm run test:host` 才可标 PASS），不得据此倒推安装门禁；发布说明标注「已验证 DSH 版本」即可。
+
 ## 4. 宿主对接层的验证方式
 
-- 宿主契约以类型为准：`node_modules/@deepseek-ai/*` 的 `lib/types/**/*.d.ts`，跨版本排查用 `npm pack <pkg>@<ver>` 解包对比，不猜。
+- 宿主契约以类型为准：`node_modules/@deepseek-ai/*` 的 `lib/types/**/*.d.ts`，跨版本排查用 `npm pack <pkg>@<ver>` 解包对比，不猜。devDependencies 里的 `@deepseek-ai/dsh-*` 整组同版本（当前 `0.3.0-rc.1`），升宿主时一次换齐；0.3.0 起审批类型拆到 `@deepseek-ai/dsh-user-approval`。
 - 端到端复现走隔离 profile（`~/.dsh/profiles/probe`，web 模板 + 本插件 tgz），Playwright 打开页面断言数据接口状态码；**404 = 路由没注册（插件没启动），400 空 body = handler 内抛异常，401/503 = 认证层拒绝**——三个状态码是定位的第一判据。
 - 桌面端（Electron）改完由用户重装 tgz 做最终确认。
 
