@@ -46,6 +46,42 @@ export const workbenchThemes: Record<string, WorkbenchTheme> = {
   },
 }
 
+/**
+ * 宿主主题别名层：语义色优先取宿主的 `--dsw-alias-*`（宿主自定义主题因此能生效），
+ * 宿主未定义时回落到本插件自建色板。仅映射已在本机宿主包 CSS 中实际使用的 token 名。
+ * 只在下发到 DOM 的路径上套用；`themeVariables()` 保持纯色值，供对比度计算与独立预览使用。
+ */
+const hostTokenAliases: Record<`--db-${string}`, string> = {
+  '--db-bg': '--dsw-alias-bg-base',
+  '--db-panel': '--dsw-alias-bg-layer-1',
+  '--db-editor': '--dsw-alias-bg-base',
+  '--db-surface': '--dsw-alias-bg-layer-1',
+  '--db-nav': '--dsw-alias-bg-module-platform',
+  '--db-text': '--dsw-alias-label-primary',
+  '--db-muted': '--dsw-alias-label-secondary',
+  '--db-muted-strong': '--dsw-alias-label-secondary',
+  '--db-placeholder': '--dsw-alias-label-tertiary',
+  '--db-line': '--dsw-alias-border-l2',
+  '--db-line-strong': '--dsw-alias-border-l3',
+  '--db-hover': '--dsw-alias-interactive-bg-hover',
+  '--db-tree-sel': '--dsw-alias-interactive-bg-hover-solid',
+  '--db-row-sel': '--dsw-alias-interactive-bg-hover-solid',
+  '--db-selection': '--dsw-alias-interactive-bg-hover-solid',
+  '--db-accent': '--dsw-alias-state-business-primary',
+  '--db-on-accent': '--dsw-alias-label-on-color',
+  '--db-backdrop': '--dsw-alias-bg-mask-1',
+}
+
+/** 把自建色包成 `var(宿主 token, 自建色)`，独立预览页没有宿主变量时行为不变。 */
+export function hostAliasedVariables(tokens: ThemeTokens): ThemeTokens {
+  const aliased: ThemeTokens = { ...tokens }
+  for (const [key, hostToken] of Object.entries(hostTokenAliases)) {
+    const own = aliased[key as `--db-${string}`]
+    if (own) aliased[key as `--db-${string}`] = `var(${hostToken}, ${own})`
+  }
+  return aliased
+}
+
 export function themeVariables(paletteId: string, scheme: ThemeScheme): ThemeTokens {
   const theme = Object.hasOwn(workbenchThemes, paletteId) ? workbenchThemes[paletteId] : workbenchThemes['mist-green']
   return { ...theme.shared, ...theme[scheme] }
@@ -53,6 +89,6 @@ export function themeVariables(paletteId: string, scheme: ThemeScheme): ThemeTok
 
 /** Generated CSS supplies defaults for isolated previews and legacy db-dark fixtures. */
 export function defaultThemeCss(): string {
-  const css = (scheme: ThemeScheme) => Object.entries(themeVariables('mist-green', scheme)).map(([key, value]) => `${key}:${value}`).join(';')
+  const css = (scheme: ThemeScheme) => Object.entries(hostAliasedVariables(themeVariables('mist-green', scheme))).map(([key, value]) => `${key}:${value}`).join(';')
   return `/* Generated from theme-tokens.ts. */\n:where(.db-workbench,.db-search-select-menu,.cm-tooltip.cm-tooltip-autocomplete){${css('light')}}\n:where(.db-workbench.db-dark,.db-search-select-menu.db-dark,.cm-tooltip.cm-tooltip-autocomplete.db-dark,body[data-ds-dark-theme] .db-workbench,body[data-ds-dark-theme] .db-search-select-menu,body[data-ds-dark-theme] .cm-tooltip.cm-tooltip-autocomplete,html.dark .db-workbench,html[data-theme=dark] .db-workbench){${css('dark')}}\n`
 }

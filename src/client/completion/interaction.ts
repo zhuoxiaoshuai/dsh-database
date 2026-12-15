@@ -2,6 +2,7 @@ import { Prec, type Extension } from '@codemirror/state'
 import { EditorView, ViewPlugin, keymap, tooltips } from '@codemirror/view'
 import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type Completion, type CompletionSource } from '@codemirror/autocomplete'
 import { resolveWorkbenchTheme, subscribeWorkbenchTheme } from '../workspace/parts/theme/workbench-theme.ts'
+import { hostAliasedVariables } from '../workspace/parts/theme/theme-tokens.ts'
 
 let themeSequence = 0
 
@@ -51,7 +52,7 @@ export function createCompletionInteraction(source: CompletionSource | readonly 
         const style = view.dom.ownerDocument.createElement('style')
         const sync = () => {
           const theme = resolveWorkbenchTheme(view.dom.ownerDocument, view.dom)
-          style.textContent = `.cm-tooltip.cm-tooltip-autocomplete.${themeClass}{${Object.entries(theme.variables).map(([name,value]) => `${name}:${value}`).join(';')};color-scheme:${theme.scheme}}`
+          style.textContent = `.cm-tooltip.cm-tooltip-autocomplete.${themeClass}{${Object.entries(hostAliasedVariables(theme.variables)).map(([name,value]) => `${name}:${value}`).join(';')};color-scheme:${theme.scheme}}`
         }
         sync(); view.dom.ownerDocument.head.appendChild(style)
         const stop = subscribeWorkbenchTheme(sync)

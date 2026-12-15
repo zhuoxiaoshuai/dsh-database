@@ -148,7 +148,9 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   const [toast, setToast] = useState<WorkspaceToast>()
   const theme = useWorkbenchTheme()
   const dark = theme.dark
-  const [passwordStorage, setPasswordStorage] = useState(() => typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent))
+  // 是否支持保存密码由 Host 快照回答（Windows DPAPI 才为 true）；快照到达前保持「未知」，
+  // 不按浏览器 UA 猜测，避免把 Windows 专用能力带到别的平台或被伪造的 UA 绕过。
+  const [passwordStorage, setPasswordStorage] = useState<boolean | undefined>(undefined)
   const alive = useRef(true)
   const bridge = useMemo(() => bridgeOverride ?? connectionBridge(conversationId, unavailableBridge, preview, windowMode), [bridgeOverride, conversationId, preview, windowMode])
   const showToast = useCallback((text: string, kind: ToastKind) => {

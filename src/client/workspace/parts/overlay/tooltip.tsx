@@ -1,5 +1,6 @@
 import {useEffect,useRef} from 'react'
 import {resolveWorkbenchTheme,subscribeWorkbenchTheme} from '../theme/workbench-theme.ts'
+import {hostAliasedVariables} from '../theme/theme-tokens.ts'
 import {workbenchBoundary} from './overlay-events.ts'
 const installed=new WeakMap<Element,{count:number;dispose():void}>()
 /** One delegated tooltip host per workbench, including controls supplied by source modules. */
@@ -21,7 +22,7 @@ export function WorkbenchTooltips(){
     const render=()=>{
       if(!target?.isConnected||!tip){hide();return}
       const theme=resolveWorkbenchTheme(undefined,target)
-      for(const [key,value] of Object.entries(theme.variables))tip.style.setProperty(key,value)
+      for(const [key,value] of Object.entries(hostAliasedVariables(theme.variables)))tip.style.setProperty(key,value)
       tip.dataset.dbPalette=theme.paletteId;tip.dataset.dbScheme=theme.scheme
       const boundary=owner.getBoundingClientRect(),rect=target.getBoundingClientRect(),width=Math.min(300,Math.max(0,boundary.width-16))
       tip.style.maxWidth=width+'px'
