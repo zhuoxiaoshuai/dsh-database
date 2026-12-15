@@ -1,0 +1,25 @@
+{
+  "revision": "2026-12-16.2",
+  "hex": [
+    "src/client/ai-result-card.tsx:20:hex:#d8dee9",
+    "src/client/ai-result-card.tsx:22:hex:#ffffff",
+    "src/client/ai-result-card.tsx:23:hex:#1f2430",
+    "src/client/ai-result-card.tsx:50:hex:#6b7280",
+    "src/client/ai-result-card.tsx:57:hex:#6b7280",
+    "src/client/style.css:769:hex:#3F8261",
+    "src/client/style.css:770:hex:#336B50",
+    "src/client/style.css:771:hex:#8FCFAB",
+    "src/client/style.css:772:hex:#A6DCC0",
+    "src/client/style.css:2258:hex:#b26b00"
+  ],
+  "dpk": [],
+  "db": [
+    "src/client/style.css:703:db:--db-tree-indent",
+    "src/client/style.css:1210:db:--db-search-tree-width",
+    "src/client/style.css:1219:db:--db-tree-indent",
+    "src/client/style.css:2019:db:--db-sans",
+    "src/client/style.css:2021:db:--db-sans",
+    "src/client/style.css:2029:db:--db-sans",
+    "src/client/workspace/tree/search-tree.tsx:77:db:--db-search-tree-width"
+  ]
+}

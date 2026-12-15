@@ -17,6 +17,12 @@ artifacts/
 .superdesign/
 .screenshots/
 design/
+# 上面的 design/ 是为「本地材料」目录设的，但同一模式会连档位表与设计门禁的输入一起吃掉。
+# P8 批次 B6（R2-D9：三仓各放一份 src/client/design/tier-table.ts）必须入库，故按路径重新放行。
+!src/client/design/
+!src/client/design/**
+!test/design/
+!test/design/**
 2026-11-*/
 site/shots/
 .probe-obj.json

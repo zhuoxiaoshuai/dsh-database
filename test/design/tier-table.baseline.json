@@ -1,0 +1,33 @@
+{
+  "revision": "2026-12-16.2",
+  "entries": [
+    "src/client/ai-result-card.tsx:34:padding:10px",
+    "src/client/ai-result-card.tsx:51:fontSize:11",
+    "src/client/ai-result-card.tsx:56:padding:10px",
+    "src/client/ai-result-card.tsx:58:fontSize:11",
+    "src/client/charts/chart-svg.tsx:49:height:10",
+    "src/client/charts/chart-svg.tsx:111:gap:4px",
+    "src/client/charts/chart-svg.tsx:111:gap:14px",
+    "src/client/charts/chart-view.tsx:17:height:100%",
+    "src/client/charts/chart-view.tsx:29:padding:24px",
+    "src/client/charts/chart-view.tsx:31:padding:10px",
+    "src/client/charts/report-html.ts:151:padding:24px",
+    "src/client/charts/report-html.ts:153:fontSize:20px",
+    "src/client/charts/report-html.ts:154:borderRadius:6px",
+    "src/client/charts/report-html.ts:157:gap:4px",
+    "src/client/charts/report-html.ts:159:height:10px",
+    "src/client/editor.tsx:128:fontSize:11px",
+    "src/client/er-diagram.tsx:20:gap:10",
+    "src/client/er-diagram.tsx:21:gap:5",
+    "src/client/er-diagram.tsx:22:minHeight:240",
+    "src/client/er-diagram.tsx:22:borderRadius:6",
+    "src/client/er-diagram.tsx:281:padding:24px",
+    "src/client/index.tsx:47:height:100%",
+    "src/client/index.tsx:65:padding:10px",
+    "src/client/kafka/catalog-list.tsx:161:minHeight:360",
+    "src/client/sql/workspace-bindings.tsx:456:height:100%",
+    "src/client/workspace/parts/json-tree.tsx:4:fontSize:11",
+    "src/client/workspace/parts/retained-workspace.tsx:58:height:100%",
+    "src/client/workspace/shell/database-workspace.tsx:536:height:100%"
+  ]
+}
