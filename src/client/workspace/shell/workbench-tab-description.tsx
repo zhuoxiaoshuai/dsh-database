@@ -9,14 +9,17 @@ export function describeOwnedWorkspaceTab(item: unknown, connections: readonly C
   if (tab.kind === 'sql' || tab.kind === 'query') {
     const connectionId = tab.target?.connectionId || tab.ownerConnectionId || ''
     const owner = connectionId ? connections.find(row => row.id === connectionId) : undefined
-    const displayText = queryTabDisplayName(tab, owner ? { connectionName: owner.name, schema: tab.target?.schema } : undefined)
+    const commandQuery = tab.kind === 'query' && !tab.target && owner
+    const displayText = commandQuery
+      ? (typeof tab.name === 'string' && tab.name.trim()) || owner.name
+      : queryTabDisplayName(tab, owner ? { connectionName: owner.name, schema: tab.target?.schema } : undefined)
     const sequence = typeof tab.sequence === 'number' && Number.isInteger(tab.sequence) && tab.sequence > 0 ? tab.sequence : 0
     const title = [
       sequence > 0 ? String(sequence) : '',
       tab.binding && owner ? `查询《${displayText}》` : displayText,
       tab.binding ? `v${tab.binding.version}` : '',
       tab.dirty ? '未保存' : '',
-      tab.binding && owner ? `${owner.name}${tab.target?.schema ? ` · ${tab.target.schema}` : ''}` : '',
+      (tab.binding || commandQuery) && owner ? `${owner.name}${tab.target?.schema ? ` · ${tab.target.schema}` : ''}` : '',
     ].filter(Boolean).join(' · ')
     return { id: tab.id, dirty: !!tab.dirty, kind: tab.kind, closable: true,
       label: <span className="db-task-query">

@@ -21,7 +21,7 @@ import { useWorkbenchTheme } from '../parts/theme/use-workbench-theme.ts'
 import { ConnectionPreview } from '../parts/controls/connection-preview.tsx'
 import { ResourceError } from '../parts/feedback/resource-error.tsx'
 import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, newQueryTabId } from './object-list.ts'
-import { nextQueryTabName } from '../../../shared/workbench-tabs.ts'
+import { nextQueryTabName, nextTabSequence } from '../../../shared/workbench-tabs.ts'
 
 type EditorProps = { value: string; disabled?: boolean; onChange(value: string): void; onRun(value: string): void; editorContext?: unknown }
 type ResultProps = { result?: any; onUse?(text: string): void }
@@ -245,7 +245,7 @@ export function CommandWorkspace({ navigation, bridge, connection, sourceName, o
   const openCommandQuery = (text = '') => {
     const { name, nextSequence } = nextQueryTabName(connection.name, querySequence.current, navigation.tabs.map(item => (item as { name?: string }).name || ''))
     querySequence.current = nextSequence
-    navigation.open({ id: newQueryTabId(), kind: 'query', name, text, ownerConnectionId: connection.id } as { id: string })
+    navigation.open({ id: newQueryTabId(), kind: 'query', name, sequence: nextTabSequence(navigation.tabs as { sequence?: unknown }[]), text, ownerConnectionId: connection.id } as { id: string })
   }
   const useForQuery = (text: string) => openCommandQuery(text)
   /** 命令台文本存在页签自己身上：同一连接可以同时开多个查询页签，各自独立。 */

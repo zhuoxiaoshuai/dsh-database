@@ -235,6 +235,28 @@ test('命令台保存: should 调用 knowledge-publish and 空标题不传 title
   assert.equal(saved.title, 'GET 操作', '保存回执应回传给调用方')
 })
 
+test('命令台页签: should 写入序号并显示 name when 无 target 的 query 页签', async () => {
+  const runtime = hookRuntime()
+  const probes = { CommandQueriesPage: function CommandQueriesPage() {} }
+  const { CommandWorkspace } = await loadCommandWorkspace(runtime, probes)
+  const navigation = fakeNavigation([])
+  const frame = runtime.render(CommandWorkspace, { ...commandProps(navigation, false), objectScope: 'queries' })
+  const homeTab = navigation.state.tabs.find(tab => tab.id === OBJECT_LIST_TAB_ID)
+  const queries = findElement(frame.props.pages.content(homeTab, true), node => node.type === probes.CommandQueriesPage)
+  queries.props.onNew()
+  const created = navigation.state.tabs.filter(tab => tab.kind === 'query')
+  assert.equal(created.length, 1, '应新建一个命令台页签')
+  assert.equal(created[0].sequence, 1, '命令台页签必须写入序号')
+  const description = await loadModule('../src/client/workspace/shell/workbench-tab-description.tsx', runtime, {
+    '../../../shared/workbench-tabs.ts': await import('../src/shared/workbench-tabs.ts'),
+  })
+  const described = description.describeOwnedWorkspaceTab(created[0], [{ id: 'redis-1', name: '缓存', dialect: 'redis' }])
+  assert.match(textOf(described.label), /1/, '标签应显示序号')
+  assert.match(textOf(described.label), /缓存 1/, '标签应显示 page.name 而不是只剩连接名')
+  assert.match(described.title, /缓存 1/)
+  runtime.unmount()
+})
+
 test('mergeDefaultTabs: should 只追加缺失项 and 无缺失时返回原引用 when 关闭页签后重渲染', () => {
   const cases = [
     {
