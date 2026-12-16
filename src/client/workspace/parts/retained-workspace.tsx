@@ -54,9 +54,16 @@ export function RetainedWorkspaces({scope,connectionId,knownIds,mounted,children
   return <>{[...records.current].filter(([,pane])=>pane.node!==undefined).map(([key,pane])=><RetainedPane key={key} pane={pane} visible={key===scope} node={render?render(key,pane.node):pane.node}/>)}</>
 }
 /** 单个连接 pane 的渲染错误边界：一个隐藏页签抛错不能带走整个工作台和其它连接。 */
-export class PaneErrorBoundary extends React.Component<{children:React.ReactNode;resetKey?:string},{error?:Error}> {
-  state:{error?:Error}={}
+class PaneErrorBoundaryImpl {
   static getDerivedStateFromError(error:Error){return {error}}
+  state:{error?:Error}={}
+  props:{children:React.ReactNode;resetKey?:string}
+  constructor(props:{children:React.ReactNode;resetKey?:string}){this.props=props}
+  setState(next:{error?:Error}){
+    const updater=(this as unknown as {updater?:{enqueueSetState?(instance:unknown,state:unknown):void}}).updater
+    if(updater?.enqueueSetState)updater.enqueueSetState(this,next)
+    else this.state={...this.state,...next}
+  }
   componentDidUpdate(previous:{resetKey?:string}){
     if(previous.resetKey!==this.props.resetKey&&this.state.error)this.setState({error:undefined})
   }
@@ -68,6 +75,9 @@ export class PaneErrorBoundary extends React.Component<{children:React.ReactNode
     </div>
   }
 }
+// React 用 prototype.isReactComponent 识别类组件；不继承 React.Component 以兼容测试里的最小 React 替身。
+;(PaneErrorBoundaryImpl.prototype as unknown as {isReactComponent?:object}).isReactComponent={}
+export const PaneErrorBoundary=PaneErrorBoundaryImpl as unknown as React.ComponentClass<{children:React.ReactNode;resetKey?:string},{error?:Error}>
 function RetainedPane({pane,visible,node}:{pane:Pane;visible:boolean;node:React.ReactNode}){
   const context=useMemo(()=>({pane,visible}),[pane,visible])
   return <PaneContext.Provider value={context}><div hidden={!visible} className="db-retained-workspace" style={{height:'100%',width:'100%',minHeight:0,minWidth:0,flex:1,display:visible?'flex':'none',flexDirection:'column',overflow:'hidden'}}><PaneErrorBoundary resetKey={`${pane.connectionId}:${visible?'visible':'hidden'}`}>{node}</PaneErrorBoundary></div></PaneContext.Provider>
