@@ -53,7 +53,22 @@ export function RetainedWorkspaces({scope,connectionId,knownIds,mounted,children
   }
   return <>{[...records.current].filter(([,pane])=>pane.node!==undefined).map(([key,pane])=><RetainedPane key={key} pane={pane} visible={key===scope} node={render?render(key,pane.node):pane.node}/>)}</>
 }
+/** 单个连接 pane 的渲染错误边界：一个隐藏页签抛错不能带走整个工作台和其它连接。 */
+export class PaneErrorBoundary extends React.Component<{children:React.ReactNode;resetKey?:string},{error?:Error}> {
+  state:{error?:Error}={}
+  static getDerivedStateFromError(error:Error){return {error}}
+  componentDidUpdate(previous:{resetKey?:string}){
+    if(previous.resetKey!==this.props.resetKey&&this.state.error)this.setState({error:undefined})
+  }
+  render(){
+    if(!this.state.error)return this.props.children
+    return <div className="db-info-note" role="alert" style={{display:'flex',flexDirection:'column',alignItems:'flex-start',gap:8,padding:16}}>
+      <div>此页签渲染出错：{this.state.error.message}</div>
+      <button type="button" className="db-text-button" onClick={()=>this.setState({error:undefined})}>重新加载此页签</button>
+    </div>
+  }
+}
 function RetainedPane({pane,visible,node}:{pane:Pane;visible:boolean;node:React.ReactNode}){
   const context=useMemo(()=>({pane,visible}),[pane,visible])
-  return <PaneContext.Provider value={context}><div hidden={!visible} className="db-retained-workspace" style={{height:'100%',width:'100%',minHeight:0,minWidth:0,flex:1,display:visible?'flex':'none',flexDirection:'column',overflow:'hidden'}}>{node}</div></PaneContext.Provider>
+  return <PaneContext.Provider value={context}><div hidden={!visible} className="db-retained-workspace" style={{height:'100%',width:'100%',minHeight:0,minWidth:0,flex:1,display:visible?'flex':'none',flexDirection:'column',overflow:'hidden'}}><PaneErrorBoundary resetKey={`${pane.connectionId}:${visible?'visible':'hidden'}`}>{node}</PaneErrorBoundary></div></PaneContext.Provider>
 }

@@ -46,6 +46,7 @@ function hookRuntime() {
     useCallback(fn, deps) { return react.useMemo(() => fn, deps) },
     useReducer(reducer, initial) { const [value, set] = react.useState(initial); return [value, action => set(old => reducer(old, action))] },
     useContext() { return undefined }, useId() { return `id-${cursor++}` }, createContext: () => ({ Provider: stub }),
+    Component: class { constructor(props) { this.props = props; this.state = {} } setState(state) { this.updater?.enqueueSetState(this, state) } },
     forwardRef: fn => fn, memo: fn => fn,
   }
   react.default = react
@@ -506,6 +507,30 @@ test('保留工作区: should 保留 scope 面板 when scope 不在 knownIds', a
   const tree = runtime.render(retained.RetainedWorkspaces, { scope: 'gone', connectionId: 'gone', knownIds: ['A'], mounted: ['A'], children: null, render: key => `pane:${key}` })
   const panes = collect(tree, node => node?.props?.pane)
   assert.ok(panes.some(pane => pane.props.visible && pane.props.pane.connectionId === 'gone' && pane.props.node === 'pane:gone'), 'scope 指向已删除连接时当前面板仍须保留并可见')
+  runtime.unmount()
+})
+
+test('保留工作区: should 隔离单个 pane 的渲染错误并可重新加载', async () => {
+  const runtime = hookRuntime()
+  const retained = await loadModule('../src/client/workspace/parts/retained-workspace.tsx', runtime)
+  const { PaneErrorBoundary } = retained
+  // RetainedPane 必须把内容包进错误边界。
+  const tree = runtime.render(retained.RetainedWorkspaces, { scope: 'A', connectionId: 'A', knownIds: ['A'], mounted: ['A'], children: null, render: key => `pane:${key}` })
+  const paneElement = collect(tree, node => node?.props?.pane)[0]
+  assert.ok(paneElement, '应渲染 RetainedPane')
+  const renderedPane = runtime.render(paneElement.type, paneElement.props)
+  assert.ok(findElement(renderedPane, node => node.type === PaneErrorBoundary && node.props.children === 'pane:A'), 'pane 内容必须包在错误边界里')
+
+  // 边界捕获后给出可见错误与重新加载入口，重置后恢复内容。
+  const instance = new PaneErrorBoundary({ children: 'pane:A', resetKey: 'A:visible' })
+  instance.updater = { enqueueSetState: (target, state) => { target.state = { ...target.state, ...(typeof state === 'function' ? state(target.state) : state) } } }
+  instance.state = PaneErrorBoundary.getDerivedStateFromError(new Error('boom'))
+  const failed = instance.render()
+  assert.match(textOf(failed), /此页签渲染出错：boom/)
+  const retry = findElement(failed, node => node?.type === 'button' && textOf(node) === '重新加载此页签')
+  assert.ok(retry, '应提供重新加载此页签按钮')
+  retry.props.onClick()
+  assert.equal(instance.render(), 'pane:A', '重置后应恢复原页签内容')
   runtime.unmount()
 })
 
