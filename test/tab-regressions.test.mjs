@@ -1008,6 +1008,26 @@ test('保留工作区: should 隐藏挂载浏览连接且不被淘汰 when scope
   runtime.unmount()
 })
 
+test('外层页签条: should 保留并高亮 active 页签 when 浏览连接切到别的连接', async () => {
+  const runtime = hookRuntime()
+  const retained = function RetainedWorkspaces() {}
+  const nav = liveNavigation([{ id: 'object:A:app:table:t', kind: 'object', ownerConnectionId: 'A', schema: 'app', name: 't' }])
+  const { WorkbenchShell } = await loadWorkbenchShell(runtime, retained, { showsSchemaTree: true, family: 'sql' }, { navigation: { useWorkspaceNavigation: () => nav.navigation } })
+  const a = connection('A', { name: '订单库' })
+  const b = connection('B', { name: '账单库' })
+  const props = { ...shellProps([a, b], [], undefined), tabs: undefined, activeTabId: undefined }
+  runtime.render(WorkbenchShell, props)
+  const tree = runtime.render(WorkbenchShell, { ...props, connection: b })
+  const strip = findElement(tree, node => node.type === WorkspaceTabsProbe)
+  assert.ok(strip, '应渲染外层页签条')
+  assert.equal(strip.props.active, 'object:A:app:table:t')
+  assert.equal(strip.props.tabs.filter(tab => tab.id === 'object:A:app:table:t').length, 1, 'active 页签必须留在条上且不重复')
+  const backTree = runtime.render(WorkbenchShell, { ...props, connection: a })
+  const backStrip = findElement(backTree, node => node.type === WorkspaceTabsProbe)
+  assert.equal(backStrip.props.tabs.filter(tab => tab.id === 'object:A:app:table:t').length, 1, '切回原连接也不得重复')
+  runtime.unmount()
+})
+
 test('外层页签条: should 始终只有一条对象页签并可点击激活 when 浏览连接切换', async () => {
   const runtime = hookRuntime()
   const retained = function RetainedWorkspaces() {}

@@ -424,7 +424,14 @@ export function WorkbenchShell({
   const aiStripTab: WorkspaceTab | undefined = aiTab
     ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connection.name}` }
     : undefined
-  const stripTabs = [objectListTab, ...(aiStripTab ? [aiStripTab] : []), ...ownedStrip]
+  const stripTabs: WorkspaceTab[] = [objectListTab, ...(aiStripTab ? [aiStripTab] : []), ...ownedStrip]
+  // 点连接不改 active：正在看的详情/配置页签属于别的连接时，也要留在条上并保持高亮。
+  if (activeTab && !stripTabs.some(tab => tab.id === activeTab.id)) {
+    const activeStripTab: WorkspaceTab | undefined = activeTab.kind === 'ai'
+      ? { id: activeTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connections.find(row => row.id === activeTab.ownerConnectionId)?.name || '已删除的连接'}` }
+      : describeOwnedTab(activeTab)
+    if (activeStripTab) stripTabs.push(activeStripTab)
+  }
   // 拖拽排序只回填可见页签的槽位：钉住页签与其他未出条的页签位置不变，序号也不动。
   const reorderStripTabs = useCallback((orderedIds: string[]) => {
     workbenchTabs.setTabs(previous => {
