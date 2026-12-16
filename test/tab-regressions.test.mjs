@@ -126,7 +126,7 @@ function fakeNavigation(initialTabs = [{ id: 'sql:shared' }]) {
     setActive(value) { state.active = typeof value === 'function' ? value(state.active) : value },
     open(item) { if (!state.tabs.some(tab => tab.id === item.id)) state.tabs = [...state.tabs, item]; state.active = item.id },
     close() {},
-    configure(config) { state.config = config },
+    configure(ownerId, config) { state.config = config || ownerId },
     initialize() { state.initializeCalls += 1; state.tabs = state.config.initialItems; state.active = state.config.initialActive },
   }
 }
@@ -345,6 +345,64 @@ test('closeFallbackId: should 不落到 AI when 同源剩余只有 AI', () => {
     { id: 'ai:N', kind: 'ai', ownerConnectionId: 'N' },
   ]
   assert.equal(closeFallbackId(tabs, 'config:N', 'object-list'), 'object-list')
+})
+
+test('页签关闭: should 按页签所属连接执行 beforeClose/onClose', async () => {
+  const runtime = hookRuntime()
+  const navigationModule = await loadModule('../src/client/workspace/source/workspace-navigation.ts', runtime, { './navigation-policy.ts': await import('../src/client/workspace/source/navigation-policy.ts') })
+  let nav
+  const Probe = () => { nav = navigationModule.useWorkspaceNavigation(); return null }
+  runtime.render(Probe)
+  nav.setTabs([{ id: 'a1', kind: 'config', ownerConnectionId: 'A' }, { id: 'b1', kind: 'object', ownerConnectionId: 'B' }])
+  runtime.render(Probe)
+  const calls = []
+  nav.configure('A', { initialItems: [], initialActive: '', fallback: 'object-list', beforeClose: () => { calls.push('beforeA'); return true }, onClose: () => calls.push('closeA') })
+  nav.configure('B', { initialItems: [], initialActive: '', fallback: 'object-list', beforeClose: () => { calls.push('beforeB'); return true }, onClose: () => calls.push('closeB') })
+  runtime.render(Probe)
+  await nav.close('a1')
+  assert.deepEqual(calls, ['beforeA', 'closeA'], '关闭 A 页签只命中 A 连接配置，B 晚配置不得覆盖')
+  runtime.unmount()
+})
+
+test('Nacos 配置页签: should 在 Nacos pane 隐藏时仍由工作台顶层确认关闭', async () => {
+  const runtime = hookRuntime()
+  const retained = function RetainedWorkspaces() {}
+  const nav = liveNavigation([
+    { id: 'sql:1', kind: 'sql', name: 'S', sql: 'select 1', target: { connectionId: 'A', schema: 'app' }, ownerConnectionId: 'A' },
+    { id: 'config:N:ns:g:d', kind: 'config', name: 'd', dataId: 'd', ownerConnectionId: 'N', namespaceId: 'ns', group: 'g', dirty: true },
+  ])
+  const descriptor = dialect => dialect === 'nacos' ? { showsSchemaTree: false, family: 'nacos' } : { showsSchemaTree: true, family: 'sql' }
+  const { WorkbenchShell } = await loadWorkbenchShell(runtime, retained, descriptor, { navigation: { useWorkspaceNavigation: () => nav.navigation } })
+  const nacos = connection('N', { name: 'Nacos', dialect: 'nacos' })
+  const a = connection('A', { name: '订单库' })
+  const props = { ...shellProps([nacos, a], [], undefined), tabs: undefined, activeTabId: undefined }
+  runtime.render(WorkbenchShell, props)
+  let tree = runtime.render(WorkbenchShell, props)
+  const strip = findElement(tree, node => node.type === WorkspaceTabsProbe)
+  assert.ok(strip.props.tabs.some(tab => tab.id === 'config:N:ns:g:d'), 'Nacos 配置页签应在页签条上')
+  strip.props.onClose('config:N:ns:g:d')
+  await tick0()
+  tree = runtime.render(WorkbenchShell, props)
+  const dialog = findElement(tree, node => node?.props?.title === '未保存的修改' && node?.props?.footer)
+  assert.ok(dialog, 'Nacos pane 隐藏时关闭脏配置页签也必须弹出顶层确认')
+  assert.match(textOf(dialog.props.footer), /放弃并关闭/)
+  assert.ok(nav.state.tabs.some(tab => tab.id === 'config:N:ns:g:d'), '确认前页签保留')
+  const cancel = findElement(dialog.props.footer, node => node?.type === 'button' && textOf(node) === '取消')
+  cancel.props.onClick()
+  await tick0()
+  tree = runtime.render(WorkbenchShell, props)
+  assert.equal(findElement(tree, node => node?.props?.title === '未保存的修改' && node?.props?.footer), undefined, '取消后确认框关闭')
+  assert.ok(nav.state.tabs.some(tab => tab.id === 'config:N:ns:g:d'), '取消后页签保留')
+  strip.props.onClose('config:N:ns:g:d')
+  await tick0()
+  tree = runtime.render(WorkbenchShell, props)
+  const dialog2 = findElement(tree, node => node?.props?.title === '未保存的修改' && node?.props?.footer)
+  const discard = findElement(dialog2.props.footer, node => node?.type === 'button' && textOf(node) === '放弃并关闭')
+  discard.props.onClick()
+  await tick0()
+  await tick0()
+  assert.ok(!nav.state.tabs.some(tab => tab.id === 'config:N:ns:g:d'), '放弃后页签关闭')
+  runtime.unmount()
 })
 
 const connection = (id, extra = {}) => ({ id, name: id, dialect: 'mysql', generation: 'g1', live: false, environment: 'sit', ...extra })
@@ -705,14 +763,14 @@ test('对象列表页签: should 拒绝关闭 fallback 页签（home）when 关�
   const { useWorkspaceNavigation } = await loadNavigationModule(runtime)
   const Nav = () => useWorkspaceNavigation()
   const nav = runtime.render(Nav)
-  nav.configure({
+  nav.configure('A', {
     initialItems: [
       { id: 'home:A', kind: 'home', ownerConnectionId: 'A' },
       { id: 'object:A', kind: 'object', ownerConnectionId: 'A' },
     ],
     initialActive: 'home:A', fallback: 'home:A',
   })
-  nav.initialize()
+  nav.initialize('A')
 
   await nav.close('home:A')
   let current = runtime.render(Nav)

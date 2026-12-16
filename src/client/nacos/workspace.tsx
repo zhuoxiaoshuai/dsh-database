@@ -30,7 +30,7 @@ import {AiQueryFrame} from '../ai-executions.tsx'
 type Target = {namespaceId: string; group: string; dataId?: string; serviceName?: string}
 /** 配置页签内的四个视图：详情与编辑共用一份页面，历史/监听者各自渲染。 */
 type ConfigView = 'detail' | 'config' | 'history' | 'listeners'
-type Page = Target & {id: string; kind: 'objects' | ConfigView | 'service' | 'activity'; create?: boolean}
+type Page = Target & {id: string; kind: 'objects' | ConfigView | 'service' | 'activity'; create?: boolean; dirty?: boolean}
 // 页签 id 一律带连接前缀：多个 Nacos 连接共用一条页签条时，同 namespace/group/dataId 不能互相覆盖。
 const configTabId = (connectionId: string, namespaceId: string, group: string, dataId: string | undefined) => JSON.stringify([connectionId, namespaceId, group, dataId])
 const serviceTabId = (connectionId: string, namespaceId: string, group: string, serviceName: string | undefined) => JSON.stringify([connectionId, namespaceId, group, serviceName, 'service'])
@@ -340,13 +340,22 @@ function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {
   </div>
 }
 export function useNacosBindings({host:bridge,connection,navigation,catalogRoot,connections,hostFor}:WorkspaceSourceContext):StandardSourceBindings {
-  const {confirm,confirmation}=useWorkbenchConfirm()
   // 工作台页签条跨连接共用：配置/服务页签按打开时的连接渲染，不能跟着当前浏览连接走。
   const ownerOf=(id?:string)=>(id&&connections?.find(row=>row.id===id))||connection
   const hostOf=(id?:string)=>(id&&hostFor?.(id))||bridge
-  const [dirty,setDirty]=useState<Record<string,boolean>>({})
-  const dirtyRef=useRef(dirty);dirtyRef.current=dirty
-  const updateDirty=useCallback((id:string,value:boolean)=>setDirty(old=>old[id]===value?old:{...old,[id]:value}),[])
+  const navigationRef=useRef(navigation);navigationRef.current=navigation
+  // 脏态落在页签对象上，由工作台顶层统一确认关闭；隐藏的 Nacos pane 里不再持有弹窗。
+  const updateDirty=useCallback((id:string,value:boolean)=>{
+    const nav=navigationRef.current
+    if(!nav)return
+    nav.setTabs(previous=>{
+      const index=previous.findIndex(tab=>tab.id===id)
+      if(index<0||!!(previous[index] as Page).dirty===value)return previous
+      const next=previous.slice()
+      next[index]={...(previous[index] as Page),dirty:value}
+      return next
+    })
+  },[])
   // 统一页签模型：Nacos 的家是全局「对象」页签（内容跟随当前浏览连接），不再自建 home 页签。
   const homeId = OBJECT_LIST_TAB_ID
   const initialItems = useMemo(() => [{ id: OBJECT_LIST_TAB_ID, kind: 'objects' as const }], [])
@@ -363,17 +372,14 @@ export function useNacosBindings({host:bridge,connection,navigation,catalogRoot,
   return {sourceName:'Nacos',pages:{initialItems,initialActive:homeId,fallback:homeId,keepMounted:true,
     // 只认领 Nacos 自己的页签：对象页签（全局唯一）+ 配置/服务/操作记录。
     keepTab:item=>['objects','detail','config','history','listeners','service','activity'].includes((item as Page).kind),
-    beforeClose:item=>!dirtyRef.current[item.id]||confirm({title:'关闭配置',body:'配置有未保存更改，确定关闭？',confirmLabel:'放弃并关闭'}),
-    extra:confirmation,
-    onClose:item=>setDirty(old=>{const next={...old};delete next[item.id];return next}),
-    describe:item=>{const page=item as Page;const label=page.kind==='objects'?'对象':page.kind==='activity'?'操作记录':page.kind==='service'?`${page.serviceName} · ${pageLabels.service}`:page.dataId||page.serviceName;return {id:page.id,label,closable:page.kind!=='objects',dirty:!!dirty[page.id]}},
+    describe:item=>{const page=item as Page;const label=page.kind==='objects'?'对象':page.kind==='activity'?'操作记录':page.kind==='service'?`${page.serviceName} · ${pageLabels.service}`:page.dataId||page.serviceName;return {id:page.id,label,closable:page.kind!=='objects',dirty:!!page.dirty}},
     content:item=>{const page=item as Page
       const pageOwner=(page as Page&{ownerConnectionId?:string}).ownerConnectionId
       const owner=ownerOf(pageOwner), ownerBridge=hostOf(pageOwner)
       if(page.kind==='objects')return <Overview bridge={ownerBridge} connection={owner} root={catalogRoot} open={open} openConfig={openConfig}/>
       if(page.kind==='activity')return <AiQueryFrame bridge={ownerBridge} connection={owner}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
       if(page.kind==='service')return <DetailPage bridge={ownerBridge} connection={owner} page={page}/>
-      return <ConfigResourcePage bridge={ownerBridge} connection={owner} page={page} onDirty={value=>updateDirty(page.id,value)} onDeleted={()=>{dirtyRef.current={...dirtyRef.current,[page.id]:false};updateDirty(page.id,false);void navigation!.close(page.id)}} onKind={kind=>showConfigView(page.id,kind)}/>}
+      return <ConfigResourcePage bridge={ownerBridge} connection={owner} page={page} onDirty={value=>updateDirty(page.id,value)} onDeleted={()=>{updateDirty(page.id,false);void navigation!.close(page.id)}} onKind={kind=>showConfigView(page.id,kind)}/>}
   }}
 }
 

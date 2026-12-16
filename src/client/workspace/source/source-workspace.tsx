@@ -121,7 +121,7 @@ function LocalComposedWorkspace({ connection, sourceName, pages, navigation }: {
 }
 
 function ExternalComposedWorkspace({ connection, sourceName, pages, navigation }: { connection: Connection; sourceName: string; pages: SourcePages; navigation: WorkspaceNavigation }) {
-  navigation.configure(pages)
+  navigation.configure(connection.id, pages)
   return <WorkspaceFrame connection={connection} sourceName={sourceName} pages={pages} navigation={navigation} />
 }
 
@@ -219,9 +219,9 @@ export function CommandWorkspace({ navigation, bridge, connection, sourceName, o
     initialActive: OBJECT_LIST_TAB_ID,
     fallback: OBJECT_LIST_TAB_ID,
   }), [connection.id])
-  navigation.configure(commandNavigation)
+  navigation.configure(connection.id, commandNavigation)
   useLayoutEffect(() => {
-    if (!externalNavigation) { navigation.initialize(); return }
+    if (!externalNavigation) { navigation.initialize(connection.id); return }
     // 工作台持有共享页签：只补本条连接缺失的默认项，绝不整表替换、删除或改活动页签。
     navigation.setTabs(previous => mergeDefaultTabs(previous, commandNavigation.initialItems))
     navigation.setActive(current => current || OBJECT_LIST_TAB_ID)

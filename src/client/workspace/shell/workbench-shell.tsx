@@ -101,6 +101,7 @@ export function WorkbenchShell({
   // 关闭确认上移到工作台：页签混排后，连接各自的 beforeClose 会互相覆盖。
   const tabSavers = useRef(new Map<string, () => Promise<boolean>>())
   const [closeAsk, setCloseAsk] = useState<{ id: string; name: string; kind: string; resolve(close: boolean): void }>()
+  const [discardAsk, setDiscardAsk] = useState<{ id: string; name: string; resolve(close: boolean): void }>()
   const [closeBusy, setCloseBusy] = useState(false)
   usePersistedTabsWriter(workbenchTabs.tabs, workbenchTabs.active, tabSeeded.current, onSaveTabs)
   const shellRef = useRef<HTMLElement>(null)
@@ -178,11 +179,17 @@ export function WorkbenchShell({
   /** 关闭页签的唯一入口：脏态确认、保存并关闭都在这里做；返回值告诉批量关闭是否继续。 */
   const requestCloseTab = async (id: string): Promise<boolean> => {
     const tab = workbenchTabs.tabs.find(item => item.id === id) as
-      { id: string; kind?: string; name?: string; dirty?: boolean; binding?: unknown; target?: { connectionId: string }; ownerConnectionId?: string } | undefined
+      { id: string; kind?: string; name?: string; dataId?: string; dirty?: boolean; binding?: unknown; target?: { connectionId: string }; ownerConnectionId?: string } | undefined
     if (!tab) return false
     const ownerId = tab.target?.connectionId || tab.ownerConnectionId || connection.id
     if (tab.kind === 'object' && tab.dirty) {
       const ok = await allowNavigation({ connectionId: ownerId, pageId: id }, 'close-page')
+      if (ok) void workbenchTabs.close(id)
+      return ok
+    }
+    // Nacos 配置类页签的脏态确认走工作台顶层弹窗：Nacos pane 可能隐藏，不能依赖其内部 confirmation。
+    if ((tab.kind === 'config' || tab.kind === 'detail' || tab.kind === 'history' || tab.kind === 'listeners') && tab.dirty) {
+      const ok = await new Promise<boolean>(resolve => setDiscardAsk({ id, name: tab.dataId || tab.name || '配置', resolve }))
       if (ok) void workbenchTabs.close(id)
       return ok
     }
@@ -633,6 +640,12 @@ export function WorkbenchShell({
       <button type="button" className="db-primary" disabled={closeBusy} onClick={saveThenClose}>{closeBusy ? '正在保存…' : '保存并关闭'}</button>
     </>}>
       <p>《{closeAsk.name}》有未保存的修改，关闭前要保存吗？</p>
+    </DialogFrame>}
+    {discardAsk && <DialogFrame title="未保存的修改" size="confirm" close={() => { discardAsk.resolve(false); setDiscardAsk(undefined) }} footer={<>
+      <button type="button" className="db-btn" onClick={() => { discardAsk.resolve(false); setDiscardAsk(undefined) }}>取消</button>
+      <button type="button" className="db-btn" onClick={() => { discardAsk.resolve(true); setDiscardAsk(undefined) }}>放弃并关闭</button>
+    </>}>
+      <p>《{discardAsk.name}》有未保存的修改，确定放弃并关闭？</p>
     </DialogFrame>}
   </section></ConfirmationHost>
 }
