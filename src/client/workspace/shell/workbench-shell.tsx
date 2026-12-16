@@ -44,6 +44,18 @@ import { DialogFrame } from '../parts/overlay/dialog-frame.tsx'
 import { allowNavigation } from '../parts/navigation-guard.ts'
 import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, ensureHomeTab, newQueryTabId, patchHomeList, readHomeList, type ObjectListState } from '../source/object-list.ts'
 
+/** 缺失目标的 SQL 页签另存：纯前端落一个 .sql 文件，不依赖已删除的连接。 */
+function saveSqlFile(name: string, sql: string) {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
+  const safe = (name || 'query').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80) || 'query'
+  const url = URL.createObjectURL(new Blob([sql], { type: 'text/plain;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${safe}.sql`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
 
 export function WorkbenchShell({
   bridge, connection, connections, folders, busyConnections, onPick, onAdd, onEdit, onCopy, onConnect, onCancelConnect, onRecovery, onDisconnect, onDelete, onDeleteMany, onUnavailable, onWorkbench, onVisibleSchemas, onArrange, onOpenBrowser, onReturnDsh,
@@ -377,7 +389,8 @@ export function WorkbenchShell({
       return described ? [described] : []
     }
     const owner = tab.target?.connectionId || tab.ownerConnectionId
-    if (owner !== connection.id) return []
+    // 所属连接已删除的页签仍要出现在页签条上，用户才能点开看到提示并关闭。
+    if (owner !== connection.id && !(owner && !connections.some(row => row.id === owner))) return []
     const described = describeOwnedTab(item)
     return described ? [described] : []
   })
@@ -386,7 +399,7 @@ export function WorkbenchShell({
     { id: string; kind?: string; sql?: string; target?: { connectionId: string; schema: string }; binding?: { title: string }; bindingConnectionId?: string } | undefined
   const activeSqlOwner = activeSqlTab?.target?.connectionId
   const activeTab = workbenchTabs.tabs.find(item => item.id === workbenchTabs.active) as
-    { id: string; kind?: string; ownerConnectionId?: string } | undefined
+    { id: string; kind?: string; name?: string; sql?: string; text?: string; ownerConnectionId?: string } | undefined
   // 主区跟随活跃页签的归属；点连接时由 pickConnection 把 active 切到该连接。
   const activeTabOwner = activeSqlOwner || activeTab?.ownerConnectionId
   const activeTarget = activeSqlTab?.target ? resolveTabTarget(activeSqlTab.target, connections) : undefined
@@ -553,14 +566,10 @@ export function WorkbenchShell({
           onClose={id => { void requestCloseTab(id) }}
           onCloseMany={ids => { void requestCloseTabs(ids) }}
           actions={newTaskActions} />}
-        {targetIssue && <div className="db-info-note" role="status">
-          {targetIssue.status === 'missing'
-            ? <>页签的目标连接已删除，SQL 仍可复制或另存。
-              <button type="button" className="db-text-button" onClick={() => { void copyText(activeSqlTab?.sql || '') }}>复制 SQL</button>
-            </>
-            : <>页签目标「{targetIssue.connection.name}」未连接。
-              <button type="button" className="db-text-button" onClick={() => onConnect?.(targetIssue.connection.id)}>连接</button>
-            </>}
+        {targetIssue && targetIssue.status !== 'missing' && <div className="db-info-note" role="status">
+          <>页签目标「{targetIssue.connection.name}」未连接。
+            <button type="button" className="db-text-button" onClick={() => onConnect?.(targetIssue.connection.id)}>连接</button>
+          </>
         </div>}
         {foreignBinding && <div className="db-info-note" role="status">
           已绑定查询《{foreignBinding.title}》，条目属于「{foreignBinding.owner}」。保存会在当前目标连接下新建条目，原条目保持不变。
@@ -570,8 +579,26 @@ export function WorkbenchShell({
           const target = existing ? undefined : connections.find(row => row.id === key)
           const context = existing || (target ? buildContext(target) : undefined)
           if (context && !existing) contexts.current.set(key, context)
-          // 目标连接确实不存在时不建容器、也不解引用；给可见占位，正文仍可复制或另存。
-          if (!context) return <div className="db-info-note" role="status">页签的目标连接已删除，内容已保留；请复制正文或另存后关闭此页签。</div>
+          // 目标连接确实不存在时不建容器、也不解引用；保留只读正文与关闭入口，不能变成空白。
+          if (!context) {
+            const missingTab = activeTab && ((activeTab.kind === 'sql' || activeTab.kind === 'query') ? activeSqlOwner === key || activeTab.ownerConnectionId === key : activeTab.ownerConnectionId === key) ? activeTab : undefined
+            if (missingTab && (missingTab.kind === 'sql' || missingTab.kind === 'query')) {
+              const sqlText = missingTab.sql ?? missingTab.text ?? ''
+              return <div style={{display:'flex',flexDirection:'column',gap:8,padding:16,height:'100%',minHeight:0,overflow:'auto'}}>
+                <div className="db-info-note" role="status">页签的目标连接已删除，正文已只读保留，可复制或另存后关闭此页签。</div>
+                <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+                  <button type="button" className="db-text-button" onClick={() => { void copyText(sqlText) }}>复制 SQL</button>
+                  <button type="button" className="db-text-button" onClick={() => saveSqlFile(missingTab.name || 'query', sqlText)}>另存为 .sql</button>
+                  <button type="button" className="db-text-button" onClick={() => { void requestCloseTab(missingTab.id) }}>关闭页签</button>
+                </div>
+                <pre style={{margin:0,padding:12,borderRadius:6,background:'var(--db-surface-sunken, rgba(127,127,127,0.08))',overflow:'auto',whiteSpace:'pre-wrap',wordBreak:'break-word',fontFamily:'var(--db-font-mono, ui-monospace, monospace)',fontSize:13,lineHeight:1.5}}>{sqlText}</pre>
+              </div>
+            }
+            return <div style={{display:'flex',flexDirection:'column',gap:8,padding:16}}>
+              <div className="db-info-note" role="status">页签的目标连接已删除{missingTab?.name ? `（${missingTab.name}）` : ''}，内容无法恢复，仅可关闭此页签。</div>
+              {missingTab && <div><button type="button" className="db-text-button" onClick={() => { void requestCloseTab(missingTab.id) }}>关闭页签</button></div>}
+            </div>
+          }
           const latest=connections.find(row=>row.id===context.connection.id) || context.connection
           return <ConnectionContent context={{...context,host:workspaceHostFor(latest),catalogRoot:catalogRoots[key] ?? preferredCatalogRoot(catalogChildren(latest),'',latest.workbench?.visibleSchemas),refreshToken:sourceRefresh[key] || 0,connection:latest}} action={actions[key]} register={registerController} acknowledge={acknowledge}/>
         }}>{null}</RetainedWorkspaces>

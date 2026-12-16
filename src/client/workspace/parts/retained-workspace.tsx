@@ -41,7 +41,7 @@ export function RetainedWorkspaces({scope,connectionId,knownIds,mounted,children
     if(!pane){pane={connectionId:key,touched:Date.now(),usage:new Map(),memory:new Map(),changed:()=>{queueMicrotask(()=>{if(alive.current)update()})}};records.current.set(key,pane)}
     if(pane.node===undefined)pane.node=children
   }
-  for(const [key,pane]of records.current)if(!knownIds.includes(pane.connectionId))records.current.delete(key)
+  for(const [key,pane]of records.current)if(key!==scope&&!knownIds.includes(pane.connectionId))records.current.delete(key)
   const panes=[...records.current]
   let bytes=panes.reduce((total,[,pane])=>total+[...pane.usage.values()].reduce((sum,item)=>sum+item.bytes,0),0)
   let mountedCount=panes.filter(([,pane])=>pane.node!==undefined).length

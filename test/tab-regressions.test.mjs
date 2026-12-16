@@ -415,6 +415,39 @@ test('活跃页签指向已删除连接时给出可见占位而不是崩溃', as
   let pane
   assert.doesNotThrow(() => { pane = element.props.render('gone', null) }, '目标连接不存在时不得抛错')
   assert.match(textOf(pane), /目标连接已删除|不存在/, '应给出可见提示')
+  assert.match(textOf(pane), /select 1/, '缺失目标的 SQL 页签必须继续显示只读正文')
+  assert.equal(findElement(pane, node => node?.type === 'pre')?.props?.children, 'select 1')
+  assert.match(textOf(pane), /复制 SQL/)
+  assert.match(textOf(pane), /另存为 \.sql/)
+  assert.match(textOf(pane), /关闭页签/)
+  runtime.unmount()
+})
+
+test('缺失目标连接: should 显示提示与关闭 when 非 SQL 页签所属连接已删除', async () => {
+  const runtime = hookRuntime()
+  const retained = function RetainedWorkspaces() {}
+  const nav = liveNavigation([{ id: 'object:gone:app:table:t', kind: 'object', ownerConnectionId: 'gone', schema: 'app', name: 't' }])
+  const { WorkbenchShell } = await loadWorkbenchShell(runtime, retained, { showsSchemaTree: true, family: 'sql' }, { navigation: { useWorkspaceNavigation: () => nav.navigation } })
+  const a = connection('A', { name: '订单库' })
+  const props = { ...shellProps([a], [], undefined), tabs: undefined, activeTabId: undefined }
+  runtime.render(WorkbenchShell, props)
+  const tree = runtime.render(WorkbenchShell, props)
+  const element = findElement(tree, node => node.type === retained)
+  assert.ok(element, '应渲染保留工作区容器')
+  const pane = element.props.render('gone', null)
+  assert.match(textOf(pane), /目标连接已删除|所属连接已删除/)
+  assert.match(textOf(pane), /关闭页签/)
+  const strip = findElement(tree, node => node.type === WorkspaceTabsProbe)
+  assert.ok(strip.props.tabs.some(tab => tab.id === 'object:gone:app:table:t'), '所属连接已删除的页签仍应出现在页签条，便于关闭')
+  runtime.unmount()
+})
+
+test('保留工作区: should 保留 scope 面板 when scope 不在 knownIds', async () => {
+  const runtime = hookRuntime()
+  const retained = await loadModule('../src/client/workspace/parts/retained-workspace.tsx', runtime)
+  const tree = runtime.render(retained.RetainedWorkspaces, { scope: 'gone', connectionId: 'gone', knownIds: ['A'], mounted: ['A'], children: null, render: key => `pane:${key}` })
+  const panes = collect(tree, node => node?.props?.pane)
+  assert.ok(panes.some(pane => pane.props.visible && pane.props.pane.connectionId === 'gone' && pane.props.node === 'pane:gone'), 'scope 指向已删除连接时当前面板仍须保留并可见')
   runtime.unmount()
 })
 
