@@ -95,6 +95,10 @@ export function WorkbenchShell({
   const [search, setSearch] = useState('')
   // 查询页签是工作台级的：一条页签条横跨所有连接，页签自带目标连接与库。
   const workbenchTabs = useWorkspaceNavigation()
+  const tabsRef = useRef(workbenchTabs.tabs)
+  tabsRef.current = workbenchTabs.tabs
+  const connectionsRef = useRef(connections)
+  connectionsRef.current = connections
   // 新查询页签的序号按连接各自从 1 起：连接 A 的「a 1」不会把连接 B 顶成「b 3」。
   const querySequence = useRef<Record<string, number>>({})
   const { tabSeeded } = usePersistedTabRestore(persistedTabs, persistedActiveTabId, workbenchTabs.setTabs, workbenchTabs.setActive)
@@ -223,7 +227,7 @@ export function WorkbenchShell({
   const createQueryTab = (target: Connection, targetSchema: string, draft = '') => {
     // 序号按连接分别顺延：重挂会丢内存里的计数，所以还要跳过已存在的同名页签。
     const sequence = querySequence.current[target.id] || 1
-    const { name, nextSequence } = nextQueryTabName(target.name, sequence, workbenchTabs.tabs.map(tab => (tab as { name?: string }).name || ''))
+    const { name, nextSequence } = nextQueryTabName(target.name, sequence, tabsRef.current.map(tab => (tab as { name?: string }).name || ''))
     querySequence.current[target.id] = nextSequence
     const isSql = clientWorkspaceDescriptor(target.dialect).family === 'sql'
     workbenchTabs.open({
@@ -341,8 +345,6 @@ export function WorkbenchShell({
   const acknowledge=useCallback((key:string,id:number)=>setActions(old=>{if(old[key]?.actionId!==id)return old;const next={...old};delete next[key];return next}),[])
   const actionSequence = useRef(0)
   // 页签条是工作台级的稳定集合（查询跨连接常驻），点连接不再改 active，因此不需要「每连接上次页签」。
-  const tabsRef = useRef(workbenchTabs.tabs)
-  tabsRef.current = workbenchTabs.tabs
   /** 每个连接的家与常量页签：对象（全局唯一）+ AI（按连接唯一，Nacos 除外），缺了就补。 */
   const ensureConnectionTabs = (id: string) => workbenchTabs.setTabs(previous => {
     const aiId = aiTabId(id)
@@ -457,7 +459,11 @@ export function WorkbenchShell({
       navigation: workbenchTabs,
       connections,
       hostFor: (id: string) => workspaceHostFor(connections.find(row => row.id === id) || item),
-      openQuery,
+      // pane 内动作绑定本 pane 的连接，不跟随当前浏览连接（active 可能属于别的连接）。
+      openQuery: (targetSchema?: string, sqlText = '') => {
+        const latest = connectionsRef.current.find(row => row.id === item.id) || item
+        createQueryTab(latest, targetSchema ?? schemaForConnection(latest), sqlText)
+      },
       requestCloseTab: (id: string) => { void requestCloseTab(id) },
       registerSaveHandle: (tabId: string, handler?: () => Promise<boolean>) => { if (handler) tabSavers.current.set(tabId, handler); else tabSavers.current.delete(tabId) },
       onCatalogObject: (root: string, selection: CatalogObjectSelection) => { if (family === 'kafka') selectCatalogObject(item, root, selection) },

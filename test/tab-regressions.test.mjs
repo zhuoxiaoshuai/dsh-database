@@ -1028,6 +1028,27 @@ test('外层页签条: should 保留并高亮 active 页签 when 浏览连接切
   runtime.unmount()
 })
 
+test('pane 上下文: 新建查询应绑定 pane 自身连接 when 浏览连接是另一个连接', async () => {
+  const runtime = hookRuntime()
+  const retained = function RetainedWorkspaces() {}
+  const nav = liveNavigation([{ id: 'sql:1', kind: 'sql', name: 'S', sql: 'select 1', ownerConnectionId: 'A', target: { connectionId: 'A', schema: 'app' } }])
+  const { WorkbenchShell } = await loadWorkbenchShell(runtime, retained, { showsSchemaTree: true, family: 'sql' }, { navigation: { useWorkspaceNavigation: () => nav.navigation } })
+  const a = connection('A', { name: '订单库' })
+  const b = connection('B', { name: '账单库' })
+  const props = { ...shellProps([a, b], [], undefined), connection: b, tabs: undefined, activeTabId: undefined }
+  runtime.render(WorkbenchShell, props)
+  const container = findElement(runtime.render(WorkbenchShell, props), node => node.type === retained)
+  const pane = container.props.render('A', null)
+  const context = findElement(pane, node => node?.props?.context)?.props.context
+  assert.ok(context, '应能取到 pane A 的上下文')
+  context.openQuery('app', 'select 42')
+  const created = nav.state.tabs.find(tab => tab.sql === 'select 42')
+  assert.ok(created, '应新建查询页签')
+  assert.equal(created.target?.connectionId, 'A', '新查询必须指向 pane 自身连接 A')
+  assert.equal(created.ownerConnectionId, 'A')
+  runtime.unmount()
+})
+
 test('外层页签条: should 始终只有一条对象页签并可点击激活 when 浏览连接切换', async () => {
   const runtime = hookRuntime()
   const retained = function RetainedWorkspaces() {}
