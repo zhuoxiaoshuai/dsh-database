@@ -324,10 +324,13 @@ export function WorkbenchShell({
   // 页签条是工作台级的稳定集合（查询跨连接常驻），点连接不再改 active，因此不需要「每连接上次页签」。
   const tabsRef = useRef(workbenchTabs.tabs)
   tabsRef.current = workbenchTabs.tabs
-  /** 每个连接的家与常量页签：对象（全局唯一）+ AI（按连接唯一），缺了就补。 */
+  /** 每个连接的家与常量页签：对象（全局唯一）+ AI（按连接唯一，Nacos 除外），缺了就补。 */
   const ensureConnectionTabs = (id: string) => workbenchTabs.setTabs(previous => {
-    const withHome = ensureHomeTab(previous)
     const aiId = aiTabId(id)
+    const withHome = ensureHomeTab(previous.filter(tab => tab.id !== aiId))
+    const target = connections.find(row => row.id === id)
+    const family = target ? clientWorkspaceDescriptor(target.dialect).family : 'sql'
+    if (family === 'nacos') return withHome
     return withHome.some(tab => tab.id === aiId)
       ? withHome
       : [...withHome, { id: aiId, kind: 'ai', ownerConnectionId: id } as never]
@@ -396,7 +399,8 @@ export function WorkbenchShell({
   // 对象页签是全局唯一的家：内容跟随当前浏览连接，所有数据源都有（取不到对象列表的源整块换成概览）。
   // 对象与 AI 都钉在页签条最左（pinned）：查询再多、滚到哪一段，它们都不动。
   const objectListTab: WorkspaceTab = { id: OBJECT_LIST_TAB_ID, kind: OBJECT_LIST_TAB_KIND, closable: false, pinned: true, label: '对象', title: connection.name }
-  const aiTab = workbenchTabs.tabs.find(item => (item as { kind?: string; ownerConnectionId?: string }).kind === 'ai' && (item as { ownerConnectionId?: string }).ownerConnectionId === connection.id)
+  const currentFamily = clientWorkspaceDescriptor(connection.dialect).family
+  const aiTab = currentFamily === 'nacos' ? undefined : workbenchTabs.tabs.find(item => (item as { kind?: string; ownerConnectionId?: string }).kind === 'ai' && (item as { ownerConnectionId?: string }).ownerConnectionId === connection.id)
   const aiStripTab: WorkspaceTab | undefined = aiTab
     ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connection.name}` }
     : undefined
@@ -411,9 +415,8 @@ export function WorkbenchShell({
   // 「新建」入口的唯一出口：只有一项，点 ＋ 直接执行，不再弹菜单。
   // 「新建查询」是所有数据源共用的同一个动作：同一个壳，内容按 family 不同。
   const newTaskActions: WorkspaceTaskAction[] = (() => {
-    const family = clientWorkspaceDescriptor(connection.dialect).family
     // Nacos 没有独立的查询编辑器：动作只占位不显示，避免切到 Nacos 时页签条左右跳动。
-    return [{ id: 'query', label: '新建查询', disabled: !connection.live || (family === 'sql' && !schema), hidden: family === 'nacos', onOpen: () => openQuery() }]
+    return [{ id: 'query', label: '新建查询', disabled: !connection.live || (currentFamily === 'sql' && !schema), hidden: currentFamily === 'nacos', onOpen: () => openQuery() }]
   })()
   // 页签容器按需创建：活跃页签可能指向左侧从未选中的连接，不能只在当前连接上建上下文。
   const buildContext = (item: Connection) => {

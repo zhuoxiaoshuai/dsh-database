@@ -339,6 +339,14 @@ test('closeFallbackId: should 回退到本源剩余页签 when fallback 属于�
   assert.equal(closeFallbackId(legacy, 'legacy', 'home:b'), 'overview')
 })
 
+test('closeFallbackId: should 不落到 AI when 同源剩余只有 AI', () => {
+  const tabs = [
+    { id: 'config:N', kind: 'config', ownerConnectionId: 'N' },
+    { id: 'ai:N', kind: 'ai', ownerConnectionId: 'N' },
+  ]
+  assert.equal(closeFallbackId(tabs, 'config:N', 'object-list'), 'object-list')
+})
+
 const connection = (id, extra = {}) => ({ id, name: id, dialect: 'mysql', generation: 'g1', live: false, environment: 'sit', ...extra })
 
 /** 探针：把外层 / 内层页签条的 describe 结果原样留在元素树上供断言。 */
@@ -447,6 +455,8 @@ test('外层页签条: should 保留新建按钮占位 when 当前连接没有�
   assert.ok(strip, '应渲染外层页签条')
   assert.equal(strip.props.actions.length, 1, 'Nacos 仍传递一个动作以占住 + 号位置')
   assert.equal(strip.props.actions[0].hidden, true, '占位动作不显示')
+  assert.deepEqual(strip.props.tabs.filter(tab => tab.kind === 'ai'), [], 'Nacos 不生成 AI 页签')
+  assert.deepEqual(strip.props.tabs.map(tab => tab.kind), ['objects'], 'Nacos 页签条只有对象页签')
 
   runtime.unmount()
 })

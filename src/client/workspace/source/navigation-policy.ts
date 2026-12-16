@@ -33,7 +33,7 @@ export function correctActiveTab(params: {
 /**
  * 关闭页签后的回退落点：只在本源剩余页签里找末位，绝不落到别的源。
  * 关闭项带 owner 时按 owner 分组；无主页签按「无主」分组。
- * AI 是常驻页签、不是工作现场：有别的剩余页签时不让它当落点，否则关掉查询会跳到 AI。
+ * AI 是常驻页签、不是工作现场：不让它当落点，否则关掉同源最后一个页签会跳到 AI。
  */
 export function closeFallbackId(tabs: readonly NavigationTab[], closingId: string, fallback: string): string {
   const closing = tabs.find(tab => tab.id === closingId)
@@ -41,5 +41,5 @@ export function closeFallbackId(tabs: readonly NavigationTab[], closingId: strin
   const owner = closing?.ownerConnectionId
   const sameOwner = remaining.filter(tab => owner ? tab.ownerConnectionId === owner : !tab.ownerConnectionId)
   const service = sameOwner.filter(tab => tab.kind !== 'ai')
-  return (service.length ? service : sameOwner).at(-1)?.id ?? fallback
+  return service.at(-1)?.id ?? fallback
 }
