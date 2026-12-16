@@ -255,3 +255,13 @@ hostFor(connectionId): ConnectionWorkspaceBridge   // 复用 workspaceHostFor
 | 目标连接被删后误执行 | `missing` 状态禁用执行按钮，只保留复制/另存 |
 | 关闭确认遗漏 | `beforeClose` 统一在 shell，脏页签集合来自 `tabs[].dirty` |
 | 与 AI 页签/对象页签的连接归属混淆 | 非 SQL 页签一律带 `connectionId`，页签头显示所属连接名 |
+
+## 10. 2026-12-16 页签隔离修复补充
+
+- **Nacos 无 AI 页签**：`ensureConnectionTabs` 跳过 `family === 'nacos'` 的连接；已存在的 `ai:<nacosId>` 浏览到该连接时清掉，页签条也不展示。`closeFallbackId` 不再落到 AI：同源只剩 AI 时回退 `object-list`。
+- **缺失连接只读正文**：`RetainedWorkspaces` 的 `knownIds` 清理跳过当前 `scope`；目标连接不存在时，SQL/query 页签显示只读 SQL 正文 + 复制 SQL + 另存为 `.sql` + 关闭页签，非 SQL 页签显示提示 + 关闭页签；所属连接已删除的非查询页签仍列入页签条（标题「目标已删除」）。
+- **关闭配置按连接隔离**：`useWorkspaceNavigation().configure(ownerConnectionId, config)` 按 owner 存配置；`close()` 按关闭页签的 `ownerConnectionId` 取 `beforeClose/onClose/fallback`，不再被最后渲染的隐藏 pane 覆盖。Nacos 配置脏态记录在页签 `dirty` 字段，由 `WorkbenchShell.requestCloseTab` 的顶层确认框处理（即使 Nacos pane 隐藏也可见），不再依赖 Nacos pane 内部 `confirmation`。
+- **单 pane 错误边界**：`RetainedWorkspaces` 的每个 `RetainedPane` 包一层 `PaneErrorBoundary`，单个页签渲染异常只影响该 pane，提供「重新加载此页签」。
+- **页签条补 active**：`pickConnection` 仍不改 active；`stripTabs` 会把尚未出现在条上的 active 页签补进来并高亮（含跨连接的对象/配置/AI 页签），不重复。
+- **pane 内新建查询绑定自身连接**：`buildContext(item).openQuery` 按 `item.id` 取最新连接并创建页签，不再落到当前浏览连接；工作台顶层「＋新建查询」仍用浏览连接。
+- **命令台页签命名**：`openCommandQuery` 写入 `sequence`；无 `target` 的 `query` 页签显示 `tab.name`（title 保留连接名）。
