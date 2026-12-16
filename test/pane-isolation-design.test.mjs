@@ -12,6 +12,8 @@ import { ConversationWorkbenchStore } from '../src/host/conversation-workbench-s
 import { connectionBridge } from '../src/client/connection-bridge.ts'
 import { createWorkspaceSync } from '../src/client/workspace/shell/workspace-sync.ts'
 import { updateExecutionDocument } from '../src/shared/execution-document.ts'
+import { historyItemsForConnection } from '../src/shared/execution.ts'
+import { draftSnapshotOf } from '../src/host/execution-draft-snapshot.ts'
 import { temporaryDirectory } from './helpers.mjs'
 
 /**
@@ -561,16 +563,17 @@ test('S-C6 删除会话 A｜panes/* 文件与页签内容不变（哈希一致�
   assert.equal(executions.purgeConversation('conv-a'), 0, '重复清理幂等返回 0')
 
   // 接线：`api-session/removed` 先 releaseOwner 再 purgeConversation，且不碰页签与连接定义。
+  // 0006 起局部变量叫 conversationId（= String(id)），断言两种写法都认。
   const register = source('../src/host/register.ts')
   const removed = register.slice(register.indexOf('api-session/removed'), register.indexOf('const registered = new Map'))
-  assert.match(removed, /service\.releaseOwner\(id\)/, '会话移除必须先释放所有权')
-  assert.match(removed, /service\.purgeConversation\(id\)/, '会话移除必须物理清理执行记录')
+  assert.match(removed, /service\.releaseOwner\((?:id|conversationId)\)/, '会话移除必须先释放所有权')
+  assert.match(removed, /service\.purgeConversation\((?:id|conversationId)\)/, '会话移除必须物理清理执行记录')
   assert.equal(/panes?\./.test(removed), false, '会话移除路径不得读写页签 store')
   assert.equal(/connections?\.(remove|delete)/.test(removed), false, '会话移除不得改连接定义')
   assert.equal(existsSync(join(panesDir, 'archive')), false, '无归档目录')
 
-  // 未覆盖项（照实登记，不假装断言）：结果 CSV 导出落在 `<cwd>/.dsh/database-results/<executionId>.csv`
-  // （`src/host/result-file.ts` 的 RESULT_DIR），按执行 id 而非会话归属，purgeConversation 不删它。
+  // 结果 CSV 已由 0006 的 removeResultFiles 按 executionId 清理（会话工作区 cwd），
+  // 本用例不重复造 fs/cwd；该行为在 test/conversation-purge.test.mjs 里真跑。
 })
 
 test('S-C6b 删除会话时清理失败｜删除本身完成，storageDegraded=true，诊断能定位残留，残留不回写 AI 文档', t => {
@@ -583,7 +586,8 @@ test('S-C6b 删除会话时清理失败｜删除本身完成，storageDegraded=t
 
   // 真实 IO 故障注入：目录去掉写权限，原子写的临时文件必然 EACCES（不用 mock、不改实现）。
   chmodSync(root, 0o555)
-  t.after(() => chmodSync(root, 0o755))
+  // 兜底恢复权限；临时目录已由 temporaryDirectory 的 after 清掉时不必再恢复。
+  t.after(() => { try { chmodSync(root, 0o755) } catch { /* 目录已清理 */ } })
   let failure
   try { executions.purgeConversation('conv-fail') } catch (error) { failure = error }
   chmodSync(root, 0o755)
@@ -602,7 +606,7 @@ test('S-C6b 删除会话时清理失败｜删除本身完成，storageDegraded=t
   // 「诊断能定位残留」：清理失败的告警必须带上是哪个会话，否则残留只能靠翻文件找。
   const register = source('../src/host/register.ts')
   const removed = register.slice(register.indexOf("ctx.on('api-session/removed'"), register.indexOf('const registered = new Map'))
-  assert.match(removed, /console\.warn\([^)]*\$\{id\}/, '清理失败只 console.warn(error.message)，不带会话 id，无法按会话定位残留')
+  assert.match(removed, /console\.warn\([^)]*\$\{(?:id|conversationId)\}/, '清理失败告警必须带会话 id，否则无法按会话定位残留')
 })
 
 test('S-C7 断开共享连接｜所有页签该连接 live=false，布局保留，提示「登录已断开」，不出现空白', t => {
@@ -1045,17 +1049,46 @@ test('S-A1 两个页签都开 AI Query｜各自显示 baseRevision，编辑互�
   assert.equal(layout.workbenches.c1.aiDocument.text, 'select base', '页签草稿不回写会话文档')
 })
 
-test('S-A2 页签 1 执行｜用草稿快照；回执落页签 1 结果网格与当前会话执行记录；页签 2 结果不变', () => {
-  // 真实入口：执行用的是编辑器内存里的 collab.text（`collabQuery.sql = collab.text`），
-  // 页签记录里的 draft 只在 800ms debounce 里落盘，执行路径不读 panes/*。
-  const bindings = source('../src/client/sql/workspace-bindings.tsx')
-  assert.match(bindings, /const collabQuery: SharedQuery = \{ sql: collab\.text/)
-  assert.equal(/savePaneDraft|draft\.text/.test(bindings.replace(/collab\.text/g, '')), false, '执行/投影路径不读页签草稿')
+test('S-A2 页签 1 执行｜用草稿快照；回执落页签 1 结果网格与当前会话执行记录；页签 2 结果不变', t => {
+  // 对照实现：`use-execution-document.ts` 的 `run()` 把页签草稿打成快照发给 `execution-document-run`；
+  // `src/host/execution-draft-snapshot.ts` 校验基线/代次并把摘要写进执行身份；执行前不再 flush 文档。
+  const runner = source('../src/client/workspace/source/use-execution-document.ts')
+  const runBody = runner.slice(runner.indexOf('const run = async'), runner.indexOf('const applyEvent'))
+  assert.match(runBody, /const snapshot = \{ text: executionText \?\? draft\.text, revision: draft\.revision, baseRevision: controlled\.revision/,
+    '执行必须带草稿快照：正文 + 基线修订 + 连接代次')
+  assert.match(runBody, /execution-document-run', \{ id: connection\.id, generation: connection\.generation,\s*\n?\s*revision: controlled\.revision, snapshot \}/,
+    '执行请求必须带快照，而不是先把草稿写回文档')
+  assert.equal(/flush\(/.test(runBody), false, '执行路径不得先同步文档')
+  assert.match(runBody, /scheduler\.current\.cancel\(\)/, '执行窗口内暂缓编辑器自动保存，避免文档修订被推进')
+  assert.match(runBody, /pendingSave && !blocked\(current\.current\) && dirty\(current\.current\)/, '结束后把被暂缓的自动保存补上（同一条 debounce，不是执行触发的同步）')
 
-  assert.fail('需真实数据源 + UI：执行入口用的是内存 collab.text，不是 pane 记录里的 draft 快照'
-    + '（「用草稿快照」在当前实现里等价于「用编辑器当前内容」，两者只在未落盘时不同）；'
-    + '「回执落页签 1 结果网格、页签 2 结果不变」需要真实执行与渲染，'
-    + '「落当前会话执行记录」由 ExecutionStore 按 conversationId 归属，单测无法脱离数据源验证')
+  // 快照只有一个入口：正文、基线、代次都真的校验，摘要用来核对记录里的正文。
+  const snapshot = draftSnapshotOf({ text: 'select 1', revision: 4, baseRevision: 4, connectionGeneration: 'g' }, { revision: 4, generation: 'g' })
+  assert.equal(snapshot.text, 'select 1')
+  assert.equal(snapshot.baseRevision, 4)
+  assert.match(snapshot.sqlDigest, /^[0-9a-f]{16}$/)
+  assert.throws(() => draftSnapshotOf({ text: 'select 1', revision: 4, baseRevision: 5, connectionGeneration: 'g' }, { revision: 4, generation: 'g' }), /基线/)
+  assert.throws(() => draftSnapshotOf({ text: 'select 1', revision: 4, baseRevision: 4, connectionGeneration: 'old' }, { revision: 4, generation: 'g' }), /代次/)
+
+  // 回执落执行记录：身份带快照锚点，正文就是快照正文；人工执行不绑会话，当前会话历史按连接 + 主体可见。
+  const root = temporaryDirectory(t, 'pane-s-a2-')
+  const executions = new ExecutionStore(root)
+  const identity = { connectionId: 'c1', sourceId: 'mysql', generation: 'g', context: { schema: 'app' }, queryRevision: 4,
+    documentText: snapshot.text, executedSql: snapshot.text, initiator: 'user',
+    draftSnapshot: { baseRevision: snapshot.baseRevision, sqlDigest: snapshot.sqlDigest } }
+  const created = executions.create({ connectionId: 'c1', generation: 'g', dialect: 'mysql', operation: 'workbench_shared_query',
+    initiator: 'user', sql: snapshot.text, executedSql: snapshot.text, queryRevision: 4, identity })
+  const stored = executions.get(created.executionId)
+  assert.equal(stored.identity.draftSnapshot.baseRevision, snapshot.baseRevision, '执行记录里看得出用了草稿快照')
+  assert.equal(stored.identity.draftSnapshot.sqlDigest, snapshot.sqlDigest, '记录里的正文与快照摘要对得上')
+  assert.equal(stored.executedSql, snapshot.text)
+  assert.equal(historyItemsForConnection(executions.all(), 'c1', undefined, 'user').some(row => row.executionId === created.executionId), true,
+    '回执落在当前会话的执行历史里')
+
+  // 页签 2 结果不变：执行结果按页签各自的记忆键持有，一个页签执行不改另一个页签的结果。
+  const tabExecution = source('../src/client/sql/use-tab-execution.ts')
+  assert.match(tabExecution, /const tabKey=JSON\.parse\(identity\)\.at\(-1\) \|\| identity/, '结果记忆键取自页签 id')
+  assert.match(tabExecution, /'sql:'\+tabKey/, '记忆键按页签区分，页签 2 不受页签 1 执行影响')
 })
 
 test('S-A3 页签 1 点「发送到 AI 协作」｜会话文档 revision+1，页签 2 收到新版本标记但不被覆盖', t => {
