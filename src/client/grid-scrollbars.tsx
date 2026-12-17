@@ -34,6 +34,10 @@ export function GridScrollbars(): React.ReactElement {
     // 指针监听挂在外层 .db-grid-copy：滚动容器里的指针与直接落在 thumb 上的指针都会冒泡到这里。
     const host = root.parentElement ?? scroller
     const table = scroller.querySelector<HTMLElement>('table')
+    // 结果网格根：查找入口 / 查找浮层挂在它下面，滚动条出现时用 CSS 变量给它们让出空隙。
+    const gridRoot = root.closest('.db-query-result-grid') as HTMLElement | null
+    /** 滚动容器相对网格根的底/右内缩（存在页脚/详情条时 >0）+ 激活 thumb 10px + 2px 内缩 + 4px 间隙 - 原 3px 底距。 */
+    const CLEARANCE_BASE = 13
 
     let frame = 0
     let scrollTimer = 0
@@ -49,6 +53,16 @@ export function GridScrollbars(): React.ReactElement {
       horizontal.classList.toggle('is-active', metricsH !== null && (hoverH || dragAxis === 'h' || flash))
     }
 
+    let lastHShift = ''
+    let lastVShift = ''
+    const applyClearance = (view: DOMRect, shell: DOMRect) => {
+      if (!gridRoot) return
+      const hShift = metricsH ? `${Math.round(Math.max(0, view.bottom - shell.bottom) + CLEARANCE_BASE)}px` : '0px'
+      const vShift = metricsV ? `${Math.round(Math.max(0, view.right - shell.right) + CLEARANCE_BASE)}px` : '0px'
+      if (hShift !== lastHShift) { lastHShift = hShift; gridRoot.style.setProperty('--db-grid-sb-h-shift', hShift) }
+      if (vShift !== lastVShift) { lastVShift = vShift; gridRoot.style.setProperty('--db-grid-sb-v-shift', vShift) }
+    }
+
     const update = () => {
       frame = 0
       // 先完成全部读取，再统一写 thumb 样式，避免读写交替。
@@ -59,12 +73,18 @@ export function GridScrollbars(): React.ReactElement {
         metricsV = metricsH = null
         vertical.classList.remove('is-visible')
         horizontal.classList.remove('is-visible')
+        if (gridRoot) {
+          if (lastHShift !== '0px') { lastHShift = '0px'; gridRoot.style.setProperty('--db-grid-sb-h-shift', '0px') }
+          if (lastVShift !== '0px') { lastVShift = '0px'; gridRoot.style.setProperty('--db-grid-sb-v-shift', '0px') }
+        }
         return
       }
       const scrollHeight = scroller.scrollHeight
       const scrollWidth = scroller.scrollWidth
       const scrollTop = scroller.scrollTop
       const scrollLeft = scroller.scrollLeft
+      const viewRect = gridRoot?.getBoundingClientRect()
+      const shellRect = scroller.getBoundingClientRect()
 
       if (scrollHeight > clientHeight + 1) {
         const thumb = Math.min(clientHeight - EDGE_INSET * 2, Math.max(MIN_THUMB, Math.round(clientHeight * clientHeight / scrollHeight)))
@@ -91,6 +111,7 @@ export function GridScrollbars(): React.ReactElement {
         metricsH = null
         horizontal.classList.remove('is-visible')
       }
+      if (viewRect && shellRect) applyClearance(viewRect, shellRect)
       refreshActive()
     }
 
@@ -178,6 +199,10 @@ export function GridScrollbars(): React.ReactElement {
       observer.disconnect()
       if (frame) cancelAnimationFrame(frame)
       window.clearTimeout(scrollTimer)
+      if (gridRoot) {
+        gridRoot.style.removeProperty('--db-grid-sb-h-shift')
+        gridRoot.style.removeProperty('--db-grid-sb-v-shift')
+      }
     }
   }, [])
 
