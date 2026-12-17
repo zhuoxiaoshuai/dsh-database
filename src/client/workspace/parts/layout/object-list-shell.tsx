@@ -1,7 +1,7 @@
 import React, { useId, useRef } from 'react'
 import { ResourceHeading } from './resource-list.tsx'
 import { ResourceToolbar } from './resource-toolbar.tsx'
-import type { ResourceAction } from '../controls/resource-actions.tsx'
+import { ResourceActions, type ResourceAction } from '../controls/resource-actions.tsx'
 import { ResourceError } from '../feedback/resource-error.tsx'
 
 export type ObjectListShellTab = { id: string; label: string; count?: number | string }
@@ -14,6 +14,7 @@ export type ObjectListShellTab = { id: string; label: string; count?: number | s
 export function ObjectListShell({
   title, summary, count, trailing, tabs, activeTab, onTab,
   filters, tools, actions, actionsLabel, warning, error, children, paging, className = '',
+  twoRow = false, primaryAction, headerActions,
 }: {
   title: React.ReactNode
   summary?: React.ReactNode
@@ -28,6 +29,10 @@ export function ObjectListShell({
   tools?: React.ReactNode
   actions?: readonly ResourceAction[]
   actionsLabel?: string
+  /** 两行页头：第一行标题 + 库 + 计数 + 主操作；第二行搜索等工具 + 右侧图标动作。 */
+  twoRow?: boolean
+  primaryAction?: ResourceAction
+  headerActions?: React.ReactNode
   warning?: string
   error?: string
   children: React.ReactNode
@@ -49,27 +54,42 @@ export function ObjectListShell({
     tabRefs.current[target.id]?.focus()
   }
   return <div className={`db-object-list-shell${className ? ` ${className}` : ''}`}>
-    <div className="db-object-list-head">
-      <ResourceHeading title={title} summary={summary}
-        trailing={count != null || trailing
-          ? <>{count != null && <span className="db-object-list-count">{count}</span>}{trailing}</>
-          : undefined}/>
-      <ResourceToolbar label="列表工具栏" actionsLabel={actionsLabel} actions={actions} tools={<>
-        {tabs && <div className="db-object-list-tabs" role="tablist" aria-label="对象分类" onKeyDown={onTabKeyDown}>
-          {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`${panelId}-tab-${tab.id}`}
-            aria-selected={activeTab === tab.id} aria-controls={panelId} tabIndex={activeTab === tab.id ? 0 : -1}
-            ref={node => { tabRefs.current[tab.id] = node }}
-            className={activeTab === tab.id ? 'db-text-button is-active' : 'db-text-button'}
-            onClick={() => onTab?.(tab.id)}>{tab.label}{tab.count != null && <span className="db-object-list-tab-count">{tab.count}</span>}</button>)}
+    {twoRow
+      ? <div className="db-object-list-head is-two-row">
+          <div className="db-object-list-head-row is-primary">
+            <ResourceHeading title={title} summary={summary}
+              trailing={count != null ? <span className="db-object-list-count">{count}</span> : undefined}/>
+            {primaryAction && <ResourceActions items={[primaryAction]} label={actionsLabel || '主操作'}/>}
+          </div>
+          <div className="db-object-list-head-row is-tools">
+            <div className="db-object-list-head-tools">
+              {filters}
+              {tools}
+            </div>
+            {headerActions && <div className="db-object-list-head-actions">{headerActions}</div>}
+          </div>
+        </div>
+      : <div className="db-object-list-head">
+          <ResourceHeading title={title} summary={summary}
+            trailing={count != null || trailing
+              ? <>{count != null && <span className="db-object-list-count">{count}</span>}{trailing}</>
+              : undefined}/>
+          <ResourceToolbar label="列表工具栏" actionsLabel={actionsLabel} actions={actions} tools={<>
+            {tabs && <div className="db-object-list-tabs" role="tablist" aria-label="对象分类" onKeyDown={onTabKeyDown}>
+              {tabs.map(tab => <button key={tab.id} type="button" role="tab" id={`${panelId}-tab-${tab.id}`}
+                aria-selected={activeTab === tab.id} aria-controls={panelId} tabIndex={activeTab === tab.id ? 0 : -1}
+                ref={node => { tabRefs.current[tab.id] = node }}
+                className={activeTab === tab.id ? 'db-text-button is-active' : 'db-text-button'}
+                onClick={() => onTab?.(tab.id)}>{tab.label}{tab.count != null && <span className="db-object-list-tab-count">{tab.count}</span>}</button>)}
+            </div>}
+            {filters}
+            {tools}
+          </>}/>
         </div>}
-        {filters}
-        {tools}
-      </>}/>
-    </div>
     {warning && <p className="db-warning-note">{warning}</p>}
     {error && <ResourceError message={error}/>}
-    <div className="db-object-list-body" id={tabs ? panelId : undefined} role={tabs ? 'tabpanel' : undefined}
-      aria-labelledby={tabs && activeTab ? `${panelId}-tab-${activeTab}` : undefined}>{children}</div>
+    <div className="db-object-list-body" id={!twoRow && tabs ? panelId : undefined} role={!twoRow && tabs ? 'tabpanel' : undefined}
+      aria-labelledby={!twoRow && tabs && activeTab ? `${panelId}-tab-${activeTab}` : undefined}>{children}</div>
     {paging && <div className="db-object-list-paging">{paging}</div>}
   </div>
 }

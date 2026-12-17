@@ -68,7 +68,7 @@ test('cascade:false keeps a connection refresh to the schema list', async () => 
   cache.cancelPending()
 })
 
-test('cell detail keeps editing after switching to JSON/XML and searches while editing', () => {
+test('cell detail keeps editing after switching to JSON/XML and has no duplicate in-detail find', () => {
   const viewer = readFileSync(new URL('../src/client/cell-detail-viewer.tsx', import.meta.url), 'utf8')
   // 编辑态不能再被格式化视图顶掉：正文始终是 textarea。
   assert.match(viewer, /\{canEdit \? <textarea/)
@@ -77,9 +77,9 @@ test('cell detail keeps editing after switching to JSON/XML and searches while e
   assert.doesNotMatch(viewer, /编辑态不支持查找/)
   // 编辑态切换 JSON/XML 是一次显式的草稿格式化，而不是切成只读视图。
   assert.match(viewer, /if \(canEdit && next !== 'raw'\) setDraft\(current => formatValue\(current, next\)\)/)
-  // 编辑态搜索按草稿统计命中，回车选中下一处。
-  assert.match(viewer, /const searchText = canEdit \? draft : bodyText/)
-  assert.match(viewer, /event\.key === 'Enter' && canEdit[\s\S]{0,80}jumpToMatch\(\)/)
+  // 查找只在结果网格左下角保留一处（2026-12-17 裁决）：详情内不再有查找替换按钮与浮层。
+  assert.doesNotMatch(viewer, /db-cell-find-popover/)
+  assert.doesNotMatch(viewer, /aria-label="查找替换"/)
 })
 
 test('stale table lists offer an in-place refresh instead of silently showing old rows', () => {

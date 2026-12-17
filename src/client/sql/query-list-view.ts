@@ -15,6 +15,11 @@ export function queryTablesText(tables: string[] | undefined): string {
   return tables?.length ? tables.join('、') : ''
 }
 
+/** 查询列表「上下文」列：保存时所属库优先，缺失时回落到当前库，再拼数据源短名。 */
+export function queryContextText(row: { schema?: string }, fallbackSchema: string, dialectTag: string): string {
+  return `${row.schema || fallbackSchema || '—'} · ${dialectTag}`
+}
+
 export const SQL_PREVIEW_MAX_LINES = 8
 
 export function sqlPreviewLines(sql: string | undefined, maxLines = SQL_PREVIEW_MAX_LINES): string[] {

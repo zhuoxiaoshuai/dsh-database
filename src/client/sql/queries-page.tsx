@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Copy, GitCompare, MoreHorizontal, PenLine, Plus, Search, Terminal, Trash2, X } from 'lucide-react'
+import { Copy, GitCompare, MoreHorizontal, PenLine, Plus, RefreshCw, Search, Terminal, Trash2, X } from 'lucide-react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { IconButton } from '../workspace/parts/controls/button.tsx'
 import { SearchField } from '../workspace/parts/controls/search-field.tsx'
+import { EmptyState } from '../workspace/parts/feedback/empty-state.tsx'
 import { copyText } from '../workspace/parts/feedback/clipboard.ts'
 import { KnowledgeTidyReview } from '../workspace/knowledge/knowledge-tidy.tsx'
 import { KnowledgeListShell } from '../workspace/knowledge/knowledge-list-shell.tsx'
@@ -10,13 +11,13 @@ import { useKnowledgeTidy } from '../workspace/knowledge/use-knowledge-tidy.ts'
 import { absoluteTime, relativeTime } from '../workspace/knowledge/knowledge-time.ts'
 import { KNOWLEDGE_SORT_KEYS, KNOWLEDGE_SORT_LABEL, type KnowledgeSortKey } from '../workspace/knowledge/knowledge-sort.ts'
 import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
-import { ObjectListShell, type ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
+import { ObjectListShell } from '../workspace/parts/layout/object-list-shell.tsx'
 import { connectionTypeTag } from '../workspace/shell/connection-meta.ts'
 import { TreeMenu } from '../workspace/tree/tree-menu.tsx'
 import type { MenuAnchor } from '../workspace/parts/overlay/floating-surface.tsx'
 import type { TemplateEntry } from './knowledge-dialogs.tsx'
 import { bumpKnowledge, useKnowledgeRevision } from './knowledge-revision.ts'
-import { queryStatusChip, queryTablesText, sqlPreviewLines } from './query-list-view.ts'
+import { queryContextText, queryStatusChip, queryTablesText, sqlPreviewLines } from './query-list-view.ts'
 
 /** 列表行所需的最小摘要；字段与宿主回执一致，不在前端拼装额外语义。 */
 export type QuerySummary = {
@@ -48,9 +49,9 @@ function statusClass(tone: 'normal' | 'merged' | 'warn', label: string): string 
 /**
  * 「查询」列表页：左树点分组即打开。列表只负责发现与轻量操作，
  * 打开后仍是普通 SQL 页签；搜索/排序/刷新都在本页完成。
- * 版式（2026-12-17 设计稿）：两行头部 + 两行条目 + 点开详情栏（窄屏抽屉）。
+ * 版式（2026-12-17 设计稿）：统一两行页头 + 列头表格 + 340px 详情栏（窄屏抽屉）。
  */
-export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew, onSimilar, onArchive, onInsert, tabs, activeTab, onTab }: {
+export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew, onSimilar, onArchive, onInsert }: {
   bridge: WorkspaceBridge
   connection: Connection
   active: boolean
@@ -61,10 +62,6 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   onSimilar(row: QuerySummary): void
   onArchive(row: QuerySummary): void
   onInsert(row: QuerySummary): void
-  /** 类型筛选（表/视图/查询）由对象页签统一提供。 */
-  tabs?: readonly ObjectListShellTab[]
-  activeTab?: string
-  onTab?(id: string): void
 }): React.ReactElement {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<KnowledgeSortKey>('updated')
@@ -180,28 +177,36 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
     const chip = queryStatusChip(row)
     return <span className={`db-queries-status${statusClass(chip.tone, chip.label)}`} title={chip.label === '未归属' ? '保存时未记录所属库；再次保存会归入当前库' : undefined}>{chip.label}</span>
   }
+  const tagCell = (row: QuerySummary) => {
+    const chip = queryStatusChip(row)
+    if (chip.tone !== 'normal') return detailChip(row)
+    const tags = row.tags || []
+    if (!tags.length) return <span className="db-queries-dash">—</span>
+    return <span className="db-queries-tags">
+      {tags.slice(0, 2).map((tag, index) => <span className="db-queries-tag" key={`${tag}-${index}`}>{tag}</span>)}
+      {tags.length > 2 && <span className="db-queries-tag is-more" title={tags.join('、')}>+{tags.length - 2}</span>}
+    </span>
+  }
 
   return <div className={`db-queries-page${narrow ? ' is-narrow' : ''}`} ref={pageRef}>
     <ObjectListShell
+      twoRow
       title="查询"
-      summary={`${schema} · ${dialectTag}`}
+      summary={schema}
       count={shown.length}
-      tabs={tabs}
-      activeTab={activeTab ?? 'queries'}
-      onTab={onTab}
-      filters={<select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as KnowledgeSortKey)}>
-        {KNOWLEDGE_SORT_KEYS.map(key => <option key={key} value={key}>{KNOWLEDGE_SORT_LABEL[key]}</option>)}
-      </select>}
+      primaryAction={{ id: 'new', label: '新建查询', priority: 'primary', icon: <Plus size={14} strokeWidth={1.8} aria-hidden="true" />, onClick: onNew }}
       tools={<>
         <SearchField label="搜索查询" value={query} onChange={setQuery} placeholder="搜索标题、表或标签" clearLabel="清空搜索" />
         {!!unassigned.length && <button type="button" className={`db-text-button db-queries-unassigned${showUnassigned ? ' is-on' : ''}`} aria-pressed={showUnassigned}
           title="历史查询保存时未记录所属库；再次保存会归入当前库"
           onClick={() => setShowUnassigned(value => !value)}>{showUnassigned ? '隐藏未归属' : `未归属 ${unassigned.length}`}</button>}
       </>}
-      actions={[
-        { id: 'refresh', label: '刷新', onClick: reload },
-        { id: 'new', label: '新建查询', priority: 'primary', icon: <Plus size={14} strokeWidth={1.8} aria-hidden="true" />, onClick: onNew },
-      ]}>
+      headerActions={<>
+        <select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as KnowledgeSortKey)}>
+          {KNOWLEDGE_SORT_KEYS.map(key => <option key={key} value={key}>{KNOWLEDGE_SORT_LABEL[key]}</option>)}
+        </select>
+        <IconButton label="刷新查询列表" title="刷新" disabled={status === 'loading'} onClick={reload}><RefreshCw size={15} strokeWidth={1.7} className={status === 'loading' ? 'db-spin' : undefined} aria-hidden="true" /></IconButton>
+      </>}>
       <KnowledgeListShell tidy={tidy} showTidyPicks>
         {notice && <p className="db-info-note" role="status">{notice}</p>}
         <div className="db-queries-split">
@@ -216,7 +221,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
               : status === 'loading'
                 ? <div className="db-queries-skeleton" role="status" aria-label="正在加载查询">
                   {[0, 1, 2].map(index => <div className="db-queries-skeleton-row" key={index} aria-hidden="true">
-                    <i className="is-icon" /><span className="db-queries-skeleton-lines"><i className="is-title" /><i className="is-meta" /></span>
+                    <i className="is-title" /><i className="is-meta" />
                   </div>)}
                 </div>
                 : !shown.length
@@ -233,87 +238,103 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
                       <p>执行 SQL 后保存为查询，就能在这里统一管理。</p>
                       <button type="button" className="db-primary db-queries-new" onClick={onNew}><Plus size={14} strokeWidth={1.8} aria-hidden="true" />新建查询</button>
                     </div>
-                  : <ul className="db-queries-list" aria-label="查询列表">
-                    {shown.map(row => {
-                      const chip = queryStatusChip(row)
-                      const tables = row.features?.tables || []
-                      const tablesText = queryTablesText(tables)
-                      const tags = row.tags || []
-                      return <li key={row.id} className={`db-queries-row${selectedId === row.id ? ' is-selected' : ''}`}
-                        onContextMenu={event => { event.preventDefault(); setMenu({ element: event.currentTarget, x: event.clientX, y: event.clientY, row }) }}>
-                        <button type="button" className="db-queries-row-main"
-                          onClick={() => setSelectedId(row.id)}
-                          onDoubleClick={() => onOpen(row.id)}
-                          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); onOpen(row.id) } }}>
-                          <span className="db-queries-icon" aria-hidden="true"><PenLine size={14} strokeWidth={1.7} /></span>
-                          <span className="db-queries-main">
-                            <span className="db-queries-line">
-                              <span className="db-queries-title" title={row.title}>
-                                <span>{row.title || '未命名查询'}</span>
-                                <span className="db-queries-version">v{row.version}</span>
-                              </span>
-                              {chip.tone !== 'normal' && detailChip(row)}
-                            </span>
-                            <span className="db-queries-meta">
-                              <span className="db-queries-table" title={tablesText || undefined}>{tablesText || '—'}</span>
-                              {tags.slice(0, 2).map((tag, index) => <span className="db-queries-tag" key={`${tag}-${index}`}>{tag}</span>)}
-                              {tags.length > 2 && <span className="db-queries-tag is-more" title={tags.join('、')}>+{tags.length - 2}</span>}
-                            </span>
-                          </span>
-                          <span className="db-queries-time" title={absoluteTime(row.updatedAt)}>{relativeTime(row.updatedAt)}</span>
-                        </button>
-                        <IconButton className="db-queries-more" label={`${row.title || '未命名查询'} 更多操作`} aria-haspopup="menu"
-                          onClick={event => setMenu({ element: event.currentTarget, row })}><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>
-                      </li>
-                    })}
-                  </ul>}
+                  : <div className="db-grid-scroll db-queries-table-scroll">
+                    <table className="db-grid db-object-list db-queries-table" aria-label="查询列表">
+                      <colgroup>
+                        <col className="db-queries-col-title" />
+                        <col className="db-queries-col-version" />
+                        <col className="db-queries-col-tables" />
+                        <col className="db-queries-col-tags" />
+                        <col className="db-queries-col-context" />
+                        <col className="db-queries-col-updated" />
+                        <col className="db-queries-col-actions" />
+                      </colgroup>
+                      <thead><tr>
+                        <th>标题</th>
+                        <th>版本</th>
+                        <th>关联表</th>
+                        <th>标签</th>
+                        <th>上下文</th>
+                        <th>更新时间</th>
+                        <th aria-label="操作" />
+                      </tr></thead>
+                      <tbody>
+                        {shown.map(row => {
+                          const tablesText = queryTablesText(row.features?.tables)
+                          const context = queryContextText(row, schema, dialectTag)
+                          return <tr key={row.id} className={selectedId === row.id ? 'is-active' : ''}
+                            tabIndex={0}
+                            onClick={() => setSelectedId(row.id)}
+                            onDoubleClick={() => onOpen(row.id)}
+                            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); onOpen(row.id) } }}
+                            onContextMenu={event => { event.preventDefault(); setMenu({ element: event.currentTarget, x: event.clientX, y: event.clientY, row }) }}>
+                            <td><span className="db-queries-title-cell" title={row.title}>{row.title || '未命名查询'}</span></td>
+                            <td><span className="db-queries-version">v{row.version}</span></td>
+                            <td><span className="db-queries-table-cell" title={tablesText || undefined}>{tablesText || '—'}</span></td>
+                            <td>{tagCell(row)}</td>
+                            <td><span className="db-queries-context-cell" title={context}>{context}</span></td>
+                            <td title={absoluteTime(row.updatedAt)}>{relativeTime(row.updatedAt)}</td>
+                            <td className="db-queries-actions-cell">
+                              <IconButton label={`${row.title || '未命名查询'} 更多操作`} title="更多" aria-haspopup="menu"
+                                onClick={event => { event.stopPropagation(); setMenu({ element: event.currentTarget, row }) }}><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>
+                            </td>
+                          </tr>
+                        })}
+                      </tbody>
+                    </table>
+                  </div>}
           </div>
-          {selected && <>
-            {narrow && <div className="db-queries-scrim" aria-hidden="true" onClick={() => setSelectedId(undefined)} />}
+          {(!narrow || selected) && <>
+            {narrow && selected && <div className="db-queries-scrim" aria-hidden="true" onClick={() => setSelectedId(undefined)} />}
             <aside className="db-queries-detail" aria-label="查询详情">
-              <div className="db-queries-detail-head">
+              <div className="db-queries-detail-head db-object-detail-head">
                 <span>查询详情</span>
-                <IconButton label="关闭详情" onClick={() => setSelectedId(undefined)}><X size={14} strokeWidth={1.8} aria-hidden="true" /></IconButton>
+                {selected && <IconButton label="关闭详情" onClick={() => setSelectedId(undefined)}><X size={14} strokeWidth={1.8} aria-hidden="true" /></IconButton>}
               </div>
-              <div className="db-queries-detail-body">
-                <div className="db-queries-detail-titleblock">
-                  <h2 className="db-queries-detail-title">{selected.title || '未命名查询'}</h2>
-                  <div className="db-queries-detail-flags">
-                    <span className="db-queries-version">v{selected.version}</span>
-                    {detailChip(selected)}
-                    <span className="db-queries-detail-updated" title={absoluteTime(selected.updatedAt)}>更新于 {relativeTime(selected.updatedAt)}</span>
+              {selected
+                ? <>
+                  <div className="db-queries-detail-body db-object-detail-body">
+                    <div className="db-queries-detail-titleblock db-object-detail-titleblock">
+                      <h2 className="db-queries-detail-title db-object-detail-title">{selected.title || '未命名查询'}</h2>
+                      <div className="db-queries-detail-flags db-object-detail-flags">
+                        <span className="db-queries-version">v{selected.version}</span>
+                        <span className="db-queries-tag">{dialectTag}</span>
+                      </div>
+                    </div>
+                    {selected.summary && <section className="db-queries-detail-section db-object-detail-section">
+                      <h3 className="db-object-detail-label">简介</h3>
+                      <p>{selected.summary}</p>
+                    </section>}
+                    <dl className="db-queries-detail-kv db-object-detail-kv">
+                      <div><dt>关联表</dt><dd>{queryTablesText(selected.features?.tables) || '—'}</dd></div>
+                      <div><dt>标签</dt><dd>{(selected.tags || []).length ? (selected.tags || []).map(tag => <span className="db-queries-tag" key={tag}>{tag}</span>) : '—'}</dd></div>
+                      <div><dt>上下文</dt><dd>{queryContextText(selected, schema, dialectTag)}</dd></div>
+                      <div><dt>最近更新</dt><dd>{absoluteTime(selected.updatedAt)}</dd></div>
+                    </dl>
+                    <section className="db-queries-detail-section db-object-detail-section">
+                      <div className="db-queries-detail-sql-head">
+                        <h3 className="db-object-detail-label">SQL 预览</h3>
+                        <IconButton label="复制 SQL" onClick={() => void copySql(selected)}><Copy size={13} strokeWidth={1.7} aria-hidden="true" /></IconButton>
+                      </div>
+                      {preview?.id === selected.id
+                        ? preview.error
+                          ? <p className="db-queries-detail-sql-note db-error">{preview.error}</p>
+                          : preview.loading
+                            ? <p className="db-queries-detail-sql-note">读取中…</p>
+                            : <pre className="db-queries-detail-code">{sqlPreviewLines(preview.sql).join('\n')}</pre>
+                        : <p className="db-queries-detail-sql-note">读取中…</p>}
+                    </section>
                   </div>
-                </div>
-                <section className="db-queries-detail-section">
-                  <h3>简介</h3>
-                  <p className={selected.summary ? undefined : 'is-empty'}>{selected.summary || '暂无简介'}</p>
-                </section>
-                <dl className="db-queries-detail-kv">
-                  <div><dt>归属</dt><dd>{selected.schema ? `${selected.schema} · ${dialectTag}` : '未归属'}</dd></div>
-                  <div><dt>涉及表</dt><dd>{queryTablesText(selected.features?.tables) || '—'}</dd></div>
-                  <div><dt>标签</dt><dd>{(selected.tags || []).length ? (selected.tags || []).map(tag => <span className="db-queries-tag" key={tag}>{tag}</span>) : '—'}</dd></div>
-                  <div><dt>更新时间</dt><dd>{absoluteTime(selected.updatedAt)}</dd></div>
-                </dl>
-                <section className="db-queries-detail-section">
-                  <div className="db-queries-detail-sql-head">
-                    <h3>SQL 预览</h3>
-                    <IconButton label="复制 SQL" onClick={() => void copySql(selected)}><Copy size={13} strokeWidth={1.7} aria-hidden="true" /></IconButton>
+                  <div className="db-queries-detail-foot db-object-detail-foot">
+                    <button type="button" className="db-primary db-queries-detail-open db-object-detail-open" onClick={() => onOpen(selected.id)}><PenLine size={13} strokeWidth={1.7} aria-hidden="true" />打开查询</button>
+                    <IconButton label="复制 SQL" title="复制 SQL" onClick={() => void copySql(selected)}><Copy size={14} strokeWidth={1.7} aria-hidden="true" /></IconButton>
+                    <IconButton label={`${selected.title || '未命名查询'} 更多操作`} title="更多" aria-haspopup="menu"
+                      onClick={event => setMenu({ element: event.currentTarget, row: selected })}><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>
                   </div>
-                  {preview?.id === selected.id
-                    ? preview.error
-                      ? <p className="db-queries-detail-sql-note db-error">{preview.error}</p>
-                      : preview.loading
-                        ? <p className="db-queries-detail-sql-note">读取中…</p>
-                        : <pre className="db-queries-detail-code">{sqlPreviewLines(preview.sql).join('\n')}</pre>
-                    : <p className="db-queries-detail-sql-note">读取中…</p>}
-                </section>
-              </div>
-              <div className="db-queries-detail-foot">
-                <button type="button" className="db-primary db-queries-detail-open" onClick={() => onOpen(selected.id)}><PenLine size={13} strokeWidth={1.7} aria-hidden="true" />打开查询</button>
-                <button type="button" className="db-btn db-queries-detail-insert" onClick={() => onInsert(selected)}><Terminal size={13} strokeWidth={1.7} aria-hidden="true" />插入 SQL</button>
-                <IconButton label={`${selected.title || '未命名查询'} 更多操作`} aria-haspopup="menu"
-                  onClick={event => setMenu({ element: event.currentTarget, row: selected })}><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden="true" /></IconButton>
-              </div>
+                </>
+                : <div className="db-queries-detail-body db-object-detail-body is-empty">
+                  <EmptyState>选择一条查询查看详情。</EmptyState>
+                </div>}
             </aside>
           </>}
         </div>

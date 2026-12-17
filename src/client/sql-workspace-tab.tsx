@@ -17,6 +17,7 @@ import { NoticeToast } from './workspace/parts/feedback/notice-toast.tsx'
 import { QueryResultGrid } from './query-result-grid.tsx'
 import { useOracleResultRefs } from './oracle-value-panel.tsx'
 import { useWorkspaceStructure } from './workspace-structure-context.tsx'
+import { structureScopeKey, targetMatchesScope } from './workspace-structure-scope.ts'
 import { resultFoot, RESULT_FOOT_CLASS, RESULT_FOOT_KEEP } from './sql-result-foot.tsx'
 import { ConfirmWriteDialog } from './confirm-write-dialog.tsx'
 import { useWorkbenchConfirm } from './workspace/parts/overlay/confirm.tsx'
@@ -54,7 +55,7 @@ function SqlWorkspaceTabContents({
   const tabRef = useRef<HTMLDivElement>(null)
   // 表结构选中态交给工作区右栏 dock：SQL 工具栏下拉、编辑器右键与右侧表结构面板共用同一目标。
   const structure = useWorkspaceStructure(tabId)
-  const pickedTable = structure.target && structure.target.schema === schema ? structure.target.table : ''
+  const pickedTable = targetMatchesScope(structure.target, connection.id, schema) ? structure.target.table : ''
   const writable = canManualWrite(connection.environment)
   const [changed, setChanged] = useState<Record<string, Record<string, string | null>>>({})
   const [draftRows, setDraftRows] = useState<{ id: string; values: Record<string, string | null> }[]>([])
@@ -122,12 +123,12 @@ function SqlWorkspaceTabContents({
   const singleSelect = steps.length === 1 && steps[0]?.status === 'ok' && steps[0]?.kind === 'select'
   useEffect(() => { onSqlRef.current(sql) }, [sql])
   const pickTable = (name: string) => {
-    structure.pick(name ? { schema, table: name } : null, schema)
+    structure.pick(name ? { connectionId: connection.id, schema, table: name } : null, structureScopeKey(connection.id, schema))
   }
-  // SQL 编辑器右键表名 →「显示表格」：与表结构下拉走同一份表结构目标。
+  // SQL 编辑器右键表名 →「显示表格」：与表结构下拉走同一份表结构目标，归属连接固定为当前页签连接。
   const showTable = (target: { schema: string; table: string }) => {
     if (target.schema !== schema) onSchemaChange(target.schema)
-    structure.pick(target, target.schema)
+    structure.pick({ connectionId: connection.id, schema: target.schema, table: target.table }, structureScopeKey(connection.id, target.schema))
   }
   const detectEditable = (text: string, result: Result, target = schema, snapshot = snapshotRef.current) => checkEditable(text, result, target, snapshot)
   const runSql = async (text: string, signal: AbortSignal, target = schema, page?: number) => {
@@ -637,7 +638,7 @@ function SqlWorkspaceTabContents({
           {/* 操作回执（如「结果已删除」「请先选择原执行目标」）压成一行提示：完整逐条信息已在下方回执行里。 */}
           {message && <p className="db-sql-step-notice" role="status">{message}</p>}
           <SqlReceipts localSteps={steps} actions={(step, index) => step.status === 'failed' && !busy ? <div className="db-sql-step-actions">
-            <button type="button" onClick={() => retryOne(index)}>仅重试此条</button>
+            <button type="button" className="is-danger" onClick={() => retryOne(index)}>仅重试此条</button>
             {index < steps.length - 1 && <button type="button" onClick={() => continueFrom(index)}>从此条继续</button>}
           </div> : undefined} />
         </> : <pre className="db-cell-detail">{message}</pre>}

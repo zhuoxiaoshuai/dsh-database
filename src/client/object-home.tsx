@@ -2,21 +2,24 @@ import { ResourceReadState } from './workspace/parts/feedback/resource-read-stat
 import { memo, useCallback, useEffect } from 'react'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
 import {SearchField} from './workspace/parts/controls/search-field.tsx'
+import {IconButton} from './workspace/parts/controls/button.tsx'
 import {EmptyState} from './workspace/parts/feedback/empty-state.tsx'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Plus, RefreshCw, Share2 } from 'lucide-react'
 import { catalogObjectKind } from '../shared/workbench.ts'
 import { matchSearchFields } from '../shared/search-match.mjs'
 import { canManualWrite } from '../shared/workbench.ts'
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import type { Connection, WorkspaceBridge } from '../shared/workbench.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
-import { TableStructurePane } from './table-structure-pane.tsx'
 import type { TreeFocus } from './tree-focus.ts'
 import { useColumnResize, COLUMN_RESIZE_MAX_WIDTH } from './workspace/parts/hooks/use-column-resize.ts'
 import { usePanelSize } from './workspace/parts/hooks/use-panel-size.ts'
 import { formatBytesText } from './table-structure.tsx'
 import { DetailAiHint, ObjectDetailResizer, ObjectDetailSurface, formatDate, statText, useObjectDetailState } from './object-detail-pane.tsx'
-import { ObjectListShell, type ObjectListShellTab } from './workspace/parts/layout/object-list-shell.tsx'
+import { ObjectSelectionDetail } from './object-selection-detail.tsx'
+import { resolveObjectTarget } from './workspace-structure-scope.ts'
+import { ObjectListShell } from './workspace/parts/layout/object-list-shell.tsx'
 import { DialogFrame } from './workspace/parts/overlay/dialog-frame.tsx'
 import { ErDiagram } from './er-diagram.tsx'
 import { ER_UNSUPPORTED_MESSAGE, supportsErDiagram } from './er/er-model.ts'
@@ -47,10 +50,10 @@ function initialColumnWidths(): Record<ObjectColumnId, number> {
 const OBJECT_VIRTUAL_THRESHOLD = 120
 const OBJECT_VIRTUAL_OVERSCAN = 10
 const OBJECT_VIRTUAL_INITIAL = 60
-const OBJECT_ROW_HEIGHT_FALLBACK = 23
+const OBJECT_ROW_HEIGHT_FALLBACK = 30
 
 function ObjectHomeContents({
-  schema, folder, objects, busy, historical, highlight, connection, bridge, cache, treeFocus, onHighlight, onOpen, onCreateTable, tabs, activeTab, onTab,
+  schema, folder, objects, busy, historical, highlight, connection, bridge, cache, treeFocus, onHighlight, onOpen, onCreateTable,
 }: {
   schema: string
   folder: ObjectKind
@@ -66,18 +69,14 @@ function ObjectHomeContents({
   onOpen(name: string, kind: ObjectKind): void
   /** 仅表列表出现；权限与方言门禁由列表自己判断，调用方只负责打开建表表单。 */
   onCreateTable?(): void
-  /** 类型筛选（表/视图/查询）由对象页签统一提供，列表只负责渲染与回调。 */
-  tabs?: readonly ObjectListShellTab[]
-  activeTab?: string
-  onTab?(id: string): void
 }) {
   const [query, setQuery] = useState('')
   const [erOpen, setErOpen] = useState(false)
   const [columnWidths, setColumnWidths] = useState<Record<ObjectColumnId, number>>(initialColumnWidths)
   const splitRef = useRef<HTMLDivElement>(null)
   const { width } = usePanelSize(splitRef)
-  // 右栏宽度 / 段 / 收起 / 抽屉与工作区 dock 共用同一份状态机（264 / 40 / 280 与 ≤1024 断点都在共享层）。
-  const detail = useObjectDetailState({ defaultCollapsed: false, containerWidth: width })
+  // 右栏宽度 / 段 / 收起 / 抽屉与工作区 dock 共用同一份状态机；对象列表详情默认 340，窄屏退化为抽屉。
+  const detail = useObjectDetailState({ defaultCollapsed: false, containerWidth: width, defaultWidth: 340 })
   const canCreateTable = folder === 'table' && !!onCreateTable && !!schema && connection.live
     && canManualWrite(connection.environment) && !!bridge.maintenance
     && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false
@@ -97,9 +96,8 @@ function ObjectHomeContents({
   const collectedAt = objects[0]?.collectedAt
   const refreshing = status?.status === 'loading' || !!status?.refreshing
   const selected = rows.find(item => String(item.name) === highlight)
-  const focused = treeFocus && (treeFocus.kind === 'table' || treeFocus.kind === 'column' || treeFocus.kind === 'index')
-    ? { schema: treeFocus.schema, table: treeFocus.table }
-    : selected ? { schema, table: String(selected.name) } : undefined
+  const focused = resolveObjectTarget({ connectionId: connection.id, schema, treeFocus, objects: rows as unknown as Record<string, unknown>[], highlight })
+  const focusedRecord = focused ? objects.find(item => String(item.name) === focused.table) : selected
   // 表宽固定为各列宽度之和：否则 fixed 布局会把面板富余宽度按比例摊给所有列，拖拽位移被放大。
   const tableWidth = OBJECT_COLUMNS.reduce((sum, column) => sum + columnWidths[column.id], 0)
   const tableRef = useRef<HTMLTableElement>(null)
@@ -186,25 +184,20 @@ function ObjectHomeContents({
   const erUnavailable = !supportsErDiagram(connection.dialect)
     ? ER_UNSUPPORTED_MESSAGE
     : !connection.live ? '连接已断开' : !schema ? '请先选择数据库' : undefined
+  const refreshTitle = collectedAt != null ? `刷新（数据库目录统计 · 采集于 ${formatDate(collectedAt)}）` : '刷新'
   return <div className={`db-object-home${compact ? ' is-object-compact is-detail-compact' : ''}${detail.open ? ' is-detail-open' : ''}`}>
     <ObjectListShell
+      twoRow
       title={folder === 'view' ? '视图' : '表'}
       summary={schema}
       count={rows.length}
-      trailing={collectedAt != null ? <span className="db-meta-tail" title={`数据库目录统计 · 采集于 ${formatDate(collectedAt)}`}>库端统计 · {formatDate(collectedAt)}</span> : undefined}
-      tabs={tabs}
-      activeTab={activeTab}
-      onTab={onTab}
-      tools={<>
-        <SearchField label="搜索对象" value={query} onChange={setQuery} clearLabel="清空对象搜索"/>
-        {compact&&<button ref={detail.triggerRef} type="button" className="db-text-button" aria-label="打开对象详情" aria-expanded={detail.open} onClick={()=>detail.setOpen(true)}>详情</button>}
-      </>}
-      actions={[
-        ...(canCreateTable ? [{id:'create',label:'新建表',disabled:!connection.live||!schema,onClick:()=>onCreateTable?.()}] : []),
-        {id:'open',label:folder==='view'?'打开视图':'打开表',priority:'primary',disabled:!selected||historical||!connection.live,onClick:()=>selected&&onOpen(String(selected.name),folder)},
-        {id:'er',label:'关系图',disabled:!!erUnavailable,disabledReason:erUnavailable,onClick:()=>setErOpen(true)},
-        {id:'refresh',label:'刷新',disabled:busy||refreshing||!connection.live||!schema,onClick:()=>void cache.loadTables(connection,schema,{refresh:true}).catch(()=>{})},
-      ]}>
+      primaryAction={canCreateTable ? { id: 'create', label: '新建表', priority: 'primary', icon: <Plus size={14} strokeWidth={1.8} aria-hidden="true"/>, disabled: !connection.live || !schema, onClick: () => onCreateTable?.() } : undefined}
+      tools={<SearchField label="搜索对象" value={query} onChange={setQuery} placeholder={folder === 'view' ? '搜索视图名或注释' : '搜索表名或注释'} clearLabel="清空对象搜索"/>}
+      headerActions={<>
+        {compact && <button ref={detail.triggerRef} type="button" className="db-text-button" aria-label="打开对象详情" aria-expanded={detail.open} onClick={() => detail.setOpen(true)}>详情</button>}
+        {folder !== 'view' && <IconButton label="关系图" title={erUnavailable || '关系图'} disabled={!!erUnavailable} onClick={() => setErOpen(true)}><Share2 size={15} strokeWidth={1.7} aria-hidden="true"/></IconButton>}
+        <IconButton label={refreshTitle} title={refreshTitle} disabled={busy || refreshing || !connection.live || !schema} onClick={() => void cache.loadTables(connection, schema, { refresh: true }).catch(() => {})}><RefreshCw size={15} strokeWidth={1.7} className={busy || refreshing ? 'db-spin' : undefined} aria-hidden="true"/></IconButton>
+      </>}>
     {historical && <p className="db-muted db-info-note">显示上次目录</p>}
     <ResourceReadState busy={busy || refreshing} error={status?.status === 'error' ? status.error : undefined} hasContent={!!objects.length}/>
     <div className="db-object-home-split" ref={splitRef}>
@@ -252,10 +245,10 @@ function ObjectHomeContents({
       </div>
       </div>
       {!detail.collapsed && <ObjectDetailResizer onPointerDown={detail.startResize}/>}
-      <ObjectDetailSurface state={detail} label="右栏" topTabs renderTab={tab => tab === 'structure'
+      <ObjectDetailSurface state={detail} label="右栏" renderTab={tab => tab === 'structure'
         ? focused
-          ? <TableStructurePane key={`${focused.schema}.${focused.table}`} embedded cache={cache} connection={connection} schema={focused.schema} table={focused.table} onClose={() => detail.hidePanel()}/>
-          : <div className="db-detail-empty"><EmptyState>在列表中选择一张表查看字段与建表语句。</EmptyState></div>
+          ? <ObjectSelectionDetail key={`${focused.schema}.${focused.table}`} connection={connection} schema={focused.schema} table={focused.table} kind={folder === 'view' ? 'view' : 'table'} object={focusedRecord as Record<string, unknown> | undefined} cache={cache} historical={historical} onOpen={onOpen} onClose={() => detail.hidePanel()}/>
+          : <div className="db-detail-empty"><EmptyState>选择一张{folder === 'view' ? '视图' : '表'}查看详情。</EmptyState></div>
         : <DetailAiHint/>}/>
     </div>
     </ObjectListShell>

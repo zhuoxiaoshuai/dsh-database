@@ -35,12 +35,6 @@ export type SqlBrowsingCatalogs = {
   sqlSchemaNames: string[]
 }
 
-const OBJECT_CATEGORY_TABS = [
-  { id: 'tables', label: '表' },
-  { id: 'views', label: '视图' },
-  { id: 'queries', label: '查询' },
-] as const
-
 type KbDialog =
   | { kind: 'similar'; entryId: string; hits: SimilarHit[]; initiator?: string; connectionId: string; schema: string }
   | { kind: 'merge'; targetId: string; sourceId?: string; initiator?: string; connectionId: string; schema: string }
@@ -345,12 +339,11 @@ export function SqlObjectListTab({ connection, host, cache, catalogs, catalog, n
     patchList({ category: kind === 'view' ? 'views' : 'tables', schema, name })
     if (schema) setTreeFocus({ kind: 'table', schema, table: name, objectKind: kind })
   }
-  const selectCategory = (id: string) => patchList({ category: id as ObjectListCategory, schema })
   const { objects, displayedTables, tableSnapshot } = catalogs
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
     {category === 'queries'
-      ? <QueriesPage bridge={host} connection={connection} active={active} schema={schema} onOpen={id => void tools.openKnowledgeTab(connection.id, id, schema)} onNew={() => createSqlTab(connection.id, { schema })} onSimilar={row => void tools.openSimilarForEntry(connection.id, row.id, schema)} onArchive={row => tools.requestArchive(row, { connectionId: connection.id, schema })} onInsert={row => void tools.insertKnowledge(connection.id, schema, row.id)} tabs={OBJECT_CATEGORY_TABS} activeTab="queries" onTab={selectCategory} />
-      : <ObjectHome schema={schema} folder={category === 'views' ? 'view' : 'table'} objects={objects as never} historical={!tableSnapshot && !!displayedTables} busy={treeBusy} highlight={highlight} connection={connection} bridge={host} cache={cache} treeFocus={treeFocus} onHighlight={pickHighlight} onCreateTable={canStructure ? () => tools.openStructure(connection.id, schema) : undefined} onOpen={(name, kind) => { if (connection.live && tableSnapshot) openObjectTab(connection.id, schema, name, kind) }} tabs={OBJECT_CATEGORY_TABS} activeTab={category} onTab={selectCategory} />}
+      ? <QueriesPage bridge={host} connection={connection} active={active} schema={schema} onOpen={id => void tools.openKnowledgeTab(connection.id, id, schema)} onNew={() => createSqlTab(connection.id, { schema })} onSimilar={row => void tools.openSimilarForEntry(connection.id, row.id, schema)} onArchive={row => tools.requestArchive(row, { connectionId: connection.id, schema })} onInsert={row => void tools.insertKnowledge(connection.id, schema, row.id)} />
+      : <ObjectHome schema={schema} folder={category === 'views' ? 'view' : 'table'} objects={objects as never} historical={!tableSnapshot && !!displayedTables} busy={treeBusy} highlight={highlight} connection={connection} bridge={host} cache={cache} treeFocus={treeFocus} onHighlight={pickHighlight} onCreateTable={canStructure ? () => tools.openStructure(connection.id, schema) : undefined} onOpen={(name, kind) => { if (connection.live && tableSnapshot) openObjectTab(connection.id, schema, name, kind) }} />}
   </div>
 }
 
@@ -401,7 +394,7 @@ export function SqlQueryTab({ tab, connection, host, cache, schema, schemas, nav
     onConnect={onConnect} />
 }
 
-export function SqlAiTab({ tab, connection, host, cache, schema, schemas, active, tools, createSqlTab }: {
+export function SqlAiTab({ tab, connection, host, cache, schema, schemas, active, tools, createSqlTab, onSchemaChange }: {
   tab: NavigationItem
   connection: Connection
   host: ConnectionWorkspaceBridge
@@ -411,6 +404,7 @@ export function SqlAiTab({ tab, connection, host, cache, schema, schemas, active
   active: boolean
   tools: SqlWorkbenchTools
   createSqlTab: (connectionId: string, input: { schema?: string; sql?: string }) => void
+  onSchemaChange?: (schema: string) => void
 }) {
   const collab = useExecutionDocument(host, connection)
   const collabQuery: SharedQuery = { sql: collab.text, schema: collab.document.context.schema || '', revision: collab.document.revision, controller: collab.document.controller, controllerReason: collab.document.controllerReason }
@@ -424,11 +418,16 @@ export function SqlAiTab({ tab, connection, host, cache, schema, schemas, active
       void cache.loadTables(connection, qs).catch(() => {})
     }
   }, [active, collabQuery.schema, connection.id, cache])
+  // AI 文档当前库与页签目标库保持同步，右栏作用域按页签自己的库匹配。
+  useEffect(() => {
+    const next = collabQuery.schema?.trim()
+    if (next) onSchemaChange?.(next)
+  }, [collabQuery.schema])
   return <>
     {tab && <AiActivityBanner items={queryBus.items} onOpen={() => undefined} />}
-    <AiExecutions hidden={!active} bridge={host} connection={connection} schema={schema} schemas={schemas} cache={cache} documentController={collab} templateReloadKey={tools.templateEpoch}
+    <AiExecutions hidden={!active} bridge={host} connection={connection} schema={schema} schemas={schemas} cache={cache} documentController={collab} templateReloadKey={tools.templateEpoch} structureTabId={tab.id}
       onOpenTemplates={id => { if (!id) return; tools.refreshAfterWrite(connection.id); void tools.openKnowledgeTab(connection.id, id, schema) }}
-      onRestoreSchema={restoreSchema} items={queryBus.items} stale={queryBus.stale} display={queryBus.display}
+      onRestoreSchema={name => { restoreSchema(name); if (name) onSchemaChange?.(name) }} items={queryBus.items} stale={queryBus.stale} display={queryBus.display}
       onRun={async text => { const reply = await collab.run(text); queryBus.accept(reply); return reply }}
       error={queryBus.error}
       onVerifyOriginal={record => { if (record.schema) restoreSchema(record.schema); createSqlTab(connection.id, { schema: record.schema || schema }) }}

@@ -286,7 +286,7 @@ function SubscribedAiQueryFrame({ bridge, connection, children, subject }: { bri
 }
 
 export function AiExecutions({
-  bridge, connection, schema, schemas, cache, documentController, stale, focusId, onFocus, onWriteSql, onVerifyOriginal, items, display, onRun, hidden, onRestoreSchema, onOpenTemplates, templateReloadKey, error,
+  bridge, connection, schema, schemas, cache, documentController, stale, focusId, onFocus, onWriteSql, onVerifyOriginal, items, display, onRun, hidden, onRestoreSchema, onOpenTemplates, templateReloadKey, error, structureTabId,
 }: {
   bridge: WorkspaceBridge
   connection?: Connection
@@ -294,6 +294,7 @@ export function AiExecutions({
   schemas?: string[]
   cache?: SchemaCache
   documentController?: ExecutionDocumentController
+  structureTabId?: string
   focusId?: string
   onFocus?(id?: string): void
   onWriteSql?(sql: string, schema?: string): void
@@ -321,7 +322,7 @@ export function AiExecutions({
   const active = activeExecution(items || [], connection?.id)
   const canRunCollab = connection?.live && cache && documentController
   const center = canRunCollab ? (
-    <AiCollabRoot key={`${connection.id}:${connection.generation || ''}`} bridge={bridge} connection={connection} schema={schema || ''} cache={cache} documentController={documentController} schemas={schemas} onSchemaChange={onRestoreSchema} templateReloadKey={templateReloadKey} stale={stale} display={display} onRun={onRun} activeExecutionId={active?.executionId} active={!hidden}>
+    <AiCollabRoot key={`${connection.id}:${connection.generation || ''}`} bridge={bridge} connection={connection} schema={schema || ''} cache={cache} documentController={documentController} schemas={schemas} onSchemaChange={onRestoreSchema} templateReloadKey={templateReloadKey} stale={stale} display={display} onRun={onRun} activeExecutionId={active?.executionId} active={!hidden} structureTabId={structureTabId}>
       <div className="db-ai-split">
         {stepChain}
         <div className="db-ai-editor-pane"><AiCollabEditorPane onSave={() => setSaveOpen(true)} /></div>

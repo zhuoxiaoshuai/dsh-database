@@ -7,6 +7,7 @@ import { SqlRunWorkspace } from './sql-run-workspace.tsx'
 import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
 import { SqlPickersSlot } from './sql-pickers-slot.tsx'
 import { useWorkspaceStructure } from './workspace-structure-context.tsx'
+import { structureScopeKey, targetMatchesScope } from './workspace-structure-scope.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import type { Connection, Result, SharedQuery, WorkspaceBridge } from '../shared/workbench.ts'
 import type { ExecutionDocumentController } from './workspace/source/use-execution-document.ts'
@@ -29,6 +30,8 @@ type AiCollabProps = {
   onRun(text: string): Promise<unknown>
   activeExecutionId?: string
   active?: boolean
+  /** 所属 AI 页签 id：表结构目标按页签隔离，不依赖全局 activeId。 */
+  structureTabId?: string
 }
 
 type AiCollabContextValue = AiCollabProps & {
@@ -112,12 +115,12 @@ export function AiCollabRoot({ children, ...props }: AiCollabProps & { children:
 export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.ReactElement {
   const {
     bridge, connection, schema, schemas, cache, query, controller, busy, message, messageError, result, display,
-    execute, explain, returnAi, takeOver, onChange, formatCurrentQuery, setSelection, abortRun, changeSchema, retrySave, documentController, stale,
+    execute, explain, returnAi, takeOver, onChange, formatCurrentQuery, setSelection, abortRun, changeSchema, retrySave, documentController, stale, structureTabId,
   } = useAiCollabContext()
   const activeSchema = query.schema || schema
   const [resultOpen, setResultOpen] = useState(true)
-  const structure = useWorkspaceStructure()
-  const pickedTable = structure.target && structure.target.schema === activeSchema ? structure.target.table : ''
+  const structure = useWorkspaceStructure(structureTabId)
+  const pickedTable = targetMatchesScope(structure.target, connection.id, activeSchema) ? structure.target.table : ''
   const [resultTab, setResultTab] = useState('0')
   const [pane, setPane] = useState<QueryResultPane>('result')
   const batch = result?.batch && result.batch.length > 1 ? result.batch : undefined
@@ -140,7 +143,7 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
     onSelectionChange={setSelection}
     onShowTable={target => {
       if (target.schema !== activeSchema) changeSchema(target.schema)
-      structure.pick(target, target.schema)
+      structure.pick({ connectionId: connection.id, schema: target.schema, table: target.table }, structureScopeKey(connection.id, target.schema))
     }}
     onRun={text => void wrapRun(text)}
     onExplain={text => void wrapExplain(text)}
@@ -164,7 +167,7 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       cache={cache}
       onSchemaChange={changeSchema}
       picked={pickedTable}
-      onPickTable={name => { structure.pick(name ? { schema: activeSchema, table: name } : null, activeSchema) }}
+      onPickTable={name => { structure.pick(name ? { connectionId: connection.id, schema: activeSchema, table: name } : null, structureScopeKey(connection.id, activeSchema)) }}
     /> : undefined}
     ai={{
       controller, pending: documentController.controlling, saveState: documentController.saveState,

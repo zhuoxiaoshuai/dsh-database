@@ -508,11 +508,6 @@ export function ObjectWorkspace({
         <button className={sub === 'columns' ? 'is-active' : ''} onClick={() => onSub('columns')}>字段</button>
         {!viewOnly && <button className={sub === 'indexes' ? 'is-active' : ''} onClick={() => onSub('indexes')}>索引</button>}
       </div>
-      {!!(detail?.columns?.length || indexes.length) && <span className="db-object-subnav-count">
-        {detail?.columns?.length ? `${detail.columns.length} 字段` : ''}
-        {!!detail?.columns?.length && !!indexes.length && ' · '}
-        {indexes.length ? `${indexes.length} 索引` : ''}
-      </span>}
     </div>
     {error && sub !== 'data' && <ResourceError message={error}/>}
     {hint && sub !== 'data' && <p className="db-info-note" role="status">{hint}</p>}
@@ -542,7 +537,8 @@ export function ObjectWorkspace({
             第 <b>{applied.page}</b> 页 · {result?.rows.length || 0} 行{result ? ` · ${result.elapsedMs} ms` : ''}
             {dirty && <span className="db-object-dirty">未保存 {Object.keys(changed).length + draftRows.length + (editingDirty ? 1 : 0)} 处</span>}
             {hint && <span className="db-object-hint" role="status" title={hint}>{hint}</span>}
-            {writable && !maintenanceReason && capability?.canUpdate && <span className="db-object-hint">双击单元格可编辑</span>}
+            {writable && capabilityBusy && <span className="db-object-hint" role="status">正在检查维护能力…</span>}
+            {writable && !capabilityBusy && maintenanceReason && <span className="db-object-hint"><span title={maintenanceReason}>不可维护<span className="db-maintenance-reason">：{maintenanceReason}</span></span></span>}
           </span>}
           footClassName="db-object-card-foot"
           secondaryHeader={(error && result) || (result && resultIdentity.current !== viewIdentity && !busy)
@@ -556,16 +552,13 @@ export function ObjectWorkspace({
               <button type="button" className="db-maintenance-small" disabled={busy || !connection.live || applied.page <= 1} onClick={() => turnPage(-1)}>上一页</button>
               <button type="button" className="db-maintenance-small" disabled={busy || !connection.live || !result || result.rows.length < DEFAULT_QUERY_PAGE_SIZE} onClick={() => turnPage(1)}>下一页</button>
             </span>
-            <span className="db-object-edits">
+            <span className="db-object-edits" aria-busy={busy || capabilityBusy || undefined}>
               {result && <ResultExportButtons result={result}/>}
-              {writable && (capabilityBusy
-                ? <span className="db-muted">正在检查维护能力…</span>
-                : maintenanceReason ? <span className="db-muted" title={maintenanceReason}>不可维护</span> : null)}
-              {writable && <button type="button" className="db-maintenance-small" title={capability?.insertReason} disabled={busy || !capability?.canInsert} onClick={() => void addRow()}>新增</button>}
-              {writable && canImportCsv && <button type="button" className="db-maintenance-small" title={`每批最多 ${csvBatchSize} 行，失败即停`} disabled={busy || saving} onClick={() => void openCsv()}>导入 CSV</button>}
-              {writable && <ResultRowDeleteButton variant="text" extraDisabled={busy || !capability?.canDelete} hint={capability?.deleteReason} />}
-              {writable && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={busy || !hasUnsaved()} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销'}</button>}
-              {writable && <button type="button" className="db-maintenance-small db-object-save" disabled={busy || saving || !hasUnsaved()} onClick={() => void save()}>保存</button>}
+              {writable && <button type="button" className="db-maintenance-small" title={capability?.insertReason} disabled={busy || capabilityBusy || !capability?.canInsert} onClick={() => void addRow()}>新增</button>}
+              {writable && canImportCsv && <button type="button" className="db-maintenance-small" title={`每批最多 ${csvBatchSize} 行，失败即停`} disabled={busy || capabilityBusy || saving} onClick={() => void openCsv()}>导入 CSV</button>}
+              {writable && <ResultRowDeleteButton variant="text" extraDisabled={busy || capabilityBusy || !capability?.canDelete} hint={capability?.deleteReason} />}
+              {writable && !unknownWrite && <button type="button" className="db-maintenance-small" disabled={busy || capabilityBusy || !hasUnsaved()} onClick={discardEdits}>{uncertainSave.current ? '丢弃旧草稿并刷新' : '撤销'}</button>}
+              {writable && <button type="button" className="db-maintenance-small db-object-save" disabled={busy || capabilityBusy || saving || !hasUnsaved()} onClick={() => void save()}>保存</button>}
             </span>
           </>}
           empty={<p className="db-object-empty">{busy ? '正在读取数据…' : error || '没有返回行。'}</p>}
@@ -642,8 +635,7 @@ export function ObjectWorkspace({
               <td>{String(column.comment ?? '')}</td>
             </tr>)}</tbody></table></div>
         </div>
-        <div className="db-object-panel-foot"><span>{detail?.columns?.length || 0} 字段</span></div>
-      </div>
+        </div>
     </div>}
     {sub === 'indexes' && <div className="db-meta-pane">
       <div className="db-object-panel">
@@ -664,8 +656,7 @@ export function ObjectWorkspace({
               <div className="db-grid-scroll"><table className="db-grid"><thead><tr><th>索引名</th><th>类型</th><th>是否唯一</th><th>字段</th></tr></thead>
               <tbody>{indexes.map(item => <tr key={item.name}><td>{item.name}</td><td>{item.type}</td><td>{item.unique}</td><td>{item.columns}</td></tr>)}</tbody></table></div></>}
         </div>
-        <div className="db-object-panel-foot"><span>{indexes.length} 索引</span></div>
-      </div>
+        </div>
     </div>}
     {csvOpen && canImportCsv && <CsvImportDialog
       bridge={bridge}

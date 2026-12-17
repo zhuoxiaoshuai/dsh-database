@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { queryStatusChip, queryTablesText, sqlPreviewLines, SQL_PREVIEW_MAX_LINES } from '../src/client/sql/query-list-view.ts'
+import { queryStatusChip, queryTablesText, queryContextText, sqlPreviewLines, SQL_PREVIEW_MAX_LINES } from '../src/client/sql/query-list-view.ts'
 
 test('query status chip hides normal rows and exposes non-normal states', () => {
   assert.deepEqual(queryStatusChip({ schema: 'demo' }), { label: '普通', tone: 'normal' })
@@ -13,6 +13,12 @@ test('query tables text joins table names for the meta line', () => {
   assert.equal(queryTablesText(undefined), '')
   assert.equal(queryTablesText([]), '')
   assert.equal(queryTablesText(['orders', 'users']), 'orders、users')
+})
+
+test('query context keeps the saved schema when present and falls back to the current schema', () => {
+  assert.equal(queryContextText({ schema: 'report' }, 'app', 'MySQL'), 'report · MySQL')
+  assert.equal(queryContextText({ schema: '' }, 'app', 'MySQL'), 'app · MySQL')
+  assert.equal(queryContextText({}, 'app', 'MySQL'), 'app · MySQL')
 })
 
 test('sql preview normalizes newlines and clips to the max line count', () => {

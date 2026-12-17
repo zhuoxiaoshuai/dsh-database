@@ -53,7 +53,7 @@ test('maintenance action buttons share the compact button class', () => {
   assert.doesNotMatch(objectPage, /ResourceActions label="更多维护操作"/)
   assert.match(objectPage, /className="db-maintenance-small" title=\{capability\?\.insertReason\}[\s\S]{0,200}>新增<\/button>/)
   // 删除按钮抽成 ResultRowDeleteButton（单行/多行共用一条路径），紧凑样式与文案在组件内部收口。
-  assert.match(objectPage, /<ResultRowDeleteButton variant="text" extraDisabled=\{busy \|\| !capability\?\.canDelete\}/)
+  assert.match(objectPage, /<ResultRowDeleteButton variant="text" extraDisabled=\{busy \|\| capabilityBusy \|\| !capability\?\.canDelete\}/)
   assert.match(deleteButton, /className="db-maintenance-small"/)
   assert.match(objectPage, /className="db-maintenance-small"[\s\S]{0,200}>保存<\/button>/)
   assert.match(objectPage, /className="db-maintenance-small"[^>]*>\{uncertainSave\.current \? '丢弃旧草稿并刷新' : '撤销修改'\}<\/button>/)
