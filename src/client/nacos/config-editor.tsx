@@ -13,6 +13,7 @@ import {StreamLanguage} from '@codemirror/language'
 import {workbenchHighlighting, workbenchEditorTheme} from '../workspace/parts/theme/editor-theme.ts'
 import {useEditorHost, hasUserTextChange} from '../workspace/parts/hooks/editor-host.ts'
 import {TextDiff, type TextDiffIssue} from '../workspace/parts/layout/text-diff.tsx'
+import {indentGuides} from '../workspace/parts/controls/indent-guides.ts'
 const properties = StreamLanguage.define({token(stream) {if (stream.sol() && stream.match(/\s*[#!].*/)) return 'comment'; if (stream.sol() && stream.match(/[^:=]+(?=[:=])/)) return 'propertyName'; stream.next(); return null}})
 function configLanguage(type:string) {
   switch(normalizeNacosConfigType(type)) {case 'json':return json();case 'yaml':return yaml();case 'xml':return xml();case 'html':return html();case 'properties':return properties;default:return []}
@@ -26,7 +27,7 @@ export const ConfigEditor = forwardRef<ConfigEditorHandle, {value: string; type:
   // 只读正文没有 contenteditable，默认也无法聚焦；补 tabindex=-1 让点正文能拿焦点，Ctrl+F 才收得到。
   const readonlyExtensions=()=>[EditorState.readOnly.of(!!props.readOnly),EditorView.editable.of(!props.readOnly),...(props.readOnly?[EditorView.contentAttributes.of({tabindex:'-1'})]:[])]
   // 只读正文（详情/历史上查看）只保留查找：替换入口会真的改写文档，必须随 readOnly 一起撤掉。
-  const {root,view} = useEditorHost(props,current => ({extensions:[search.current.of(editorSearchExtensions({replace:!props.readOnly})),lineNumbers(),...textEditorExtensions('Nacos 配置正文', undefined, undefined, '#'), workbenchHighlighting, workbenchEditorTheme,
+  const {root,view} = useEditorHost(props,current => ({extensions:[search.current.of(editorSearchExtensions({replace:!props.readOnly})),lineNumbers(),...textEditorExtensions('Nacos 配置正文', undefined, undefined, '#'), workbenchHighlighting, workbenchEditorTheme, indentGuides(),
     language.current.of(languageExtensions()),
     readOnly.current.of(readonlyExtensions()),
     EditorView.updateListener.of(update => {if (hasUserTextChange(update)) current.current.onChange(update.state.doc.toString())})]}))

@@ -2,17 +2,29 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { EditorState, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, highlightActiveLine, lineNumbers } from '@codemirror/view'
-import { MergeView } from '@codemirror/merge'
+import { MergeView, type Chunk } from '@codemirror/merge'
 import { workbenchEditorTheme, workbenchHighlighting } from '../theme/editor-theme.ts'
+import { indentGuides } from '../controls/indent-guides.ts'
 
 export type TextDiffIssue = { from: number; to: number; line: number; column: number; message: string }
 
 const noLanguage: Extension[] = []
 const noIssues: readonly TextDiffIssue[] = []
+const collapsedPhrases = { '$ unchanged lines': '$ 行未修改 · 点击展开' }
+const collapseUnchanged = { margin: 2, minSize: 3 }
 
 class TextDiffIssueWidget extends WidgetType {
   constructor(readonly message: string) { super() }
   toDOM() { const node = document.createElement('span'); node.className = 'db-config-issue-inline'; node.textContent = this.message; node.title = this.message; return node }
+}
+
+/** Scroll both merge editors to the same change; `select` also moves their cursors (keyboard/button navigation). */
+function revealChunk(view: MergeView, chunk: Chunk, select: boolean) {
+  for (const [editor, offset] of [[view.a, chunk.fromA], [view.b, chunk.fromB]] as const) {
+    const anchor = Math.min(offset, editor.state.doc.length)
+    const effects = EditorView.scrollIntoView(anchor, { y: 'center' })
+    editor.dispatch(select ? { selection: { anchor }, effects } : { effects })
+  }
 }
 
 /** Read-only before/after text. Callers supply language extensions; this view does not execute the text. */
@@ -37,11 +49,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
     if (!view?.chunks.length) return
     const index = position.current < 0 ? (direction > 0 ? 0 : view.chunks.length - 1) : (position.current + direction + view.chunks.length) % view.chunks.length
     position.current = index
-    const chunk = view.chunks[index]
-    for (const [editor, offset] of [[view.a, chunk.fromA], [view.b, chunk.fromB]] as const) {
-      const anchor = Math.min(offset, editor.state.doc.length)
-      editor.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
-    }
+    revealChunk(view, view.chunks[index], true)
     setNavigation({ index, total: view.chunks.length })
   }
   const locateIssue = (issue: TextDiffIssue) => {
@@ -54,7 +62,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
   }
   useEffect(() => {
     if (!root.current) return
-    const extensions = [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: '0' }), lineNumbers(), highlightActiveLine(), workbenchHighlighting, workbenchEditorTheme, ...language]
+    const extensions = [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.contentAttributes.of({ tabindex: '0' }), EditorState.phrases.of(collapsedPhrases), lineNumbers(), highlightActiveLine(), workbenchHighlighting, workbenchEditorTheme, indentGuides(), ...language]
     const diagnosticMarks = EditorView.decorations.compute([], state => {
       const ranges = []
       const lines = new Set<number>()
@@ -70,12 +78,16 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
       }
       return Decoration.set(ranges, true)
     })
-    const view = new MergeView({ parent: root.current, a: { doc: before, extensions }, b: { doc: after, extensions: [...extensions, diagnosticMarks] }, highlightChanges: true, diffConfig: { scanLimit: 10000, timeout: 100 } })
+    const view = new MergeView({ parent: root.current, a: { doc: before, extensions }, b: { doc: after, extensions: [...extensions, diagnosticMarks] }, highlightChanges: true, collapseUnchanged, diffConfig: { scanLimit: 10000, timeout: 100 } })
     merge.current = view
     position.current = -1
     setNavigation({ index: -1, total: view.chunks.length })
-    const frame = autoFocus ? requestAnimationFrame(() => root.current?.parentElement?.focus({ preventScroll: true })) : undefined
-    return () => { if (frame !== undefined) cancelAnimationFrame(frame); merge.current = undefined; view.destroy() }
+    // Unchanged ranges collapse above the first change, so the first change opens in view; scrolling also covers configs too short to collapse.
+    const frame = requestAnimationFrame(() => {
+      if (view.chunks.length) revealChunk(view, view.chunks[0], false)
+      if (autoFocus) root.current?.parentElement?.focus({ preventScroll: true })
+    })
+    return () => { cancelAnimationFrame(frame); merge.current = undefined; view.destroy() }
   }, [after, autoFocus, before, extensionKey, issues])
   return <section className={`db-config-diff-panel${navigation.index >= 0 ? ' is-navigated' : ''}`} tabIndex={0} aria-label="差异导航" onKeyDownCapture={event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return

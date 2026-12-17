@@ -54,9 +54,10 @@ try{
  assert.match(await editor.innerText(),/PORT: 80/);await page.keyboard.press('Escape');await editSearch.waitFor({state:'hidden'});
  // Every supported format uses the same syntax highlighting and preview; only valid drafts request a token.
  const format=page.getByRole('combobox',{name:'配置格式',exact:true});assert.equal(await format.locator('option').count(),6);
- const examples=[['yaml','port: 80','222\nkkk'],['json','{"port":80}','{"port":'],['properties','port=80','port=\\uBAD\\\n'],['xml','<root><port>80</port></root>','<root><port></root>'],['html','<ul><li>80<li>81</ul>','<p a="secret'],['text','plain text',null]];
+ const examples=[['yaml','server:\n  port: 80\n  tls:\n    enabled: true','222\nkkk'],['json','{"port":80}','{"port":'],['properties','port=80','port=\\uBAD\\\n'],['xml','<root><port>80</port></root>','<root><port></root>'],['html','<ul><li>80<li>81</ul>','<p a="secret'],['text','plain text',null]];
  for(const [kind,valid,invalid] of examples){
    await format.selectOption(kind);await editor.fill(valid);await page.getByRole('button',{name:'预览发布',exact:true}).click();await page.getByRole('dialog',{name:'确认配置变更'}).waitFor();assert.equal(await page.getByRole('button',{name:'确认发布',exact:true}).isEnabled(),true);
+   if(kind==='yaml'){await page.waitForFunction(()=>document.querySelectorAll('.db-nacos-editor .cm-line.db-indent-guide').length>=3);await page.waitForFunction(()=>document.querySelectorAll('.db-nacos-diff .cm-line.db-indent-guide').length>=1);const guide=await page.locator('.db-nacos-diff .cm-line.db-indent-guide').first().evaluate(el=>getComputedStyle(el,'::after').backgroundImage);assert.match(guide,/gradient/)}
    if(kind==='xml'||kind==='html'){assert.ok(await page.locator('.db-nacos-diff .cm-content span').count());await page.screenshot({path:resolve(out,kind+'-preview.png')})}
    if(kind==='text')await page.getByRole('dialog').getByText('纯文本不进行格式校验',{exact:true}).waitFor();
    await page.getByRole('button',{name:'取消',exact:true}).click();
@@ -84,11 +85,20 @@ try{
  await page.screenshot({path:resolve(out,'invalid-preview.png')});await page.evaluate(()=>window.fixture.setTheme('dark'));await page.waitForFunction(()=>document.querySelector('[data-db-scheme="dark"]'));await page.screenshot({path:resolve(out,'invalid-preview-dark.png')});await page.evaluate(()=>window.fixture.setTheme('light'));await page.waitForFunction(()=>document.querySelector('[data-db-scheme="light"]'));
  await page.setViewportSize({width:560,height:850});assert.equal(await page.getByRole('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);await page.screenshot({path:resolve(out,'invalid-preview-narrow.png')});await page.setViewportSize({width:1200,height:850});
  await page.getByRole('button',{name:'返回修改',exact:true}).click();assert.match(await editor.textContent(),/kkk/);
- // Three separated changes: keyboard and buttons navigate both sides, including a deleted final line.
+ // Three separated changes: unchanged ranges collapse, expand on click, first change is visible on open, keyboard and buttons navigate both sides, including a deleted final line.
  const previous=await page.evaluate(()=>({...window.fixture.data}));const original=Array.from({length:100},(_,i)=>'key'+i+': '+i).join('\n');
  await page.evaluate(content=>{window.fixture.data.content=content},original);
  const changed=original.split('\n');changed[1]='key1: 1001';changed[55]='key55: 5555';changed.pop();await editor.fill(changed.join('\n'));await page.getByRole('button',{name:'预览发布',exact:true}).click();
- const nav=page.getByRole('region',{name:'差异导航',exact:true});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='差异导航');await page.keyboard.press('ArrowDown');await nav.getByText('1 / 3 处变更',{exact:true}).waitFor();await page.keyboard.press('ArrowDown');await nav.getByText('2 / 3 处变更',{exact:true}).waitFor();
+ const nav=page.getByRole('region',{name:'差异导航',exact:true});await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='差异导航');
+ const collapsed=page.locator('.db-nacos-diff .cm-collapsedLines');
+ await page.waitForFunction(()=>document.querySelectorAll('.db-nacos-diff .cm-collapsedLines').length===4);
+ assert.match(await collapsed.first().textContent(),/行未修改.*点击展开/);
+ const diffBox=await page.locator('.db-nacos-diff').boundingBox(),firstChange=await page.locator('.db-nacos-diff .cm-changedLine').first().boundingBox();
+ assert.ok(diffBox&&firstChange&&firstChange.y>=diffBox.y&&firstChange.y<diffBox.y+diffBox.height,'first change is visible without scrolling');
+ await collapsed.first().click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.db-nacos-diff .cm-content')].every(node=>node.textContent.includes('key4: 4')));
+ assert.equal(await page.locator('.db-nacos-diff .cm-collapsedLines').count(),1);
+ await page.keyboard.press('ArrowDown');await nav.getByText('1 / 3 处变更',{exact:true}).waitFor();await page.keyboard.press('ArrowDown');await nav.getByText('2 / 3 处变更',{exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.db-nacos-diff').scrollTop>0);
  await page.getByRole('button',{name:'下一处变更',exact:true}).click();await nav.getByText('3 / 3 处变更',{exact:true}).waitFor();await page.keyboard.press('ArrowUp');await nav.getByText('2 / 3 处变更',{exact:true}).waitFor();await page.getByRole('button',{name:'上一处变更',exact:true}).click();await nav.getByText('1 / 3 处变更',{exact:true}).waitFor();
  await page.getByRole('button',{name:'取消',exact:true}).click();
