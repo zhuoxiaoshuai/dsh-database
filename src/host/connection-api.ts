@@ -42,6 +42,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       // 快照协商：新客户端带 compact=1 时省略 sharedQuery.sql；旧标签页不带仍拿全量。
       const compact = new URL(req.url ?? '/', 'http://x').searchParams.get('compact') === '1'
       send(200, { ...service.snapshot(!compact), storage: storage() })
+      service.scheduleCredentialWarm()
     } catch (error) {
       const message = error instanceof Error ? error.message : '工作区数据暂时不可用，请稍后重试。'
       // GET 只读取快照：能走到这里说明存储读失败或插件正在关闭，不是请求格式错误。

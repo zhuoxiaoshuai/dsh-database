@@ -116,7 +116,7 @@ test('published Oracle maintenance factory applies all required session settings
   const worker=new Worker(new URL('./fixtures/connection-driver-runner.mjs',import.meta.url),{execArgv:['--import',loader]}),statements=[]
   t.after(()=>worker.terminate())
   await new Promise((resolve,reject)=>{worker.on('message',message=>{if(message.fixtureEvent?.sql)statements.push(message.fixtureEvent.sql);if(message.done)resolve()});worker.once('error',reject)})
-  assert.equal(statements.length,3)
+  assert.equal(statements.length,1)
   for(const setting of ['NLS_DATE_FORMAT','NLS_NUMERIC_CHARACTERS','TIME_ZONE','ERROR_ON_OVERLAP_TIME'])assert.equal(statements.filter(sql=>sql.includes(setting)).length,1)
 })
 

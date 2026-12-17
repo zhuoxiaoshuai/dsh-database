@@ -104,6 +104,8 @@ export const sql = Object.freeze({
   quote: sqlserverQuote,
   bindPlaceholder: position => '@p' + position,
   limitClause: (limit, offset = 0) => `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
+  // T-SQL 的 OFFSET/FETCH 要求同一层查询带 ORDER BY，公共分页拼装据此在无排序时补占位。
+  pageClauseNeedsOrder: true,
   equality: (left, placeholder) => `${left} = ${placeholder}`,
   columnTypePattern: /^(?:BIGINT|INT|SMALLINT|TINYINT|BIT|DECIMAL(?:\(\d{1,2}(?:,\d{1,2})?\))?|NUMERIC(?:\(\d{1,2}(?:,\d{1,2})?\))?|MONEY|SMALLMONEY|FLOAT(?:\(\d{1,2}\))?|REAL|DATE|TIME(?:\(\d\))?|DATETIME|DATETIME2(?:\(\d\))?|DATETIMEOFFSET(?:\(\d\))?|SMALLDATETIME|CHAR(?:\(\d{1,4}\))?|VARCHAR(?:\(\d{1,4}\)|\(MAX\))?|NCHAR(?:\(\d{1,4}\))?|NVARCHAR(?:\(\d{1,4}\)|\(MAX\))?|TEXT|NTEXT|BINARY(?:\(\d{1,4}\))?|VARBINARY(?:\(\d{1,4}\)|\(MAX\))?|IMAGE|UNIQUEIDENTIFIER|XML|SQL_VARIANT|ROWVERSION|TIMESTAMP)$/i,
   identityClause: ' IDENTITY(1,1)',
@@ -133,9 +135,9 @@ WHERE s.name = @p1 AND o.name = @p2 AND o.is_ms_shipped = 0`,
   filterBind: (_column, value, placeholder) => ({ value, expression: placeholder }),
   columnCapabilities(column) {
     const type = String(column?.type || '')
-    if (BINARY_TYPE.test(type)) return { writable: false, comparable: false, binary: true, reason: '二进制字段只支持查看。' }
-    if (COMPLEX_TYPE.test(type)) return { writable: false, comparable: false, reason: '该字段类型暂不支持文本写入与比较。' }
-    return { writable: true, comparable: true }
+    if (BINARY_TYPE.test(type)) return { writable: false, comparable: false, sortable: false, binary: true, reason: '二进制字段只支持查看。' }
+    if (COMPLEX_TYPE.test(type)) return { writable: false, comparable: false, sortable: false, reason: '该字段类型暂不支持文本写入与比较。' }
+    return { writable: true, comparable: true, sortable: true }
   },
 })
 

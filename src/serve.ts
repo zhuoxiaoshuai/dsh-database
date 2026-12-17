@@ -64,7 +64,7 @@ export async function startStandalone(options: StandaloneOptions = {}): Promise<
   const workerUrl = options.workerUrl ?? defaultWorkerUrl()
   const assetsDir = options.assetsDir ?? defaultAssetsDir()
   const executions = new ExecutionStore(root)
-  const service = new ConnectionService({ sessionValid: () => true, storageDirectory: root, workerUrl, executions, warmOptions: { enabled: true } })
+  const service = new ConnectionService({ sessionValid: () => true, storageDirectory: root, workerUrl, executions, warmOptions: { enabled: true }, credentialWarmDelayMs: 1200 })
   const token = randomBytes(32).toString('hex')
   const server: Server = createServer(localWorkbenchHandler({
     endpoint: () => { const address = server.address(); const actualPort = address && typeof address !== 'string' ? address.port : port

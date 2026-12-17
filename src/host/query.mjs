@@ -302,10 +302,13 @@ const MANUAL_PAGE_SHAPE = /^\s*select\s+\*\s+from\s+(?:`[^`]+`|[A-Za-z_$][\w$]*)
 export function manualPageStatement(sql, page, dialect) {
   const trimmed = String(sql ?? '').trim().replace(/;\s*$/, '')
   if (!MANUAL_PAGE_SHAPE.test(trimmed)) return undefined
-  const limitClause = getSqlDialect(dialect)?.limitClause
+  const source = getSqlDialect(dialect)
+  const limitClause = source?.limitClause
   if (typeof limitClause !== 'function') return undefined
+  // 该形状不含任何子句，因此没有排序；SQL Server 等 OFFSET/FETCH 方言必须自带 ORDER BY。
+  const orderTail = source.pageClauseNeedsOrder === true ? ' ORDER BY (SELECT NULL)' : ''
   // 多取一行用于判断「还有下一页」，返回前再裁掉。
-  return `${trimmed} ${limitClause(DEFAULT_QUERY_PAGE_SIZE + 1, page * DEFAULT_QUERY_PAGE_SIZE)}`
+  return `${trimmed}${orderTail} ${limitClause(DEFAULT_QUERY_PAGE_SIZE + 1, page * DEFAULT_QUERY_PAGE_SIZE)}`
 }
 
 // Human SQL is sent to the driver verbatim. The database owns syntax and permissions.

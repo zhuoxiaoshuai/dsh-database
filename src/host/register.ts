@@ -381,7 +381,7 @@ export function registerDatabase(ctx: Context, workerUrl: URL, options?: Databas
   }
   // 执行记录改异步落盘：序列化留在调用线程，写盘排队执行，工具链路不再被同步 IO 切碎
   const executions = new ExecutionStore(undefined, 'async')
-  const service = new ConnectionService({ sessionValid: conversationOwnerId, workerUrl, executions, warmOptions: { enabled: true } })
+  const service = new ConnectionService({ sessionValid: conversationOwnerId, workerUrl, executions, warmOptions: { enabled: true }, credentialWarmDelayMs: 1200 })
   let stopApi: () => void = () => {}
   let stopRemoved = () => {}
   // 捕获每个工具的 disposer：注册中途失败回滚或插件释放时逐一卸载，避免悬空工具指向已释放服务。

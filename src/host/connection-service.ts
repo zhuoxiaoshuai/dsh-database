@@ -87,6 +87,8 @@ export class ConnectionService {
   #operations = this.connectionRuntime.operations
   #tests = new Map<Worker, { controller: AbortController; token: string }>()
   #closed = false
+  private readonly credentialWarmDelayMs?: number
+  #credentialWarmScheduled = false
   #connectSlots = new ConnectionScheduler(1, 6, 1, 4, HOST_TIMEOUTS.queue, undefined, true)
   #readSlots = new ConnectionScheduler(MAX_READONLY, MAX_GLOBAL_READONLY, MAX_AI_READONLY, MAX_GLOBAL_AI_READONLY, HOST_TIMEOUTS.queue, id => this.#maintaining.has(id), false, 'data')
   #catalogSlots = new ConnectionScheduler(1, MAX_LIVE, 1, 4, HOST_TIMEOUTS.queue, undefined, true, 'catalog')
@@ -259,10 +261,21 @@ export class ConnectionService {
       changed: (id, document) => this.#executions?.emitWorkbench(undefined, { type: 'EXECUTION_DOCUMENT_CHANGED', connectionId: id, generation: this.#entry(id)?.connection.generation, document }),
     })
     this.workerUrl = resolvedWorkerUrl
+    this.credentialWarmDelayMs = typeof options.credentialWarmDelayMs === 'number' && Number.isFinite(options.credentialWarmDelayMs) && options.credentialWarmDelayMs >= 0 ? options.credentialWarmDelayMs : undefined
   }
   list(): Connection[] { return this.workspace.list() }
   refs(): ConnectionRef[] { return this.workspace.refs() }
   snapshot(includeSharedQuery = true) { return this.workspace.snapshot(includeSharedQuery) }
+  /** 首屏快照返回后延迟预热已保存密码/CA：DPAPI 冷启动常要 1 秒以上，提前解掉就不挡首次双击连接。 */
+  scheduleCredentialWarm(): void {
+    if (this.credentialWarmDelayMs === undefined || this.#credentialWarmScheduled || this.#closed) return
+    this.#credentialWarmScheduled = true
+    const timer = setTimeout(() => {
+      if (this.#closed) return
+      try { void this.store.primeSecrets(this.ensure().values()).catch(() => {}) } catch { /* 工作区暂不可读时留给连接路径按需解密 */ }
+    }, this.credentialWarmDelayMs)
+    timer.unref?.()
+  }
   state(id: string) { return this.workspace.state(id) }
   connectionSettings(id:string) {
     if(this.#closed)throw new Error('插件已关闭。')
@@ -797,6 +810,9 @@ export class ConnectionService {
     // 握手回执会清空 input.password，先记下凭据来源，供后面判断是否复用原密文。
     const enteredPassword = !!input.password
     const enteredCa = !!input.caPem
+    const rememberPassword = !!input.rememberPassword
+    // 凭据没变就沿用原密文：重新加密一份相同内容既无意义，又要再起一次外部进程。
+    const reusePassword = !enteredPassword && !!originalSaved?.protectedPassword
     // 已保存密码只在用户没有重填密码时复用：改主机/库/账号都不再要求重输（规范：只有改密码才重输）。
     if (!secret && input.useSavedPassword && originalSaved?.protectedPassword) {
       await this.store.primeSecrets(this.ensure().values())
@@ -867,7 +883,7 @@ export class ConnectionService {
       worker.on('message',listener)
       controller.signal.addEventListener('abort',()=>worker.off('message',listener),{once:true})
       const payload = { ...input, password: secret, caPem }
-      const result = await this.#probe(worker, testOnly ? 'connectTest' : 'connect', replaceId, onSent => workerExchange<ConnectionTest & {databases:string[];resources?:import('../shared/worker-protocol.ts').ResourceState[];runtimeProtocol?:number;databaseKeyCounts?:Record<string,number>}>(worker,undefined,testOnly?HOST_TIMEOUTS.connectTest:HOST_TIMEOUTS.connect,controller.signal,finish=>({
+      const probePromise = this.#probe(worker, testOnly ? 'connectTest' : 'connect', replaceId, onSent => workerExchange<ConnectionTest & {databases:string[];resources?:import('../shared/worker-protocol.ts').ResourceState[];runtimeProtocol?:number;databaseKeyCounts?:Record<string,number>}>(worker,undefined,testOnly?HOST_TIMEOUTS.connectTest:HOST_TIMEOUTS.connect,controller.signal,finish=>({
         message:message=>{if(joinShared&&message.connectionId!==connectionToken)return;if(message.resource){return};if(message.ready||message.ok)finish(undefined,message.result);else if(message.error || message.ready===false || message.ok===false)finish(Object.assign(new Error(message.error || '连接已中断。'),{category:message.category || connectionFailure(message.error),databaseCode:message.databaseCode,stage:message.stage,operation:message.operation,vendorCode:message.vendorCode,sqlState:message.sqlState}))},
         error:err=>{console.warn('[database] connection worker failed during init',err);finish(new Error(workerInitFailureMessage(err)))},
         exit:()=>finish(fail('连接已关闭。',CONNECTION_ERROR_CODES.closed)),
@@ -875,12 +891,20 @@ export class ConnectionService {
         abort:()=>{finish(fail('连接操作已取消。',CONNECTION_ERROR_CODES.cancelled));void this.recovery.releaseWorker(worker,connectionToken).catch(()=>{})},
         send:()=>{onSent();worker.postMessage({input:payload,testOnly,connectionId:connectionToken});payload.password='';payload.caPem='';input.password=''},
       })))
+      // 新密码/自定义 CA 的加密要起 PowerShell（冷启动 1 秒上下）：worker 已拿到握手消息，和数据库握手并行跑，不再等握手成功后才加密。
+      const protectPasswordTask = !testOnly && rememberPassword && secret && !reusePassword
+        ? this.store.protectPassword(id, secret).then((value): { value?: string } => ({ value }), (): { value?: string } => ({}))
+        : undefined
+      const protectCaTask = !testOnly && usesCustomCa && caPem && (enteredCa || !originalSaved?.protectedCa)
+        ? this.store.protectCa(id, caPem).then((value): { value?: string } => ({ value }), (): { value?: string } => ({}))
+        : undefined
+      const result = await probePromise
       if (result.resources) {if (!Array.isArray(result.resources) || result.resources.length > 32 || result.resources.some(resource => !workerReplyHeaderValid({resource}))) throw new Error('连接资源回执无效。');for(const resource of result.resources)collect(resource)}
       if (this.#closed || dead) throw fail('连接已关闭。', CONNECTION_ERROR_CODES.session)
       if (attempt) this.#assertAttempt(replaceId!, attempt, epoch!)
       if (testOnly) { secret = ''; return { version: result.version, database: result.database, elapsedMs: result.elapsedMs } }
       if (replaceId && (this.#entry(replaceId) !== original || !sameSavedConnection(this.#rows!.get(replaceId), originalSaved))) throw fail('原连接已变化或被删除，请刷新后重试。', CONNECTION_ERROR_CODES.stale)
-      const { password: _password, caPem: _caPem, rememberPassword, useSavedPassword: _use, resetSavedCa: _resetCa, ...baseSettings } = input
+      const { password: _password, caPem: _caPem, rememberPassword: _rememberPassword, useSavedPassword: _use, resetSavedCa: _resetCa, ...baseSettings } = input
       const base = hostModules.get(input.dialect).connection.toSavedSettings?.(input, caPem) || baseSettings
       // 旧客户端不携带规则时沿用已保存规则，避免一次普通重连清空配置。
       // 表级锁与释义只在 SQL 连接上沿用；Kafka 记录没有这两个字段。
@@ -896,12 +920,11 @@ export class ConnectionService {
       let protectedPassword = originalSaved?.protectedPassword
       let protectedCa: string | undefined
       let passwordWarning: string | undefined
-      // 凭据没变就沿用原密文：重新加密一份相同内容既无意义，又要再起一次外部进程。
-      const reusePassword = !enteredPassword && !!originalSaved?.protectedPassword
       if (rememberPassword && secret) {
         if (!reusePassword) {
-          try { protectedPassword = await this.store.protectPassword(id, secret) }
-          catch { passwordWarning = '连接已成功，但密码无法加密保存；已只保存连接信息'; protectedPassword = undefined }
+          const outcome = await protectPasswordTask
+          if (outcome?.value) protectedPassword = outcome.value
+          else { passwordWarning = '连接已成功，但密码无法加密保存；已只保存连接信息'; protectedPassword = undefined }
         }
       } else {
         protectedPassword = undefined
@@ -909,8 +932,9 @@ export class ConnectionService {
       if (usesCustomCa && caPem) {
         if (!enteredCa && originalSaved?.protectedCa) protectedCa = originalSaved.protectedCa
         else {
-          try { protectedCa = await this.store.protectCa(id, caPem) }
-          catch { passwordWarning = '连接已成功，但自定义 CA 无法加密保存；重启后需重新输入 CA。' }
+          const outcome = await protectCaTask
+          if (outcome?.value) protectedCa = outcome.value
+          else passwordWarning = '连接已成功，但自定义 CA 无法加密保存；重启后需重新输入 CA。'
         }
       }
       secret = ''

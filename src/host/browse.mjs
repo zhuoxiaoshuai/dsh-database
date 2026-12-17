@@ -30,7 +30,8 @@ export function buildBrowse(dialect, input, metadata) {
   if (typeof sqlDialect.limitClause !== 'function') throw new Error('当前数据源不支持服务端分页。')
   const fetchSize = DEFAULT_QUERY_PAGE_SIZE + 1
   const offset = page * DEFAULT_QUERY_PAGE_SIZE
-  const sql = `SELECT ${[...names].map(name=>sqlDialect.projectColumn?sqlDialect.projectColumn(byName.get(name),quote):quote(name)).join(', ')} FROM ${quote(input.schema)}.${quote(input.table)}${predicates.length ? ' WHERE ' + predicates.join(' AND ') : ''}${order.length ? ' ORDER BY ' + order.join(', ') : ''} ${sqlDialect.limitClause(fetchSize, offset)}`
+  const orderTail = sqlDialect.pageClauseNeedsOrder === true && !order.length ? ' ORDER BY (SELECT NULL)' : ''
+  const sql = `SELECT ${[...names].map(name=>sqlDialect.projectColumn?sqlDialect.projectColumn(byName.get(name),quote):quote(name)).join(', ')} FROM ${quote(input.schema)}.${quote(input.table)}${predicates.length ? ' WHERE ' + predicates.join(' AND ') : ''}${order.length ? ' ORDER BY ' + order.join(', ') : ''}${orderTail} ${sqlDialect.limitClause(fetchSize, offset)}`
   const projectedTypes=sqlDialect.projectColumn?Object.fromEntries(metadata.columns.filter(column=>sqlDialect.columnCapabilities(column).kind==='xml').map(column=>[column.name,column.type])):undefined
   return { sql, params, schema: input.schema, limit: DEFAULT_QUERY_PAGE_SIZE, ...(projectedTypes&&Object.keys(projectedTypes).length?{projectedTypes}:{}),warning: primary.length ? '使用主键补齐排序；并发增删仍可能使不同页发生变化。' : '未发现可靠唯一键，分页可能重复或遗漏；建议显式选择稳定排序。' }
 }
@@ -75,10 +76,13 @@ export async function buildFilteredBrowse(dialect, input) {
   const sort = input.sort
   if (sort && (!['ASC','DESC'].includes(sort.direction) || !sort.column)) throw invalid()
   const limit = DEFAULT_QUERY_PAGE_SIZE
-  const clause = getSqlDialect(dialect).limitClause(limit, page * limit)
+  const sqlDialect = getSqlDialect(dialect)
+  const clause = sqlDialect.limitClause(limit, page * limit)
+  const orderTail = sqlDialect.pageClauseNeedsOrder === true && !sort ? ' ORDER BY (SELECT NULL)' : ''
   const sql = 'SELECT * FROM ' + quote(input.schema) + '.' + quote(input.table) +
     (filter ? ' WHERE (' + filter + ')' : '') +
-    (sort ? ' ORDER BY ' + quote(sort.column) + ' ' + sort.direction : '') + ' ' + clause
+    (sort ? ' ORDER BY ' + quote(sort.column) + ' ' + sort.direction : '') +
+    orderTail + ' ' + clause
   if (filter) {
     try {
       if (splitStatements(sql, dialect).length !== 1) throw invalid()

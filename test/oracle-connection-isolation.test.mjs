@@ -16,12 +16,12 @@ test('Oracle session initialization runs once and idle time or healthy recovery 
   const sessions=createSessionManager({dialect:'oracle',createCatalog:async()=>db,destroy:async()=>{},probe:conn=>oracleDialect.probe(conn)})
   t.after(()=>sessions.close())
   await sessions.ensureCatalog()
-  assert.equal(statements.length,5)
-  assert.equal(statements.filter(sql=>sql.startsWith('ALTER SESSION')).length,3)
+  assert.equal(statements.length,2)
+  assert.equal(statements.filter(sql=>sql.startsWith('ALTER SESSION')).length,1)
   t.mock.timers.enable({apis:['setTimeout','setInterval','Date'],now:1000})
   t.mock.timers.tick(600000)
   await sessions.recoverCatalog()
-  assert.equal(statements.length,5)
+  assert.equal(statements.length,2)
 })
 
 test('editor requests only explicitly referenced table columns, without whole schema prewarming',async()=>{

@@ -56,12 +56,14 @@ async function openClient(credentials, options = {}) {
     state.lost = true
     for (const listener of state.listeners) listener()
   })
-  try {
-    const result = await client.query('SELECT pg_backend_pid() AS pid')
-    state.pid = Number(result.rows?.[0]?.pid || 0)
-  } catch {
-    // pid 只服务于取消：拿不到就退化为「取消即断开连接」，不影响正常查询。
-    state.pid = 0
+  if (options.skipPid !== true) {
+    try {
+      const result = await client.query('SELECT pg_backend_pid() AS pid')
+      state.pid = Number(result.rows?.[0]?.pid || 0)
+    } catch {
+      // pid 只服务于取消：拿不到就退化为「取消即断开连接」，不影响正常查询。
+      state.pid = 0
+    }
   }
   return client
 }
@@ -161,7 +163,8 @@ export const postgresqlDialect = Object.freeze({
   watchConnection,
   explainMessage: 'EXPLAIN 执行计划 · 只读会话 · 未发送 AI',
   openCatalog(credentials, options = {}) {
-    return openClient(credentials, { ...options, statementTimeout: DRIVER_TIMEOUTS.metadata })
+    // 目录连接在紧随其后的 probe 查询里顺带取 pg_backend_pid，省掉建连后的第一条往返。
+    return openClient(credentials, { ...options, skipPid: true, statementTimeout: DRIVER_TIMEOUTS.metadata })
   },
   openMaintenance(credentials, options = {}) {
     return openClient(credentials, { ...options, connectTimeout: DRIVER_TIMEOUTS.maintenanceConnect })
@@ -183,8 +186,10 @@ export const postgresqlDialect = Object.freeze({
     }
   },
   async probe(connection, credentials) {
-    const result = await connection.query('SELECT version() AS version, current_database() AS db, current_user AS principal')
+    const result = await connection.query('SELECT version() AS version, current_database() AS db, current_user AS principal, pg_backend_pid() AS pid')
     const row = result.rows?.[0] || {}
+    const state = sessionState.get(connection)
+    if (state && !state.pid) state.pid = Number(row.pid || 0)
     return {
       version: String(row.version || '').slice(0, 160),
       database: String(row.db || '').slice(0, 128),

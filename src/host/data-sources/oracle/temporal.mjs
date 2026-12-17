@@ -13,9 +13,8 @@ export const ORACLE_TEMPORAL_SESSION_SQL = [
 const initializedSessions=new WeakSet()
 export async function applyOracleTemporalSession(connection) {
   if(initializedSessions.has(connection))return
-  const nls=ORACLE_TEMPORAL_SESSION_SQL.filter(sql=>sql.includes('SET NLS_')).map(sql=>sql.replace('ALTER SESSION SET ',''))
-  await connection.execute('ALTER SESSION SET '+nls.join(' '))
-  for(const sql of ORACLE_TEMPORAL_SESSION_SQL.filter(sql=>!sql.includes('SET NLS_')))await connection.execute(sql)
+  const clauses=ORACLE_TEMPORAL_SESSION_SQL.map(sql=>sql.replace('ALTER SESSION SET ',''))
+  await connection.execute('ALTER SESSION SET '+clauses.join(' '))
   initializedSessions.add(connection)
 }
 

@@ -124,5 +124,7 @@ export interface ConnectionServiceOptions {
   templates?: SqlTemplateStore
   workerFactory?: (url: URL) => Worker
   warmOptions?: { enabled?: boolean; maxIdle?: number; idleMs?: number }
+  /** 首屏快照返回后延迟多少毫秒在后台预热已保存凭据；不配置则只在连接时按需解密。 */
+  credentialWarmDelayMs?: number
 }
 export const defaultWorkerFactory = (url: URL): Worker => new Worker(url, { resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 } })

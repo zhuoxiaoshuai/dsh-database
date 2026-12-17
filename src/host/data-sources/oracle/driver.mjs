@@ -97,12 +97,22 @@ export const oracleDialect = Object.freeze({
     return connection.isHealthy()
   },
   async probe(connection, _credentials, options = {}) {
-    const row = await connection.execute("SELECT SYS_CONTEXT('USERENV','SERVICE_NAME') FROM DUAL")
+    const wantsIdentity = options.identity !== false
+    let database = ''
+    let identity
+    if (wantsIdentity) {
+      const row = await readOracleIdentity(connection)
+      database = String(row?.[1] || '').slice(0, 128)
+      identity = JSON.stringify(row)
+    } else {
+      const row = await connection.execute("SELECT SYS_CONTEXT('USERENV','SERVICE_NAME') FROM DUAL")
+      database = String(row.rows[0][0] || '').slice(0, 128)
+    }
     if (options.temporal !== false) await applyOracleTemporalSession(connection)
     return {
       version: String(connection.oracleServerVersionString || '').slice(0, 120),
-      database: String(row.rows[0][0] || '').slice(0, 128),
-      ...(options.identity === false ? {} : { identity: JSON.stringify(await readOracleIdentity(connection)) }),
+      database,
+      ...(wantsIdentity ? { identity } : {}),
     }
   },
   async ping(connection) {

@@ -55,6 +55,21 @@ test('primeSecrets resolves every saved credential in one batch and caches by ci
   assert.equal(await store.resolvePassword(changed), 'new')
 })
 
+test('scheduled credential warm decrypts saved secrets once after the first snapshot', async t => {
+  const { directory, cleanup } = temporaryDirectory('dsh-credential-warm-')
+  t.after(cleanup)
+  const { protector, calls } = countingProtector()
+  new SavedDatabaseConnections(directory, protector).save({ connections: [savedRow('c1', 'p1'), savedRow('c2', 'p2')] })
+  const service = new ConnectionService({ sessionValid: () => true, storageDirectory: directory, protector, credentialWarmDelayMs: 0 })
+  t.after(() => service.dispose())
+  service.scheduleCredentialWarm()
+  service.scheduleCredentialWarm()
+  for (let i = 0; i < 50 && calls.unprotectBatch === 0; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(calls.unprotectBatch, 1)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(calls.unprotectBatch, 1, '首屏预热只跑一批，重复调度不再解密')
+})
+
 test('Windows DPAPI batch keeps order and round-trips', { skip: process.platform !== 'win32' }, async () => {
   const { windowsPasswordProtector } = await import('../src/password-protector.ts')
   const plain = JSON.stringify({ id: 'c1', password: 'p@ss' })

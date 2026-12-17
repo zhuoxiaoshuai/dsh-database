@@ -26,8 +26,7 @@ export async function openKafka(config) {
   const admin = kafka.admin()
   try {
     await admin.connect()
-    const topics = await admin.listTopics()
-    return { kafka, admin, version: 'Kafka', topics: topics.length }
+    return { kafka, admin, version: 'Kafka' }
   } catch (error) {
     let timer
     try { await Promise.race([admin.disconnect().catch(() => {}), new Promise(done => { timer = setTimeout(done, 1000) })]) }

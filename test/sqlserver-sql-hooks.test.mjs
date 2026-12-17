@@ -55,8 +55,10 @@ test('should keep binary and complex columns read-only when capabilities are che
     const capability = sql.columnCapabilities({ type })
     assert.equal(capability.writable, false, type)
     assert.equal(capability.comparable, false, type)
+    assert.equal(capability.sortable, false, type)
   }
-  assert.deepEqual(sql.columnCapabilities({ type: 'int' }), { writable: true, comparable: true })
+  // 数据页排序校验读的是 sortable；缺这个字段会让 SQL Server 任何列排序都被拒。
+  assert.deepEqual(sql.columnCapabilities({ type: 'int' }), { writable: true, comparable: true, sortable: true })
 })
 
 test('should look up writable objects in sys.objects with schema and name parameters', () => {

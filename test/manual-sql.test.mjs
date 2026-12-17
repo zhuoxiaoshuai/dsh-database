@@ -47,6 +47,9 @@ test('narrow single-table select star is auto-paged while other manual SQL stays
   const pageSize = DEFAULT_QUERY_PAGE_SIZE
   assert.equal(manualPageStatement('select * from quota_credit_info', 0, 'mysql'), `select * from quota_credit_info LIMIT ${pageSize + 1} OFFSET 0`)
   assert.equal(manualPageStatement('SELECT * FROM `nl_risk`.`t`;', 2, 'mysql'), `SELECT * FROM \`nl_risk\`.\`t\` LIMIT ${pageSize + 1} OFFSET ${pageSize * 2}`)
+  // SQL Server 的 OFFSET/FETCH 必须带 ORDER BY，分页改写不能产出缺排序的非法语句。
+  assert.equal(manualPageStatement('select * from demo_types', 0, 'sqlserver'), `select * from demo_types ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT ${pageSize + 1} ROWS ONLY`)
+  assert.equal(manualPageStatement('select * from demo_types', 1, 'sqlserver'), `select * from demo_types ORDER BY (SELECT NULL) OFFSET ${pageSize} ROWS FETCH NEXT ${pageSize + 1} ROWS ONLY`)
   for (const sql of [
     'select id from t',
     'select * from t where x = 1',
