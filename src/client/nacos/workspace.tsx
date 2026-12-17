@@ -13,7 +13,6 @@ import {diagnoseNacosConfigFormat, validateNacosConfigFormat} from '../../shared
 import {formatNacosConfigText} from '../../shared/nacos-config-text.mjs'
 import {NACOS_CONFIG_TYPES,resolveNacosConfigType,isSupportedNacosConfigType,nacosConfigValidationNote} from '../../shared/nacos-config-types.mjs'
 import {SearchTreeNode} from '../workspace/tree/search-tree.tsx'
-import {CatalogRootNode} from '../workspace/shell/catalog-root-node.tsx'
 import {DbTable} from '../workspace/parts/layout/db-table.tsx'
 import { useCallback, useEffect, useRef, useState} from 'react'
 import type {Connection} from '../../shared/workbench.ts'
@@ -24,19 +23,18 @@ import {ResourceError, ResourceList, ResourceHeading, ResourceMetadata} from '..
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
 import {useNavigationGuard} from '../workspace/parts/navigation-guard.ts'
 import {ConfigEditor, ConfigDiff, type ConfigEditorHandle} from './config-editor.tsx'
-import {AiQueryFrame} from '../ai-executions.tsx'
 
 type Target = {namespaceId: string; group: string; dataId?: string; serviceName?: string}
 /** 配置页签内的四个视图：详情与编辑共用一份页面，历史/监听者各自渲染。 */
 type ConfigView = 'detail' | 'config' | 'history' | 'listeners'
-type Page = Target & {id: string; kind: 'objects' | ConfigView | 'service' | 'activity'; create?: boolean; dirty?: boolean}
+type Feature = 'config' | 'naming'
+type Page = Target & {id: string; kind: 'objects' | ConfigView | 'service'; create?: boolean; dirty?: boolean}
 // 页签 id 一律带连接前缀：多个 Nacos 连接共用一条页签条时，同 namespace/group/dataId 不能互相覆盖。
 const configTabId = (connectionId: string, namespaceId: string, group: string, dataId: string | undefined) => JSON.stringify([connectionId, namespaceId, group, dataId])
 const serviceTabId = (connectionId: string, namespaceId: string, group: string, serviceName: string | undefined) => JSON.stringify([connectionId, namespaceId, group, serviceName, 'service'])
-const activityTabId = (connectionId: string) => `activity:${connectionId}`
 // detail（配置详情）只在 ConfigResourcePage 的页签里出现，不进 DetailPage 标题；
 // 补键是为满足 Page.kind 联合的完备索引，运行时 DetailPage 不会被 detail 调用。
-const pageLabels={objects:'对象',detail:'详情',config:'配置',history:'历史',listeners:'监听者',service:'服务详情',activity:'操作记录'}
+const pageLabels={objects:'对象',detail:'详情',config:'配置',history:'历史',listeners:'监听者',service:'服务详情'}
 function parseCatalogRoot(value: string | undefined): { namespaceId?: string; feature?: string } {
   try { return value ? JSON.parse(value) : {} } catch { return {} }
 }
@@ -47,20 +45,25 @@ const api = (bridge: ConnectionWorkspaceBridge, connection: Connection, operatio
 function useRead(bridge: ConnectionWorkspaceBridge, connection: Connection, operation: string, input: object, enabled = true) {
   const identity = JSON.stringify([connection.id,connection.generation,connection.live,operation,input]), scope = useRef(createRequestScope(identity))
   const active=useRef(identity);active.current=identity
+  const alive=useRef(true)
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const isCurrent=(ticket:Parameters<typeof scope.current.isCurrent>[0])=>active.current===identity&&scope.current.isCurrent(ticket)
-  const [value,setValue] = useState<any>(), [error,setError] = useState(''), [busy,setBusy] = useState(false), [refresh,setRefresh] = useState(0)
+  const [value,setValue] = useState<any>(), [error,setError] = useState(''), [busy,setBusy] = useState(false), [refresh,setRefresh] = useState({token:0,silent:false})
   const memory=useTabMemory<{identity?:string;executionId?:string}>('nacos:'+JSON.stringify([operation,input]))
   const restored=useRef({identity,saved:memory.value,consumed:false})
   useTabUsage(value,busy)
   useEffect(() => {
     scope.current.invalidate(identity); if (!enabled) {setValue(undefined);setBusy(false);return}
     const ticket = scope.current.latest('read')
+    // 静默刷新（对账/手动刷新实例列表）：保留上一份数据、不置 busy，表格不出现空档和加载行。
+    const silent=refresh.token>0&&refresh.silent
     const snapshot=restored.current
     // 只有留存结果确实带 executionId 时才走补取；否则直接正常读取。
     // 之前先把「结果已释放」写进 UI，Nacos 读取没有 executionId 时会永久卡在报错 + 空表。
-    const saved=!snapshot.consumed&&snapshot.identity===identity&&refresh===0?snapshot.saved:undefined
+    const saved=!snapshot.consumed&&snapshot.identity===identity&&refresh.token===0?snapshot.saved:undefined
     snapshot.consumed=true
-    setBusy(true); setError(''); setValue(undefined)
+    if(silent)setError('')
+    else{setBusy(true);setError('');setValue(undefined)}
     const readNow=()=>{
       void api(bridge,connection,operation,input,ticket.signal).then(v => {if (isCurrent(ticket)){setValue(v);memory.save({identity,executionId:v?.executionId})}})
         .catch(e => {if (isCurrent(ticket)) setError(e.message)})
@@ -77,28 +80,50 @@ function useRead(bridge: ConnectionWorkspaceBridge, connection: Connection, oper
     }else readNow()
     return () => scope.current.cancel(ticket)
   },[bridge,identity,refresh,enabled])
-  return {value,error,busy,reload:() => setRefresh(v => v+1)}
+  const bump=(silent:boolean)=>setRefresh(current=>({token:current.token+1,silent}))
+  const reload=()=>bump(false)
+  const reloadSilent=()=>bump(true)
+  // 供对账轮询直读一次：不经过 busy/清空，只在该读取仍然有效时写回 value。
+  const poll=(signal?:AbortSignal)=>api(bridge,connection,operation,input,signal).then(v=>{
+    if(alive.current&&active.current===identity){setValue(v);setError('')}
+    return v
+  })
+  return {value,error,busy,reload,reloadSilent,poll}
+}
+const instanceCountText=(value:unknown)=>{
+  if(typeof value==='number'&&Number.isFinite(value))return String(value)
+  if(typeof value==='string'&&/^\d+$/.test(value))return value
+  return '—'
 }
 
 export function NacosTree({bridge,connection,onSelect,selectedId,refreshToken=0}: {bridge:ConnectionWorkspaceBridge;connection:Connection;onSelect(id:string):void;selectedId?:string;refreshToken?:number}) {
   const read = useRead(bridge,connection,'nacos-namespaces',{refreshToken})
   const namespaces = read.value?.items || []
-  const activeId=selectedId===undefined ? undefined : selectedId || JSON.stringify({namespaceId:connection.database || '',feature:'config'})
+  // 左树只标识命名空间：选中项只带 namespaceId，功能切换在右侧页签里完成。
+  const fallback=JSON.stringify({namespaceId:connection.database || ''})
+  const activeNamespace=parseCatalogRoot(selectedId===undefined ? fallback : selectedId || fallback).namespaceId || ''
   return <div className="db-nacos-tree">{read.error && <p role="alert">{read.error}<button onClick={read.reload}>重试</button></p>}{read.busy && <p>正在读取 Namespace…</p>}
-    {namespaces.slice(0,200).map((n:any) => <SearchTreeNode key={n.namespace || 'public'} folder icon={<SolidFolder size={14} className="db-tree-icon db-tree-icon-schema"/>} text={n.namespaceShowName || n.namespace || 'public'}>{['config','naming'].map(feature => <CatalogRootNode key={feature} label={feature==='config'?'配置管理':'服务发现'} selected={activeId===JSON.stringify({namespaceId:n.namespace || '',feature})} onSelect={() => onSelect(JSON.stringify({namespaceId:n.namespace || '',feature}))}/>)}</SearchTreeNode>)}
+    {namespaces.slice(0,200).map((n:any) => {
+      const namespaceId=n.namespace || ''
+      return <SearchTreeNode key={namespaceId || 'public'} icon={<SolidFolder size={14} className={`db-tree-icon db-tree-icon-schema${activeNamespace===namespaceId?' is-current':''}`}/>} text={n.namespaceShowName || n.namespace || 'public'} selected={activeNamespace===namespaceId} onSelect={()=>onSelect(JSON.stringify({namespaceId}))}/>
+    })}
     {namespaces.length>200 && <p>仅展示前 200 个 Namespace。</p>}
   </div>
 }
 function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:ConnectionWorkspaceBridge;connection:Connection;root:string;open(page:Page):void;openConfig(page:Page):void}) {
   const chosen = parseCatalogRoot(root)
-  const namespaceId=chosen.namespaceId ?? connection.database ?? '',feature=chosen.feature || 'config'
+  const namespaceId=chosen.namespaceId ?? connection.database ?? ''
+  // 功能不再来自左树：命名空间内用右侧两个页签切换；旧 root 若带 feature:'naming' 仍兼容为初始页签。
+  const [feature,setFeature]=useState<Feature>(chosen.feature==='naming'?'naming':'config')
   const [group,setGroup] = useState(''),[search,setSearch] = useState(''),[query,setQuery] = useState({group:'',search:''}),[page,setPage] = useState(1),[adding,setAdding] = useState(false),[newId,setNewId] = useState(''),[newGroup,setNewGroup] = useState('DEFAULT_GROUP')
-  useEffect(() => {setPage(1)},[root])
+  useEffect(() => {setPage(1);setAdding(false)},[root])
+  useEffect(() => {setPage(1)},[feature])
   const namespaces=useRead(bridge,connection,'nacos-namespaces',{})
   const allNamespaces=namespaces.value?.items || [{namespace:'',namespaceShowName:'public'}]
   const selectedNamespace=allNamespaces.find((n:any)=>(n.namespace || '')===namespaceId)
-  // Namespace 与功能只作标题里的范围说明，查询条只留 Group 和资源名；切换范围走左侧目录树。
+  // 命名空间是标题主体；功能页签标明当前列表所属的管理面。
   const namespaceLabel=selectedNamespace?.namespaceShowName || namespaceId || 'public'
+  const sectionLabel=feature==='config'?'配置管理':'服务发现'
   const read=useRead(bridge,connection,feature==='config'?'nacos-configs':'nacos-services',{namespaceId,group:query.group,...(feature==='config'?{dataId:query.search}:{serviceName:query.search}),pageNo:page,pageSize:50})
   // 切换功能时表头立即换列，行要等请求返回；先留上一份行占位，避免表格先清空再回填把下方内容顶来顶去。
   const placeholderRows=useRef<any[]>([])
@@ -111,29 +136,40 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Conn
   const total=typeof read.value?.total==='number'?read.value.total:(read.busy?placeholderTotal.current:undefined)
   // 占位行来自上一次读取的列表，加载期间禁止按行操作，避免被当成新列表的数据。
   const staleRows=items===null&&read.busy
+  const switchFeature=(next:Feature)=>{
+    if(next===feature)return
+    setFeature(next);setPage(1);setSearch('');setQuery(current=>current.search?{...current,search:''}:current)
+  }
   const select = (row:any,kind:Page['kind']) => {
     const group=row.group || row.groupName || 'DEFAULT_GROUP'
     const target={namespaceId,group,dataId:row.dataId,serviceName:row.name || row.serviceName}
     if (kind==='config'||kind==='detail'||kind==='history'||kind==='listeners') openConfig({...target,kind,id:configTabId(connection.id,namespaceId,group,target.dataId)})
     else open({...target,kind,id:serviceTabId(connection.id,namespaceId,group,target.serviceName)})
   }
-  const title=`${feature==='config'?'配置管理':'服务发现'} · ${namespaceLabel}`
-  return <ResourceList className="db-resource-list db-nacos-overview" title={title} bodyClassName="db-resource-body" loading={read.busy} loadingContent={null} error={read.error || namespaces.error}
-    header={<><ResourceHeading title={title} actionItems={[
-      {id:'refresh',label:'刷新',icon:<RefreshCw size={14}/>,onClick:read.reload},
-      // 功能切换时保留同一个按钮槽位（服务发现下禁用），避免操作区宽度来回变化。
-      {id:'create',label:'新增配置',priority:'primary',disabled:feature!=='config',disabledReason:feature!=='config'?'服务发现不提供新增配置。':undefined,onClick:()=>setAdding(true)},
-      {id:'activity',label:'操作记录',priority:'overflow',onClick:()=>open({id:activityTabId(connection.id),kind:'activity',namespaceId:'',group:''})},
-    ]}/><ResourceFilters onSubmit={e=>{e.preventDefault();setQuery({group,search});setPage(1);read.reload()}}><ResourceFilter label={feature==='config'?'Data ID':'服务名'}><input aria-label="资源名称" placeholder={feature==='config'?'Data ID':'服务名'} value={search} onChange={e=>setSearch(e.target.value)}/></ResourceFilter><ResourceFilter label="Group"><input aria-label="Group" placeholder="Group" value={group} onChange={e=>setGroup(e.target.value)}/></ResourceFilter>
+  const actionItems=feature==='config'
+    ? [{id:'refresh',label:'刷新',icon:<RefreshCw size={14}/>,onClick:read.reload},{id:'create',label:'新增配置',priority:'primary' as const,onClick:()=>setAdding(true)}]
+    : [{id:'refresh',label:'刷新',icon:<RefreshCw size={14}/>,onClick:read.reload}]
+  const featureTab=(id:Feature,label:string)=><button key={id} type="button" role="tab" aria-selected={feature===id} tabIndex={feature===id?0:-1} className={feature===id?'is-active':''} onClick={()=>switchFeature(id)}>{label}</button>
+  const columns=feature==='config'
+    ? [
+      {key:'name',title:'Data ID',render:(row:any)=>row.dataId || row.name || row.serviceName},
+      {key:'group',title:'Group',render:(row:any)=>row.group || row.groupName},
+      {key:'actions',title:'操作',render:(row:any)=><><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'config')}>编辑</button><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'history')}>历史</button><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'listeners')}>监听者</button></>},
+    ]
+    : [
+      {key:'name',title:'服务名',render:(row:any)=>row.name || row.serviceName},
+      {key:'group',title:'Group',render:(row:any)=>row.group || row.groupName},
+      {key:'ipCount',title:'实例数',width:84,align:'right' as const,className:'db-num',render:(row:any)=>instanceCountText(row.ipCount)},
+      {key:'healthyInstanceCount',title:'健康实例',width:92,align:'right' as const,className:'db-num',render:(row:any)=>instanceCountText(row.healthyInstanceCount)},
+      {key:'actions',title:'操作',render:(row:any)=><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'service')}>详情</button>},
+    ]
+  return <ResourceList className="db-resource-list db-nacos-overview" title={`${namespaceLabel} · ${sectionLabel}`} bodyClassName="db-resource-body" loading={read.busy} loadingContent={null} error={read.error || namespaces.error}
+    header={<><ResourceHeading title={namespaceLabel} summary="命名空间" actionItems={actionItems}/><div className="db-nacos-feature-tabs" role="tablist" aria-label="命名空间视图">{featureTab('config','配置管理')}{featureTab('naming','服务发现')}</div><ResourceFilters onSubmit={e=>{e.preventDefault();setQuery({group,search});setPage(1);read.reload()}}><ResourceFilter label={feature==='config'?'Data ID':'服务名'}><input aria-label="资源名称" placeholder={feature==='config'?'Data ID':'服务名'} value={search} onChange={e=>setSearch(e.target.value)}/></ResourceFilter><ResourceFilter label="Group"><input aria-label="Group" placeholder="Group" value={group} onChange={e=>setGroup(e.target.value)}/></ResourceFilter>
       <button className="db-btn" type="submit">搜索</button></ResourceFilters></>}
     paging={<Pagination pageSize={50} page={page} total={total} onPage={setPage}/>}>
-    <DbTable rows={rows} rowKey={(row:any,i)=>JSON.stringify([row.group,row.dataId,row.name,i])} loading={read.busy&&!rows.length} onRowDoubleClick={(row:any)=>{if(staleRows)return;select(row,feature==='config'?'detail':'service')}} columns={[
-      {key:'name',title:feature==='config'?'Data ID':'服务名',render:(row:any)=>row.dataId || row.name || row.serviceName},
-      {key:'group',title:'Group',render:(row:any)=>row.group || row.groupName},
-      {key:'actions',title:'操作',render:(row:any)=>feature==='config'?<><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'config')}>编辑</button><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'history')}>历史</button><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'listeners')}>监听者</button></>:<button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'service')}>详情</button>}
-    ]}/>
+    <DbTable rows={rows} rowKey={(row:any,i)=>JSON.stringify([row.group,row.dataId,row.name,i])} loading={read.busy&&!rows.length} onRowDoubleClick={(row:any)=>{if(staleRows)return;select(row,feature==='config'?'detail':'service')}} columns={columns}/>
 
-    {adding&&<DialogFrame title="新增配置" close={()=>setAdding(false)} footer={<button className="db-primary" disabled={!newId||!newGroup} onClick={()=>{openConfig({id:configTabId(connection.id,namespaceId,newGroup,newId),kind:'config',namespaceId,group:newGroup,dataId:newId,create:true});setAdding(false)}}>创建草稿</button>}><div className="db-resource-form"><label>Data ID<input value={newId} onChange={e=>setNewId(e.target.value)}/></label><label>Group<input value={newGroup} onChange={e=>setNewGroup(e.target.value)}/></label></div></DialogFrame>}
+    {adding&&feature==='config'&&<DialogFrame title="新增配置" close={()=>setAdding(false)} footer={<button className="db-primary" disabled={!newId||!newGroup} onClick={()=>{openConfig({id:configTabId(connection.id,namespaceId,newGroup,newId),kind:'config',namespaceId,group:newGroup,dataId:newId,create:true});setAdding(false)}}>创建草稿</button>}><div className="db-resource-form"><label>Data ID<input value={newId} onChange={e=>setNewId(e.target.value)}/></label><label>Group<input value={newGroup} onChange={e=>setNewGroup(e.target.value)}/></label></div></DialogFrame>}
   </ResourceList>
 }
 /** 编辑与详情共用同一份页面：readOnly 只是收掉发布类操作并把正文锁住，读取、草稿和布局都走同一条路径。 */
@@ -274,6 +310,20 @@ function shortHistoryTime(value:unknown){
   const match=/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(text)
   return match?`${match[1]} ${match[2]}`:text
 }
+// Nacos 实例上下线：写接口立即回执，但 catalog 实例列表要过几百毫秒才翻转（实测约 0.6s）。
+// 写成功后先本地生效，再静默轮询对账，避免用户以为没生效而重复点击、也避免列表清空导致跳动。
+const INSTANCE_RECONCILE_ATTEMPTS = 10
+const INSTANCE_RECONCILE_INTERVAL_MS = 300
+const INSTANCE_RECONCILE_NOTE = '服务端实例列表尚未反映本次变更，请稍后刷新核对。'
+function wait(ms:number, signal:AbortSignal) {
+  return new Promise<void>((resolve,reject)=>{
+    if(signal.aborted){reject(new DOMException('Aborted','AbortError'));return}
+    let timer: ReturnType<typeof setTimeout>
+    const onAbort=()=>{clearTimeout(timer);reject(new DOMException('Aborted','AbortError'))}
+    signal.addEventListener('abort',onAbort,{once:true})
+    timer=setTimeout(()=>{signal.removeEventListener('abort',onAbort);resolve()},ms)
+  })
+}
 function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page}) {
   const [pageNo,setPage]=useState(1),[historyId,setHistory]=useState(''),[cluster,setCluster]=useState('DEFAULT'),[showDiff,setDiff]=useState(false)
   const operation=page.kind==='history'?'nacos-history':page.kind==='listeners'?'nacos-listeners':'nacos-service'
@@ -283,29 +333,80 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
   const value=read.value
   const {confirm,confirmation}=useWorkbenchConfirm()
   const [instanceError,setInstanceError]=useState(''),[toggling,setToggling]=useState('')
+  const [overrides,setOverrides]=useState<Record<string,boolean>>({}),[pendingKey,setPendingKey]=useState(''),[reconcileNote,setReconcileNote]=useState('')
+  const busyRef=useRef(false)
+  const pendingRef=useRef('')
+  const reconcileRef=useRef<{controller:AbortController}|null>(null)
   const instanceKey=(i:any)=>`${i.ip}:${i.port}:${i.clusterName||'DEFAULT'}`
+  const markPending=(key:string)=>{pendingRef.current=key;setPendingKey(key)}
+  // 切集群/切服务/卸载时中止对账并清空本地覆盖，旧服务状态不会串到新列表。
+  useEffect(()=>()=>{
+    busyRef.current=false
+    reconcileRef.current?.controller.abort();reconcileRef.current=null
+  },[cluster,page.id,page.kind,connection.id,connection.generation])
+  useEffect(()=>{
+    setOverrides({});markPending('');setReconcileNote('');setInstanceError('');setToggling('')
+  },[cluster,page.id,page.kind])
+  // 服务端列表已与本地覆盖一致、或对账已结束后的下一次读取，都以服务端数据为准。
+  useEffect(()=>{
+    const list=instances.value?.list
+    if(!Array.isArray(list)||!Object.keys(overrides).length)return
+    setOverrides(prev=>{
+      let changed=false;const next={...prev}
+      for(const item of list){const key=instanceKey(item);if(!(key in next))continue;if(!!item.enabled===next[key]||pendingRef.current!==key){delete next[key];changed=true}}
+      return changed?next:prev
+    })
+  },[instances.value])
   // 上下线只切 enabled、不删实例；临时实例由心跳维护，确认框里把这条限制说清楚。
   const toggleInstance=async (instance:any)=>{
+    if(busyRef.current)return
+    const key=instanceKey(instance)
     const enabled=!instance.enabled
-    const cluster=instance.clusterName||'DEFAULT'
+    const clusterName=instance.clusterName||'DEFAULT'
     const ok=await confirm({
       title:enabled?'上线实例':'下线实例',
-      body:<>{instance.ip}:{instance.port}（{cluster}）{enabled?'恢复接收流量':'停止接收流量'}。{instance.ephemeral?'临时实例由客户端心跳维护，客户端继续注册时状态可能被覆盖。':'持久实例状态写入注册中心，刷新后可核对。'}</>,
+      body:<>{instance.ip}:{instance.port}（{clusterName}）{enabled?'恢复接收流量':'停止接收流量'}。{instance.ephemeral?'临时实例由客户端心跳维护，客户端继续注册时状态可能被覆盖。':'持久实例状态写入注册中心，刷新后可核对。'}</>,
       confirmLabel:enabled?'上线':'下线',danger:!enabled,
     })
-    if(!ok)return
-    setToggling(instanceKey(instance));setInstanceError('')
+    if(!ok||busyRef.current)return
+    busyRef.current=true
+    reconcileRef.current?.controller.abort();reconcileRef.current=null
+    setToggling(key);setInstanceError('');setReconcileNote('');markPending('')
     try{
-      await api(bridge,connection,'nacos-instance-write',{
+      const result=await api(bridge,connection,'nacos-instance-write',{
         namespaceId:page.namespaceId||'',group:page.group,serviceName:page.serviceName,
-        ip:instance.ip,port:instance.port,clusterName:cluster,
+        ip:instance.ip,port:instance.port,clusterName,
         ...(typeof instance.ephemeral==='boolean'?{ephemeral:instance.ephemeral}:{}),
         ...(instance.weight!==undefined?{weight:instance.weight}:{}),
         ...(instance.metadata!==undefined?{metadata:instance.metadata}:{}),enabled,
       })
-      instances.reload()
-    }catch(e){setInstanceError(e instanceof Error?e.message:'实例状态变更失败')}
-    finally{setToggling('')}
+      if(result?.executionStatus&&result.executionStatus!=='succeeded')throw new Error('实例状态变更结果未知，请刷新核对，勿重试。')
+      const expected=typeof result?.enabled==='boolean'?result.enabled:enabled
+      // 回执成功立即改这一行；随后静默对账直到服务端列表与期望一致。
+      setOverrides(prev=>({...prev,[key]:expected}))
+      setToggling('');markPending(key);busyRef.current=false
+      const controller=new AbortController()
+      reconcileRef.current={controller}
+      void (async()=>{
+        let confirmed=false
+        try{
+          for(let attempt=0;attempt<INSTANCE_RECONCILE_ATTEMPTS;attempt++){
+            await wait(INSTANCE_RECONCILE_INTERVAL_MS,controller.signal)
+            try{
+              const latest=await instances.poll(controller.signal)
+              if(controller.signal.aborted)return
+              const row=(latest?.list||[]).find((item:any)=>instanceKey(item)===key)
+              if(row&&!!row.enabled===expected){confirmed=true;break}
+            }catch{if(controller.signal.aborted)return}
+          }
+        }catch{return}
+        if(controller.signal.aborted)return
+        if(reconcileRef.current?.controller===controller)reconcileRef.current=null
+        markPending('')
+        if(confirmed)setOverrides(prev=>{if(!(key in prev))return prev;const next={...prev};delete next[key];return next})
+        else setReconcileNote(INSTANCE_RECONCILE_NOTE)
+      })()
+    }catch(e){setInstanceError(e instanceof Error?e.message:'实例状态变更失败');setToggling('');busyRef.current=false}
   }
   const historyRows=page.kind==='history'&&!historyId&&Array.isArray(value?.items)?value.items:[]
   const historyMd5=useHistoryMd5(bridge,connection,page,historyRows)
@@ -316,12 +417,35 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
   const collectText=collectStatus==null?'—':String(collectStatus)==='200'?'正常':`异常（${collectStatus}）`
   // 历史/监听者已由上方页签标明当前视图，标题行不再重复同一个词；服务详情没有页签独立承载，仍保留。
   const viewLabel=page.kind==='service'?pageLabels[page.kind]:undefined
+  const refresh=()=>{
+    read.reload()
+    if(page.kind==='service'||(page.kind==='history'&&showDiff))instances.reloadSilent()
+  }
+  const serverInstances=Array.isArray(instances.value?.list)?instances.value.list:[]
+  const instanceRows=serverInstances.map((item:any)=>{
+    const key=instanceKey(item)
+    return key in overrides?{...item,enabled:overrides[key]}:item
+  })
+  const openHistory=(id:any)=>{setHistory(String(id));setDiff(false)}
+  const compareHistory=(id:any)=>{setHistory(String(id));setDiff(true)}
   // 列表壳的加载文案会挤占表头之上的空间（切换时表体下移约 40px）。这里只用 aria-busy 告知读屏，
   // 表头始终保留、行区加载期间为空，DOM 里不再出现可见的 “正在加载” 文案与 spinner。
-  return <ResourceList title={`${page.group}/${page.dataId||page.serviceName} · ${pageLabels[page.kind]}`} bodyClassName="db-resource-body" header={<><ResourceHeading title={page.dataId||page.serviceName} summary={viewLabel} actionItems={[{id:'refresh',label:'刷新',onClick:()=>{read.reload();instances.reload()}}]}/><ResourceMetadata items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group}]}/></>} loading={read.busy} loadingContent={null} error={read.error || instances.error} paging={page.kind==='history'&&!historyId?<Pagination pageSize={50} page={pageNo} total={value?.total} onPage={setPage}/>:undefined}>
-    {page.kind==='history'&&<>{historyId?<><div className="db-resource-actions"><button className="db-text-button" onClick={()=>{setHistory('');setDiff(false)}}>返回历史列表</button><button className="db-text-button" onClick={()=>setDiff(v=>!v)}>与当前配置 Diff</button></div>{showDiff&&instances.value?<ConfigDiff before={value?.content||''} after={instances.value.content} type={value?.type||instances.value.type||'text'}/>:<ConfigEditor key={historyId} value={value?.content||''} type={value?.type||'text'} readOnly onChange={()=>{}}/>}</>:<DbTable rows={historyRows} rowKey={(row:any)=>String(row.id)} columns={[{key:'id',title:'版本',width:80,render:(row:any)=><button className="db-text-button" onClick={()=>setHistory(String(row.id))}>{row.id}</button>},{key:'lastModifiedTime',title:'修改时间',width:190,render:(row:any)=><span title={row.lastModifiedTime}>{shortHistoryTime(row.lastModifiedTime)}</span>},{key:'srcUser',title:'操作者',width:110,render:(row:any)=>row.srcUser||row.lastModifiedUser||'—'},{key:'md5',title:'MD5',render:(row:any)=>row.md5||historyMd5[String(row.id)]||'—'}]}/>}</>}
+  return <ResourceList title={`${page.group}/${page.dataId||page.serviceName} · ${pageLabels[page.kind]}`} bodyClassName="db-resource-body" header={<><ResourceHeading title={page.dataId||page.serviceName} summary={viewLabel} actionItems={[{id:'refresh',label:'刷新',onClick:refresh}]}/><ResourceMetadata items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group}]}/></>} loading={read.busy} loadingContent={null} error={read.error || (page.kind==='service'?instances.error:'')} paging={page.kind==='history'&&!historyId?<Pagination pageSize={50} page={pageNo} total={value?.total} onPage={setPage}/>:undefined}>
+    {page.kind==='history'&&<>
+      {!!historyId&&<div className="db-resource-actions"><button type="button" className="db-text-button" onClick={()=>{setHistory('');setDiff(false)}}>返回历史列表</button><button type="button" className="db-text-button" aria-pressed={showDiff} onClick={()=>setDiff(v=>!v)}>{showDiff?'查看内容':'与当前配置比对'}</button></div>}
+      {historyId
+        ? (showDiff
+          ? (!value ? null : <>
+              {instances.error
+                ? <><p className={/不存在/.test(instances.error)?'db-info-note':'db-warning-note'} role={/不存在/.test(instances.error)?'status':'alert'}>{/不存在/.test(instances.error)?'当前配置不存在或缺少完整版本信息，无法与当前比对。历史版本内容仍可查看。':`读取当前配置失败：${instances.error}`}</p><ConfigEditor key={`history-${historyId}`} value={value.content||''} type={value.type||'text'} readOnly onChange={()=>{}}/></>
+                : !instances.value ? <p className="db-info-note" role="status">正在读取当前配置…</p>
+                : <ConfigDiff before={value.content||''} after={instances.value.content||''} type={value.type||instances.value.type||'text'}/>}
+            </>)
+          : <ConfigEditor key={historyId} value={value?.content||''} type={value?.type||'text'} readOnly onChange={()=>{}}/>)
+        : <DbTable rows={historyRows} rowKey={(row:any)=>String(row.id)} columns={[{key:'id',title:'版本',width:80,render:(row:any)=><button type="button" className="db-text-button" onClick={()=>openHistory(row.id)}>{row.id}</button>},{key:'lastModifiedTime',title:'修改时间',width:190,render:(row:any)=><span title={row.lastModifiedTime}>{shortHistoryTime(row.lastModifiedTime)}</span>},{key:'srcUser',title:'操作者',width:110,render:(row:any)=>row.srcUser||row.lastModifiedUser||'—'},{key:'md5',title:'MD5',render:(row:any)=>row.md5||historyMd5[String(row.id)]||'—'},{key:'actions',title:'操作',render:(row:any)=><button type="button" className="db-text-button" onClick={()=>compareHistory(row.id)}>与当前比对</button>}]}/>}
+    </>}
     {page.kind==='listeners'&&<><div className="db-resource-actions"><span className="db-resource-summary" title={collectStatus==null?undefined:`collectStatus=${collectStatus}`}>采样状态：{collectText}</span><ResourceHelp label="监听采样说明">监听状态是采样结果；空列表不代表配置未生效。</ResourceHelp></div><DbTable rows={listenerEntries} rowKey={row=>row.client} columns={[{key:'client',title:'客户端'},{key:'md5',title:'报告 MD5 / 状态'}]}/>{Object.keys(value?.listeners?.lisentersGroupkeyStatus || {}).length>200&&<p>仅展示前 200 个监听者；接口没有远端分页。</p>}</>}
-    {page.kind==='service'&&<>{confirmation}<div className="db-resource-actions"><ResourceHelp label="健康状态说明">健康状态由注册中心报告，不等同于业务实际可用性。</ResourceHelp><label className="db-resource-inline-field">集群<select aria-label="集群" value={cluster} onChange={e=>{setCluster(e.target.value);setPage(1)}}>{(value?.clusters?.map((c:any)=>c.name)||['DEFAULT']).map((name:string)=><option key={name}>{name}</option>)}</select></label></div>{instanceError&&<p role="alert" className="db-warning-note">{instanceError}</p>}<DbTable rows={instances.value?.list || []} rowKey={instanceKey} loading={instances.busy} columns={[{key:'ip',title:'IP'},{key:'port',title:'端口'},{key:'clusterName',title:'集群'},{key:'healthy',title:'健康',render:(i:any)=><span className={`db-resource-badge ${i.healthy?'is-ok':'is-warn'}`}>{i.healthy?'健康':'异常'}</span>},{key:'enabled',title:'启用',render:(i:any)=><span className="db-resource-badge">{i.enabled?'已启用':'已停用'}</span>},{key:'weight',title:'权重'},{key:'metadata',title:'Metadata',render:(i:any)=><pre>{JSON.stringify(i.metadata)}</pre>},{key:'actions',title:'操作',render:(i:any)=><button type="button" className="db-text-button" disabled={!!toggling||!connection.live} onClick={()=>void toggleInstance(i)}>{toggling===instanceKey(i)?'处理中…':i.enabled?'下线':'上线'}</button>}]}/><footer className="db-resource-pagination"><Pagination pageSize={50} page={pageNo} total={instances.value?.count} onPage={setPage}/></footer></>}
+    {page.kind==='service'&&<>{confirmation}<div className="db-resource-actions"><ResourceHelp label="健康状态说明">健康状态由注册中心报告，不等同于业务实际可用性。</ResourceHelp><label className="db-resource-inline-field">集群<select aria-label="集群" value={cluster} onChange={e=>{setCluster(e.target.value);setPage(1)}}>{(value?.clusters?.map((c:any)=>c.name)||['DEFAULT']).map((name:string)=><option key={name}>{name}</option>)}</select></label></div>{instanceError&&<p role="alert" className="db-warning-note">{instanceError}</p>}{reconcileNote&&<p className="db-info-note" role="status">{reconcileNote}</p>}<DbTable rows={instanceRows} rowKey={instanceKey} loading={instances.busy} columns={[{key:'ip',title:'IP'},{key:'port',title:'端口'},{key:'clusterName',title:'集群'},{key:'healthy',title:'健康',render:(i:any)=><span className={`db-resource-badge ${i.healthy?'is-ok':'is-warn'}`}>{i.healthy?'健康':'异常'}</span>},{key:'enabled',title:'启用',render:(i:any)=><span className="db-resource-badge">{i.enabled?'已启用':'已停用'}</span>},{key:'weight',title:'权重'},{key:'metadata',title:'Metadata',render:(i:any)=><pre>{JSON.stringify(i.metadata)}</pre>},{key:'actions',title:'操作',render:(i:any)=>{const key=instanceKey(i);const pending=toggling===key||pendingKey===key;return <button type="button" className="db-text-button" disabled={!!toggling||!!pendingKey||!connection.live} onClick={()=>void toggleInstance(i)}>{pending?'处理中…':i.enabled?'下线':'上线'}</button>}}]}/><footer className="db-resource-pagination"><Pagination pageSize={50} page={pageNo} total={instances.value?.count} onPage={setPage}/></footer></>}
   </ResourceList>
 }
 function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;onDirty(dirty:boolean):void;onDeleted():void;onKind(kind:ConfigView):void}) {
@@ -365,7 +489,6 @@ export function NacosPageTab({tab,connection,host,navigation}:{tab:NavigationIte
     create:tab.create,
     dirty:tab.dirty,
   }
-  if(page.kind==='activity')return <AiQueryFrame bridge={host} connection={connection}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
   if(page.kind==='service')return <DetailPage bridge={host} connection={connection} page={page}/>
   return <ConfigResourcePage bridge={host} connection={connection} page={page}
     onDirty={value=>navigation.patchTab(tab.id,tab=>!!tab.dirty===value?tab:{...tab,dirty:value} as NavigationItem)}

@@ -8,12 +8,12 @@ const out=resolve('artifacts/ui/nacos');await mkdir(out,{recursive:true})
 await build({stdin:{resolveDir:resolve('.'),sourcefile:'nacos-fixture.tsx',loader:'tsx',contents:`
  import {RetainedWorkspaces} from './src/client/workspace/parts/retained-workspace.tsx';import {ConfirmationHost} from './src/client/workspace/parts/overlay/confirm.tsx';
  import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {SourceWorkspace} from './src/client/workspace/source/source-workspace.tsx';import {useWorkspaceNavigation} from './src/client/workspace/source/workspace-navigation.ts';import {useNacosBindings,NacosTree} from './src/client/nacos/workspace.tsx';import {allowNavigation} from './src/client/workspace/parts/navigation-guard.ts';import {setWorkbenchTheme} from './src/client/workspace/parts/theme/workbench-theme.ts';import './src/client/style.css';
- const calls=[],data={content:'password: keep-secret\\nport: 80\\n',md5:'m1',type:'yaml'};let configRows=[{dataId:'app.yaml',group:'G'}],serviceRows=[{name:'app',groupName:'G'}];let resolvePending;let delayed=false;let failDelete=false;
+ const calls=[],data={content:'password: keep-secret\\nport: 80\\n',md5:'m1',type:'yaml'};let configRows=[{dataId:'app.yaml',group:'G'}],serviceRows=[{name:'app',groupName:'G',ipCount:2,healthyInstanceCount:1}];let resolvePending;let delayed=false;let failDelete=false;let missingConfig=false;let lagReads=3;let instanceLag=0;let pendingInstance=null;const instanceList=[{ip:'127.0.0.1',port:8080,clusterName:'ALT',healthy:true,enabled:true,weight:1,metadata:{}}];
  const bridge={conversationId:'fixture',tables:()=>[],execute:async()=>{},sourceRequest:async(c,a,input,signal)=>{calls.push({connection:c.id,generation:c.generation,...input});if(delayed&&input.operation==='nacos-config'){return new Promise(resolve=>{resolvePending=()=>resolve({...data,content:'port: LATE'});signal?.addEventListener('abort',()=>{}, {once:true})})}
- switch(input.operation){case 'nacos-namespaces':return {items:[{namespace:'',namespaceShowName:'public'},{namespace:'other',namespaceShowName:'Other'}]};case 'nacos-configs':return {items:configRows,total:configRows.length};case 'nacos-config':return {...data};case 'nacos-preview':return {kind:input.kind,before:data.content,after:input.content,previewToken:'fixture',concurrencyProtection:input.kind==='update'?'cas':'best-effort',warning:'仅在执行前核对目标和版本；新增、删除不具备原子条件保护，检查后其他客户端仍可能修改配置。'};case 'nacos-write':if(input.kind==='delete'&&failDelete)throw Error('fixture delete rejected');data.content=input.content;data.md5='m2';return {saved:true,executionStatus:'succeeded'};case 'nacos-history':return input.historyId?{content:'port: 79',type:'yaml'}:{items:[{id:'1',md5:'old',lastModifiedTime:'2026'}],total:1};case 'nacos-listeners':return {listeners:{collectStatus:200,lisentersGroupkeyStatus:{'127.0.0.1':'md5'}}};case 'nacos-services':return {items:serviceRows,total:serviceRows.length};case 'nacos-service':return {clusters:[{name:'ALT'}]};case 'nacos-instances':return {list:[{ip:'127.0.0.1',port:8080,clusterName:'ALT',healthy:true,enabled:true,weight:1,metadata:{}}],count:1};default:throw Error('unexpected '+input.operation)}}};
+ switch(input.operation){case 'nacos-namespaces':return {items:[{namespace:'',namespaceShowName:'public'},{namespace:'other',namespaceShowName:'Other'}]};case 'nacos-configs':return {items:configRows,total:configRows.length};case 'nacos-config':if(missingConfig)throw Error('配置不存在或缺少完整版本信息。');return {...data};case 'nacos-preview':return {kind:input.kind,before:data.content,after:input.content,previewToken:'fixture',concurrencyProtection:input.kind==='update'?'cas':'best-effort',warning:'仅在执行前核对目标和版本；新增、删除不具备原子条件保护，检查后其他客户端仍可能修改配置。'};case 'nacos-write':if(input.kind==='delete'&&failDelete)throw Error('fixture delete rejected');data.content=input.content;data.md5='m2';return {saved:true,executionStatus:'succeeded'};case 'nacos-history':return input.historyId?{content:'port: 79',type:'yaml'}:{items:[{id:'1',md5:'old',lastModifiedTime:'2026'}],total:1};case 'nacos-listeners':return {listeners:{collectStatus:200,lisentersGroupkeyStatus:{'127.0.0.1':'md5'}}};case 'nacos-services':return {items:serviceRows,total:serviceRows.length};case 'nacos-service':return {clusters:[{name:'ALT'}]};case 'nacos-instances':if(pendingInstance){if(instanceLag>0){instanceLag--;if(instanceLag===0){Object.assign(instanceList[0],pendingInstance);pendingInstance=null}}else{Object.assign(instanceList[0],pendingInstance);pendingInstance=null}}return {list:instanceList.map(x=>({...x})),count:instanceList.length};case 'nacos-instance-write':pendingInstance={enabled:input.enabled};instanceLag=lagReads;return {serviceName:input.serviceName,group:input.group,clusterName:input.clusterName,ip:input.ip,port:input.port,enabled:input.enabled,executionStatus:'succeeded'};default:throw Error('unexpected '+input.operation)}}};
  function App(){const [id,setId]=useState('c1'),[generation,setGeneration]=useState('g1'),[mounted,setMounted]=useState(true),[live,setLive]=useState(true);window.fixture.pick=setId;const retained=location.search.includes('retained');return <><button id='switch' onClick={async()=>{if(await allowNavigation({connectionId:id}))setId(id==='c1'?'c2':'c1')}}>切换连接</button><button id='generation' onClick={()=>setGeneration(generation==='g1'?'g2':'g1')}>换代</button><button id='live' onClick={()=>setLive(value=>!value)}>连接状态</button><button id='unmount' onClick={()=>setMounted(false)}>卸载</button>{mounted&&(retained?<ConfirmationHost><RetainedWorkspaces scope={id} connectionId={id} knownIds={['c1','c2','c3']}><Mount key={id} connection={{id,generation,name:id,dialect:'nacos',environment:'sit',live,database:''}}/></RetainedWorkspaces></ConfirmationHost>:<Mount key={id} connection={{id,generation,name:id,dialect:'nacos',environment:'sit',live,database:''}}/>)}</>}
  function Mount({connection}){const [catalogRoot,setRoot]=useState('');const navigation=useWorkspaceNavigation();const bindings=useNacosBindings({host:bridge,connection,connections:[connection],conversationId:'fixture',navigation,catalogRoot,onCatalogRoot:setRoot});return <><aside><NacosTree bridge={bridge} connection={connection} onSelect={setRoot} selectedId={catalogRoot}/></aside><SourceWorkspace bridge={bridge} connection={connection} navigation={navigation} {...bindings}/></>}
- window.fixture={calls,data,setTheme:mode=>setWorkbenchTheme({paletteId:'mist-green',mode}),setDeleteFailure:value=>{failDelete=value},setConfigRows:rows=>{configRows=rows},setServiceRows:rows=>{serviceRows=rows},delay:()=>{delayed=true},release:()=>resolvePending?.()};createRoot(document.getElementById('app')).render(<div className='db-workbench'><App/></div>);
+ window.fixture={calls,data,setTheme:mode=>setWorkbenchTheme({paletteId:'mist-green',mode}),setDeleteFailure:value=>{failDelete=value},setConfigRows:rows=>{configRows=rows},setServiceRows:rows=>{serviceRows=rows},setMissingConfig:value=>{missingConfig=value},setInstanceLag:value=>{lagReads=value},delay:()=>{delayed=true},release:()=>resolvePending?.()};createRoot(document.getElementById('app')).render(<div className='db-workbench'><App/></div>);
 `},bundle:true,platform:'browser',format:'esm',outfile:resolve(out,'fixture.js')})
 const server=createServer(async(req,res)=>{res.setHeader('content-type',req.url.endsWith('.js')?'application/javascript':req.url.endsWith('.css')?'text/css':'text/html');res.end(req.url==='/fixture.js'?await readFile(resolve(out,'fixture.js')):req.url==='/fixture.css'?await readFile(resolve(out,'fixture.css')):'<html><body style="margin:0;height:100vh"><div id="app" style="height:100%"></div><link rel="stylesheet" href="/fixture.css"><script type="module" src="/fixture.js"></script></body></html>')});await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
 const browser=await launchBrowser({headless:true});const page=await browser.newPage({viewport:{width:1200,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -129,13 +129,83 @@ try{
  assert.match(await page.locator('.db-nacos-editor .cm-content').textContent(),/DIRTY/);
  await page.getByRole('button',{name:'编辑',exact:true}).click();await editor.click();await page.keyboard.press('Control+End');
  for (let i=0;i<' DIRTY'.length;i++) await page.keyboard.press('Backspace');
- await page.getByRole('tab',{name:'总览',exact:true}).click();await page.locator('aside').getByRole('button',{name:'展开 Other',exact:true}).click();const otherBranch=page.locator('aside .db-tree-branch').filter({has:page.getByRole('button',{name:'Other',exact:true})});await otherBranch.getByText('配置管理',{exact:true}).click();assert.match(await page.locator('aside .db-schema-node .db-tree-row.is-selected').innerText(),/配置管理/);assert.equal(await page.getByRole('combobox',{name:'Namespace',exact:true}).count(),0);assert.equal(await page.getByRole('combobox',{name:'功能',exact:true}).count(),0);await page.getByRole('heading',{name:'配置管理 · Other',exact:true,level:3}).waitFor();await otherBranch.getByText('服务发现',{exact:true}).click();await page.getByRole('heading',{name:'服务发现 · Other',exact:true,level:3}).waitFor();await otherBranch.getByText('配置管理',{exact:true}).click();await page.getByRole('button',{name:'历史',exact:true}).click();await page.getByRole('button',{name:'1',exact:true}).click();await page.getByRole('button',{name:'与当前配置 Diff',exact:true}).click();await page.getByLabel('配置差异', {exact:true}).waitFor();
+ await page.getByRole('tab',{name:'总览',exact:true}).click();
+ // 左树只标识命名空间：没有「配置管理/服务发现」子节点。
+ assert.equal(await page.locator('aside').getByText('配置管理',{exact:true}).count(),0);
+ assert.equal(await page.locator('aside').getByText('服务发现',{exact:true}).count(),0);
+ assert.equal(await page.locator('aside .db-schema-node').count(),0);
+ await page.locator('aside').getByRole('button',{name:'Other',exact:true}).click();
+ await page.getByRole('heading',{name:'Other',exact:true,level:3}).waitFor();
+ assert.equal(await page.getByRole('combobox',{name:'Namespace',exact:true}).count(),0);
+ assert.equal(await page.getByRole('combobox',{name:'功能',exact:true}).count(),0);
+ const configFeatureTab=page.getByRole('tab',{name:'配置管理',exact:true}),namingFeatureTab=page.getByRole('tab',{name:'服务发现',exact:true});
+ assert.equal(await configFeatureTab.getAttribute('aria-selected'),'true');
+ // 服务发现页签：无新增配置、无三点菜单、无操作记录；列为 服务名/Group/实例数/健康实例/操作。
+ await namingFeatureTab.click();
+ await page.waitForFunction(()=>document.querySelector('.db-nacos-overview .db-grid thead')?.textContent?.includes('实例数'));
+ assert.deepEqual(await page.locator('.db-nacos-overview .db-grid thead th').allTextContents(),['服务名','Group','实例数','健康实例','操作']);
+ assert.equal(await page.getByRole('button',{name:'新增配置',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'操作记录',exact:true}).count(),0);
+ assert.equal(await page.locator('.db-nacos-overview .db-resource-heading .db-icon-button').count(),0);
+ await page.getByRole('cell',{name:'app',exact:true}).waitFor();
+ const appServiceRow=page.locator('.db-nacos-overview .db-grid tbody tr').filter({hasText:'app'}).first();
+ assert.deepEqual((await appServiceRow.locator('td').allTextContents()).slice(0,4),['app','G','2','1']);
+ await page.evaluate(()=>window.fixture.setServiceRows([{name:'app',groupName:'G'}]));
+ await page.getByRole('button',{name:'搜索',exact:true}).click();
+ await page.waitForFunction(()=>{const row=[...document.querySelectorAll('.db-nacos-overview .db-grid tbody tr')].find(tr=>tr.textContent.includes('app'));return row&&[...row.querySelectorAll('td')].slice(2,4).every(td=>td.textContent.trim()==='—')});
+ await page.evaluate(()=>window.fixture.setServiceRows([{name:'app',groupName:'G',ipCount:2,healthyInstanceCount:1}]));
+ await page.getByRole('textbox',{name:'资源名称',exact:true}).press('Enter');await page.getByRole('cell',{name:'app',exact:true}).waitFor();
+ // 切换命名空间保留当前功能页签。
+ await page.locator('aside').getByRole('button',{name:'public',exact:true}).click();await page.getByRole('heading',{name:'public',exact:true,level:3}).waitFor();
+ assert.equal(await namingFeatureTab.getAttribute('aria-selected'),'true');
+ await page.locator('aside').getByRole('button',{name:'Other',exact:true}).click();await page.getByRole('heading',{name:'Other',exact:true,level:3}).waitFor();
+ await configFeatureTab.click();await page.waitForFunction(()=>document.querySelector('.db-nacos-overview .db-grid thead')?.textContent?.includes('Data ID'));
+ assert.equal(await page.getByRole('button',{name:'新增配置',exact:true}).count(),1);
+ // 历史列表行内直接「与当前比对」；详情按钮二态切换；当前配置缺失时就地提示且历史内容可读。
+ await page.getByRole('button',{name:'历史',exact:true}).click();
+ await page.getByRole('button',{name:'与当前比对',exact:true}).click();
+ await page.getByLabel('配置差异',{exact:true}).waitFor();
+ const compareToggle=page.getByRole('button',{name:'查看内容',exact:true});assert.equal(await compareToggle.getAttribute('aria-pressed'),'true');
+ await compareToggle.click();
+ await page.evaluate(()=>window.fixture.setMissingConfig(true));
+ await page.getByRole('button',{name:'与当前配置比对',exact:true}).click();
+ await page.getByText('当前配置不存在或缺少完整版本信息，无法与当前比对。历史版本内容仍可查看。',{exact:true}).waitFor();
+ assert.ok(await page.locator('.db-tab-body:not([hidden]) .db-nacos-editor .cm-content').count()>=1);
+ await page.evaluate(()=>window.fixture.setMissingConfig(false));
+ await page.getByRole('button',{name:'查看内容',exact:true}).click();
  await page.getByRole('tab',{name:'总览',exact:true}).click();await page.getByRole('button',{name:'监听者',exact:true}).click();await page.getByRole('button',{name:'监听采样说明'}).click();await page.getByText(/空列表不代表/).waitFor();await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>window.fixture.calls.filter(c=>c.operation==='nacos-config'&&c.kind==='listeners').length),0);
- await page.getByRole('tab',{name:'总览',exact:true}).click();await otherBranch.getByText('服务发现',{exact:true}).click();await page.getByRole('heading',{name:'服务发现 · Other',exact:true,level:3}).waitFor();await page.getByRole('cell',{name:'app',exact:true}).waitFor();
+ await page.getByRole('tab',{name:'总览',exact:true}).click();await namingFeatureTab.click();await page.waitForFunction(()=>document.querySelector('.db-nacos-overview .db-grid thead')?.textContent?.includes('实例数'));await page.getByRole('cell',{name:'app',exact:true}).waitFor();
  const serviceCalls=await page.evaluate(()=>window.fixture.calls.filter(c=>c.operation==='nacos-services').length);
  await page.evaluate(()=>window.fixture.setServiceRows([{name:'app-latest',groupName:'G'}]));await page.getByRole('button',{name:'搜索',exact:true}).click();await page.getByRole('cell',{name:'app-latest',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>window.fixture.calls.filter(c=>c.operation==='nacos-services').length),serviceCalls+1);
- await page.evaluate(()=>window.fixture.setServiceRows([{name:'app',groupName:'G'}]));await page.getByRole('textbox',{name:'资源名称',exact:true}).press('Enter');await page.getByRole('cell',{name:'app',exact:true}).waitFor();await page.getByRole('button',{name:'详情',exact:true}).click();await page.locator('.db-tab-body:not([hidden])').getByText('127.0.0.1',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.operation==='nacos-instances'&&c.clusterName==='DEFAULT')),false);await page.screenshot({path:resolve(out,'service.png')});await page.evaluate(()=>window.fixture.setTheme('dark'));await page.waitForFunction(()=>document.querySelector('[data-db-scheme="dark"]'));await page.screenshot({path:resolve(out,'service-dark.png')});await page.evaluate(()=>window.fixture.setTheme('light'));await page.waitForFunction(()=>document.querySelector('[data-db-scheme="light"]'));
+ await page.evaluate(()=>window.fixture.setServiceRows([{name:'app',groupName:'G',ipCount:2,healthyInstanceCount:1}]));await page.getByRole('textbox',{name:'资源名称',exact:true}).press('Enter');await page.getByRole('cell',{name:'app',exact:true}).waitFor();await page.getByRole('button',{name:'详情',exact:true}).click();
+ const servicePane=page.locator('.db-tab-body:not([hidden])');
+ await servicePane.getByText('127.0.0.1',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.operation==='nacos-instances'&&c.clusterName==='DEFAULT')),false);
+ await page.screenshot({path:resolve(out,'service.png')});await page.evaluate(()=>window.fixture.setTheme('dark'));await page.waitForFunction(()=>document.querySelector('[data-db-scheme="dark"]'));await page.screenshot({path:resolve(out,'service-dark.png')});await page.evaluate(()=>window.fixture.setTheme('light'));await page.waitForFunction(()=>document.querySelector('[data-db-scheme="light"]'));
+ // 实例上下线：确认一次即写一次；服务端列表约几百毫秒后才翻转，界面先按回执改行，再静默对账，行不消失不跳动。
+ const instanceRow=servicePane.locator('.db-grid tbody tr').filter({hasText:'127.0.0.1'});
+ await instanceRow.getByText('已启用',{exact:true}).waitFor();
+ const rowBoxBefore=await instanceRow.boundingBox();
+ await instanceRow.getByRole('button',{name:'下线',exact:true}).click();
+ await page.getByRole('dialog',{name:'下线实例'}).getByRole('button',{name:'下线',exact:true}).click();
+ await page.waitForFunction(()=>window.fixture.calls.filter(c=>c.operation==='nacos-instance-write').length===1);
+ await instanceRow.getByText('已停用',{exact:true}).waitFor();
+ assert.equal(await servicePane.getByText('正在读取…',{exact:true}).count(),0);
+ const rowBoxAfter=await instanceRow.boundingBox();assert.ok(rowBoxBefore&&rowBoxAfter&&Math.abs(rowBoxAfter.y-rowBoxBefore.y)<=0.5,'instance row must not jump while reconciling');
+ assert.equal(await servicePane.getByRole('button',{name:'处理中…',exact:true}).count(),1);
+ await instanceRow.getByRole('button',{name:'上线',exact:true}).waitFor({timeout:6000});
+ assert.equal(await page.evaluate(()=>window.fixture.calls.filter(c=>c.operation==='nacos-instance-write').length),1);
+ assert.ok((await page.evaluate(()=>window.fixture.calls.filter(c=>c.operation==='nacos-instances').length))>=3,'reconcile polls silently until the server list reflects the change');
+ assert.equal(await instanceRow.getByText('已停用',{exact:true}).count(),1);
+ assert.equal(await servicePane.getByText(/服务端实例列表尚未反映本次变更/).count(),0);
+ // 对账超时：保留本地状态并提示，不自动重发写请求。
+ await page.evaluate(()=>window.fixture.setInstanceLag(999));
+ await instanceRow.getByRole('button',{name:'上线',exact:true}).click();
+ await page.getByRole('dialog',{name:'上线实例'}).getByRole('button',{name:'上线',exact:true}).click();
+ await servicePane.getByText('服务端实例列表尚未反映本次变更，请稍后刷新核对。',{exact:true}).waitFor({timeout:9000});
+ assert.equal(await page.evaluate(()=>window.fixture.calls.filter(c=>c.operation==='nacos-instance-write').length),2);
+ assert.equal(await instanceRow.getByText('已启用',{exact:true}).count(),1);
+ await instanceRow.getByRole('button',{name:'下线',exact:true}).waitFor();
  await page.getByRole('tab',{name:'app.yaml',exact:true}).first().click();await page.getByRole('button',{name:'编辑',exact:true}).click();assert.match(await editor.textContent(),/local draft/);await page.evaluate(()=>window.fixture.delay());await page.getByRole('button',{name:'刷新核对',exact:true}).click();await page.locator('#generation').evaluate(node=>node.click());await page.evaluate(()=>window.fixture.release());await page.locator('#unmount').click();assert.deepEqual(errors,[]);
  // Retained real Nacos editors keep drafts across three connection owners.
  await page.goto('http://127.0.0.1:'+server.address().port+'/?retained');
