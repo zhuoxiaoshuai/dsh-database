@@ -1,6 +1,6 @@
 {
   "name": "dsh-db-suite",
-  "version": "1.0.74",
+  "version": "1.0.75",
   "license": "Apache-2.0",
   "author": "liu",
   "description": "MySQL, MariaDB, Oracle, PostgreSQL, SQL Server, SQLite, OceanBase, Redis, Kafka and Nacos inside DeepSeek Harness. Shared AI query editor with environment-graded writes. Written entirely with AI.",
