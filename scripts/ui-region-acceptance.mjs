@@ -94,7 +94,7 @@ const GA_REGIONS = [
       layout: [
         size('GA03-L1', '#tab-probe .db-task-strip', 'height', UI.tabs.strip, 1, `视觉口径：页签条满高 ${UI.tabs.strip}px`),
         size('GA03-L2', '#tab-probe .db-query-tab', 'height', UI.tabs.strip, 1, `视觉口径：页签满高 ${UI.tabs.strip}px`),
-        size('GA03-L3', '#tab-probe .db-query-tab.is-active .db-icon-button[aria-label="关闭页签"]', 'width', 20, 1, 'style.css L24（关闭位视觉 20×20；spec-v2 L601）'),
+        size('GA03-L3', '#tab-probe .db-query-tab.is-active .db-icon-button[aria-label="关闭页签"]', 'width', UI.tabs.close, 1, `design/mockup-2026-12-17/query-header-design.md §3（页签关闭位 ${UI.tabs.close}×${UI.tabs.close}）`),
         size('GA03-L4', '#tab-probe .db-query-tab:not(.is-active) .db-unsaved-dot', 'width', 5, 1, 'main-v2 L101 / spec-v2 L604（脏点 5×5）'),
       ],
       color: [
@@ -119,13 +119,12 @@ const GA_REGIONS = [
     name: 'SQL 工具栏（运行 / 解释 / 格式化 / 保存 / 清空 / picker / 分隔）',
     dims: {
       layout: [
-        size('GA04-L1', '.db-sql-toolbar', 'height', 30, 2, 'design-measure.json#MAIN/cmdbar/.cmdbar（924×30）'),
-        // 用户 2026-11-16 裁决：命令条动作按钮整体缩小 1/3，主按钮高 25→17（覆盖 design-measure 的 .btn.primary 读数）。
-        size('GA04-L2', '.db-sql-toolbar .db-primary', 'height', 17, 2, '用户 2026-11-16 裁决（原设计 design-measure.json#MAIN/cmdbar/.btn.primary 57×25）'),
-        size('GA04-L3', '.db-sql-toolbar .db-search-select', 'height', 25, 2, 'design-measure.json#MAIN/cmdbar/.picker（102×25）'),
+        size('GA04-L1', '.db-sql-toolbar', 'height', UI.control.toolbar, 2, 'design/mockup-2026-12-17/query-header-design.md §3（卡头 28）'),
+        size('GA04-L2', '.db-sql-toolbar .db-primary', 'height', UI.control.action, 2, 'design/mockup-2026-12-17/query-header-design.md §3（运行 72×24）'),
+        size('GA04-L3', '.db-sql-toolbar .db-search-select', 'height', UI.control.picker, 2, 'design/mockup-2026-12-17/query-header-design.md §3（scope 内搜索框高 18）'),
       ],
       color: [
-        color('GA04-C1', '.db-sql-toolbar', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/cmdbar/.cmdbar bg'),
+        color('GA04-C1', '.db-sql-toolbar', 'backgroundColor', PALETTE.light.surface, 'design/mockup-2026-12-17/query-header-design.md §3（卡头 --db-surface 底）'),
         color('GA04-C2', '.db-sql-toolbar .db-primary', 'backgroundColor', 'rgb(37, 99, 235)', 'design-measure.json#MAIN/cmdbar/.btn.primary bg'),
         color('GA04-C3', '.db-sql-toolbar .db-primary', 'color', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/cmdbar/.btn.primary color'),
       ],
@@ -348,7 +347,13 @@ await build({
         mode: 'host', conversationId: 'whole-page', connections: [connection], tables: () => [],
         execute: async () => { executeCalls += 1; window.__executeCalls = executeCalls; return result },
         executeManual: async () => { executeCalls += 1; window.__executeCalls = executeCalls; return result },
-        listWorkspace: async () => ({ connections: [connection], folders: [], lastActiveId: connection.id, passwordStorage: true, revision: 1 }),
+        // 工作区页签自 v3 起为工作区级持久化（connection.workbench.queryTabs 不再生效）；
+        // 这里直接注入查询页签并设为激活，夹具才能进入 SQL 编辑器。
+        listWorkspace: async () => ({
+          connections: [connection], folders: [], lastActiveId: connection.id, passwordStorage: true, revision: 1,
+          tabs: [{ id: 'query', name: '查询 1', sql: SQL_TEXT, target: { connectionId: connection.id, schema: 'business' }, sequence: 1 }],
+          activeTabId: 'query',
+        }),
         templates: async () => ({ items: [] }),
         activate: async () => { if (window.__rejectActivate) throw new Error(ACTIVATE_FAILURE_TEXT) },
         catalog: async (_connection, input) => {
@@ -450,14 +455,14 @@ async function prepare() {
   await page.goto(baseUrl)
   await page.locator('[data-conversation="whole-page"]').waitFor()
   await page.getByText('MySQL · local', { exact: true }).first().waitFor()
-  await page.locator('[aria-label="SQL 编辑器"]').waitFor()
+  await page.locator('[aria-label="SQL 编辑器"]').first().waitFor()
   await page.waitForTimeout(500)
   await settled()
   // 页签条探针默认隐藏，只由 GA-03 打开；这里兜底复位，避免影响其它区截图。
   await page.evaluate(() => window.fixture.showTabs?.(false)).catch(() => {})
   // 夹具已把 SQL_TEXT 写进页签，这里不再逐字重打；
   // 逐字输入会触发 React 的 "Maximum update depth"（夹具侧现象，非产品缺陷）。
-  const editor = page.locator('[aria-label="SQL 编辑器"]')
+  const editor = page.locator('[aria-label="SQL 编辑器"]').first()
   await editor.click()
   await page.keyboard.press('Control+Enter')
   await page.locator('.db-query-result-grid tbody tr').nth(4).waitFor({ timeout: 8000 })
@@ -629,7 +634,7 @@ const PROBES = {
   },
   async editorCtrlEnter() {
     const before = await page.evaluate(() => window.fixture.calls())
-    const editor = page.locator('[aria-label="SQL 编辑器"]')
+    const editor = page.locator('[aria-label="SQL 编辑器"]').first()
     await editor.click()
     await page.keyboard.press('Control+Enter')
     await page.waitForTimeout(800)
@@ -637,7 +642,7 @@ const PROBES = {
     return { pass: after > before, measured: `executeCalls ${before} → ${after}`, design: '+1' }
   },
   async editorType() {
-    const editor = page.locator('[aria-label="SQL 编辑器"]')
+    const editor = page.locator('[aria-label="SQL 编辑器"]').first()
     await editor.click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type(' -- typed')
@@ -650,7 +655,7 @@ const PROBES = {
     // 真实按键链路（Playwright → CDP Input.dispatchKeyEvent）：焦点在编辑器 → Ctrl+F → 面板出现并聚焦输入框
     // → 键入关键字 → 计数与高亮变化 → Esc 关闭并回焦；再验 Ctrl+Alt+F 兼容。
     // 旧探针只按 Ctrl+Alt+F 并断言「Ctrl+F 没把焦点交给网格」，实现缺 Mod-f 时仍然全绿，属于 absence 假绿。
-    const editor = page.locator('[aria-label="SQL 编辑器"]')
+    const editor = page.locator('[aria-label="SQL 编辑器"]').first()
     const panel = page.locator('.db-editor .cm-panels .cm-search')
     const input = page.locator('.db-editor .cm-search input[name="search"]')
     const count = page.locator('.db-editor .db-cm-search-count')

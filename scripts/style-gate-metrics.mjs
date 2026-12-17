@@ -162,7 +162,8 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
   // 表头排序按钮撑满 30px 表头（2026-12-11 表头 27→30），属行类控件，不吃 28 上限。
   // 页签条与结果页签按容器满高（38 / 35），满高是有意设计，不吃 28 上限；命中区下限仍由页签条本身保证。
   // 页签条内的「对象/AI」入口与页签同样随条满高，按同族处理。
-  const rowLikeControl = el => el.matches('.db-template-list-main,.db-ai-day-head,.db-ai-item-main,.db-grid th>button,.db-query-tab,.db-query-result-tabs>button') || (el.matches('button') && !!el.closest('.db-task-strip'))
+  // `.db-queries-row-main` 是 58 高的两行查询条目本体（设计 mockup-2026-12-17/query-redesign）：整行可点，不是 28 高的控件。
+  const rowLikeControl = el => el.matches('.db-template-list-main,.db-ai-day-head,.db-ai-item-main,.db-queries-row-main,.db-grid th>button,.db-query-tab,.db-query-result-tabs>button') || (el.matches('button') && !!el.closest('.db-task-strip'))
   // 结果区子页签必须与 --db-rtab-height 同刻度（设计稿：页签行 25 = 24 + 1px 底线）。
   const resultTabHeight = parseFloat(getComputedStyle(root).getPropertyValue('--db-rtab-height')) || 24
   const controls = queryAll('button,input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,[role=button],[role=tab],[role=menuitem],[role=option]')

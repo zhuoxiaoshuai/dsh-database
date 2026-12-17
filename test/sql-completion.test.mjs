@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analyzeContext, buildCompletion, enumerateStatements, isInsideCommentOrLiteral, locateCompletionStatement, locateStatement, opensTableSlot, resolveScope, shouldOfferCompletions, suggestionMatches, suggestionScore } from '../src/client/sql/completion/engine.ts'
+import { analyzeContext, buildCompletion, enumerateStatements, isInsideCommentOrLiteral, locateCompletionStatement, locateStatement, matchSuggestion, opensTableSlot, resolveScope, shouldOfferCompletions } from '../src/client/sql/completion/engine.ts'
 
 const suggestionsOf = input => buildCompletion(input).suggestions
+const matches = (query, item) => matchSuggestion(query, item).score > 0
 
 const tables = [{ name: 'user', kind: 'table' }, { name: 'order_info', kind: 'table' }, { name: 'v_user', kind: 'view' }]
 const columns = {
@@ -115,10 +116,10 @@ test('AND after WHERE completes alias.column', () => {
   const name = suggestions.find(item => item.insert === 'a.name')
   assert.ok(name)
   assert.equal(name.insert, 'a.name')
-  assert.ok(suggestionMatches('n', name))
-  assert.ok(suggestionMatches('a', name))
-  assert.ok(suggestionMatches('a.n', name))
-  assert.ok(!suggestionMatches('x', name))
+  assert.ok(matches('n', name))
+  assert.ok(matches('a', name))
+  assert.ok(matches('a.n', name))
+  assert.ok(!matches('x', name))
 })
 
 test('partial alias.column still uses qualifier columns', () => {
@@ -192,8 +193,8 @@ test('SELECT list offers FROM keyword and table-opening keywords insert a traili
   const from = suggestions.find(item => item.label === 'FROM')
   assert.ok(from)
   assert.equal(from.insert, 'FROM ')
-  assert.ok(suggestionMatches('f', from))
-  assert.ok(suggestionMatches('fr', from))
+  assert.ok(matches('f', from))
+  assert.ok(matches('fr', from))
   assert.ok(!suggestions.some(item => item.label === 'WHERE'))
   assert.equal(opensTableSlot('FROM'), true)
   assert.equal(opensTableSlot('LEFT JOIN'), true)
@@ -216,10 +217,10 @@ test('INSERT and UPDATE keywords also open a table slot', () => {
 })
 
 test('multi-word keywords match on any word', () => {
-  assert.ok(suggestionMatches('j', { label: 'LEFT JOIN', insert: 'LEFT JOIN', kind: 'keyword', boost: 40 }))
-  assert.ok(suggestionMatches('n', { label: 'IS NULL', insert: 'IS NULL', kind: 'keyword', boost: 20 }))
-  assert.ok(suggestionMatches('not', { label: 'IS NOT NULL', insert: 'IS NOT NULL', kind: 'keyword', boost: 20 }))
-  assert.ok(suggestionMatches('ord', { label: 'order_no', insert: 'o.order_no', kind: 'column', boost: 100 }))
+  assert.ok(matches('j', { label: 'LEFT JOIN', insert: 'LEFT JOIN', kind: 'keyword', boost: 40 }))
+  assert.ok(matches('n', { label: 'IS NULL', insert: 'IS NULL', kind: 'keyword', boost: 20 }))
+  assert.ok(matches('not', { label: 'IS NOT NULL', insert: 'IS NOT NULL', kind: 'keyword', boost: 20 }))
+  assert.ok(matches('ord', { label: 'order_no', insert: 'o.order_no', kind: 'column', boost: 100 }))
 })
 
 test('WHERE suggests IS NOT NULL', () => {
@@ -239,14 +240,26 @@ test('fuzzy match ranks prefix above subsequence and ignores single-char noise',
   const user = { label: 'user', insert: 'user', kind: 'table', boost: 80 }
   const userStatus = { label: 'user_status', insert: 'user_status', kind: 'table', boost: 80 }
   const orderNo = { label: 'order_no', insert: 'o.order_no', kind: 'column', boost: 100 }
-  assert.ok(suggestionMatches('usr', user))
-  assert.ok(suggestionMatches('ono', orderNo))
-  assert.ok(suggestionScore('user', user) > suggestionScore('user', userStatus))
-  assert.ok(suggestionScore('usr', user) > suggestionScore('usr', userStatus))
-  assert.ok(!suggestionMatches('x', { label: 'AND', insert: 'AND', kind: 'keyword', boost: 20 }))
-  assert.ok(!suggestionMatches('i', { label: 'DISTINCT', insert: 'DISTINCT', kind: 'keyword', boost: 45 }))
-  assert.ok(suggestionMatches('d', { label: 'DISTINCT', insert: 'DISTINCT', kind: 'keyword', boost: 45 }))
-  assert.ok(suggestionMatches('i', { label: 'id', insert: 'u.id', kind: 'column', boost: 100 }))
+  assert.ok(matches('usr', user))
+  assert.ok(matches('ono', orderNo))
+  assert.ok(matchSuggestion('user', user).score > matchSuggestion('user', userStatus).score)
+  assert.ok(matchSuggestion('usr', user).score > matchSuggestion('usr', userStatus).score)
+  assert.ok(!matches('x', { label: 'AND', insert: 'AND', kind: 'keyword', boost: 20 }))
+  assert.ok(!matches('i', { label: 'DISTINCT', insert: 'DISTINCT', kind: 'keyword', boost: 45 }))
+  assert.ok(matches('d', { label: 'DISTINCT', insert: 'DISTINCT', kind: 'keyword', boost: 45 }))
+  assert.ok(matches('i', { label: 'id', insert: 'u.id', kind: 'column', boost: 100 }))
+})
+
+test('matchSuggestion returns label highlight ranges from the same match', () => {
+  const where = { label: 'WHERE', insert: 'WHERE ', kind: 'keyword', boost: 40 }
+  assert.deepEqual(matchSuggestion('wh', where).ranges, [0, 2])
+  assert.deepEqual(matchSuggestion('we', where).ranges, [0, 1, 2, 3])
+  assert.deepEqual(matchSuggestion('wre', where).ranges, [0, 1, 3, 5])
+  assert.deepEqual(matchSuggestion('j', { label: 'LEFT JOIN', insert: 'LEFT JOIN', kind: 'keyword', boost: 40 }).ranges, [5, 6])
+  assert.deepEqual(matchSuggestion('用户', { label: '用户资料', insert: '用户资料', kind: 'table', boost: 80 }).ranges, [0, 2])
+  assert.deepEqual(matchSuggestion('a.n', { label: 'name', insert: 'a.name', kind: 'column', boost: 100 }).ranges, [])
+  assert.deepEqual(matchSuggestion('客户', { label: '用户', insert: '用户', kind: 'table', comment: '客户资料', boost: 80 }).ranges, [])
+  assert.deepEqual(matchSuggestion('', where).ranges, [])
 })
 
 test('statement locator ignores semicolons in strings', () => {
@@ -680,7 +693,7 @@ test('ORDER BY and GROUP BY suggest columns without WHERE keywords', () => {
 
 test('single-letter keyword query does not match DISTINCT', () => {
   const sql = 'SELECT i\nFROM user'
-  const matched = suggestAt(sql, 'SELECT i'.length).filter(item => suggestionMatches('i', item))
+  const matched = suggestAt(sql, 'SELECT i'.length).filter(item => matches('i', item))
   assert.ok(matched.some(item => item.insert === 'id'))
   assert.ok(!matched.some(item => item.label === 'DISTINCT'))
 })

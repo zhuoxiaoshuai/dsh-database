@@ -59,8 +59,9 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
   const bridge = {
     mode: 'host', tables: () => [],
     catalog: async (_connection, request) => request.kind === 'schemas' ? { items: [{ name: schema }, { name: 'OTHER' }] }
-      : request.kind === 'tables' ? { items: [{ name: 'demo', kind: 'TABLE' }, { name: 'demo_view', kind: 'VIEW' }] }
-      : { items: [], kind: 'TABLE', columns: [{ name: 'id', type: 'INT', primaryKey: true }, { name: 'value', type: 'VARCHAR' }], indexes: [] },
+      : request.kind === 'tables' ? { items: [{ name: 'demo', kind: 'TABLE', comment: '演示表' }, { name: 'demo_view', kind: 'VIEW' }] }
+      : request.detailScope === 'definition' ? { detailScope: 'definition', definition: { status: 'actual', values: [{ ddl: 'CREATE TABLE demo (id INT PRIMARY KEY, value VARCHAR(64))' }] } }
+      : { items: [], kind: 'TABLE', comment: '演示表', columns: [{ name: 'id', type: 'INT', primaryKey: true, nullable: 'NO', key: 'PRI', comment: '主键' }, { name: 'value', type: 'VARCHAR', nullable: 'YES', comment: '内容' }], indexes: [] },
     browse: async () => result,
     execute: async (_connection, sql, signal) => {
       calls.push(sql)
@@ -201,6 +202,7 @@ import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'
     const editorView = () => EditorView.findFromDOM(document.querySelector('.db-tab-body:not([hidden]) .cm-content'))
     window.selectSql = (from, to, reverse = false) => editorView().dispatch({ selection: { anchor: reverse ? to : from, head: reverse ? from : to } })
     window.sqlEditorState = () => { const view = editorView(); return { text: view.state.doc.toString(), anchor: view.state.selection.main.anchor, head: view.state.selection.main.head } }
+    window.editorPosCoords = pos => { const c = editorView().coordsAtPos(pos); return { x: c.left + 2, y: (c.top + c.bottom) / 2 } }
     window.multipleSqlSelections = () => { const view = editorView(); view.dispatch({ effects: StateEffect.appendConfig.of(EditorState.allowMultipleSelections.of(true)) }); view.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 4), EditorSelection.range(5, 9)]) }) }
     window.fixture = { addHistory: (id, text, target, status = 'succeeded') => history.push({ ...catalogRecord, executionId: id, title: id, operation: 'workbench_shared_query', type: 'write', connectionId: sourceId + '-fixture', generation: 'g1', schema: target, executedSql: text, status, events: [] }), calls, patches, publications, formats, remount: () => remount(), openObject: () => actionsRef.current.openObject(schema, 'demo', 'table'), openQueries: name => actionsRef.current.openQueries({ schema: name || schema }), inspect: () => ({ maxWaiters, documentCalls, sharedQuery: queryProjection(), reads, connectionId: connection.id, generation: connection.generation }), reconnect: () => setConnection(previous => ({ ...previous, generation: 'g2' })), switchConnection: () => { originalConnection.current = connection; setConnection(previous => ({ ...previous, id: sourceId + '-second', workbench: { schema, queryTabs: [{ id: 'sql:restored', name: '原查询', sql: 'SELECT 1' }], activeTabId: 'sql:restored' } })) }, restoreConnection: () => setConnection(originalConnection.current), entries: () => items, mutate: (id, changes) => { const old = items.find(item => item.id === id); if (!old) return; const next = { ...old, ...changes, version: changes.version ?? old.version + 1 }; items = [...items.filter(item => item.id !== id), next]; return next }, archive: id => { items = items.filter(item => item.id !== id) } }
     return <div className="db-workbench"><StandardSourceMount key={epoch} module={module} context={context} /></div>
@@ -262,7 +264,7 @@ try {
       const tabSchema = source === 'oracle' ? 'APP' : 'app'
       // 「查询」入口在左树；本夹具不渲染连接树，直接调用树分组的等价动作。
       const openQueries = async (schemaName = tabSchema) => { await page.evaluate(name => window.fixture.openQueries(name), schemaName); await page.locator('.db-tab-body:not([hidden]) .db-queries-page').waitFor() }
-      const queryRow = title => page.locator('.db-tab-body:not([hidden]) .db-queries-page tbody tr').filter({ hasText: title })
+      const queryRow = title => page.locator('.db-tab-body:not([hidden]) .db-queries-page .db-queries-row').filter({ hasText: title })
       const showQueries = async () => { await page.getByRole('tab', { name: `查询 · ${tabSchema}`, exact: true }).click(); await page.locator('.db-tab-body:not([hidden]) .db-queries-page').waitFor() }
       const format = async () => { await page.locator('.db-tab-body:not([hidden])').getByRole('button', { name: /^格式化(?:全文|选中)$/ }).first().click() }
       const textState = () => page.evaluate(() => window.sqlEditorState())
@@ -270,6 +272,65 @@ try {
       const selectionFormat = async () => { await page.locator('.db-tab-body:not([hidden])').getByRole('button', { name: '格式化选中', exact: true }).click() }
       const undo = async () => { await editor().focus(); await page.keyboard.press('Control+z') }
       const redo = async () => { await editor().focus(); await page.keyboard.press('Control+y') }
+      if (focus === 'structure-ref') {
+        const body = page.locator('.db-tab-body:not([hidden])')
+        const picker = body.getByLabel('选择表结构', { exact: true })
+        await picker.click()
+        assert.equal(await page.getByRole('listbox').getByRole('button', { name: '不显示表结构', exact: true }).count(), 0, 'table picker has no empty option')
+        await page.getByRole('listbox').getByRole('option', { name: 'demo', exact: true }).click()
+        const pane = body.locator('.db-structure-pane')
+        await pane.waitFor()
+        await pane.locator('.db-structure-table tbody tr').first().waitFor()
+        assert.equal(await pane.locator('.db-structure-table-comment').innerText(), '演示表', 'pane shows table comment')
+        assert.match(await pane.locator('.db-structure-table thead').innerText(), /备注/, 'column table has comment column')
+        assert.equal(await pane.locator('.db-structure-comment').first().innerText(), '主键', 'field comment shows in comment column')
+        await pane.getByRole('tab', { name: '建表语句', exact: true }).click()
+        await pane.locator('.db-structure-ddl').waitFor()
+        assert.match(await pane.locator('.db-structure-ddl').innerText(), /CREATE TABLE demo/, 'DDL tab shows create statement')
+        await pane.getByRole('tab', { name: '字段', exact: true }).click()
+        await pane.locator('.db-structure-table').waitFor()
+        // 悬停立即显示完整内容；打开下拉后提示立即消失（合成 pointerover + click 控制时序，避免 260ms 自动展开竞态）。
+        const tooltipResult = await page.evaluate(async () => {
+          const input = document.querySelector('.db-table-picker input')
+          input.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+          await new Promise(resolve => setTimeout(resolve, 350))
+          const shown = document.querySelector('.db-tooltip-layer')?.textContent ?? null
+          const afterHoverOpen = input.getAttribute('aria-expanded')
+          input.click()
+          await new Promise(resolve => setTimeout(resolve, 30))
+          return { shown, afterHoverOpen, afterOpenTip: document.querySelector('.db-tooltip-layer')?.textContent ?? null, open: input.getAttribute('aria-expanded') }
+        })
+        assert.equal(tooltipResult.shown, 'demo', 'hover shows full content immediately')
+        assert.equal(tooltipResult.afterHoverOpen, 'false', 'hover does not open the dropdown')
+        assert.equal(tooltipResult.open, 'true', 'clicking opens the dropdown')
+        assert.equal(tooltipResult.afterOpenTip, null, 'tooltip hides when dropdown opens')
+        assert.equal(await page.locator('.db-tooltip-layer').count(), 0, 'tooltip layer removed while dropdown is open')
+        await page.keyboard.press('Escape')
+        // 框内清除按钮
+        const clear = body.getByRole('button', { name: '清除表结构', exact: true })
+        await clear.waitFor()
+        await clear.click()
+        assert.equal(await pane.count(), 0, 'clear button closes structure pane')
+        assert.equal(await picker.inputValue(), '', 'clear button resets selected table')
+        // 编辑器右键表名 → 显示表格
+        const sqlText = 'SELECT * FROM demo WHERE id = 1'
+        await fillEditor(sqlText)
+        const idCoords = await page.evaluate(() => window.editorPosCoords(25))
+        await page.mouse.click(idCoords.x, idCoords.y, { button: 'right' })
+        const menu = page.locator('.db-classic-menu')
+        await menu.waitFor()
+        assert.equal(await page.getByRole('menuitem', { name: '显示表格', exact: true }).count(), 0, 'column name is not a table reference')
+        await page.keyboard.press('Escape')
+        const tableCoords = await page.evaluate(() => window.editorPosCoords(15))
+        await page.mouse.click(tableCoords.x, tableCoords.y, { button: 'right' })
+        await page.getByRole('menuitem', { name: '显示表格', exact: true }).click()
+        await body.locator('.db-structure-pane').waitFor()
+        await body.locator('.db-structure-pane .db-structure-table tbody tr').first().waitFor()
+        assert.equal(await body.getByLabel('选择表结构', { exact: true }).inputValue(), 'demo')
+        assert.match(await body.locator('.db-structure-pane').innerText(), /演示表/)
+        checks.push(`${source}: structure pane shows table/field comments and DDL tab; table picker has clear button and hover tooltip hides on open; editor context menu shows table on table name only`)
+        continue
+      }
       if (focus === 'b56') {
         const body = page.locator('.db-tab-body:not([hidden])')
         const run = body.getByRole('button', { name: '运行', exact: true }).first()
@@ -309,7 +370,7 @@ try {
         assert.equal(await page.evaluate(() => window.fixture.publications.length), publicationsDuringSave)
         await fillEditor('SELECT 92')
         await page.getByLabel('条目标题', { exact: true }).fill('保存期间新标题')
-        await page.locator('.db-knowledge-tab-meta summary').click()
+        await page.locator('.db-knowledge-detail-toggle').click()
         await page.getByLabel('条目简介', { exact: true }).fill('保存期间新简介')
         await page.getByLabel('条目标签', { exact: true }).fill('new, draft')
         await page.evaluate(() => { window.pendingPublish(); window.pendingPublish = null })
@@ -776,7 +837,7 @@ try {
       assert.equal(await page.evaluate(() => window.fixture.publications.length), publicationsDuringSave)
       await fillEditor('SELECT 92')
       await page.getByLabel('条目标题', { exact: true }).fill('保存期间新标题')
-      await page.locator('.db-knowledge-tab-meta summary').click()
+      await page.locator('.db-knowledge-detail-toggle').click()
       await page.getByLabel('条目简介', { exact: true }).fill('保存期间新简介')
       await page.getByLabel('条目标签', { exact: true }).fill('new, draft')
       await page.evaluate(() => { window.pendingPublish(); window.pendingPublish = null })
@@ -952,7 +1013,7 @@ try {
           const metrics = await measureToolbar()
           console.log(`[toolbar-1200-${source}]`, JSON.stringify(metrics))
           assert.equal(metrics.rows, 1, 'icon toolbar stays on one row at 1200px')
-          assert.ok(metrics.buttons.filter(button => button.icon).every(button => button.height === 25), 'icon buttons keep 25px height (design --h-ctl)')
+          assert.ok(metrics.buttons.filter(button => button.icon).every(button => button.height === 28), 'icon buttons keep 28px height')
           // 提示层只挂在带 title 的控件上：工具条里「格式化全文」已改为带文字文案的文本按钮（无 title），
           // 拿它当取样点会一直等不到 .db-tooltip-layer。改用同排唯一带 title 的图标按钮，并校验提示内容。
           await page.locator('.db-tab-body:not([hidden]) .db-sql-toolbar .db-icon-button').first().hover()

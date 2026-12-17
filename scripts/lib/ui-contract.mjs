@@ -19,7 +19,8 @@
 
 /** 布局与刻度。键名按“组件域”分组，避免脚本里出现散装数字。 */
 export const UI = Object.freeze({
-  tabs: Object.freeze({ strip: 38, tab: 38, close: 20, dirty: 5, padX: 10, gap: 2 }),
+  /** 页签条 28px：design/mockup-2026-12-17/query-header-design.md §3 / §4（页签条 28 + 白卡卡头 28）。 */
+  tabs: Object.freeze({ strip: 28, tab: 28, close: 16, dirty: 5, padX: 8, gap: 4 }),
   status: Object.freeze({ height: 24, font: 11, gap: 10 }),
   /** 结果头整行高 = 页签高 + 1px 底线（--db-rtab-height:35 + 1）。 */
   resultHead: 36,
@@ -28,12 +29,12 @@ export const UI = Object.freeze({
     height: 26,
     /** 窄容器下 --db-control-height 收到 24（style.css 的 640 档），保持独立。 */
     inline: 24,
-    /** 命令条整行（design/mockup-2026-12-10/workbench.html `.cmd{height:44px}`）；窄档同样单行 44。 */
-    toolbar: 44,
-    toolbarNarrow: 44,
-    /** 命令条文字按钮 26、主按钮 28（.db-sql-toolbar .db-primary）。 */
-    action: 26,
-    picker: 26,
+    /** 查询页卡头整行 28（query-header-design.md §3：卡头 28、运行 24、scope 搜索框 18）。 */
+    toolbar: 28,
+    toolbarNarrow: 28,
+    /** 命令条动作按钮 24、主按钮 24、scope 内搜索框 18。 */
+    action: 24,
+    picker: 18,
     secondary: 26,
     ghost: 26,
     icon: 26,

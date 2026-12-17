@@ -19,7 +19,6 @@ test('registries validate isolated source contracts; full workflow uses source-m
   const host = createHostModuleRegistry([{ ...mockHostModule, explorer: { id: 'mock-source', list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item:1', title: 'Item', kind: 'item', hasChildren: false }], complete: true }), read: mockHostModule.explorer.read }, knowledge: { id: 'mock-source', dispatch: (_store, connectionId, body) => ({ connectionId, text: body.text }) } }], ids)
   const modules = createClientModuleRegistry([{
     id: 'mock-source', descriptor: { id: 'mock-source' }, connection: { id: 'mock-source',createInput(){},showCredentials(){},fields:input=>input.database },
-    workspace: { mode: 'standard', useBindings() { return {} } },
     history: { id: 'mock-source', renderText: record => record.text,
       resultEnvelope: (_record, payload) => ({ sourceId: 'mock-source', kind: 'document', status: 'succeeded', truncated: false, payload }),
       renderResult: envelope => envelope.payload.value },
@@ -39,16 +38,14 @@ test('registries validate isolated source contracts; full workflow uses source-m
 })
 
 test('combined modules reject incomplete capabilities and unknown IDs', () => {
-  const clientModule = { id: 'mysql', descriptor: { id: 'mysql' }, connection: { id: 'mysql',createInput(){},showCredentials(){},fields(){} }, workspace: { mode: 'standard', useBindings: () => ({}) },
+  const clientModule = { id: 'mysql', descriptor: { id: 'mysql' }, connection: { id: 'mysql',createInput(){},showCredentials(){},fields(){} },
     history: { id: 'mysql', renderText() {}, resultEnvelope() {}, renderResult() {} } }
   const client = createClientModuleRegistry([clientModule], ['mysql'])
   assert.equal(client.get('mysql'), clientModule)
   assert.throws(() => client.get('unknown'), /不支持/)
-  assert.throws(() => createClientModuleRegistry([{ ...clientModule, workspace: undefined }], ['mysql']), /不完整/)
   assert.equal(createClientModuleRegistry([{ ...clientModule, history: undefined }], ['mysql']).get('mysql').history, undefined)
   assert.throws(() => createClientModuleRegistry([{ ...clientModule, history: {} }], ['mysql']), /不完整/)
-  assert.throws(() => createClientModuleRegistry([{ ...clientModule, workspace: { mode: 'legacy-sql', render: () => null } }], ['mysql']), /不完整/)
-  assert.throws(() => createClientModuleRegistry([{ ...clientModule, workspace: { mode: 'standard', useBindings: undefined } }], ['mysql']), /不完整/)
+  assert.throws(() => createClientModuleRegistry([{ ...clientModule, tree: { render: 'bad' } }], ['mysql']), /不完整/)
   assert.throws(() => createClientModuleRegistry([clientModule, clientModule], ['mysql']), /重复/)
   const hostModule = { id: 'mysql', runtime: mysqlRuntime, connection: { validate() {}, fingerprint() {}, normalizeStoredSettings() {} },
     explorer: { list() {}, read() {} }, knowledge: { dispatch() {} },

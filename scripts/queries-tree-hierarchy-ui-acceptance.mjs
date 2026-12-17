@@ -125,7 +125,7 @@ try {
   assert.ok(listAfter.statuses.includes('未归属'), '历史条目明确标注未归属，不伪造库名')
 
   // 已保存查询仍可在列表行右键删除。
-  await page.locator('#list .db-grid tbody tr').first().click({ button: 'right' })
+  await page.locator('#list .db-queries-row').first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: '删除…', exact: true }).click()
   assert.equal(await page.evaluate(() => window.lastArchive), 'q-app', '列表行右键「删除…」应触发删除动作')
 

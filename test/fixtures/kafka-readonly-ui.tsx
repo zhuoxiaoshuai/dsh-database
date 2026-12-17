@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { StandardSourceMount } from '../../src/client/workspace-sources.tsx'
-import { kafkaModule } from '../../src/client/data-sources/kafka.tsx'
+import { WorkbenchFixture } from './workbench-fixture.tsx'
 import { KafkaGroupMembers } from '../../src/client/kafka/inspection-panels.tsx'
 import '../../src/client/style.css'
 
@@ -107,7 +106,7 @@ function Fixture() {
     <button onClick={() => choose('groups', 'group:billing', 'billing', 'group')}>选择 billing</button>
     <button onClick={() => refresh(value => value + 1)}>刷新作用域</button>
     <button onClick={() => { document = { ...document, text: '', revision: 1 }; setGeneration(value => value + 'x') }}>模拟重连</button>
-  </header><div className="db-workbench" style={{ height: 'calc(100vh - 40px)' }}><StandardSourceMount module={kafkaModule} context={{ host: bridge, connection, catalogRoot, refreshToken, catalogSelection: selection, onCatalogRoot: setRoot } as any} /></div></>
+  </header><div style={{ height: 'calc(100vh - 40px)' }}><WorkbenchFixture connection={connection as any} bridge={bridge as any} label="Kafka 工作区" /></div></>
 }
 function BacklogCancellationFixture() {
   const [groupId, setGroupId] = useState('billing')

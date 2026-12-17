@@ -6,34 +6,29 @@ const source = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('new query always opens a fresh tab and never resurrects a closed draft', () => {
   const pane = source('../src/client/sql/workspace-bindings.tsx')
-  const start = pane.indexOf('const openSql = ')
-  assert.ok(start > 0)
-  const body = pane.slice(start, pane.indexOf('const openKnowledgeTab', start))
-  // 新建入口必须无条件追加页签：曾经这里在 sql 为空时回填「最近关闭的草稿」，导致新建查询打开旧窗口。
-  // 工作台级页签下，有统一入口时由它创建（页签自带目标连接与库），本地分支同样只追加。
-  assert.ok(body.includes('openQuery(schema, sql)'))
-  assert.ok(body.includes("setTabs(old => [...old, { id, kind: 'sql', name, sql"))
-  assert.equal(/sqlCacheRef|closedDrafts|lastClosed/.test(body), false)
-  // 关闭即从工作台布局移除：持久化集合由工作台按当前打开的页签生成，
-  // 连接 workbench 不再持有页签副本（否则重开工作区会把删掉的查询加回来）。
+  const shell = source('../src/client/workspace/shell/workbench-shell.tsx')
+  // 新建入口必须无条件新建页签并把草稿写入新 id 的 runtime：不得回填最近关闭的草稿。
+  assert.ok(shell.includes('const createQueryTab = '))
+  assert.ok(shell.includes('const id = newQueryTabId()'))
+  assert.ok(shell.includes("workbenchTabs.writeDraft(id, draft)"))
+  assert.equal(/sqlCacheRef|closedDrafts|lastClosed/.test(pane + shell), false)
   assert.equal(pane.includes('queryTabs: persistedQueryTabs(tabs)'), false)
-  assert.equal(/sqlCacheRef|closedDrafts|sqlTabsFor/.test(pane), false)
-  // 旧的两参调用（fresh 标记）一并退役，避免留下能再次触发恢复语义的入口。
-  assert.equal(pane.includes("openSql('', true)"), false)
+  // 页签持久化只来自仍打开页签的 runtime 草稿，关闭即永久删除。
+  assert.ok(source('../src/client/workspace/source/workspace-navigation.ts').includes('runtimeMap.current.delete(id)'))
 })
 
-test('inactive workbench tabs keep mounted state but gate background effects', () => {
-  const pane = source('../src/client/sql/workspace-bindings.tsx')
-  const frame = source('../src/client/workspace/source/source-workspace.tsx')
+test('hidden tabs stay mounted in TabHost and gate background effects through tab visibility', () => {
+  const host = source('../src/client/workspace/tab-host.tsx')
   const object = source('../src/client/object-workspace.tsx')
   const sql = source('../src/client/sql-workspace-tab.tsx')
   const ai = source('../src/client/ai-collab-pane.tsx')
-  assert.ok(pane.includes('active={isActive}'))
-  assert.ok(pane.includes('hidden={!isActive}'))
-  assert.ok(pane.includes('keepMounted: true'))
-  assert.ok(frame.includes('hidden={item.id !== navigation.active}'))
+  assert.ok(host.includes('hidden={!visible}'), '隐藏页签只切换 hidden，不卸载预算内页签')
+  assert.ok(host.includes('export function useTabVisible'))
+  assert.ok(host.includes('selectTabEvictions'), '仅超预算时后台淘汰 cold 页签')
+  assert.ok(object.includes('useTabVisible()'))
   assert.ok(object.includes('if (!active || !connection.live)'))
   assert.ok(sql.includes('if (active && connection.live && schema)'))
+  assert.ok(sql.includes('useTabVisible'))
   assert.ok(ai.includes('if (active && connection.live && query.schema)'))
 })
 

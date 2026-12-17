@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { StandardSourceMount } from '../../src/client/workspace-sources.tsx'
-import { kafkaModule } from '../../src/client/data-sources/kafka.tsx'
+import { WorkbenchFixture } from './workbench-fixture.tsx'
 import { parseKafkaCommand, isKafkaWrite } from '../../src/shared/kafka-command.mjs'
 import '../../src/client/style.css'
 
@@ -63,6 +62,6 @@ function Fixture() {
   const [generation, setGeneration] = useState('g1'), [environment, setEnvironment] = useState('sit'), [live, setLive] = useState(true)
   const connection = {id:'kafka-builder',dialect:'kafka',name:'Kafka builder fixture',generation,environment,database:'',live,health:live?'ready':'closed'}
   ;(window as any).kafkaBuilderFixture = {state, resetRuns:()=>{state.runs=[];state.failure=''}, reconnect:()=>setGeneration(value=>`${value}x`), setEnvironment, disconnect:()=>setLive(false)}
-  return <div className="db-workbench" style={{height:'100vh'}}><StandardSourceMount module={kafkaModule} context={{host:bridge,connection,catalogRoot:'topics',refreshToken:0} as any} /></div>
+  return <WorkbenchFixture connection={connection as any} bridge={bridge} label="Kafka 工作区" />
 }
 createRoot(window.document.getElementById('app')!).render(<Fixture />)

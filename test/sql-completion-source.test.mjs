@@ -235,29 +235,56 @@ test('repeated completion queries keep the same option fingerprint', async () =>
 })
 
 
-test('Unicode, quoted and mid-word completion replace the complete identifier and keep comments', async () => {
+test('Unicode, quoted and mid-word completion replace only the identifier left of the caret and keep the suffix', async () => {
   const connection = { id: 'cn', generation: 'g', dialect: 'mysql', database: 'biz' }
   const cache = new SchemaCache(async (_connection, input) => input.kind === 'tables'
     ? { items: [{ name: '用户', kind: 'BASE TABLE', comment: '客户资料' }] }
     : { columns: [{ name: '姓名', type: 'varchar', comment: '客户名称' }, { name: 'name', type: 'varchar' }] }, { emitCoalesceMs: 0, schedule: task => task() })
   await cache.loadTables(connection, 'biz'); await cache.loadTable(connection, 'biz', '用户')
   const live = { dialect: 'mysql', schema: 'biz', connection, cache }, source = createSqlCompletionSource(() => live)
-  for (const [sql, pos, expected, apply] of [['SELECT * FROM 用户旧', 16, '用户旧', '用户'], ['SELECT * FROM `用户旧`', 17, '`用户旧`', '`用户`']]) {
+  for (const [sql, pos, expected, apply, replaced] of [
+    ['SELECT * FROM 用户旧', 16, '用户', '用户', 'SELECT * FROM 用户旧'],
+    ['SELECT * FROM `用户旧`', 17, '用户', '用户', 'SELECT * FROM `用户旧`'],
+    ['SELECT * FROM `用户', 'SELECT * FROM `用户'.length, '`用户', '`用户`', 'SELECT * FROM `用户`'],
+    ['SELECT * FROM `用户`', 'SELECT * FROM `用户`'.length, '`用户`', '`用户`', 'SELECT * FROM `用户`'],
+  ]) {
     const value = source(fakeContext(sql, pos))
     assert.equal(value instanceof Promise, false)
     assert.equal(sql.slice(value.from, value.to), expected)
     assert.equal(value.options.find(item => item.label === '用户').apply, apply)
+    assert.equal(sql.slice(0, value.from) + value.options.find(item => item.label === '用户').apply + sql.slice(value.to), replaced)
   }
   const sql = 'SELECT * FROM 用户 WHERE 客户'
   const value = source(fakeContext(sql, sql.length))
   assert.equal(value.options.find(item => item.label === '姓名').apply, '姓名')
   assert.match(value.options.find(item => item.label === '姓名').detail, /客户名称/)
-  assert.deepEqual(completionIdentifierRange('SELECT name', 9, 'mysql'), { from: 7, to: 11, typed: 'na', quote: '' })
+  assert.deepEqual(completionIdentifierRange('SELECT name', 9, 'mysql'), { from: 7, to: 9, typed: 'na', quote: '', closeQuote: '', inside: false })
+  const highlightedSql = 'SELECT * FROM 用户 WHERE 姓'
+  const highlighted = source(fakeContext(highlightedSql, highlightedSql.length))
+  assert.deepEqual(highlighted.getMatch(highlighted.options.find(item => item.label === '姓名')), [0, 1])
   for (const sql of ['SELECT * FROM 用户 WHERE 姓名 = ', 'SELECT * FROM 用户 WHERE 姓名 LIKE ', 'UPDATE 用户 SET ', 'UPDATE 用户 SET 姓名 = ', 'INSERT INTO 用户 VALUES (']) {
     const result = source(fakeContext(sql, sql.length))
     assert.ok(result.options.some(item => item.label === '姓名'), sql)
     assert.ok(!result.options.some(item => item.label === 'WHERE'), sql)
   }
+})
+
+test('closed expression completion skips cache refresh when metadata is not pending', async () => {
+  const connection = { id: 'closed', generation: 'g', dialect: 'mysql', database: 'biz' }
+  const cache = new SchemaCache(async (_connection, input) => {
+    if (input.kind === 'tables') return { items: [{ name: 'users', kind: 'BASE TABLE' }] }
+    return { columns: [{ name: 'name' }] }
+  }, { emitCoalesceMs: 0, schedule: task => task() })
+  await cache.loadTables(connection, 'biz')
+  await cache.loadTable(connection, 'biz', 'users')
+  const live = { dialect: 'mysql', schema: 'biz', connection, cache }
+  const sql = 'SELECT * FROM users WHERE na'
+  const seen = { tables: 1, intoColumns: '', fingerprint: 'recorded', pending: false }
+  const result = completionRefreshAction({ focused: true, live, sql, pos: sql.length, status: null, openFingerprint: '', seen })
+  assert.equal(result.action, 'skip')
+  assert.equal(result.seen, seen)
+  assert.equal(result.fingerprint, undefined)
+  assert.equal(result.seen.fingerprint, 'recorded')
 })
 
 test('cold expression metadata reopens once when its real candidates arrive', async () => {
@@ -269,11 +296,25 @@ test('cold expression metadata reopens once when its real candidates arrive', as
   }, { emitCoalesceMs: 0, schedule: task => task() })
   await cache.loadTables(connection, 'biz')
   const live = { dialect: 'mysql', schema: 'biz', connection, cache }, sql = 'SELECT * FROM users WHERE na'
+  const recorded = []
+  const source = createSqlCompletionSource(() => live, { record: (...args) => recorded.push(args) })
   const loading = cache.loadTable(connection, 'biz', 'users')
+  const pending = source(fakeContext(sql, sql.length))
+  assert.equal(pending instanceof Promise, false)
+  assert.equal(recorded.at(-1)[3], true)
   const args = { focused: true, live, sql, pos: sql.length, status: null, openFingerprint: '' }
-  const initial = completionRefreshAction({ ...args, seen: { tables: 1, intoColumns: '' } })
+  const initial = completionRefreshAction({ ...args, seen: { tables: 1, intoColumns: '', fingerprint: recorded.at(-1)[2], pending: true } })
+  assert.equal(initial.action, 'skip')
   release(); await loading
   const arrived = completionRefreshAction({ ...args, seen: initial.seen })
   assert.equal(arrived.action, 'start')
-  assert.equal(completionRefreshAction({ ...args, seen: arrived.seen }).action, 'skip')
+  const ready = source(fakeContext(sql, sql.length))
+  assert.equal(ready instanceof Promise, false)
+  assert.ok(ready.options.some(item => item.label === 'name'))
+  assert.equal(recorded.at(-1)[3], false)
+  assert.equal(arrived.fingerprint, recorded.at(-1)[2])
+  const settled = { ...arrived.seen, fingerprint: recorded.at(-1)[2], pending: false }
+  const again = completionRefreshAction({ ...args, seen: settled })
+  assert.equal(again.action, 'skip')
+  assert.equal(again.seen, settled)
 })

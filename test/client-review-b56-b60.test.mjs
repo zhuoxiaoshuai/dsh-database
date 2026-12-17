@@ -63,7 +63,7 @@ async function loadModule(path, runtime, overrides = {}) {
     if (id === 'react/jsx-runtime') return jsxRuntime
     if (id in overrides) return overrides[id]
     if (id.startsWith('.')) {
-      if (id.endsWith('retained-workspace.tsx')) return { useWorkspaceVisible: () => true, useWorkspaceUsage: () => {}, useWorkspaceMemory: () => ({ value: undefined, save: () => {} }) }
+      if (id.endsWith('tab-host.tsx')) return { useTabVisible: () => true, useTabUsage: () => {}, useTabMemory: () => ({ value: undefined, save: () => {} }), useForgetTabMemory: () => () => {} }
       if (id.endsWith('use-tab-execution.ts')) return overrides.execution
       if (id.endsWith('use-sql-tab-knowledge.ts')) return { useSqlTabKnowledge: () => ({
         title: '', setTitle() {}, meta: { summary: '', tags: '' }, setMeta() {}, remote: undefined, unavailable: false, similarHits: [], dirty: false,
@@ -89,7 +89,7 @@ for (const action of ['close', 'clear']) test(`B-56 ${action} during a multi-res
   globalThis.window ||= { addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout }
   const runtime = hookRuntime()
   const execution = await loadModule('../src/client/sql/use-tab-execution.ts', runtime, {
-    '../workspace/parts/retained-workspace.tsx': { useWorkspaceUsage: () => {}, useWorkspaceMemory: () => ({ value: undefined, save: () => {} }) },
+    '../workspace/tab-host.tsx': { useTabUsage: () => {}, useTabMemory: () => ({ value: undefined, save: () => {} }) },
     '../../shared/sql-batch.ts': await import('../src/shared/sql-batch.ts'),
     './run-snapshot.ts': await import('../src/client/sql/run-snapshot.ts'),
   })
@@ -105,8 +105,11 @@ for (const action of ['close', 'clear']) test(`B-56 ${action} during a multi-res
   const captured = await loadModule('../src/client/sql-workspace-tab.tsx', runtime, {
     execution,
     './sql/result-sets.ts': await import('../src/client/sql/result-sets.ts'),
+    './workspace-structure-context.tsx': { useWorkspaceStructure: () => ({ target: null, pick() {} }) },
+    // V8 条目头是独立 hook 片段（含浮层/窄屏测量），这里只验证执行状态机，整体浅替身。
+    './sql/sql-tab-knowledge-header.tsx': { useSqlTabKnowledgeHeader: () => ({ title: null, entryActions: null, context: null, end: null, overlays: null, banners: null }) },
     './workspace/parts/hooks/live-render.ts': { useLiveCallbacks: value => value, sameDisplayProps: () => true },
-    './workspace/parts/retained-workspace.tsx': { useWorkspaceVisible: () => true, useWorkspaceUsage: () => {} },
+    './workspace/tab-host.tsx': { useTabVisible: () => true, useTabUsage: () => {} },
     './sql/use-query-maintenance.ts': { useQueryMaintenance: () => ({ capability: undefined, setCapability() {}, capabilityBusy: false, maintenanceReason: '', detectEditable: async () => {}, ensureMaintenance: async () => ({ ok: true }), invalidateCapability() {} }) },
     './sql/use-grid-save.ts': { useGridSave: () => ({ saving: false, confirmWrite: false, setConfirmWrite() {}, uncertainSave: { current: false }, unknownWrite: undefined, discard() {}, verifiedRead() {}, prepare() {}, async submit() {} }) },
     './workspace/parts/overlay/confirm.tsx': { useWorkbenchConfirm: () => ({ confirmation: null }) },
@@ -155,9 +158,9 @@ for (const action of ['close', 'clear']) test(`B-56 ${action} during a multi-res
   if (action === 'close') assert.equal(find(tree, node => node.props?.onResultTabClose).props.canCloseResultTab, true, 'normal completion re-enables result closing')
   if (action === 'clear') {
     const keep = find(tree, node => node.props?.className === 'db-sql-keep-result')
-    // 工具栏已拆成独立组件（浅渲染不执行子组件）；直接调用它的保留结果开关。
+    // 工具栏已拆成独立组件（浅渲染不执行子组件）；直接调用 V8 卡头透传的保留结果开关。
     if (keep) keep.props.onClick()
-    else workspace().props.toolbarExtra.props.setKeepResults(true)
+    else workspace().props.onToggleKeepResults()
     tree = runtime.render(contents, props)
     workspace().props.onRun('select 4; select 5', 'all')
     await tick()
@@ -236,22 +239,21 @@ test('B-57 archived Oracle grids receive the same-generation value context', asy
 
 test('B-58 workspace usage counts current and archived results exactly once', async () => {
   const runtime = hookRuntime()
-  const retained = await loadModule('../src/client/workspace/parts/retained-workspace.tsx', runtime)
-  const pane = { usage: new Map(), changed() {} }
-  runtime.react.useContext = () => ({ pane })
+  const tabHost = await loadModule('../src/client/workspace/tab-host.tsx', runtime)
+  const runtimeScope = { memory: new Map(), usage: new Map(), touched: 0 }
+  runtime.react.useContext = () => ({ runtime: runtimeScope, visible: true, notifyBudget() {}, tabId: 'tab' })
   const steps = [{ result: { rows: [['x'.repeat(1024)]] } }]
   const archived = [{ steps: [{ result: { rows: [['y'.repeat(2048)]] } }] }]
-  runtime.render(retained.useWorkspaceUsage, [steps, archived], true, true)
-  runtime.flush()
-  assert.equal(pane.usage.size, 1, 'current and archived results share one usage record')
-  const usage = [...pane.usage.values()][0]
+  runtime.render(tabHost.useTabUsage, [steps, archived], true, true)
+  assert.equal(runtimeScope.usage.size, 1, 'current and archived results share one usage record')
+  const usage = [...runtimeScope.usage.values()][0]
   assert.equal(usage.pending, true)
   assert.equal(usage.dirty, true)
   assert.ok(usage.bytes > 2048, `archived payload must contribute to the reported byte budget: ${JSON.stringify(usage)}`)
   const tab = readFileSync(new URL('../src/client/sql-workspace-tab.tsx', import.meta.url), 'utf8')
   const hook = readFileSync(new URL('../src/client/sql/use-tab-execution.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(hook, /useWorkspaceUsage\(/, 'execution hook must not double-count current steps')
-  assert.match(tab, /useWorkspaceUsage\(workspacePayload/, 'the tab must include archived payloads in the same usage report')
+  assert.doesNotMatch(hook, /useTabUsage\(/, 'execution hook must not double-count current steps')
+  assert.match(tab, /useTabUsage\(workspacePayload/, 'the tab must include archived payloads in the same usage report')
   assert.match(tab, /useMemo\(\(\) => \[steps, archived\], \[steps, archived\]\)/, 'usage payload identity must stay stable between result changes')
 
 })
