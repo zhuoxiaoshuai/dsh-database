@@ -89,13 +89,14 @@ export function KafkaAiTab({ connection, host, createCommandQuery }: {
   return <CommandAiTab connection={connection} host={host} config={config} createCommandQuery={createCommandQuery} />
 }
 
-export function KafkaObjectListTab({ connection, host, refreshToken, active, navigation, onCatalogRoot }: {
+export function KafkaObjectListTab({ connection, host, refreshToken, active, navigation, onCatalogRoot, openCommandQuery }: {
   connection: Connection
   host: ConnectionWorkspaceBridge
   refreshToken: number
   active: boolean
   navigation: WorkspaceNavigation
   onCatalogRoot?(root: string): void
+  openCommandQuery?(connectionId: string, text?: string): void
 }) {
   const { config } = useKafkaConfig(connection, host)
   const homeList = readHomeList(navigation.tabs, connection.id)
@@ -108,10 +109,11 @@ export function KafkaObjectListTab({ connection, host, refreshToken, active, nav
     patchList({ category: kind === 'group' ? 'groups' : 'topics', name })
     navigation.open(kafkaObjectTab(connection.id, kind, name))
   }
+  const createQuery = openCommandQuery ?? ((_connectionId: string, text?: string) => { createCommandQueryTab(navigation, connection, text || '') })
   return <CommandObjectListTab connection={connection} host={host} config={config} active={active}
-    openCommandQuery={(connectionId, text) => { createCommandQueryTab(navigation, connection, text || ''); void connectionId }}
+    openCommandQuery={createQuery}
     overview={(overviewActive) => <KafkaObjectList bridge={host} connection={connection} category={category} refreshToken={refreshToken} active={overviewActive}
-      selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={name => openObject('topic', name)} onOpenGroup={name => openObject('group', name)} onUse={text => createCommandQueryTab(navigation, connection, text || '')} />} />
+      selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={name => openObject('topic', name)} onOpenGroup={name => openObject('group', name)} onUse={text => createQuery(connection.id, text || '')} />} />
 }
 
 export function KafkaObjectTab({ tab, connection, host, refreshToken, active, openCommandQuery }: {

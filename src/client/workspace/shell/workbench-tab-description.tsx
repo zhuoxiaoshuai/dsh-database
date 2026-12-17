@@ -33,7 +33,6 @@ export function describeOwnedWorkspaceTab(item: unknown, connections: readonly C
   const label = tab.kind === 'object' ? `${tab.schema ? `${tab.schema}.` : ''}${tab.name || '详情'}`
     : tab.kind === 'config' ? (tab.dataId || '配置')
     : tab.kind === 'service' ? (tab.serviceName || '服务')
-    : tab.kind === 'activity' ? '操作记录'
     : tab.label || tab.name || tab.id
   // 对象页签在不同连接可能同名：悬停标题带上连接名，避免两个 «app.orders» 无法区分。
   const title = tab.ownerConnectionId && !ownerOf ? '目标已删除'

@@ -7,6 +7,7 @@ export type CatalogObjectSelection = {ref:string;title:string;kind:'topic'|'grou
 export type WorkspaceAction = WorkspaceTarget & {actionId:number;payload:
   | {kind:'open-object';schema:string;name:string;objectKind:'table'|'view'}
   | {kind:'catalog';root:string;selection?:CatalogObjectSelection}
+  | {kind:'open-catalog-object';root:string;selection:CatalogObjectSelection}
   | {kind:'focus';focus:import('../tree-focus.ts').TreeFocus}
   | {kind:'menu';schema:string;name:string;objectKind:'table'|'view';event:{clientX:number;clientY:number;currentTarget:EventTarget|null}}
   /** 左树「查询」分组：点分组切到对象页签的查询分类；scope 决定列表里只看哪个库。 */

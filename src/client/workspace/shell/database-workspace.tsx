@@ -135,6 +135,20 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   const busyRef = useRef(new Set<string>())
   const beginBusy = (id: string) => { if (busyRef.current.has(id)) return false; busyRef.current.add(id); setBusy(new Set(busyRef.current)); return true }
   const endBusy = (id: string) => { busyRef.current.delete(id); if (alive.current) setBusy(new Set(busyRef.current)) }
+  /** 已发出连接请求、宿主回执/快照还没回来的连接（id → operationId）：本地先按“连接中”渲染。 */
+  const [starting, setStarting] = useState<Record<string, string>>({})
+  const startingRef = useRef(new Map<string, string>())
+  const markStarting = (id: string, operationId: string) => {
+    if (startingRef.current.get(id) === operationId) return
+    startingRef.current.set(id, operationId)
+    if (alive.current) setStarting(Object.fromEntries(startingRef.current))
+  }
+  const clearStarting = (id: string, operationId?: string) => {
+    if (operationId && startingRef.current.get(id) !== operationId) return
+    if (!startingRef.current.delete(id)) return
+    if (alive.current) setStarting(Object.fromEntries(startingRef.current))
+  }
+  const startingIds = useMemo(() => new Set(Object.keys(starting)), [starting])
   const activeRef = useRef(activeId); activeRef.current = activeId
   // 用户刚点了连接/断开时本地还没有 running 快照，靠 busy 也要提速轮询，否则首次连接只能等 4 秒那一拍。
   const hasOperationsRef = useRef(false)
@@ -287,17 +301,29 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   /** 动作完成后只标脏，由唯一调度器决定下一次拉取；不再直接发 workspace 请求。 */
   const reload = () => { syncRef.current?.markDirty() }
   const open = async (connection: Connection) => {
-    if (connection.lifecycle?.status === 'queued' || connection.lifecycle?.status === 'running' || busyRef.current.has(connection.id)) return
+    if (connection.lifecycle?.status === 'queued' || connection.lifecycle?.status === 'running' || busyRef.current.has(connection.id) || startingRef.current.has(connection.id)) return
     if (!connection.live || connection.health === 'degraded') {
       if (canReuseSavedLogin(connection) && connection.settings && bridge.startConnection) {
         if (!beginBusy(connection.id)) return
+        const operationId = crypto.randomUUID()
+        markStarting(connection.id, operationId)
         try {
-          const started = await bridge.startConnection({ ...connection.settings, password: '', useSavedPassword: true, rememberPassword: true }, crypto.randomUUID(), connection.id)
-          if (started.failure) showToast(started.failure, 'error')
-          else { applyStarted(started); markDialectUsed(connection.dialect) }
-          syncRef.current?.follow(started.connectionId)
-        } catch (error) { if (alive.current) showToast(error instanceof Error ? error.message : '无法连接。', 'error') }
-        finally { endBusy(connection.id) }
+          const started = await bridge.startConnection({ ...connection.settings, password: '', useSavedPassword: true, rememberPassword: true }, operationId, connection.id)
+          if (started.failure) {
+            clearStarting(connection.id, operationId)
+            showToast(started.failure, 'error')
+            syncRef.current?.follow(started.connectionId)
+          } else {
+            applyStarted(started)
+            markDialectUsed(connection.dialect)
+            if (started.connection?.live) clearStarting(connection.id, operationId)
+            else syncRef.current?.follow(started.connectionId, () => clearStarting(connection.id, operationId))
+          }
+        } catch (error) {
+          clearStarting(connection.id, operationId)
+          if (alive.current) showToast(error instanceof Error ? error.message : '无法连接。', 'error')
+          void reloadConnection(connection.id)
+        } finally { endBusy(connection.id) }
         return
       }
       setForm({ editing: connection }); return
@@ -307,14 +333,23 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   }
   const cancel = async (id: string) => {
     const operation = connections.find(row => row.id === id)?.lifecycle
-    if (!operation || !bridge.cancelConnection || !beginBusy(id)) return
+    const pendingStart = startingRef.current.get(id)
+    const operationId = operation?.operationId ?? pendingStart
+    if (!operationId || !bridge.cancelConnection) return
+    // 发起连接的请求还占着 busy 时也允许取消；此时 busy 归 open() 收尾，不在这里提前释放。
+    const alreadyBusy = busyRef.current.has(id)
+    if (!alreadyBusy && !beginBusy(id)) return
     beginMutation()
     try {
-      const receipt = await bridge.cancelConnection(id, operation.operationId)
-      if (alive.current && receipt) applyReceipt(id, receipt)
+      const receipt = await bridge.cancelConnection(id, operationId)
+      if (alive.current && receipt) {
+        applyReceipt(id, receipt)
+        const status = receipt.connection?.lifecycle?.status
+        if (status && status !== 'queued' && status !== 'running') clearStarting(id, operationId)
+      }
     }
     catch (error) { if (alive.current) showToast(error instanceof Error ? error.message : '无法取消连接。', 'error') }
-    finally { endBusy(id) }
+    finally { if (!alreadyBusy) endBusy(id) }
   }
   const recovery = async (id:string,resume:boolean) => {
     const action=resume?bridge.resumeRecovery:bridge.stopRecovery
@@ -540,7 +575,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       <span>{toast.text}</span>
       <button type="button" className="db-toast-close db-icon-button" aria-label="关闭提示" onClick={() => setToast(undefined)}><X size={14} /></button>
     </div>}
-    {connections.length ? <WorkbenchShell bridge={bridge} connection={active || connections[0]} connections={connections} folders={folders} tabs={workbenchTabs} activeTabId={workbenchActiveTabId} onSaveTabs={saveWorkbenchTabs} onArrange={arrange} onOpenBrowser={openInBrowser} onReturnDsh={returnToDsh} busyConnections={busy} onPick={pick} onAdd={folderId => setForm({ folderId })} onEdit={id => {
+    {connections.length ? <WorkbenchShell bridge={bridge} connection={active || connections[0]} connections={connections} folders={folders} tabs={workbenchTabs} activeTabId={workbenchActiveTabId} onSaveTabs={saveWorkbenchTabs} onArrange={arrange} onOpenBrowser={openInBrowser} onReturnDsh={returnToDsh} busyConnections={busy} startingConnections={startingIds} onPick={pick} onAdd={folderId => setForm({ folderId })} onEdit={id => {
       const target = connections.find(row => row.id === id) || active || connections[0]
       if (target) setForm({ editing: target })
     }} onCopy={command => { void copy(command) }} onConnect={id => {
@@ -569,9 +604,13 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       applyStarted(started)
       if (!started.failure) showToast(form.editing ? '已更新连接，正在重连…' : '已加入连接列表，正在连接…', 'ok')
       if (folderId && started.connection) updateConnection({ ...started.connection, folderId })
-      if (!started.connection) syncRef.current?.follow(started.connectionId, () => {
-        if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
-      })
+      if (!started.connection) {
+        if (!started.failure) markStarting(started.connectionId, started.operationId)
+        syncRef.current?.follow(started.connectionId, () => {
+          clearStarting(started.connectionId, started.operationId)
+          if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
+        })
+      }
       else if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
     }} />}
     {importOpen && <NavicatImportDialog bridge={bridge} onClose={() => setImportOpen(false)} onImported={() => { reload() }} />}

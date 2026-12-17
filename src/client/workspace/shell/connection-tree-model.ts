@@ -419,6 +419,26 @@ export function removeConnectionFolder(connections: Connection[], folders: Conne
   return { connections: nextConnections, folders: nextFolders }
 }
 
+/** 仅把离线→在线的连接记为 newlyLive；自动恢复期间保留上次在线标记，避免恢复完成再判为首次上线。 */
+export function advanceLiveConnections(
+  previousLive: ReadonlySet<string>,
+  connections: readonly Pick<Connection, 'id' | 'live' | 'lifecycle'>[],
+): { newlyLive: string[]; nextLive: Set<string> } {
+  const newlyLive: string[] = []
+  const nextLive = new Set<string>()
+  for (const item of connections) {
+    if (item.live) {
+      if (!previousLive.has(item.id)) newlyLive.push(item.id)
+      nextLive.add(item.id)
+      continue
+    }
+    // 自动恢复是短暂离线：保留上次在线标记，恢复完成不按「首次上线」再展开一次。
+    const recovering = item.lifecycle?.kind === 'recover' || item.lifecycle?.status === 'queued' || item.lifecycle?.status === 'running'
+    if (recovering && previousLive.has(item.id)) nextLive.add(item.id)
+  }
+  return { newlyLive, nextLive }
+}
+
 /** 移动对话框候选：根目录 + 多级文件夹的前序展开。 */
 export function folderChoices(folders: ConnectionFolder[]): FolderChoice[] {
   const byParent = new Map<string, ConnectionFolder[]>()

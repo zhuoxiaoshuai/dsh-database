@@ -13,7 +13,7 @@ export type PersistedWorkbenchTab = {
   name: string
   sql: string
   target: TabTarget
-  /** 创建序号：全局单调递增，关闭不回收，拖拽不改；缺失时由 sanitizeWorkbenchTabs 补号。 */
+  /** 创建序号：按同名连接分组取组内最大号 + 1（删掉最大号后再新建仍回到该号），拖拽不改；缺失时由 sanitizeWorkbenchTabs 补号。 */
   sequence: number
   binding?: KnowledgeTabBinding
   /** 绑定条目所属连接：条目按连接隔离，切目标后要能说清「条目属谁」。 */
@@ -109,20 +109,22 @@ function sanitizeTab(value: unknown): PersistedWorkbenchTab | undefined {
   }
 }
 
-/** 缺失序号按「已有最大值 + 1」补齐，重复序号视同缺失；返回同一数组。 */
+/** 缺失序号按「已有最大值 + 1」补齐，同一连接内重复序号视同缺失（不同连接允许同号）；返回同一数组。 */
 function assignTabSequences(rows: PersistedWorkbenchTab[]): PersistedWorkbenchTab[] {
-  const kept = new Set<number>()
+  const kept = new Set<string>()
   let max = 0
-  // 先认领合法的已有序号（重复项只保留第一个），再统一补号，保证整表不重复。
+  const keyOf = (row: PersistedWorkbenchTab) => `${row.target.connectionId}\0${row.sequence}`
+  // 先认领合法的已有序号（同一连接内重复项只保留第一个），再统一补号。
   for (const row of rows) {
-    if (row.sequence > 0 && !kept.has(row.sequence)) {
-      kept.add(row.sequence)
+    const key = keyOf(row)
+    if (row.sequence > 0 && !kept.has(key)) {
+      kept.add(key)
       max = Math.max(max, row.sequence)
     }
   }
   let next = max + 1
   for (const row of rows) {
-    if (kept.delete(row.sequence)) continue
+    if (kept.delete(keyOf(row))) continue
     row.sequence = next++
   }
   return rows
@@ -130,7 +132,7 @@ function assignTabSequences(rows: PersistedWorkbenchTab[]): PersistedWorkbenchTa
 
 /**
  * 新建页签应得的序号：当前正整型序号最大值 + 1，无历史时为 1。
- * 只读页签对象，不回收已关闭页签的序号。
+ * 只读给定页签集合的序号，不回收已关闭页签的序号。
  */
 export function nextTabSequence(tabs: readonly { sequence?: unknown }[]): number {
   let max = 0
@@ -139,6 +141,27 @@ export function nextTabSequence(tabs: readonly { sequence?: unknown }[]): number
     if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value > max) max = value
   }
   return max + 1
+}
+
+/**
+ * 新建查询页签的序号：按同名连接分组（连接名称相同即同组，包括 id 不同的同名连接），
+ * 取组内现有最大序号 + 1；无历史时为 1。删掉组内最大号后再新建仍回到该号。
+ */
+export function nextConnectionTabSequence(
+  tabs: readonly { sequence?: unknown; target?: { connectionId?: string }; ownerConnectionId?: string }[],
+  target: { connectionId: string; connectionName?: string },
+  connectionNameOf: (connectionId: string) => string | undefined,
+): number {
+  const wanted = String(target.connectionName ?? '').trim()
+  const related: { sequence?: unknown }[] = []
+  for (const tab of tabs) {
+    const connectionId = tab.target?.connectionId || tab.ownerConnectionId || ''
+    if (!connectionId) continue
+    if (connectionId === target.connectionId) { related.push(tab); continue }
+    if (!wanted) continue
+    if (String(connectionNameOf(connectionId) ?? '').trim() === wanted) related.push(tab)
+  }
+  return nextTabSequence(related)
 }
 
 /**

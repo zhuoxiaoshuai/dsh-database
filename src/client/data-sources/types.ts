@@ -40,6 +40,7 @@ export type ClientSourceModule = {
       connection: Connection
       onSelect(id: string): void
       onSelectObject?(root: string, selection: CatalogObjectSelection): void
+      onOpenObject?(root: string, selection: CatalogObjectSelection): void
       selectedId?: string
       selection?: CatalogObjectSelection & { root?: string; sequence?: number }
       refreshToken?: number

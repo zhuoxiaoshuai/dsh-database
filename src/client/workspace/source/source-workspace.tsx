@@ -15,7 +15,8 @@ import { useCommandQuerySave } from '../knowledge/command-query-save.tsx'
 import { useTabMemory, useTabUsage } from '../tab-host.tsx'
 import type { NavigationItem, WorkspaceNavigation } from './workspace-navigation.ts'
 import { newQueryTabId } from './object-list.ts'
-import { nextQueryTabName, nextTabSequence } from '../../../shared/workbench-tabs.ts'
+import { nextQueryTabName, nextConnectionTabSequence } from '../../../shared/workbench-tabs.ts'
+import { useWorkbenchConfirm, type ConfirmOptions } from '../parts/overlay/confirm.tsx'
 
 export type CommandEditorProps = { value: string; disabled?: boolean; onChange(value: string): void; onRun(value: string): void; editorContext?: unknown }
 export type CommandResultProps = { result?: any; onUse?(text: string): void }
@@ -25,6 +26,8 @@ export type CommandSourceConfig = {
   Editor: React.ComponentType<CommandEditorProps>
   Result: React.ComponentType<CommandResultProps>
   runText(text: string, signal?: AbortSignal): Promise<unknown>
+  /** 手动命令台执行前的二次确认（只有需要提示的数据源实现）；返回 undefined 表示直接执行。 */
+  confirmRun?(text: string): ConfirmOptions | undefined
   confirmDocumentRun?(text: string): boolean | Promise<boolean>
   hint?(text: string): string | undefined
   queryTabLabel?: string
@@ -52,11 +55,11 @@ export function CommandQueryTab({ tab, connection, host, config, navigation, ope
   return <DefaultManualQuery key={tab.id} bridge={host} connection={connection} value={initial}
     onChange={text => navigation.writeDraft(tab.id, text)}
     onUse={text => openCommandQuery(connection.id, text)}
-    Result={config.Result} Editor={config.Editor} runText={config.runText} hint={config.hint} queryFooter={config.queryFooter} extra={config.extra}
+    Result={config.Result} Editor={config.Editor} runText={config.runText} confirmRun={config.confirmRun} hint={config.hint} queryFooter={config.queryFooter} extra={config.extra}
     editorContext={config.editorContext} executionContextKey={config.executionContextKey || ''} />
 }
 
-function DefaultManualQuery({ bridge, connection, value: initialValue, onChange, onUse, Result, Editor, runText, hint, queryFooter, editorContext, executionContextKey, extra }: {
+function DefaultManualQuery({ bridge, connection, value: initialValue, onChange, onUse, Result, Editor, runText, confirmRun, hint, queryFooter, editorContext, executionContextKey, extra }: {
   bridge: ConnectionWorkspaceBridge
   connection: Connection
   value: string
@@ -65,6 +68,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
   Result: React.ComponentType<CommandResultProps>
   Editor: React.ComponentType<CommandEditorProps>
   runText(text: string, signal?: AbortSignal): Promise<unknown>
+  confirmRun?(text: string): ConfirmOptions | undefined
   hint?(text: string): string | undefined
   queryFooter?(setText: (value: string) => void): React.ReactNode
   editorContext?: unknown
@@ -73,6 +77,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
 }) {
   const [queryText, setQueryTextState] = useState(initialValue)
   const setQueryText = (text: string) => { setQueryTextState(text); onChange(text) }
+  const { confirm, confirmation } = useWorkbenchConfirm()
   const memory = useTabMemory<{ executionId?: string; generation?: string }>('command')
   const [resultGeneration, setResultGeneration] = useState<string | undefined>(memory.value?.generation)
   const [queryResult, setQueryResult] = useState<unknown>()
@@ -89,6 +94,10 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
   const [resultOpen, setResultOpen] = useState(true)
   const run = async (text: string) => {
     if (!connection.live || busy) return
+    const prompt = confirmRun?.(text)
+    if (prompt && !await confirm(prompt)) return
+    // 确认弹窗期间连接可能断开或已有另一次执行启动。
+    if (!connection.live || pending.current) return
     const controller = new AbortController()
     const current = ++sequence.current
     const owner = requestIdentity
@@ -133,6 +142,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
   const hintText = hint?.(queryText)
   const save = useCommandQuerySave(bridge, connection)
   return <>
+    {confirmation}
     <ExecutionWorkbench className="db-sql-run-workspace db-command-console" resultKey={queryResult ? String(sequence.current) : queryError || undefined} resultOpen={resultOpen} onResultOpenChange={setResultOpen}
       toolbar={<div className="db-catalog-tools db-sql-toolbar"><ResourceActions items={[
         { id: 'run', label: '执行', icon: <Play size={14} />, priority: 'primary', disabled: busy || !connection.live, onClick: () => void run(queryText) },
@@ -212,12 +222,14 @@ export function CommandAiTab({ connection, host, config, createCommandQuery }: {
 }
 
 /** 命令页签构造：新查询永远新建页签，不覆盖旧页签；文本写入 tab runtime。 */
-export function createCommandQueryTab(navigation: WorkspaceNavigation, connection: Connection, text = ''): NavigationItem {
+export function createCommandQueryTab(navigation: WorkspaceNavigation, connection: Connection, text = '', connectionNameOf?: (connectionId: string) => string | undefined): NavigationItem {
   const previous = navigation.currentTabs()
   const names = previous.map(item => item.name || '')
   const { name } = nextQueryTabName(connection.name, 1, names)
   const id = newQueryTabId()
-  const tab: NavigationItem = { id, kind: 'query', name, sequence: nextTabSequence(previous), ownerConnectionId: connection.id, target: { connectionId: connection.id, schema: '' } }
+  const resolveConnectionName = connectionNameOf ?? (connectionId => connectionId === connection.id ? connection.name : undefined)
+  const sequence = nextConnectionTabSequence(previous, { connectionId: connection.id, connectionName: connection.name }, resolveConnectionName)
+  const tab: NavigationItem = { id, kind: 'query', name, sequence, ownerConnectionId: connection.id, target: { connectionId: connection.id, schema: '' } }
   navigation.writeDraft(id, text)
   navigation.open(tab)
   return tab

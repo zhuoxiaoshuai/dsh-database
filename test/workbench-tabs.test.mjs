@@ -6,6 +6,7 @@ import {
   applyVisibleOrder,
   defaultQueryTabName,
   migrateLegacyWorkbenchTabs,
+  nextConnectionTabSequence,
   nextQueryTabName,
   nextTabSequence,
   queryTabDisplayName,
@@ -257,6 +258,37 @@ test('T-12c 新序号: should 连续递增 when 同一批次逐个新建', () =>
   const tabs = []
   for (let index = 0; index < 3; index+=1) tabs.push({ sequence: nextTabSequence(tabs) })
   assert.deepEqual(tabs.map(tab => tab.sequence), [1, 2, 3])
+})
+
+test('T-12e 新序号: 按同名连接分组取最后一位 + 1，删掉最大号后仍回到该号', () => {
+  const names = new Map([['c1', 'MySQL'], ['c2', 'MySQL'], ['c3', 'PG']])
+  const nameOf = id => names.get(id)
+  const tabs = [
+    { target: { connectionId: 'c1' }, sequence: 1 },
+    { target: { connectionId: 'c3' }, sequence: 9 },
+    { target: { connectionId: 'c2' }, sequence: 5 },
+    { target: { connectionId: 'c1' }, sequence: 2 },
+  ]
+  // c1 与 c2 同名共享一组（最大 5），c3 的 9 不计入。
+  assert.equal(nextConnectionTabSequence(tabs, { connectionId: 'c1', connectionName: 'MySQL' }, nameOf), 6)
+  // 组内最后一位是 8：删掉 8 后再新建仍得到 8。
+  const eight = Array.from({ length: 8 }, (_, index) => ({ target: { connectionId: 'c1' }, sequence: index + 1 }))
+  assert.equal(nextConnectionTabSequence(eight, { connectionId: 'c1', connectionName: 'MySQL' }, nameOf), 9)
+  assert.equal(nextConnectionTabSequence(eight.slice(0, 7), { connectionId: 'c1', connectionName: 'MySQL' }, nameOf), 8)
+  // 删中间的空号不回收：1,2,4 -> 5。
+  assert.equal(nextConnectionTabSequence([1, 2, 4].map(sequence => ({ target: { connectionId: 'c1' }, sequence })), { connectionId: 'c1', connectionName: 'MySQL' }, nameOf), 5)
+  // 无历史组从 1 开始；连接名缺失时只按同一连接 id 分组。
+  assert.equal(nextConnectionTabSequence([], { connectionId: 'c1', connectionName: 'MySQL' }, nameOf), 1)
+  assert.equal(nextConnectionTabSequence(tabs, { connectionId: 'c4', connectionName: '' }, nameOf), 1)
+})
+
+test('T-12f 序号裁剪: 不同连接允许同号，同一连接内重复序号仍补号', () => {
+  const rows = sanitizeWorkbenchTabs([
+    { id: 'sql:1', target: { connectionId: 'c1', schema: 'shop' }, sequence: 1 },
+    { id: 'sql:2', target: { connectionId: 'c2', schema: 'app' }, sequence: 1 },
+    { id: 'sql:3', target: { connectionId: 'c1', schema: 'shop' }, sequence: 1 },
+  ])
+  assert.deepEqual(rows.map(row => row.sequence), [1, 1, 2])
 })
 
 test('T-12d 存储: should 保持显式序号 when 保存后重新读回', t => {

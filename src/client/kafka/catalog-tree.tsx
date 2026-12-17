@@ -18,13 +18,14 @@ type LoadedPage = { nodes: ExplorerNode[]; cursor?: string }
 
 /**
  * 连接树里的 Kafka 目录：Topic / 消费组两个分类可展开，按需拉取对象列表。
- * 点具体对象只上报选择，详情由右侧工作区打开；不在这里复制详情逻辑。
+ * 单击对象只上报选中（右侧对象列表定位），双击才上报打开；不在这里复制详情逻辑。
  */
-export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject, selectedId, selection, refreshToken = 0 }: {
+export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject, onOpenObject, selectedId, selection, refreshToken = 0 }: {
   bridge: WorkspaceBridge
   connection: Connection
   onSelect?(id: string): void
   onSelectObject?(root: string, selection: CatalogObjectSelection): void
+  onOpenObject?(root: string, selection: CatalogObjectSelection): void
   selectedId?: string
   /** 外层传入的选中对象：带 sequence（每次选择递增），用于触发展开与滚动定位 */
   selection?: CatalogObjectSelection & { root?: string; sequence?: number }
@@ -171,6 +172,11 @@ export function KafkaCatalogTree({ bridge, connection, onSelect, onSelectObject,
         {loading && !page && <p className="db-muted db-tree-hint">正在读取…</p>}
         {(page?.nodes || []).map(node => <TreeBranch key={node.ref} expanded={false} selected={selection?.ref === node.ref} showTwist={false}
           twistLabel={node.title} onToggle={() => {}} onSelect={() => onSelectObject?.(root.id, { ref: node.ref, title: node.title, kind: root.kind })}
+          onDoubleClick={event => {
+            event.preventDefault()
+            window.getSelection()?.removeAllRanges()
+            onOpenObject?.(root.id, { ref: node.ref, title: node.title, kind: root.kind })
+          }}
           row={<>
             <span className="db-tree-mark">{root.kind === 'group' ? <SolidQueryGroup size={13} className="db-tree-icon" /> : <SolidTable size={13} className="db-tree-icon" />}</span>
             {/* 名称与统计同列上下排：共用同一左边界，缩进随树层级走，不靠 padding 硬凑 */}

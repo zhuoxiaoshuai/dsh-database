@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { SchemaCache } from '../src/client/schema/schema-cache.ts'
 import { treeFocusKey } from '../src/client/tree-focus.ts'
 import { connectionEnvironmentTag, connectionTypeTag } from '../src/client/workspace/shell/connection-meta.ts'
+import { advanceLiveConnections } from '../src/client/workspace/shell/connection-tree-model.ts'
 
 test('tables cache reuses catalog after the first load', async () => {
   let tableCalls = 0
@@ -102,8 +103,10 @@ test('Kafka catalog roots sit on the connection tree, not in the overview switch
   const catalogTree = readFileSync(new URL('../src/client/kafka/catalog-tree.tsx', import.meta.url), 'utf8')
   assert.match(catalogTree, /folder:groups/)
   assert.match(catalogTree, /onSelectObject/)
+  assert.match(catalogTree, /onOpenObject/)
   assert.match(kafka, /render: KafkaCatalogTree/)
   assert.match(workbench, /onSelectObject=/)
+  assert.match(workbench, /onOpenObject=/)
   assert.match(workbench, /readHomeList/)
   assert.doesNotMatch(overview, /groupsLoaded|startGroups|setMode\(/)
 })
@@ -135,12 +138,48 @@ test('a new connection placed in a folder submits only that node', () => {
   assert.doesNotMatch(placement, /applySnapshot/)
 })
 
-test('connections stay collapsed after going live until the user expands them', () => {
+test('a connection expands its first level after going live', () => {
   const workbench = readFileSync(new URL('../src/client/workspace/shell/workbench-shell.tsx', import.meta.url), 'utf8')
-  // 所有连接统一默认折叠：连接成功不自动展开下一级，由用户点开或一键展开。
-  assert.match(workbench, /const \[expandedIds, setExpandedIds\] = useState<string\[\]>\(\(\) => \[\]\)/)
-  assert.doesNotMatch(workbench, /const newlyLive = connections\.filter/)
-  assert.doesNotMatch(workbench, /previousLive/)
+  const [offline, live] = [{ id: 'a', live: false }, { id: 'a', live: true }]
+  let step = advanceLiveConnections(new Set(), [offline])
+  assert.deepEqual(step.newlyLive, [])
+  step = advanceLiveConnections(step.nextLive, [live])
+  assert.deepEqual(step.newlyLive, ['a'])
+  // 用户手动折叠后仍是同一在线会话，后续快照更新不能再触发自动展开。
+  step = advanceLiveConnections(step.nextLive, [live])
+  assert.deepEqual(step.newlyLive, [])
+  // 自动恢复保留上次在线标记，恢复完成不重复展开。
+  step = advanceLiveConnections(step.nextLive, [{ id: 'a', live: false, lifecycle: { kind: 'recover', status: 'running' } }])
+  assert.deepEqual([...step.nextLive], ['a'])
+  step = advanceLiveConnections(step.nextLive, [live])
+  assert.deepEqual(step.newlyLive, [])
+  // 真正断开后重连，重新视为首次上线。
+  step = advanceLiveConnections(step.nextLive, [{ id: 'a', live: false }])
+  assert.deepEqual([...step.nextLive], [])
+  step = advanceLiveConnections(step.nextLive, [live])
+  assert.deepEqual(step.newlyLive, ['a'])
+  // 挂载时已在线：previousLive 初始化已包含，不算新上线。
+  assert.deepEqual(advanceLiveConnections(new Set(['b']), [{ id: 'b', live: true }]).newlyLive, [])
+  assert.match(workbench, /previousLive\.current = new Set\(connections\.filter\(item => item\.live\)/)
+  assert.match(workbench, /const \{ newlyLive, nextLive \} = advanceLiveConnections\(previous, connections\)/)
+  assert.match(workbench, /const next = \[\.\.\.ids, \.\.\.newlyLive\.filter\(id => !ids\.includes\(id\)\)\]/)
+  assert.doesNotMatch(workbench, /连接成功后不自动展开/)
+})
+
+test('left tree opens catalog object tabs only on double click', () => {
+  const action = readFileSync(new URL('../src/client/workspace/workspace-action.ts', import.meta.url), 'utf8')
+  const catalogTree = readFileSync(new URL('../src/client/kafka/catalog-tree.tsx', import.meta.url), 'utf8')
+  const workbench = readFileSync(new URL('../src/client/workspace/shell/workbench-shell.tsx', import.meta.url), 'utf8')
+  assert.match(action, /kind:'open-catalog-object'/)
+  assert.match(catalogTree, /onSelect=\{\(\) => onSelectObject\?\./)
+  assert.match(catalogTree, /onDoubleClick=\{event => \{[\s\S]*onOpenObject\?\.\(root\.id/)
+  const catalogBranch = workbench.slice(workbench.indexOf("if (payload.kind === 'catalog')"), workbench.indexOf("if (payload.kind === 'open-catalog-object')"))
+  assert.match(catalogBranch, /focusCatalogObject/)
+  assert.doesNotMatch(catalogBranch, /openCatalogObject|workbenchTabs\.open/)
+  assert.match(catalogBranch, /updateHomeList\(item\.id, \{ category: catalogCategory\(payload\.root\) \}\)/)
+  assert.match(catalogBranch, /workbenchTabs\.setActive\(OBJECT_LIST_TAB_ID\)/)
+  const openBranch = workbench.slice(workbench.indexOf("if (payload.kind === 'open-catalog-object')"), workbench.indexOf("if (payload.kind === 'focus')"))
+  assert.match(openBranch, /openCatalogObject\(item, payload\.root, payload\.selection\)/)
 })
 
 test('every expandable tree row toggles on double-click, not just some levels', () => {

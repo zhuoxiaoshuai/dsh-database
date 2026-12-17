@@ -10,7 +10,7 @@
 | R-1 | 新建查询时以左侧当前连接与库作为初始目标 | 在 `订单库/shop` 下新建，页签头显示目标连接与库 |
 | R-2 | 页签头显示并可切换连接与库 | 两个下拉修改后立即生效 |
 | R-3 | 页签建立后与左侧树、与其它连接无关 | 左侧切库/切连接，页签头、草稿与执行目标不变 |
-| R-4 | 一条页签条混排多个连接的查询 | 不同连接的查询并排显示，按 `sequence` 排序 |
+| R-4 | 一条页签条混排多个连接的查询 | 不同连接的查询并排显示，序号按同名连接分组编号 |
 | R-5 | 页签内操作以页签目标为准 | 执行/分页/核验/补全/表结构/保存/维护/右栏/状态行 |
 | R-6 | 目标连接未连接或重连时保留页签 | 页签显示草稿与上次结果，执行入口提示未连接；重连后走新 generation |
 | R-7 | 页签随工作台恢复，不随连接删除而消失 | 删连接后 SQL/命令页签保留只读正文，可复制/另存/关闭；其它页签提示目标已删除 |
@@ -24,7 +24,7 @@ WorkbenchShell
 ├── TabHost
 │   └── <TabSlot key={tab.id}>    ← 每个页签独立挂载槽（可见性、错误边界、用量上报）
 │       └── TabRenderer           ← 按 kind + 数据源 family 分派
-├── 状态行 / WorkspaceDetailDock  ← 跟随 active 页签与浏览连接
+├── 状态行 ← 跟随浏览连接；WorkspaceDetailDock ← 跟随 active 页签归属连接（对象页由 ObjectHome 自带右栏）
 └── 连接共享资源                  ← 按 connectionId (+ generation) 取最新
     ├── scoped workspace bridge（id + generation 缓存）
     ├── 唯一 SchemaCache 与每连接 SQL catalog controller
@@ -55,6 +55,7 @@ v2→v3 迁移与 `.v2.bak` 备份保持原有行为。
 ### 3.3 目标解析与通道
 
 - 页签只保存 `connectionId`；`resolveTabTarget` 按 `connections` 实时解析 `ready` / `offline` / `missing`。
+- 查询页签的 `sequence` 按同名连接独立编号：取该组现有最大序号 + 1，删掉组内最大号后再新建仍回到该号；不同类型/名称连接的序号互不影响。
 - `WorkspaceShell` 的 `workspaceHostFor` 按 `connection.id + generation` 缓存 scoped bridge；重连/编辑导致 generation
   变化后自动取新通道，迟到的旧 generation 回执经请求身份校验被丢弃，不写入页签或共享缓存。
 - 执行、目录、维护、模板、补全都走目标连接 scoped bridge，不读取浏览连接对象冒充目标。
