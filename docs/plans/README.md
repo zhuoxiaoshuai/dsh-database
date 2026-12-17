@@ -50,6 +50,8 @@ Plan 可以包含：
 
 最新在前。
 
+- [工作集上送接口与 AI 干扰项修复（2026-12-17）](workset-interface-ai-friction-2026-12-17.md)：promptLabel 去噪、scope 口径文案、needsEnvironment、脱敏按源列映射、Oracle 表搜索只匹配表名、登录失败回执不提示重试。
+
 - [桌面端插件独立窗口：方案分析与定稿（2026-11-20）](desktop-plugin-window-analysis-2026-11-20.md)：五方案对比与判定标准，定稿方案 A（保持系统浏览器出口，零改动）；方案 B（宿主受控原生窗口）已完成单测与真实 Electron 冒烟验证后回退，设计存档为演进路线。
 - [冗余与过度设计整改记录（2026-11-03）](code-simplicity-repair-2026-11-03.md)：R1—R38 逐项处置、实施中修正的判断，以及集中构建、包闭包、受控回归和浏览器证据。
 - [冗余与过度设计根因总结（2026-11-03）](code-simplicity-root-causes-2026-11-03.md)：原 R1—R38 合并为 9 组整改主题，补足回执保存/恢复和人工长文档的真实调用链证据；[完整细项清单](code-simplicity-full-inventory-2026-11-03.md)保留全部候选处置。

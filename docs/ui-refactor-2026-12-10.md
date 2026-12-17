@@ -418,7 +418,7 @@ L1 的验收标准建议写成硬条件：**同尺寸截图 sha256 一致**（�
 新增 `workspace/parts/controls/connection-preview.tsx`：
 
 - `ConnectionPreview`：`cloneElement` 给触发点注入 `onPointerEnter/Leave`，240ms 后浮出，不改变原 DOM（树行与状态栏各自的布局不受影响）；portal 到 `body`，用 `useWorkbenchTheme()` 内联 `--db-*` 变量（否则 body 层没有主题变量，卡片会变成透明）。
-- 定位：`left` 夹在视口内，上方空间 > 180px 用 `bottom` 贴触发点上方，否则 `top` 贴下方；底部定位不必先量卡片高度。
+- 定位：卡片在触发元素**右侧**弹出（`left = rect.right + 6`、`top` 贴行顶），不再向上盖住连接列表；右侧放不下时翻到左侧。渲染后用 `useLayoutEffect` 量卡片高度并在绘制前把 `top` 夹回视口内，避免底边溢出。
 - `pointer-events:none`：只读信息层，鼠标穿过不会闪烁，也不会挡住树行的拖拽与点击。
 - 内容：第一行完整连接名；第二行状态（已连接/未连接）+ 方言 + 环境；字段两列 = 地址 / 端口 / 用户名 / 服务名（Oracle 系）/ 数据库 / 租户 / 集群 / 实例 / 命名空间 / 版本。空值整行省略，**永不显示密码与证书**。
 

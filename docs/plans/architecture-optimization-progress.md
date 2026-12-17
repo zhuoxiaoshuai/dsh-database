@@ -301,3 +301,20 @@ GPT-6.3 Astra High 子代理完成 4.1 和 4.2，达到用量上限后由主会�
 ### 交接
 
 阶段 5 由 GPT-6.2 Sol High 实施，主会话独立复核，变更留在工作树。下一阶段由 GPT-6.2 Sol High 提取工作台状态合并，整理 SQL 工作区、网格及导航职责。用户回复继续后重核 UI 基线并按阶段分派。
+
+## 2026-12-16 · 新版工作树复核与计划调整
+
+本次以 `cleanup/d0-redundancy` 的 `13712de` 和包版本 `1.0.61` 工作树为依据。复核开始时有 68 项修改、4 项删除和 49 项未跟踪文件。本轮覆盖页签、连接共享资源、工作台快照、知识库存储的职责边界，以及阶段 0–5 的直接交接项。全量单测、性能长跑、安装包、真实 Desktop、DSH 和外部数据库均未重验。只更新计划和台账。
+
+| 复核项 | 结论与计划处置 |
+| --- | --- |
+| 页签与连接资源 | 静态确认 `workbench-shell.tsx` 使用唯一 `TabHost`，后者管理挂载预算和单页签错误边界。`workspace-navigation.ts` 持有页签运行态，`connection-resources.ts` 按 scoped host 共享 Redis/Kafka 资源。阶段 6 改为验收这套实现。页签状态、连接代次、迟到回执、隐藏／卸载／恢复和关闭顺序是下一批行为覆盖重点 |
+| 工作台快照 | `database-workspace.tsx` 仍直接合并全量／增量快照、启动、普通及移动回执。入口使用 mutation 与 revision 门槛、本地未落盘工作台、空快照计数及页签保存静默期。6B 先锁定这些行为，再决定提取范围 |
+| Browser 夹具漂移 | 已复现五个命令在构建期退出。`test:workspace-races` 引用已移除的 `use-knowledge-library.ts`，`test:sql-workspace` 与 `test:source-module` 引用已删除的 `workspace-sources.tsx`，`test:tab-results-ui` 引用已删除的 `retained-workspace.tsx`，`test:workspace-ui` 仍导入现已无导出的 `useRedisBindings` 和 `SourceWorkspace`。这些命令尚未执行到浏览器断言。阶段 5 模拟来源的历史通过保留，当前版本在 6A 恢复 |
+| 旧断言与版本 | 已复现 `docs:check` 被双语 README `1.0.57` 与包版本 `1.0.61` 的差异阻塞。相关定向组 43 项中 38 通过、5 失败，命中 `catalog-refresh-scope.test.mjs:71`、`maintenance-ui.test.mjs:11/28/46`、`query-detail-layout.test.mjs:48`。断言涉及详情搜索、更多导出、窄屏维护提示和按钮样式。产品是否回归待按现行规格用浏览器确认 |
+| 早期缺陷与宿主 | PostgreSQL 主键目录语句已改为 `EXISTS` 加 `ANY(p.conkey)`，[目录实连记录](../dialect-catalog-fixes-2026-12-13.md)已记 PostgreSQL 17 通过。撤下原目录阻塞项，当前工作树未重跑原样全链路。`connection-bridge.ts:59` 的 DDL `partial` 判定仍是独立待验证项。`0.3.0-rc.1` 启动证据属于 `1.0.57`，适用范围继续查[兼容性证据](../compatibility.md) |
+| 知识库及清理 | 现有链头和归档校验已有独立模块，`SqlTemplateStore` 仍持有文件提交与索引更新。先保留其唯一所有权，阶段 7 以实际回归和维护成本决定是否提取。`rg` 还发现编辑器性能、Nacos、OceanBase、公共组件、Redis 和知识库验收有旧入口引用，分别核对有效场景后迁移或退役 |
+
+本次 `npm run typecheck` 通过。页签、查询路径、来源契约、SQL 表引用及 AI 跨源定向组 63 / 63 通过。PostgreSQL SQL hooks、Client 依赖边界及包运行时闭包定向组 30 / 30 通过。运行时闭包检查仅覆盖测试中的构建图，实际发布包未复验。
+
+下一批为 6A，由 GPT-6.2 Sol High 承接，恢复新版工作台与模拟来源的五项浏览器验收。本次计划调整替代原阶段 5 交接中的工作台开发顺序。

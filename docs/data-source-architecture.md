@@ -26,7 +26,8 @@ SQL 目录控制移至 SQL 模块；公共树仅负责连接行与来源子树�
 
 - SQL 浏览器共编入口与 Host 内部更新分开：HTTP shared-query-run 只允许人工身份；shared-query-update 只允许 sql/schema 和 user/format。AI/system 来源及记录字段仅由可信内部服务更新。格式化对照 Host 当前文档和真实方言验证，保持控制权。文本、目标、控制权和执行均须携带当前 revision；旧 action 同样拒绝缺失修订。
 
-- 公共客户端组件位于 `src/client/workspace/`。MySQL、Oracle、Redis、Kafka 均以 standard 模式提供 `useBindings()`，由公共 `StandardSourceMount` 创建 `SourceWorkspace`；不支持整页 render／wrap。
+- 公共客户端页签模型位于 `src/client/workspace/`：`WorkbenchShell` 持有唯一 `useWorkspaceNavigation` 页签结构 store，`TabHost` 按 `tab.id` 为每个页签挂载独立 `TabSlot`。数据源模块只提供连接能力（树、表单、历史、对象/查询/AI/资源页渲染组件），不接管整页工作台；命令型与多页签能力由 `TabRenderer` 按 `kind + family` 直接分派。
+- 页签只保存 `connectionId` 与业务参数，不保存连接对象、bridge 或缓存快照；结构 store 只存轻量元数据，草稿、保存句柄、结果内存与用量在页签 runtime。页签按 id 解析当前连接与 generation 通道，连接修改/断开不卸载页签、不清草稿。
 - 编辑器通过不透明 `editorContext` 获得专属补全缓存。`executionContext`、`executionContextKey`、`executionContextLabel` 分别承担 Host 目标数据、客户端比较和可见目标说明；公共工作台不解释 DB、Topic 等字段。
 - 文档文本与规范化上下文共同参与 revision。一次原子更新最多增加一次修订；相同目标不增加；上下文单独变化保持控制权。切换目标取消旧作用域，保存失败保留草稿并提供重试。
 - 标准文档的控制权变更与自动保存共用同一客户端队列。Host 控制响应即使因后来输入不能替换草稿，仍推进本地保存修订基准；交还期间的新输入在后续保存前恢复 Host 人工控制。卸载或作用域失效后不发送排队的控制权请求。四源均使用 ExecutionDocument；SQL 的 SharedQuery 仅是兼容投影。
@@ -50,25 +51,25 @@ database_import_connections 登记四源配置，Kafka 包括 brokers、tls、sa
 
 | 数据源 | 客户端 | Host 执行 | 专属能力 |
 |---|---|---|---|
-| MySQL | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | SQL、目录、批量、InnoDB 维护、网格编辑 |
-| Oracle | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | Service/SID、SQL、目录、时间类型、维护与恢复 |
-| Redis | standard | standard-text（命令）；native（SCAN／Key／补全／元数据） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
-| Kafka | standard | standard-text | Topic/组搜索分页、成员与 Lag、有界 PEEK、消息 JSON/预览导出 |
-| Nacos | standard pages | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写、SIT AI 局部写、实例上下线（nacos-instance-write） |
+| MySQL | 共享 SQL 客户端页签/命令执行 | standard-text；目录／浏览／维护专属入口 | SQL、目录、批量、InnoDB 维护、网格编辑 |
+| Oracle | 共享 SQL 客户端页签/命令执行 | standard-text；目录／浏览／维护专属入口 | Service/SID、SQL、目录、时间类型、维护与恢复 |
+| Redis | 共享命令台页签/执行组件 | standard-text（命令）；native（SCAN／Key／补全／元数据） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
+| Kafka | 共享命令台页签/执行组件 | standard-text | Topic/组搜索分页、成员与 Lag、有界 PEEK、消息 JSON/预览导出 |
+| Nacos | 资源型页签/列表组件 | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写、SIT AI 局部写、实例上下线（nacos-instance-write） |
 
-standard 复用公共导航、页面容器、状态栏、执行窗口、AI 历史外框和经验列表布局。SQL 保留多查询／对象页签，Redis／Kafka 保持单查询页；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源采用 standard；文本执行按实际能力声明，资源页可不使用 standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
+公共工作台提供统一页签条、`TabHost`/`TabSlot` 页签挂载与保留策略、状态行、右栏、执行结果外框和 AI 历史外框；SQL 保留查询/对象页签，Redis／Kafka 保留命令台页签，Nacos 保留资源页签；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源接入公共页签渲染分派与连接能力结构；文本执行按实际能力声明，资源页可不使用 standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
 
 ## 客户端页面绑定
 
-Kafka 的名称缓存由其 `useBindings()` 持有，通过既有 `editorContext` 供三个编辑器使用；公共工作台不读取 Kafka 名称或解释分页命令。列表/详情/消息的大小限制由 `result.mjs` 执行。模块的 `projectLiveResult` 经现有 ConnectionService 发布一次共编结果，AI 工具不另行发布完成事件。元数据取消与 PEEK 生命周期仍归 Kafka 驱动，未新增公共协议层。
+Kafka 的名称缓存按 scoped bridge（连接 id + generation）共享一份，通过 `editorContext` 供同连接三个编辑器/页签使用；公共工作台不读取 Kafka 名称或解释分页命令。列表/详情/消息的大小限制由 `result.mjs` 执行。模块的 `projectLiveResult` 经现有 ConnectionService 发布一次共编结果，AI 工具不另行发布完成事件。元数据取消与 PEEK 生命周期仍归 Kafka 驱动，未新增公共协议层。
 
-- `workspace-navigation.ts` 在公共挂载层维护页签身份、打开、关闭和回退。来源载荷不透明；SQL 通过原 onWorkbench 格式保存草稿，公共层不解释 schema/table。
-- `SourceWorkspace` 使用同一 WorkspaceFrame 创建页签栏、页面容器和状态栏。命令型绑定使用内建查询／AI／经验流程；页面绑定提供 initialItems、initialActive、fallback、describe、content 和显式 keepMounted，不得返回另一套工作台。
-- `src/client/sql/workspace-bindings.tsx` 组合 ObjectHome、ObjectWorkspace、SqlWorkspaceTab、AI 与经验内容。查询页继续使用 SqlRunWorkspace／ExecutionWorkbench，维护与批量状态保留在 SQL 组件。
-- SQL 在工作台绑定层创建一份 useExecutionDocument。编辑器、历史套用、草稿恢复和经验保存共用其内容、目标与顺序队列；SharedQuery 展示类型只做纯投影。历史明确目标优先，缺失时沿用文档目标。queryBus 只处理执行记录、结果归属和跨连接提示，不恢复或修改文档。所有工作台订阅共享每个 bridge 的唯一 long polling；各源不另建恢复队列。
-- 关闭的 SQL 页签草稿缓存属于 SQL 绑定模块，以 bridge 为生命周期边界，按对话和连接隔离；公共 WorkspaceSourceContext 不携带 SQL 缓存。生产 Explorer／Knowledge 直接使用 hostModules，测试注册工厂仅存在于测试辅助目录。
+- `workspace-navigation.ts` 是页签唯一结构 store：`useWorkspaceNavigation` 只保存轻量 `NavigationItem` 元数据与 active，草稿、保存句柄、结果/内存、用量在页签 runtime；关闭即同时删除记录与 runtime。页签只绑定 `connectionId`，不保存连接对象或缓存快照。
+- `tab-host.tsx` 提供 `TabHost`、`TabSlot`、单页签错误边界与页签级可见性/内存/用量 hook（`useTabVisible`/`useTabMemory`/`useTabUsage`）。预算沿用全工作台 20 个挂载项 / 32MB 展示数据；active 与 warm（dirty/pending）不淘汰，超预算时只在后台按 LRU 卸载最久 cold，切回从 runtime 恢复草稿与缓存引用。
+- `src/client/sql/workspace-bindings.tsx` 提供 SQL 页签渲染组件（`SqlObjectListTab`/`SqlObjectTab`/`SqlQueryTab`/`SqlAiTab`）与连接级工具 hook；SQL catalog controller 按连接 id 唯一，`SchemaCache` 全工作台唯一。查询页继续使用 SqlRunWorkspace／ExecutionWorkbench，维护与批量状态保留在 SQL 组件。
+- SQL/pages 的 AI 文档、对象、配置等页签按连接 id + generation 唯一一份 `useExecutionDocument`；页签渲染只消费该控制器。历史明确目标优先，缺失时沿用文档目标。queryBus 只处理执行记录、结果归属和跨连接提示，不恢复或修改文档。所有工作台订阅共享每个 bridge 的唯一 long polling；各源不另建恢复队列。
+- 关闭页签即删除持久化输入中的该页签；仍打开的 SQL 查询页签由顶层 `ConversationLayout` v3 保存，重启只恢复这些页签。公共层不携带 SQL 缓存；生产 Explorer／Knowledge 直接使用 hostModules，测试注册工厂仅存在于测试辅助目录。
 - KnowledgeLibrary 接收展示行、元信息、分析区域和执行内容。SQL 的 useSqlKnowledge 保留每条经验会话、相似分析、版本与变体；SqlTemplateLibrary 是薄兼容入口，不创建第二份草稿状态。
-- 客户端 legacy-sql、ActiveConnectionPane 和 Host legacy-adapter 已移除。旧 HTTP action、SQL 草稿和经验存储格式保留。
+- 旧客户端 SQL 绑定层与旧宿主适配层已移除。旧 HTTP action、SQL 草稿和经验存储格式保留。
 
 ## SQL 已有记录入口的公共生命周期（2026-10-01）
 
