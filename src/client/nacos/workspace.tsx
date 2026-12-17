@@ -402,9 +402,10 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
         }catch{return}
         if(controller.signal.aborted)return
         if(reconcileRef.current?.controller===controller)reconcileRef.current=null
-        markPending('')
-        if(confirmed)setOverrides(prev=>{if(!(key in prev))return prev;const next={...prev};delete next[key];return next})
-        else setReconcileNote(INSTANCE_RECONCILE_NOTE)
+        // 超时后保留本地状态：pendingRef 继续指向本次实例（只收掉按钮的 pending 文案），
+        // 否则最后一次轮询的 setValue 会与这里的状态更新合批，同步副作用误以为对账已结束而清掉覆盖值。
+        if(confirmed){markPending('');setOverrides(prev=>{if(!(key in prev))return prev;const next={...prev};delete next[key];return next})}
+        else{pendingRef.current=key;setPendingKey('');setReconcileNote(INSTANCE_RECONCILE_NOTE)}
       })()
     }catch(e){setInstanceError(e instanceof Error?e.message:'实例状态变更失败');setToggling('');busyRef.current=false}
   }
@@ -418,6 +419,11 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
   // 历史/监听者已由上方页签标明当前视图，标题行不再重复同一个词；服务详情没有页签独立承载，仍保留。
   const viewLabel=page.kind==='service'?pageLabels[page.kind]:undefined
   const refresh=()=>{
+    if(page.kind==='service'){
+      // 手动刷新以服务端为准：中止进行中的对账并清掉本地覆盖和超时提示。
+      reconcileRef.current?.controller.abort();reconcileRef.current=null
+      busyRef.current=false;pendingRef.current='';setPendingKey('');setToggling('');setOverrides({});setReconcileNote('');setInstanceError('')
+    }
     read.reload()
     if(page.kind==='service'||(page.kind==='history'&&showDiff))instances.reloadSilent()
   }
