@@ -1,6 +1,5 @@
 import { redisDatabaseIds, redisDatabaseLabel, redisSource } from '../../shared/data-sources/redis.ts'
 import { redisConnectionForm } from '../workspace/connection/connection-form-redis.tsx'
-import { useRedisBindings } from '../redis/workspace.tsx'
 import type { ClientSourceModule } from './types.ts'
 import { redisHistory } from '../redis/history-view.tsx'
 import { RedisCatalogTree } from '../redis/catalog-tree.tsx'
@@ -31,5 +30,4 @@ export const redisModule: ClientSourceModule = {
     }),
     render: RedisCatalogTree,
   },
-  workspace: { mode: 'standard', useBindings: ({ host, connection, refreshToken, catalogRoot, onCatalogRoot }) => useRedisBindings(host, connection, refreshToken, catalogRoot, onCatalogRoot) },
 }

@@ -1,4 +1,4 @@
-import {useWorkspaceUsage} from './workspace/parts/retained-workspace.tsx'
+import {useTabUsage} from './workspace/tab-host.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge, WorkspaceStorageStatus } from '../shared/workbench.ts'
 import { sameDocumentResultTarget, documentResult, ownsDocumentResult, preferLiveGrid, sqlDisplay } from '../shared/query-sync.ts'
@@ -58,7 +58,7 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
   bridge: WorkspaceBridge; connection?: Connection; document: ExecutionDocument; unsaved?: boolean; conversationId?: string
 }) {
   const [current, setCurrent] = useState<DocumentExecutionResult>()
-  useWorkspaceUsage(current,false,unsaved)
+  useTabUsage(current,false,unsaved)
   const owner = { connectionId: connection?.id || '', generation: connection?.generation, conversationId, document, unsaved }
   const ownerRef = useRef(owner); ownerRef.current = owner
   const currentRef = useRef(current)

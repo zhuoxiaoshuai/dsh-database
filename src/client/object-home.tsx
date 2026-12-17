@@ -9,12 +9,12 @@ import { canManualWrite } from '../shared/workbench.ts'
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import type { Connection, WorkspaceBridge } from '../shared/workbench.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
-import { FieldDetailPane } from './field-detail-pane.tsx'
+import { TableStructurePane } from './table-structure-pane.tsx'
 import type { TreeFocus } from './tree-focus.ts'
 import { useColumnResize, COLUMN_RESIZE_MAX_WIDTH } from './workspace/parts/hooks/use-column-resize.ts'
 import { usePanelSize } from './workspace/parts/hooks/use-panel-size.ts'
 import { formatBytesText } from './table-structure.tsx'
-import { DetailAiHint, ObjectDetailResizer, ObjectDetailSurface, ObjectFacts, formatDate, statText, useObjectDetailState } from './object-detail-pane.tsx'
+import { DetailAiHint, ObjectDetailResizer, ObjectDetailSurface, formatDate, statText, useObjectDetailState } from './object-detail-pane.tsx'
 import { ObjectListShell, type ObjectListShellTab } from './workspace/parts/layout/object-list-shell.tsx'
 import { DialogFrame } from './workspace/parts/overlay/dialog-frame.tsx'
 import { ErDiagram } from './er-diagram.tsx'
@@ -92,8 +92,9 @@ function ObjectHomeContents({
   const collectedAt = objects[0]?.collectedAt
   const refreshing = status?.status === 'loading' || !!status?.refreshing
   const selected = rows.find(item => String(item.name) === highlight)
-  // 对象段复用同一份统计快照：不额外发请求，未知值保持 —。
-  const selectedStats = selected ? cache.statsStatus(connection, schema, String(selected.name)) : undefined
+  const focused = treeFocus && (treeFocus.kind === 'table' || treeFocus.kind === 'column' || treeFocus.kind === 'index')
+    ? { schema: treeFocus.schema, table: treeFocus.table }
+    : selected ? { schema, table: String(selected.name) } : undefined
   // 表宽固定为各列宽度之和：否则 fixed 布局会把面板富余宽度按比例摊给所有列，拖拽位移被放大。
   const tableWidth = OBJECT_COLUMNS.reduce((sum, column) => sum + columnWidths[column.id], 0)
   const tableRef = useRef<HTMLTableElement>(null)
@@ -246,9 +247,10 @@ function ObjectHomeContents({
       </div>
       </div>
       {!detail.collapsed && <ObjectDetailResizer onPointerDown={detail.startResize}/>}
-      <ObjectDetailSurface state={detail} label="右栏页签" renderTab={tab => tab === 'field'
-        ? <FieldDetailPane connection={connection} cache={cache} schema={schema} treeFocus={treeFocus} tableRecord={selected as Record<string, unknown> | undefined}/>
-        : tab === 'object' ? <ObjectFacts selected={selected as Record<string, unknown> | undefined} stats={selectedStats} folder={folder}/>
+      <ObjectDetailSurface state={detail} label="右栏" topTabs renderTab={tab => tab === 'structure'
+        ? focused
+          ? <TableStructurePane key={`${focused.schema}.${focused.table}`} embedded cache={cache} connection={connection} schema={focused.schema} table={focused.table} onClose={() => detail.hidePanel()}/>
+          : <div className="db-detail-empty"><EmptyState>在列表中选择一张表查看字段与建表语句。</EmptyState></div>
         : <DetailAiHint/>}/>
     </div>
     </ObjectListShell>

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Connection, Result } from '../../shared/workbench.ts'
 import type { SchemaCache } from '../schema/schema-cache.ts'
-import { useWorkspaceVisible } from '../workspace/parts/retained-workspace.tsx'
+import { useTabVisible } from '../workspace/tab-host.tsx'
 
 export type ResultCatalog = { connection: Connection; cache: SchemaCache }
 
 export function useResultColumns(result: Result, catalog?: ResultCatalog, object?: { schema: string; table: string }) {
   const source = result.sqlSource
-  const visible = useWorkspaceVisible()
+  const visible = useTabVisible()
   const [revision, update] = useState(0)
   const cache = catalog?.cache
   const connection = catalog?.connection

@@ -1,9 +1,11 @@
 import {ResourceActions} from '../workspace/parts/controls/resource-actions.tsx'
 import {useCommandQuerySave} from '../workspace/knowledge/command-query-save.tsx'
-import {useWorkspaceMemory,useWorkspaceUsage} from '../workspace/parts/retained-workspace.tsx'
-import { useEffect, useRef, useState } from 'react'
+import {useTabMemory,useTabUsage} from '../workspace/tab-host.tsx'
+import React, { useEffect, useRef, useState } from 'react'
 import { Play, Save, Square } from 'lucide-react'
-import type { ManualQueryProps } from '../workspace/source/source-workspace.tsx'
+import type { Connection } from '../../shared/workbench.ts'
+import type { ConnectionWorkspaceBridge } from '../workspace/connection-workspace-bridge.ts'
+import type { CommandResultProps } from '../workspace/source/source-workspace.tsx'
 import { ExecutionWorkbench } from '../workspace/source/execution-workbench.tsx'
 import { QueryResultFrame, type QueryResultPane } from '../workspace/parts/layout/query-result-frame.tsx'
 import { ResourceError } from '../workspace/parts/feedback/resource-error.tsx'
@@ -14,8 +16,18 @@ import { KafkaCommandEditor, type KafkaEditorApi } from './editor.tsx'
 import { kafkaParameterHint, type KafkaNames } from './completion.ts'
 import { createKafkaBatch, kafkaStepLabel, kafkaWriteSummary, runKafkaBatch, type KafkaStep } from '../../shared/kafka-batch.ts'
 
+type ManualQueryProps = {
+  bridge: ConnectionWorkspaceBridge
+  connection: Connection
+  value: string
+  onChange(text: string): void
+  onUse(text: string): void
+  Result: React.ComponentType<CommandResultProps>
+  editorContext?: unknown
+}
+
 export function KafkaQueryWorkspace({ bridge, connection, value, onChange, onUse, Result, editorContext }: ManualQueryProps) {
-  const memory=useWorkspaceMemory<{steps:KafkaStep[];active:number;generation?:string}>('kafka-query')
+  const memory=useTabMemory<{steps:KafkaStep[];active:number;generation?:string}>('kafka-query')
   const editor = useRef<KafkaEditorApi | null>(null)
   const [hasSelection, setHasSelection] = useState(false), [selectionText, setSelectionText] = useState(''), [busy, setBusy] = useState(false), [stopping, setStopping] = useState(false)
   const [steps, setSteps] = useState<KafkaStep[]>(memory.value?.steps || []), [active, setActive] = useState(memory.value?.active || 0), [pane, setPane] = useState<QueryResultPane>('result')
@@ -71,7 +83,7 @@ export function KafkaQueryWorkspace({ bridge, connection, value, onChange, onUse
     finally { if (owns()) { pending.current = null; setBusy(false); setStopping(false) } }
   }
   const stop = () => { pending.current?.abort(); cancelConfirm.current(); setStopping(true) }
-  useWorkspaceUsage(steps,busy)
+  useTabUsage(steps,busy)
   useEffect(()=>{if(steps.length)memory.save({steps:steps.map(step=>({...step,result:undefined,error:step.error || '结果已释放，请手动执行。'})),active,generation:resultGeneration})},[steps,active,resultGeneration])
   useEffect(()=>{const saved=memory.value;if(!saved||!bridge.executions)return;let alive=true;void Promise.all(saved.steps.map(step=>step.executionId?bridge.executions!('execution-get',{executionId:step.executionId}).catch(()=>undefined):undefined)).then(records=>{if(alive)setSteps(previous=>previous.map((step,index)=>{const record=records[index] as {resultEnvelope?:{payload?:Record<string,any>}}|undefined;return record?.resultEnvelope?.payload?{...step,result:record.resultEnvelope.payload,error:undefined}:step}))});return()=>{alive=false}},[])
 

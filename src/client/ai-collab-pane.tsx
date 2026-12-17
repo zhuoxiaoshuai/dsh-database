@@ -5,8 +5,8 @@ import { SqlReceipts } from './sql/sql-receipts.tsx'
 import { ReadonlyResultGrid, ResultExportButtons, resultSummary } from './results.tsx'
 import { SqlRunWorkspace } from './sql-run-workspace.tsx'
 import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
-import { TableStructurePane } from './table-structure-pane.tsx'
 import { SqlPickersSlot } from './sql-pickers-slot.tsx'
+import { useWorkspaceStructure } from './workspace-structure-context.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import type { Connection, Result, SharedQuery, WorkspaceBridge } from '../shared/workbench.ts'
 import type { ExecutionDocumentController } from './workspace/source/use-execution-document.ts'
@@ -116,8 +116,8 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
   } = useAiCollabContext()
   const activeSchema = query.schema || schema
   const [resultOpen, setResultOpen] = useState(true)
-  const [picked, setPicked] = useState('')
-  const [showStructure, setShowStructure] = useState(false)
+  const structure = useWorkspaceStructure()
+  const pickedTable = structure.target && structure.target.schema === activeSchema ? structure.target.table : ''
   const [resultTab, setResultTab] = useState('0')
   const [pane, setPane] = useState<QueryResultPane>('result')
   const batch = result?.batch && result.batch.length > 1 ? result.batch : undefined
@@ -133,10 +133,15 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
     className="db-ai-collab db-sql-run-workspace"
     connection={connection}
     schema={activeSchema}
+    schemas={schemas && schemas.length ? schemas : [activeSchema]}
     cache={cache}
     sql={query.sql}
     onChange={onChange}
     onSelectionChange={setSelection}
+    onShowTable={target => {
+      if (target.schema !== activeSchema) changeSchema(target.schema)
+      structure.pick(target, target.schema)
+    }}
     onRun={text => void wrapRun(text)}
     onExplain={text => void wrapExplain(text)}
     busy={busy}
@@ -158,10 +163,9 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       schemas={schemas && schemas.length ? schemas : [activeSchema]}
       cache={cache}
       onSchemaChange={changeSchema}
-      picked={picked}
-      onPickTable={name => { setPicked(name); setShowStructure(!!name) }}
+      picked={pickedTable}
+      onPickTable={name => { structure.pick(name ? { schema: activeSchema, table: name } : null, activeSchema) }}
     /> : undefined}
-    editorExtra={showStructure && picked ? <TableStructurePane onClose={() => setShowStructure(false)} cache={cache} connection={connection} schema={activeSchema} table={picked} /> : undefined}
     ai={{
       controller, pending: documentController.controlling, saveState: documentController.saveState,
       connectionName: connection.name,

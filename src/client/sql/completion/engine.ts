@@ -384,6 +384,16 @@ export function resolveScope(sql: string, dialect: Dialect = 'mysql', offset?: n
   return toScope(collected.tables.filter(item => inScopeAt(item, cursor)))
 }
 
+/** 一次分词同时给出整句作用域（预热）和光标作用域（生成候选）。 */
+export function resolveCompletionScopes(sql: string, dialect: Dialect = 'mysql', offset = 0): { all: QueryScope; at: QueryScope } {
+  const collected = collectTables(sql, dialect)
+  const cursor = scopeAt(collected.tokens, offset)
+  return {
+    all: toScope(collected.tables),
+    at: toScope(collected.tables.filter(item => inScopeAt(item, cursor))),
+  }
+}
+
 type SegmentKind = 'select' | 'with' | 'insert' | 'update' | 'delete' | 'set' | 'other'
 const STATEMENT_STARTERS = new Set(['SELECT', 'WITH', 'INSERT', 'REPLACE', 'UPDATE', 'DELETE'])
 const SET_OPERATOR_TAIL = new Set(['UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'ALL', 'DISTINCT'])
@@ -533,48 +543,95 @@ export function shouldOfferCompletions(query: string, explicit: boolean, context
   return !!context.qualifier && context.type === 'column'
 }
 
-function scoreText(query: string, text: string): number {
-  if (!query) return 1
-  if (text === query) return 20000
-  if (text.startsWith(query)) return 15000 - Math.min(text.length - query.length, 500)
-  const idx = text.indexOf(query)
-  if (idx >= 0) {
-    const boundary = /[._\s]/.test(text[idx - 1])
-    return (boundary ? 12000 : 8000) - idx - Math.min(text.length - query.length, 500)
+type LowerText = { text: string; starts: number[]; ends: number[] }
+type TextMatch = { score: number; ranges: number[] }
+
+function lowerText(text: string): LowerText {
+  let lowered = ''
+  const starts: number[] = [], ends: number[] = []
+  for (let index = 0; index < text.length;) {
+    const char = String.fromCodePoint(text.codePointAt(index)!)
+    const next = char.toLowerCase()
+    for (let i = 0; i < next.length; i++) { starts.push(index); ends.push(index + char.length) }
+    lowered += next
+    index += char.length
   }
-  if (query.length < 2) return 0
+  return { text: lowered, starts, ends }
+}
+
+function mergeRanges(ranges: number[]): number[] {
+  const merged: number[] = []
+  for (let index = 0; index < ranges.length; index += 2) {
+    const start = ranges[index], end = ranges[index + 1]
+    if (merged.length && start <= merged[merged.length - 1]) merged[merged.length - 1] = Math.max(merged[merged.length - 1], end)
+    else merged.push(start, end)
+  }
+  return merged
+}
+
+function scoreTextMatch(query: string, text: LowerText): TextMatch {
+  const rangeOf = (from: number, to: number) => {
+    const start = text.starts[from], end = text.ends[Math.min(to, text.ends.length) - 1]
+    return start === undefined || end === undefined ? [] : [start, end]
+  }
+  const lower = text.text
+  if (lower === query) return { score: 20000, ranges: rangeOf(0, lower.length) }
+  if (lower.startsWith(query)) return { score: 15000 - Math.min(lower.length - query.length, 500), ranges: rangeOf(0, query.length) }
+  const idx = lower.indexOf(query)
+  if (idx >= 0) {
+    const boundary = /[._\s]/.test(lower[idx - 1])
+    return { score: (boundary ? 12000 : 8000) - idx - Math.min(lower.length - query.length, 500), ranges: rangeOf(idx, idx + query.length) }
+  }
+  if (query.length < 2) return { score: 0, ranges: [] }
   let from = 0, score = 3000, consecutive = 0
+  const ranges: number[] = []
   for (const ch of query) {
-    const found = text.indexOf(ch, from)
-    if (found === -1) return 0
+    const found = lower.indexOf(ch, from)
+    if (found === -1) return { score: 0, ranges: [] }
     if (found === from) consecutive += 1
     else consecutive = 0
-    if (found === 0 || /[._\s]/.test(text[found - 1])) score += 80
+    if (found === 0 || /[._\s]/.test(lower[found - 1])) score += 80
     score += consecutive * 12
     score -= found - from
-    from = found + 1
+    ranges.push(...rangeOf(found, found + ch.length))
+    from = found + ch.length
   }
-  return Math.max(1, score - Math.min(text.length - query.length, 400))
+  return { score: Math.max(1, score - Math.min(lower.length - query.length, 400)), ranges: mergeRanges(ranges) }
 }
 
-/** 关闭 CodeMirror 默认首字母过滤后，用前缀、连续子串、子序列打分；无输入时全部保留。 */
-export function suggestionScore(query: string, item: Suggestion): number {
+/** 单次匹配同时给出排序分和显示 label 上的命中区间（扁平 [start, end, ...]）。 */
+export function matchSuggestion(query: string, item: Suggestion): TextMatch {
   const q = query.replace(/^[`"]+|[`"]+$/g, '').toLocaleLowerCase()
-  if (!q) return 1
+  if (!q) return { score: 1, ranges: [] }
   if (item.kind === 'keyword' && q.length < 2) {
     const parts = item.label.toLocaleLowerCase().split(/[\s.]+/).filter(Boolean)
-    if (!parts.some(part => part.startsWith(q))) return 0
+    if (!parts.some(part => part.startsWith(q))) return { score: 0, ranges: [] }
   }
-  const label = item.label.toLocaleLowerCase()
-  const insert = item.insert.toLocaleLowerCase()
-  const column = insert.includes('.') ? insert.slice(insert.lastIndexOf('.') + 1) : label
-  let best = Math.max(scoreText(q, label), scoreText(q, insert), scoreText(q, column))
-  for (const part of label.split(/[\s.]+/)) best = Math.max(best, scoreText(q, part))
-  return Math.max(best, item.comment ? Math.min(2000, scoreText(q, item.comment.toLocaleLowerCase())) : 0)
-}
-
-export function suggestionMatches(query: string, item: Suggestion): boolean {
-  return suggestionScore(query, item) > 0
+  const labelLower = lowerText(item.label)
+  const label = scoreTextMatch(q, labelLower)
+  let best = label.score, ranges = label.ranges
+  for (const part of item.label.matchAll(/[^\s.]+/gu)) {
+    const matched = scoreTextMatch(q, lowerText(part[0]))
+    if (matched.score > best) {
+      const base = part.index ?? 0
+      best = matched.score
+      ranges = matched.ranges.map(value => value + base)
+    }
+  }
+  const insertLower = lowerText(item.insert)
+  const insert = scoreTextMatch(q, insertLower)
+  if (insert.score > best) { best = insert.score; ranges = item.insert === item.label ? insert.ranges : [] }
+  const columnName = item.insert.includes('.') ? item.insert.slice(item.insert.lastIndexOf('.') + 1) : item.label
+  if (columnName !== item.label) {
+    const column = scoreTextMatch(q, lowerText(columnName))
+    if (column.score > best) { best = column.score; ranges = [] }
+  }
+  if (item.comment) {
+    const comment = scoreTextMatch(q, lowerText(item.comment))
+    const score = Math.min(2000, comment.score)
+    if (score > best) { best = score; ranges = [] }
+  }
+  return { score: best, ranges: best > 0 ? ranges : [] }
 }
 
 function finish(suggestions: Suggestion[], pending: string[]): CompletionResult {

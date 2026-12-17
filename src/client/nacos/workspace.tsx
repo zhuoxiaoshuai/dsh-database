@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/live-render.ts'
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import {ResourceFilter,ResourceFilters} from '../workspace/parts/layout/resource-filters.tsx'
-import {useWorkspaceMemory,useWorkspaceUsage,useWorkspaceVisible} from '../workspace/parts/retained-workspace.tsx'
+import {useTabMemory,useTabUsage,useTabVisible} from '../workspace/tab-host.tsx'
 import {Pagination} from '../workspace/parts/layout/pagination.tsx'
 import {useWorkbenchConfirm} from '../workspace/parts/overlay/confirm.tsx'
 import { RefreshCw, Search, WandSparkles } from 'lucide-react'
@@ -15,11 +15,10 @@ import {NACOS_CONFIG_TYPES,resolveNacosConfigType,isSupportedNacosConfigType,nac
 import {SearchTreeNode} from '../workspace/tree/search-tree.tsx'
 import {CatalogRootNode} from '../workspace/shell/catalog-root-node.tsx'
 import {DbTable} from '../workspace/parts/layout/db-table.tsx'
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import type {Connection, WorkspaceBridge} from '../../shared/workbench.ts'
-import type {WorkspaceSourceContext} from '../workspace-sources.tsx'
-import type {StandardSourceBindings} from '../data-sources/types.ts'
-import {OBJECT_LIST_TAB_ID} from '../workspace/source/object-list.ts'
+import { useCallback, useEffect, useRef, useState} from 'react'
+import type {Connection} from '../../shared/workbench.ts'
+import type {ConnectionWorkspaceBridge} from '../workspace/connection-workspace-bridge.ts'
+import type {NavigationItem, WorkspaceNavigation} from '../workspace/source/workspace-navigation.ts'
 import {createRequestScope} from '../workspace/parts/request-scope.ts'
 import {ResourceError, ResourceList, ResourceHeading, ResourceMetadata} from '../workspace/parts/layout/resource-list.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
@@ -41,18 +40,18 @@ const pageLabels={objects:'对象',detail:'详情',config:'配置',history:'历�
 function parseCatalogRoot(value: string | undefined): { namespaceId?: string; feature?: string } {
   try { return value ? JSON.parse(value) : {} } catch { return {} }
 }
-const api = (bridge: WorkspaceBridge, connection: Connection, operation: string, input: object, signal?: AbortSignal): Promise<any> => {
+const api = (bridge: ConnectionWorkspaceBridge, connection: Connection, operation: string, input: object, signal?: AbortSignal): Promise<any> => {
   if (!connection.live || !bridge.sourceRequest) return Promise.reject(new Error('请先连接 Nacos。'))
   return bridge.sourceRequest(connection,'nacos-request',{operation,...input},signal)
 }
-function useRead(bridge: WorkspaceBridge, connection: Connection, operation: string, input: object, enabled = true) {
+function useRead(bridge: ConnectionWorkspaceBridge, connection: Connection, operation: string, input: object, enabled = true) {
   const identity = JSON.stringify([connection.id,connection.generation,connection.live,operation,input]), scope = useRef(createRequestScope(identity))
   const active=useRef(identity);active.current=identity
   const isCurrent=(ticket:Parameters<typeof scope.current.isCurrent>[0])=>active.current===identity&&scope.current.isCurrent(ticket)
   const [value,setValue] = useState<any>(), [error,setError] = useState(''), [busy,setBusy] = useState(false), [refresh,setRefresh] = useState(0)
-  const memory=useWorkspaceMemory<{identity?:string;executionId?:string}>('nacos:'+JSON.stringify([operation,input]))
+  const memory=useTabMemory<{identity?:string;executionId?:string}>('nacos:'+JSON.stringify([operation,input]))
   const restored=useRef({identity,saved:memory.value,consumed:false})
-  useWorkspaceUsage(value,busy)
+  useTabUsage(value,busy)
   useEffect(() => {
     scope.current.invalidate(identity); if (!enabled) {setValue(undefined);setBusy(false);return}
     const ticket = scope.current.latest('read')
@@ -68,7 +67,7 @@ function useRead(bridge: WorkspaceBridge, connection: Connection, operation: str
         .finally(() => {if (isCurrent(ticket)) setBusy(false); scope.current.finish(ticket)})
     }
     if(saved?.identity===identity&&saved.executionId&&bridge.executions){
-      void bridge.executions('execution-get',{executionId:saved.executionId},ticket.signal).then(record=>{
+      void bridge.executions('execution-get',{executionId:saved.executionId},ticket.signal).then(record => {
         if(!isCurrent(ticket))return
         const result=record as {resultEnvelope?:{payload?:unknown}}
         // 补取不到结果就回落到一次正常读取，切换页签不需要用户手点刷新。
@@ -81,7 +80,7 @@ function useRead(bridge: WorkspaceBridge, connection: Connection, operation: str
   return {value,error,busy,reload:() => setRefresh(v => v+1)}
 }
 
-export function NacosTree({bridge,connection,onSelect,selectedId,refreshToken=0}: {bridge:WorkspaceBridge;connection:Connection;onSelect(id:string):void;selectedId?:string;refreshToken?:number}) {
+export function NacosTree({bridge,connection,onSelect,selectedId,refreshToken=0}: {bridge:ConnectionWorkspaceBridge;connection:Connection;onSelect(id:string):void;selectedId?:string;refreshToken?:number}) {
   const read = useRead(bridge,connection,'nacos-namespaces',{refreshToken})
   const namespaces = read.value?.items || []
   const activeId=selectedId===undefined ? undefined : selectedId || JSON.stringify({namespaceId:connection.database || '',feature:'config'})
@@ -90,7 +89,7 @@ export function NacosTree({bridge,connection,onSelect,selectedId,refreshToken=0}
     {namespaces.length>200 && <p>仅展示前 200 个 Namespace。</p>}
   </div>
 }
-function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:WorkspaceBridge;connection:Connection;root:string;open(page:Page):void;openConfig(page:Page):void}) {
+function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:ConnectionWorkspaceBridge;connection:Connection;root:string;open(page:Page):void;openConfig(page:Page):void}) {
   const chosen = parseCatalogRoot(root)
   const namespaceId=chosen.namespaceId ?? connection.database ?? '',feature=chosen.feature || 'config'
   const [group,setGroup] = useState(''),[search,setSearch] = useState(''),[query,setQuery] = useState({group:'',search:''}),[page,setPage] = useState(1),[adding,setAdding] = useState(false),[newId,setNewId] = useState(''),[newGroup,setNewGroup] = useState('DEFAULT_GROUP')
@@ -138,14 +137,14 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Work
   </ResourceList>
 }
 /** 编辑与详情共用同一份页面：readOnly 只是收掉发布类操作并把正文锁住，读取、草稿和布局都走同一条路径。 */
-function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {bridge:WorkspaceBridge;connection:Connection;page:Page;readOnly?:boolean;onDirty(dirty:boolean):void;onDeleted():void}) {
+function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;readOnly?:boolean;onDirty(dirty:boolean):void;onDeleted():void}) {
   const [baseline,setBaseline]=useState<any>(),[text,setText]=useState(''),[type,setType]=useState('yaml'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState<any>(),[unknown,setUnknown]=useState(false),[creating,setCreating]=useState(!!page.create),[deleted,setDeleted]=useState(false)
   // 草稿是否偏离远端与「当前视图是否算脏」分开：详情只读时正文锁定，但仍要知道草稿存在，避免刷新覆盖它。
   const draftDirty=creating ? !!text : !!baseline && (text!==baseline.content || type!==(baseline.type || 'text'))
   const dirty=!readOnly && draftDirty
   // 详情展示远端快照，编辑展示本地草稿；两者共用同一个编辑器实例。
   const shown=readOnly ? (baseline?.content ?? '') : text
-  useWorkspaceUsage([baseline,preview],busy,dirty)
+  useTabUsage([baseline,preview],busy,dirty)
   const [focusEditor,setFocusEditor]=useState(0)
   const editorRef=useRef<ConfigEditorHandle>(null)
   const [formatNotice,setFormatNotice]=useState<{ok:boolean;text:string}|null>(null)
@@ -236,8 +235,8 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
 // 上限取 16：面板表格可视高度约 450px、行高 28–32px，一屏约 14 行，16 条足够填满首屏；
 // 整页 50 行时最多只发 16 个详情请求（并发 4），超出的行保留 “—”，不会随页大小线性放大。
 const HISTORY_MD5_LIMIT = 16
-function useHistoryMd5(bridge:WorkspaceBridge,connection:Connection,page:Page,rows:any[]){
-  const visible=useWorkspaceVisible()
+function useHistoryMd5(bridge:ConnectionWorkspaceBridge,connection:Connection,page:Page,rows:any[]){
+  const visible=useTabVisible()
   // 缓存与行集合绑定：翻页/换配置即新 key，旧页补到的值直接作废，不会串到新页。
   const pageKey=rows.map(row=>String(row.id)).join(',')
   const [cache,setCache]=useState<{key:string;values:Record<string,string>}>({key:'',values:{}})
@@ -275,7 +274,7 @@ function shortHistoryTime(value:unknown){
   const match=/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(text)
   return match?`${match[1]} ${match[2]}`:text
 }
-function DetailPage({bridge,connection,page}: {bridge:WorkspaceBridge;connection:Connection;page:Page}) {
+function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page}) {
   const [pageNo,setPage]=useState(1),[historyId,setHistory]=useState(''),[cluster,setCluster]=useState('DEFAULT'),[showDiff,setDiff]=useState(false)
   const operation=page.kind==='history'?'nacos-history':page.kind==='listeners'?'nacos-listeners':'nacos-service'
   const read=useRead(bridge,connection,operation,{...page,pageNo,pageSize:50,...(historyId?{historyId}:{})})
@@ -325,7 +324,7 @@ function DetailPage({bridge,connection,page}: {bridge:WorkspaceBridge;connection
     {page.kind==='service'&&<>{confirmation}<div className="db-resource-actions"><ResourceHelp label="健康状态说明">健康状态由注册中心报告，不等同于业务实际可用性。</ResourceHelp><label className="db-resource-inline-field">集群<select aria-label="集群" value={cluster} onChange={e=>{setCluster(e.target.value);setPage(1)}}>{(value?.clusters?.map((c:any)=>c.name)||['DEFAULT']).map((name:string)=><option key={name}>{name}</option>)}</select></label></div>{instanceError&&<p role="alert" className="db-warning-note">{instanceError}</p>}<DbTable rows={instances.value?.list || []} rowKey={instanceKey} loading={instances.busy} columns={[{key:'ip',title:'IP'},{key:'port',title:'端口'},{key:'clusterName',title:'集群'},{key:'healthy',title:'健康',render:(i:any)=><span className={`db-resource-badge ${i.healthy?'is-ok':'is-warn'}`}>{i.healthy?'健康':'异常'}</span>},{key:'enabled',title:'启用',render:(i:any)=><span className="db-resource-badge">{i.enabled?'已启用':'已停用'}</span>},{key:'weight',title:'权重'},{key:'metadata',title:'Metadata',render:(i:any)=><pre>{JSON.stringify(i.metadata)}</pre>},{key:'actions',title:'操作',render:(i:any)=><button type="button" className="db-text-button" disabled={!!toggling||!connection.live} onClick={()=>void toggleInstance(i)}>{toggling===instanceKey(i)?'处理中…':i.enabled?'下线':'上线'}</button>}]}/><footer className="db-resource-pagination"><Pagination pageSize={50} page={pageNo} total={instances.value?.count} onPage={setPage}/></footer></>}
   </ResourceList>
 }
-function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {bridge:WorkspaceBridge;connection:Connection;page:Page;onDirty(dirty:boolean):void;onDeleted():void;onKind(kind:ConfigView):void}) {
+function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;onDirty(dirty:boolean):void;onDeleted():void;onKind(kind:ConfigView):void}) {
   const [editorMounted,setEditorMounted]=useState(false)
   // 详情与编辑共用同一个 ConfigPage 实例，只切换 readOnly；切走不卸载，草稿和已读内容都保留。
   const configView=page.kind==='config'||page.kind==='detail'
@@ -339,48 +338,39 @@ function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {
     {page.kind==='listeners' && <DetailPage bridge={bridge} connection={connection} page={{...page,kind:'listeners'}}/>}
   </div>
 }
-export function useNacosBindings({host:bridge,connection,navigation,catalogRoot,connections,hostFor}:WorkspaceSourceContext):StandardSourceBindings {
-  // 工作台页签条跨连接共用：配置/服务页签按打开时的连接渲染，不能跟着当前浏览连接走。
-  const ownerOf=(id?:string)=>(id&&connections?.find(row=>row.id===id))||connection
-  const hostOf=(id?:string)=>(id&&hostFor?.(id))||bridge
-  const navigationRef=useRef(navigation);navigationRef.current=navigation
-  // 脏态落在页签对象上，由工作台顶层统一确认关闭；隐藏的 Nacos pane 里不再持有弹窗。
-  const updateDirty=useCallback((id:string,value:boolean)=>{
-    const nav=navigationRef.current
-    if(!nav)return
-    nav.setTabs(previous=>{
-      const index=previous.findIndex(tab=>tab.id===id)
-      if(index<0||!!(previous[index] as Page).dirty===value)return previous
-      const next=previous.slice()
-      next[index]={...(previous[index] as Page),dirty:value}
-      return next
-    })
-  },[])
-  // 统一页签模型：Nacos 的家是全局「对象」页签（内容跟随当前浏览连接），不再自建 home 页签。
-  const homeId = OBJECT_LIST_TAB_ID
-  const initialItems = useMemo(() => [{ id: OBJECT_LIST_TAB_ID, kind: 'objects' as const }], [])
-  const open=(page:Page)=>navigation!.open({...page, ownerConnectionId: connection.id})
+export function NacosObjectListTab({connection,host,root,navigation}:{connection:Connection;host:ConnectionWorkspaceBridge;root:string;active:boolean;navigation:WorkspaceNavigation}){
   const openConfig=(page:Page)=>{
     const id=configTabId(connection.id,page.namespaceId,page.group,page.dataId)
-    navigation!.setTabs(previous=>previous.some(tab=>tab.id===id)
-      // 同 id 只会在同一连接内命中；owner 仍显式刷新，避免旧页签带着别的连接归属留在共享条上。
-      ? previous.map(tab=>tab.id===id?{...(tab as Page),kind:page.kind,create:(tab as Page).create,ownerConnectionId:connection.id}:tab)
+    navigation.setTabs(previous=>previous.some(tab=>tab.id===id)
+      ? previous.map(tab=>tab.id===id?{...tab,...page,id,ownerConnectionId:connection.id}:tab)
       : [...previous,{...page,id,ownerConnectionId:connection.id}])
-    navigation!.setActive(id)
+    navigation.setActive(id)
   }
-  const showConfigView=(id:string,kind:ConfigView)=>navigation!.setTabs(previous=>previous.map(tab=>tab.id===id?{...(tab as Page),kind}:tab))
-  return {sourceName:'Nacos',pages:{initialItems,initialActive:homeId,fallback:homeId,keepMounted:true,
-    // 只认领 Nacos 自己的页签：对象页签（全局唯一）+ 配置/服务/操作记录。
-    keepTab:item=>['objects','detail','config','history','listeners','service','activity'].includes((item as Page).kind),
-    describe:item=>{const page=item as Page;const label=page.kind==='objects'?'对象':page.kind==='activity'?'操作记录':page.kind==='service'?`${page.serviceName} · ${pageLabels.service}`:page.dataId||page.serviceName;return {id:page.id,label,closable:page.kind!=='objects',dirty:!!page.dirty}},
-    content:item=>{const page=item as Page
-      const pageOwner=(page as Page&{ownerConnectionId?:string}).ownerConnectionId
-      const owner=ownerOf(pageOwner), ownerBridge=hostOf(pageOwner)
-      if(page.kind==='objects')return <Overview bridge={ownerBridge} connection={owner} root={catalogRoot} open={open} openConfig={openConfig}/>
-      if(page.kind==='activity')return <AiQueryFrame bridge={ownerBridge} connection={owner}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
-      if(page.kind==='service')return <DetailPage bridge={ownerBridge} connection={owner} page={page}/>
-      return <ConfigResourcePage bridge={ownerBridge} connection={owner} page={page} onDirty={value=>updateDirty(page.id,value)} onDeleted={()=>{updateDirty(page.id,false);void navigation!.close(page.id)}} onKind={kind=>showConfigView(page.id,kind)}/>}
-  }}
+  const open=(page:Page)=>{
+    const existing=navigation.currentTabs().some(tab=>tab.id===page.id)
+    if(existing){navigation.setTabs(previous=>previous.map(tab=>tab.id===page.id?{...tab,...page,ownerConnectionId:connection.id}:tab));navigation.setActive(page.id);return}
+    navigation.open({...page,ownerConnectionId:connection.id})
+  }
+  return <Overview bridge={host} connection={connection} root={root} open={open} openConfig={openConfig}/>
+}
+
+export function NacosPageTab({tab,connection,host,navigation}:{tab:NavigationItem;connection:Connection;host:ConnectionWorkspaceBridge;navigation:WorkspaceNavigation}){
+  const page:Page={
+    id:tab.id,
+    kind:(tab.kind||'detail') as Page['kind'],
+    namespaceId:tab.namespaceId||'',
+    group:tab.group||'',
+    dataId:tab.dataId,
+    serviceName:tab.serviceName,
+    create:tab.create,
+    dirty:tab.dirty,
+  }
+  if(page.kind==='activity')return <AiQueryFrame bridge={host} connection={connection}><p>配置变更与 AI 操作记录。正文不保存到执行历史。</p></AiQueryFrame>
+  if(page.kind==='service')return <DetailPage bridge={host} connection={connection} page={page}/>
+  return <ConfigResourcePage bridge={host} connection={connection} page={page}
+    onDirty={value=>navigation.patchTab(tab.id,tab=>!!tab.dirty===value?tab:{...tab,dirty:value} as NavigationItem)}
+    onDeleted={()=>{navigation.patchTab(tab.id,{dirty:false});navigation.close(tab.id)}}
+    onKind={kind=>navigation.patchTab(tab.id,{kind})}/>
 }
 
 const MemoOverview = memo(OverviewContents, sameDisplayProps)

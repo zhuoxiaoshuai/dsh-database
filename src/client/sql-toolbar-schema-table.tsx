@@ -70,7 +70,6 @@ export function SqlToolbarSchemaTable({
       ariaLabel="切换数据库"
       className="db-schema-picker"
       menuWidth={186}
-      openOnHover
       leadingIcon={widePickerIcons ? <Database className="db-picker-icon" size={11} aria-hidden="true" /> : undefined}
       trailingIcon={pickerCaret}
     />
@@ -82,12 +81,12 @@ export function SqlToolbarSchemaTable({
       ariaLabel="选择表结构"
       className="db-table-picker"
       menuWidth={186}
-      openOnHover
-      emptyLabel="不显示表结构"
+      onClear={() => onPickTable('')}
+      clearLabel="清除表结构"
       loading={tablesLoading}
       onOpen={() => loadTables(tableNames.length === 0)}
       leadingIcon={widePickerIcons ? <Table2 className="db-picker-icon" size={11} aria-hidden="true" /> : undefined}
-      trailingIcon={pickerCaret}
+      trailingIcon={picked ? undefined : pickerCaret}
     />
   </>
 }

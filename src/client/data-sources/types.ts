@@ -4,8 +4,6 @@ import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { DataSourceId } from '../../shared/data-sources/types.ts'
 import type { KafkaClientDescriptor, NacosClientDescriptor, RedisClientDescriptor, SqlClientDescriptor } from '../../shared/data-sources/types.ts'
 import type { ConnectionFormSource } from '../workspace/connection/connection-form-types.ts'
-import type { WorkspaceSourceContext } from '../workspace-sources.tsx'
-import type { SourceWorkspaceProps } from '../workspace/source/source-workspace.tsx'
 import type { CatalogObjectSelection } from '../workspace/workspace-action.ts'
 import type { ExecutionRecord } from '../../shared/execution.ts'
 import type { ExecutionResultEnvelope } from '../../shared/execution-result.ts'
@@ -19,7 +17,19 @@ export type SourceLogo = {
   compact?: { viewBox: string; artwork: React.ReactNode }
 }
 
-type ClientSourceBase = {
+export type HistoryDetailSource = {
+  id: DataSourceId
+  legacyHistoryVisible?(record: ExecutionRecord): boolean
+  renderText(record: ExecutionRecord, onUse?: (text: string, schema?: string) => void): React.ReactNode
+  resultEnvelope(record: ExecutionRecord, value: unknown): ExecutionResultEnvelope
+  renderResult(envelope: ExecutionResultEnvelope, catalog?: ResultCatalog): React.ReactNode
+}
+
+/**
+ * 数据源客户端模块只描述「连接 + 左树 + 历史」。
+ * 工作区正文由页签渲染器按数据源模块提供的组件直接渲染，不再携带 workspace.mode/useBindings 旧 pane 契约。
+ */
+export type ClientSourceModule = {
   id: DataSourceId
   descriptor: SqlClientDescriptor | RedisClientDescriptor | KafkaClientDescriptor | NacosClientDescriptor
   connection: ConnectionFormSource
@@ -29,10 +39,8 @@ type ClientSourceBase = {
       bridge: WorkspaceBridge
       connection: Connection
       onSelect(id: string): void
-      /** 选中具体对象时由数据源树自己上报，工作区据此打开详情。 */
       onSelectObject?(root: string, selection: CatalogObjectSelection): void
       selectedId?: string
-      /** 当前选中的具体对象，用于高亮与重载；root/sequence 由工作区维护。 */
       selection?: CatalogObjectSelection & { root?: string; sequence?: number }
       refreshToken?: number
     }>
@@ -41,17 +49,4 @@ type ClientSourceBase = {
     filterNoun?: string
   }
   history?: HistoryDetailSource
-}
-
-type SourceBindings<T> = T extends unknown ? Omit<T, 'bridge' | 'connection' | 'navigation'> : never
-export type StandardSourceBindings = SourceBindings<SourceWorkspaceProps>
-export type HistoryDetailSource = {
-  id: DataSourceId
-  legacyHistoryVisible?(record: ExecutionRecord): boolean
-  renderText(record: ExecutionRecord, onUse?: (text: string, schema?: string) => void): React.ReactNode
-  resultEnvelope(record: ExecutionRecord, value: unknown): ExecutionResultEnvelope
-  renderResult(envelope: ExecutionResultEnvelope, catalog?: ResultCatalog): React.ReactNode
-}
-export type ClientSourceModule = ClientSourceBase & {
-  workspace: { mode: 'standard'; useBindings(context: WorkspaceSourceContext): StandardSourceBindings }
 }

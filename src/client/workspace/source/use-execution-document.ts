@@ -1,6 +1,6 @@
 import { createLatestSaveScheduler } from './latest-save.ts'
 import { useNavigationGuard } from '../parts/navigation-guard.ts'
-import { useWorkspaceUsage } from '../parts/retained-workspace.tsx'
+import { useTabUsage } from '../tab-host.tsx'
 import { useEffect, useReducer, useRef } from 'react'
 import type { Connection, WorkspaceBridge } from '../../../shared/workbench.ts'
 import { emptyExecutionDocument, sameStringMap, type ExecutionDocument } from '../../../shared/execution-document.ts'
@@ -255,7 +255,7 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
     return task
   }
   const unsaved = dirty(state) || state.pending > 0
-  useWorkspaceUsage(undefined, state.busy, unsaved)
+  useTabUsage(undefined, state.busy, unsaved)
   useNavigationGuard('document:' + connection.id, unsaved, async () => {
     const owner = identity
     try { await flush(); return true }

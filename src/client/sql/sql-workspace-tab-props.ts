@@ -38,4 +38,6 @@ export type SqlWorkspaceTabProps = {
   /** 绑定页签的「相似 N」：带上当前比对结果，由工作区统一弹相似列表。 */
   onSimilar?(entryId: string, hits: SimilarHit[]): void
   onSchemaChange(schema: string): void
+  /** 未连接目标胶囊里的「连接」：由工作区切回该连接。 */
+  onConnect?(): void
 }

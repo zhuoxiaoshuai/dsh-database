@@ -1,4 +1,4 @@
-import {useWorkspaceMemory} from '../workspace/parts/retained-workspace.tsx'
+import {useTabMemory} from '../workspace/tab-host.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { formatSqlBatchStatus, type SqlStep } from '../../shared/sql-batch.ts'
 import { ownsSqlRun, type SqlRunSnapshot } from './run-snapshot.ts'
@@ -6,7 +6,7 @@ import { ownsSqlRun, type SqlRunSnapshot } from './run-snapshot.ts'
 /** One manual tab owns its run and result; hidden tabs do not transfer ownership. */
 export function useTabExecution(identity: string, onStatus: (value: { rows?: number; elapsedMs?: number; failed?: boolean; message?: string }) => void) {
   const tabKey=JSON.parse(identity).at(-1) || identity
-  const memory=useWorkspaceMemory<{steps:SqlStep[];snapshot?:SqlRunSnapshot;active:number}>('sql:'+tabKey)
+  const memory=useTabMemory<{steps:SqlStep[];snapshot?:SqlRunSnapshot;active:number}>('sql:'+tabKey)
   const [busy, setBusy] = useState(false)
   const [steps, setSteps] = useState<SqlStep[]>(memory.value?.steps || [])
   const [activeStep, setActiveStep] = useState(memory.value?.active || 0)

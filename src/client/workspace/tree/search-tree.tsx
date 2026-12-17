@@ -90,7 +90,7 @@ export function SearchTree({ label, title, onClose, closeLabel='关闭列表', c
 }
 
 /** Connection-tree row inside a search shell. `depth` is kept for callers; indent comes from nested branches. */
-export function SearchTreeNode({ text, title, depth = 0, selected = false, icon, trailing, subline, onSelect, folder = false, defaultOpen = false, onOpen, children }: {
+export function SearchTreeNode({ text, title, depth = 0, selected = false, icon, trailing, subline, onSelect, folder = false, defaultOpen = false, open: controlledOpen, onOpen, onToggle, children }: {
   text: string
   title?: string
   depth?: number
@@ -103,14 +103,19 @@ export function SearchTreeNode({ text, title, depth = 0, selected = false, icon,
   onSelect?(): void
   folder?: boolean
   defaultOpen?: boolean
+  /** 受控展开态；不传时由组件内部维护（初始值 defaultOpen）。 */
+  open?: boolean
   onOpen?(): void
+  onToggle?(open: boolean): void
   children?: React.ReactNode
 }): React.ReactElement {
-  const [open, setOpen] = useState(defaultOpen)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
+  const open = controlledOpen ?? uncontrolledOpen
   void depth
   const toggle = () => {
     const next = !open
-    setOpen(next)
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onToggle?.(next)
     if (next) onOpen?.()
   }
   return <TreeBranch

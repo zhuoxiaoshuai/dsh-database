@@ -1,6 +1,6 @@
 import {ResourceReadState} from './workspace/parts/feedback/resource-read-state.tsx'
 import {ResourceHeading} from './workspace/parts/layout/resource-list.tsx'
-import {useWorkspaceMemory,useWorkspaceUsage,useWorkspaceVisible} from './workspace/parts/retained-workspace.tsx'
+import {useTabMemory,useTabUsage,useTabVisible} from './workspace/tab-host.tsx'
 import {MenuSurface} from './workspace/parts/overlay/menu.tsx'
 import type {MenuAnchor} from './workspace/parts/overlay/floating-surface.tsx'
 import {copyText} from './workspace/parts/feedback/clipboard.ts'
@@ -57,8 +57,8 @@ export function ObjectWorkspace({
   onDirty?(dirty: boolean): void
   navigationId?: string
 }) {
-  const workspaceVisible=useWorkspaceVisible();active=active&&workspaceVisible
-  const memory=useWorkspaceMemory<{identity:string}>(objectWorkspaceMemoryKey(connection.id, schema, table))
+  const workspaceVisible=useTabVisible();active=active&&workspaceVisible
+  const memory=useTabMemory<{identity:string}>(objectWorkspaceMemoryKey(connection.id, schema, table))
   const [conditions, setConditions] = useState<ObjectFilterCondition[]>([])
   const [sqlMode, setSqlMode] = useState(false)
   const [filterSqlDraft, setFilterSqlDraft] = useState('')
@@ -96,7 +96,7 @@ export function ObjectWorkspace({
   // Visibility changes do not change the owner of a result or an in-flight read.
   const viewIdentity = JSON.stringify([connection.id, connection.generation, schema, table])
   const loadIdentity=JSON.stringify([connection.id,schema,table])
-  useWorkspaceUsage(result,busy,Object.keys(changed).length>0||draftRows.length>0)
+  useTabUsage(result,busy,Object.keys(changed).length>0||draftRows.length>0)
   const autoLoadIdentity = useRef<string|undefined>(memory.value?.identity)
   const viewRef = useRef(viewIdentity)
   const viewEpoch = useRef(0)

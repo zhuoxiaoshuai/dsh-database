@@ -17,11 +17,11 @@ import { RedisValueView as Value } from './value.tsx'
 import { formatValue } from '../workspace/parts/formatted-cell-value.ts'
 import { useDragResize } from '../workspace/parts/hooks/use-drag-resize.ts'
 import { usePagedList } from '../workspace/parts/use-paged-list.ts'
-import { useWorkspaceUsage } from '../workspace/parts/retained-workspace.tsx'
+import { useTabUsage } from '../workspace/tab-host.tsx'
 import { SearchTree, SearchTreeNode, SearchTreeSplit } from '../workspace/tree/search-tree.tsx'
 import { redisKeyMatches, redisScanMatch } from '../../shared/redis-scan-match.ts'
 import { displayBytes, parseBytes, encodeTextBytes } from '../../shared/redis-bytes.ts'
-import { buildKeyTree, type KeyFolder } from './key-tree.ts'
+import { buildKeyTree, defaultExpandedFolders, keyFolderPaths, type KeyFolder } from './key-tree.ts'
 import { detailCard, detailRows, nextPage, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind, type KeyRow, type StringEncoding } from './key-model.ts'
 import { RedisKeyToolbar } from './key-toolbar.tsx'
 import { RedisKeyString } from './key-string.tsx'
@@ -71,7 +71,7 @@ function flagText(payload: Record<string, unknown> | undefined): string {
 function redisKeyIcon(keyTypes: Record<string, string>, name: string): React.ReactElement {
   return <RedisTypeIcon type={keyTypes[name]} className="db-search-tree-icon" />
 }
-function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void; keyTypes: Record<string, string> }): React.ReactElement {
+function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes, isExpanded, onToggle }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void; keyTypes: Record<string, string>; isExpanded(path: string): boolean; onToggle(path: string, open: boolean): void }): React.ReactElement {
   const icon = <SolidFolder className="db-search-tree-icon" />
   const typeTrailing = (name: string) => {
     const label = redisTypeLabel(keyTypes[name])
@@ -80,10 +80,10 @@ function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes }: { folder: K
   if (!folder.children.length && folder.key) {
     return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />
   }
-  // 目录默认收起；数量是当前已加载 Key 数，未扫完时由面板标题标注。
-  return <SearchTreeNode folder text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}>
+  // 默认自动展开到 Key 层（超预算时只展开顶层）；用户折叠过的目录保持折叠。
+  return <SearchTreeNode folder open={isExpanded(folder.path)} onToggle={next => onToggle(folder.path, next)} text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}>
     {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />}
-    {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} />)}
+    {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={onToggle} />)}
   </SearchTreeNode>
 }
 
@@ -102,6 +102,8 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   const [started, setStarted] = useState(false)
   const [keyTypes, setKeyTypes] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState<string>()
+  // 用户手动展开/折叠的目录路径；未记录时按默认策略（自动展开到 Key 层）。
+  const [folderToggles, setFolderToggles] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const [draft, setDraft] = useState<KeyDraft>()
   const [reading, setReading] = useState(false)
   const [writing, setWriting] = useState(false)
@@ -206,6 +208,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     shownKey.current = ''
     setDetailError('')
     setKeyTypes({})
+    setFolderToggles(new Map())
     setCreating(false)
     loadedIdentity.current = ''
     refreshGate.current = { id: refreshGate.current.id, queued: false }
@@ -232,6 +235,8 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
 
   useEffect(() => {
     if (!patternReady.current) { patternReady.current = true; return }
+    // 新搜索从干净的展开状态开始，命中路径下的目录直接展开。
+    setFolderToggles(new Map())
     if (!connection.live || !database) return
     if (patternTimer.current) clearTimeout(patternTimer.current)
     patternTimer.current = setTimeout(() => { void fresh() }, 300)
@@ -266,7 +271,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
       if (readScope.current.isCurrent(ticket)) setDetailError(caught instanceof Error ? caught.message : '读取 Key 失败。')
     } finally {readScope.current.finish(ticket);if(readScope.current.isCurrent(ticket))setReading(false)}
   }
-  useWorkspaceUsage([paged.items, draft, newName, newValue, newField, newScore], paged.loading || reading || writing, !!draft?.dirty || creating)
+  useTabUsage([paged.items, draft, newName, newValue, newField, newScore], paged.loading || reading || writing, !!draft?.dirty || creating)
   useNavigationGuard(connection.id, !!draft?.dirty, () => confirm({title:'放弃 Key 修改',body:'Key 有未保存更改，确定离开？',confirmLabel:'放弃修改'}),connection.id)
   const keyOwner=JSON.stringify([connection.id,connection.generation,database])
   const currentKeyOwner=useRef(keyOwner);currentKeyOwner.current=keyOwner
@@ -371,8 +376,25 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     try { if(!await writeClipboard(text))throw new Error('复制失败') }
     catch { setDetailError('复制失败，请选中文字复制') }
   }
-  const names = [...new Set([...paged.items, ...created].filter(name => !removed.has(name) && redisKeyMatches(displayBytes(name), pattern)))]
-  const tree = buildKeyTree(names)
+  const names = useMemo(() => [...new Set([...paged.items, ...created].filter(name => !removed.has(name) && redisKeyMatches(displayBytes(name), pattern)))], [paged.items, created, removed, pattern])
+  const tree = useMemo(() => buildKeyTree(names), [names])
+  const autoExpanded = useMemo(() => defaultExpandedFolders(tree.folders), [tree])
+  const isExpanded = useCallback((path: string) => folderToggles.get(path) ?? autoExpanded.has(path), [folderToggles, autoExpanded])
+  const toggleFolder = useCallback((path: string, next: boolean) => {
+    setFolderToggles(previous => { const updated = new Map(previous); updated.set(path, next); return updated })
+  }, [])
+  // 选中 Key（新建/重命名/定位）时展开它的目录链，即使之前被手动折叠过。
+  useEffect(() => {
+    if (!selected) return
+    const paths = keyFolderPaths(tree.folders, selected)
+    if (!paths.length) return
+    setFolderToggles(previous => {
+      if (!paths.some(path => previous.get(path) === false)) return previous
+      const updated = new Map(previous)
+      for (const path of paths) if (updated.get(path) === false) updated.delete(path)
+      return updated
+    })
+  }, [selected, tree])
   // 库级总量来自连接时的 INFO keyspace；已加载数来自当前 SCAN 结果。
   const dbTotal = database ? connection.databaseKeyCounts?.[database] : undefined
   // 连接时统计可能落后于本地新增的 Key，展示值不小于已加载数，避免出现 101/100。
@@ -462,7 +484,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
             <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="连续 SCAN 直到本轮结束或达到上限。" onClick={() => void more(true)}>加载全部</button>
           </span></>}>
         {names.length ? <>
-          {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} keyTypes={keyTypes} />)}
+          {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={toggleFolder} />)}
           {tree.leaves.map(name => {
             const label = redisTypeLabel(keyTypes[name])
             return <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={redisKeyIcon(keyTypes, name)}

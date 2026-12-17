@@ -1,18 +1,27 @@
 import { SqlToolbarSchemaTable } from './sql-toolbar-schema-table.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import type { Connection } from '../shared/workbench.ts'
+import { connectionTypeTag } from './workspace/shell/connection-meta.ts'
+
+function connectionEndpoint(connection: Connection): string {
+  const settings = connection.settings as unknown as Record<string, unknown> | undefined
+  const host = typeof settings?.host === 'string' ? settings.host.trim() : ''
+  const rawPort = settings?.port
+  const port = typeof rawPort === 'number' && Number.isFinite(rawPort)
+    ? String(rawPort)
+    : typeof rawPort === 'string' && rawPort.trim() ? rawPort.trim() : ''
+  if (host) return port ? `${host}:${port}` : host
+  return connection.name || ''
+}
 
 /**
- * 工具栏的「库 › 表」作用域胶囊（m04）。
- *
- * 2026-12-13 裁决：
- * 1. 命令条右端的「查询」模板搜索框撤掉（编辑器右下角已有查找入口）；
- * 2. 命令条不再有「连接」下拉——连接身份只在左侧树与底部状态栏出现，hover 出预览卡片
- *    （`workspace/parts/controls/connection-preview.tsx`），页签也不再切连接。
- * 胶囊由调用方放在命令条左侧动作组之后。
+ * 卡头右端上下文组的目标槽位（V8）：
+ * - 已连接且有库：`库 › 表` scope 胶囊（两段真实 SearchSelect）；
+ * - 未连接：`● 未连接 类型 · 地址 ｜ 连接` 胶囊，「连接」只触发 onConnect，整块不可点；
+ * - 已连接但尚未选库：保持缺省，不渲染占位。
  */
 export function SqlPickersSlot({
-  connection, schema, schemas, cache, onSchemaChange, picked, onPickTable,
+  connection, schema, schemas, cache, onSchemaChange, picked, onPickTable, onConnect,
 }: {
   connection: Connection
   schema: string
@@ -21,18 +30,32 @@ export function SqlPickersSlot({
   onSchemaChange(schema: string): void
   picked: string
   onPickTable(name: string): void
+  onConnect?(): void
 }) {
-  const schemaTablePicker = connection.live && schema ? <SqlToolbarSchemaTable
-    connection={connection}
-    schema={schema}
-    schemas={schemas}
-    cache={cache}
-    onSchemaChange={onSchemaChange}
-    picked={picked}
-    onPickTable={onPickTable}
-  /> : null
-  return <>
-    {/* 库 › 表 共用一层边框：两段是一条路径，不是两个并列控件（设计 2026-12-12）。 */}
-    {schemaTablePicker ? <span className="db-scope-capsule">{schemaTablePicker}</span> : null}
-  </>
+  if (!connection.live) {
+    const type = connectionTypeTag(connection)
+    const address = connectionEndpoint(connection)
+    const meta = address ? `${type.code} · ${address}` : type.code
+    return <span className="db-target-pill" title={`未连接 ${type.label}${address ? ` · ${address}` : ''}`}>
+      <i className="db-target-dot" aria-hidden="true" />
+      <span className="db-target-state">未连接</span>
+      <span className="db-target-meta">{meta}</span>
+      <span className="db-target-sep" aria-hidden="true" />
+      {onConnect
+        ? <button type="button" className="db-target-connect" onClick={onConnect}>连接</button>
+        : <span className="db-target-connect is-disabled">连接</span>}
+    </span>
+  }
+  if (!schema) return null
+  return <span className="db-scope-capsule">
+    <SqlToolbarSchemaTable
+      connection={connection}
+      schema={schema}
+      schemas={schemas}
+      cache={cache}
+      onSchemaChange={onSchemaChange}
+      picked={picked}
+      onPickTable={onPickTable}
+    />
+  </span>
 }

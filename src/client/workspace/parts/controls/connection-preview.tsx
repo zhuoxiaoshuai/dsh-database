@@ -1,4 +1,4 @@
-import React, { cloneElement, useEffect, useRef, useState } from 'react'
+import React, { cloneElement, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Connection } from '../../../../shared/workbench.ts'
 import { connectionEnvironmentTag, connectionTypeTag } from '../../shell/connection-meta.ts'
@@ -16,6 +16,7 @@ import { useWorkbenchTheme } from '../theme/use-workbench-theme.ts'
 const OPEN_DELAY = 240
 const CARD_WIDTH = 252
 const VIEWPORT_GAP = 8
+const ANCHOR_GAP = 6
 
 type PreviewRow = { label: string; value: string }
 
@@ -76,7 +77,8 @@ export function ConnectionPreviewCard({ connection }: { connection: Connection }
 
 /** 包一层 hover 触发：children 必须是单个可接收指针事件的元素。 */
 export function ConnectionPreview({ connection, children }: { connection: Connection; children: React.ReactElement }): React.ReactElement {
-  const [anchor, setAnchor] = useState<{ left: number; top?: number; bottom?: number } | null>(null)
+  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null)
+  const cardRef = useRef<HTMLDivElement | null>(null)
   const theme = useWorkbenchTheme()
   const timer = useRef<number | undefined>(undefined)
   const cancel = () => {
@@ -89,17 +91,25 @@ export function ConnectionPreview({ connection, children }: { connection: Connec
     timer.current = window.setTimeout(() => {
       timer.current = undefined
       const rect = element.getBoundingClientRect()
-      const left = Math.min(Math.max(rect.left, VIEWPORT_GAP), Math.max(VIEWPORT_GAP, window.innerWidth - CARD_WIDTH - VIEWPORT_GAP))
-      // 上方优先：空间不足（或行贴着窗口顶边）翻到下方；底部用 `bottom` 定位就不必先量卡片高度。
-      setAnchor(rect.top > 180
-        ? { left, bottom: window.innerHeight - rect.top + 6 }
-        : { left, top: rect.bottom + 6 })
+      // 右侧弹出：卡片贴在触发元素右边、与行顶对齐，不再向上盖住列表；右侧放不下时翻到左侧。
+      const right = rect.right + ANCHOR_GAP
+      const left = right + CARD_WIDTH + VIEWPORT_GAP <= window.innerWidth
+        ? right
+        : Math.max(VIEWPORT_GAP, rect.left - CARD_WIDTH - ANCHOR_GAP)
+      setAnchor({ left, top: rect.top })
     }, OPEN_DELAY)
   }
   const hide = () => {
     cancel()
     setAnchor(null)
   }
+  // 卡片高度渲染后才能量：先按行顶定位，绘制前夹回视口内，避免底边溢出。
+  useLayoutEffect(() => {
+    if (!anchor || !cardRef.current) return
+    const height = cardRef.current.offsetHeight
+    const top = Math.min(Math.max(anchor.top, VIEWPORT_GAP), Math.max(VIEWPORT_GAP, window.innerHeight - height - VIEWPORT_GAP))
+    if (top !== anchor.top) setAnchor({ left: anchor.left, top })
+  }, [anchor])
   const trigger = cloneElement(children as React.ReactElement<React.HTMLAttributes<HTMLElement>>, {
     onPointerEnter: (event: React.PointerEvent<HTMLElement>) => {
       (children.props as React.HTMLAttributes<HTMLElement>).onPointerEnter?.(event)
@@ -114,7 +124,7 @@ export function ConnectionPreview({ connection, children }: { connection: Connec
   return <>
     {trigger}
     {anchor && createPortal(
-      <div className="db-conn-preview" role="tooltip" {...theme.attributes} style={{ left: anchor.left, top: anchor.top, bottom: anchor.bottom, ...theme.style }}>
+      <div ref={cardRef} className="db-conn-preview" role="tooltip" {...theme.attributes} style={{ left: anchor.left, top: anchor.top, ...theme.style }}>
         <ConnectionPreviewCard connection={connection} />
       </div>,
       document.body,

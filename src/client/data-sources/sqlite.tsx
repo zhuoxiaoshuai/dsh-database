@@ -1,6 +1,5 @@
 import { sqliteSource } from '../../shared/data-sources/sqlite.ts'
 import { sqliteConnectionForm } from '../workspace/connection/connection-form-sqlite.tsx'
-import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'
 import type { ClientSourceModule } from './types.ts'
 import { sqlHistory } from './sql-history.tsx'
 
@@ -15,5 +14,4 @@ const logo = { viewBox: '25.5 12.5 77 103', artwork: (
 
 export const sqliteModule: ClientSourceModule = {
   id: 'sqlite', descriptor: sqliteSource, connection: sqliteConnectionForm, history: sqlHistory('sqlite'), logo,
-  workspace: { mode: 'standard', useBindings: useSqlWorkspaceBindings },
 }

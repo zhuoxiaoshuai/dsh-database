@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import { SqlCmdBar } from './sql-cmdbar.tsx'
 import { SqlEditor } from './editor.tsx'
@@ -49,11 +49,13 @@ export function SqlRunWorkspace({
   className = 'db-sql-run-workspace',
   connection,
   schema,
+  schemas,
   cache,
   sql,
   onChange,
   onSelectionChange,
   onCursorChange,
+  onShowTable,
   onRun,
   onRunAll,
   onExplain,
@@ -73,8 +75,14 @@ export function SqlRunWorkspace({
   toolbarStart,
   toolbarExtra,
   toolbarEnd,
+  headerCard = false,
+  headerTitle,
+  entryActions,
+  headerContext,
+  keepResults,
+  onToggleKeepResults,
+  saveLabel,
   ai,
-  editorExtra,
   resultFrame,
   resultHint,
   resultOpen: controlledOpen, resultKey,
@@ -87,11 +95,13 @@ export function SqlRunWorkspace({
   className?: string
   connection: Connection
   schema: string
+  schemas?: string[]
   cache?: SchemaCache
   sql: string
   onChange(sql: string): void
   onSelectionChange?(text: string): void
   onCursorChange?(offset: number): void
+  onShowTable?(target: { schema: string; table: string }): void
   onRun?(selection?: string, mode?: 'current' | 'all'): void
   onRunAll?(): void
   onExplain?(selection?: string): void
@@ -113,8 +123,15 @@ export function SqlRunWorkspace({
   toolbarStart?: React.ReactNode
   toolbarExtra?: React.ReactNode
   toolbarEnd?: React.ReactNode
+  /** V8：把工具条呈现为查询卡片的 28px 卡头，条目头片段并入同一行。 */
+  headerCard?: boolean
+  headerTitle?: React.ReactNode
+  entryActions?: React.ReactNode
+  headerContext?: React.ReactNode
+  keepResults?: boolean
+  onToggleKeepResults?(): void
+  saveLabel?: string
   ai?: SqlRunWorkspaceAiProps
-  editorExtra?: React.ReactNode
   resultFrame: React.ReactElement
   /** 结果收起时恢复条上的可发现提示（如「8 行」）。 */
   resultHint?: React.ReactNode
@@ -134,6 +151,19 @@ export function SqlRunWorkspace({
   const formatting = useRef<Promise<void>>()
   const [formatSelection, setFormatSelection] = useState(false)
   const [formatError, setFormatError] = useState('')
+  const rootRef = useRef<HTMLDivElement>(null)
+  // 卡片窄档（<620px）：只保留运行 + 解释 + 「更多查询操作」溢出菜单，其余动作收进菜单。
+  const [compactHeader, setCompactHeader] = useState(false)
+  useEffect(() => {
+    if (!headerCard) { setCompactHeader(false); return }
+    const node = rootRef.current
+    if (!node) return
+    const measure = () => setCompactHeader(node.clientWidth > 0 && node.clientWidth < 620)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [headerCard])
 
   const handleFormat = () => {
     if (formatting.current) return
@@ -167,44 +197,57 @@ export function SqlRunWorkspace({
     onChange('')
   }
   const run = () => onRun?.(undefined, hasSelection ? 'current' : 'all')
-  const toolbar = <div className="db-catalog-tools db-sql-toolbar">
-    {toolbarStart}
-    <SqlCmdBar
-      actions={actions}
-      busy={busy}
-      hasSelection={hasSelection}
-      runDisabled={runDisabled}
-      explainDisabled={explainDisabled}
-      saveDisabled={saveDisabled}
-      sql={sql}
-      formatSelection={formatSelection}
-      iconActions={iconActions}
-      onRun={run}
-      onCancel={onCancel}
-      onExplain={onExplain}
-      onRunAll={onRunAll}
-      onSave={onSave}
-      onApply={onApply}
-      onFormat={handleFormat}
-      onClear={handleClear}
-    />
-    {formatError && <span className="db-error" role="alert">{formatError}</span>}
-    {/* 环境（连接 › 库 › 表）与模板统一靠右：动作永远从左边起，右侧不随动作数量左右跳。 */}
-    {toolbarExtra && <div className="db-sql-toolbar-scope">{toolbarExtra}</div>}
-    {actions.ai && ai && <AiControlBar saveState={ai.saveState} pending={ai.pending} controller={ai.controller} connectionName={ai.connectionName} target={ai.target} onTakeover={ai.onTakeover} onReturnAi={ai.onReturnAi} />}
-    {toolbarEnd}
+  const toolbar = <div className={`db-catalog-tools db-sql-toolbar${headerCard ? ' is-card-header' : ''}`}>
+    {/* V8 两段式：左组 = 标题 │ 运行 │ 解释·格式化·保存 │ 置顶·清空 │ 详情·相似；右组 = 版本/未保存 + 目标胶囊 + ⋯。 */}
+    <div className="db-sql-toolbar-main">
+      {headerTitle && <>{headerTitle}<span className="db-cmd-sep db-cmd-title-sep" aria-hidden="true"><i /></span></>}
+      {toolbarStart}
+      <SqlCmdBar
+        actions={actions}
+        busy={busy}
+        hasSelection={hasSelection}
+        runDisabled={runDisabled}
+        explainDisabled={explainDisabled}
+        saveDisabled={saveDisabled}
+        sql={sql}
+        formatSelection={formatSelection}
+        iconActions={iconActions}
+        dense={headerCard}
+        compact={compactHeader}
+        keepResults={keepResults}
+        onToggleKeepResults={onToggleKeepResults}
+        saveLabel={saveLabel}
+        entryActions={entryActions}
+        onRun={run}
+        onCancel={onCancel}
+        onExplain={onExplain}
+        onRunAll={onRunAll}
+        onSave={onSave}
+        onApply={onApply}
+        onFormat={handleFormat}
+        onClear={handleClear}
+      />
+      {formatError && <span className="db-error" role="alert">{formatError}</span>}
+    </div>
+    {(toolbarExtra || (actions.ai && ai) || toolbarEnd || headerContext) && <div className="db-sql-toolbar-right">
+      {headerContext}
+      {toolbarExtra && <div className="db-sql-toolbar-scope">{toolbarExtra}</div>}
+      {actions.ai && ai && <AiControlBar saveState={ai.saveState} pending={ai.pending} controller={ai.controller} connectionName={ai.connectionName} target={ai.target} onTakeover={ai.onTakeover} onReturnAi={ai.onReturnAi} />}
+      {toolbarEnd}
+    </div>}
   </div>
   return <>
     {confirmation}
     <ExecutionWorkbench
-      className={className}
+      className={`${className}${headerCard ? ' is-header-card' : ''}${headerCard && compactHeader ? ' is-cmd-compact' : ''}`}
+      rootRef={rootRef}
       resultKey={resultKey}
       toolbar={toolbar}
-      editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} />
+      editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} schemas={schemas} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onShowTable={onShowTable} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} />
         {/* 查找入口收到编辑器右下角：命令条保持干净，Ctrl+F 之外仍有可点入口。 */}
         <button type="button" className="db-editor-find" aria-label="查找" title="查找（Ctrl+F）" onClick={() => formatRef.current?.openSearch()}>
           <Search size={12} strokeWidth={1.7} aria-hidden="true" /><kbd>Ctrl F</kbd>
-        </button></div>{editorExtra}</>}
+        </button></div></>}
       result={resultFrame}
       resultHint={resultHint}
       resultOpen={controlledOpen}

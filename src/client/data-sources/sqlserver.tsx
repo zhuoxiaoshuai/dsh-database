@@ -1,6 +1,5 @@
 import { sqlserverSource } from '../../shared/data-sources/sqlserver.ts'
 import { sqlserverConnectionForm } from '../workspace/connection/connection-form-sqlserver.tsx'
-import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'
 import type { ClientSourceModule } from './types.ts'
 import { sqlHistory } from './sql-history.tsx'
 
@@ -15,5 +14,4 @@ const logo = { viewBox: '21.5 13.5 85 101', artwork: (
 
 export const sqlserverModule: ClientSourceModule = {
   id: 'sqlserver', descriptor: sqlserverSource, connection: sqlserverConnectionForm, history: sqlHistory('sqlserver'), logo,
-  workspace: { mode: 'standard', useBindings: useSqlWorkspaceBindings },
 }

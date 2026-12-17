@@ -1,12 +1,13 @@
 import { memo } from 'react'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
-import {useWorkspaceVisible,useWorkspaceUsage} from './workspace/parts/retained-workspace.tsx'
+import {useTabVisible,useTabUsage} from './workspace/tab-host.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { UnknownGridNotice } from './sql/unknown-grid-notice.tsx'
 import { SqlReceipts } from './sql/sql-receipts.tsx'
 import { SqlRunWorkspace } from './sql-run-workspace.tsx'
-import { SqlTabToolbarExtras, SqlTabResultActions } from './sql/sql-tab-result-actions.tsx'
-import { SqlTabKnowledgeHeader } from './sql/sql-tab-knowledge-header.tsx'
+import { SqlTabResultActions } from './sql/sql-tab-result-actions.tsx'
+import { useSqlTabKnowledgeHeader } from './sql/sql-tab-knowledge-header.tsx'
+import { SqlPickersSlot } from './sql-pickers-slot.tsx'
 import { SqlResultSummary } from './sql/sql-result-summary.tsx'
 import { SqlTabSaveDialog } from './sql/sql-tab-save-dialog.tsx'
 import { isBinaryCell } from './data-grid.tsx'
@@ -15,7 +16,7 @@ import { ResultSetTabs } from './sql-result-section.tsx'
 import { NoticeToast } from './workspace/parts/feedback/notice-toast.tsx'
 import { QueryResultGrid } from './query-result-grid.tsx'
 import { useOracleResultRefs } from './oracle-value-panel.tsx'
-import { TableStructurePane } from './table-structure-pane.tsx'
+import { useWorkspaceStructure } from './workspace-structure-context.tsx'
 import { resultFoot, RESULT_FOOT_CLASS, RESULT_FOOT_KEEP } from './sql-result-foot.tsx'
 import { ConfirmWriteDialog } from './confirm-write-dialog.tsx'
 import { useWorkbenchConfirm } from './workspace/parts/overlay/confirm.tsx'
@@ -36,9 +37,10 @@ import { archiveResultSet, type ArchivedResultSet } from './sql/result-sets.ts'
 import { ArchivedResultView } from './sql/archived-result-view.tsx'
 import type { SqlWorkspaceTabProps } from './sql/sql-workspace-tab-props.ts'
 import { useSqlTabKnowledge } from './sql/use-sql-tab-knowledge.ts'
+import { connectionTypeTag } from './workspace/shell/connection-meta.ts'
 
 function SqlWorkspaceTabContents({
-  bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, binding, contentEpoch, templateReloadKey, active = true, onStatus, onSql, onSavedExperience, onBound, onTitle, onDirty, onSaveHandle, onCloseTab, onCompareMerge, onOpenSimilar, onSimilar, onSchemaChange,
+  bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, binding, contentEpoch, templateReloadKey, active = true, onStatus, onSql, onSavedExperience, onBound, onTitle, onDirty, onSaveHandle, onCloseTab, onCompareMerge, onOpenSimilar, onSimilar, onSchemaChange, onConnect,
 }: SqlWorkspaceTabProps) {
   const [sql, setSql] = useState(initialSql)
   useEffect(() => { setSql(initialSql) }, [tabId])
@@ -50,12 +52,13 @@ function SqlWorkspaceTabContents({
   const [resultOpen, setResultOpen] = useState(false)
   const [ratio, setRatio] = useState(SQL_SPLIT_RATIO_DEFAULT)
   const tabRef = useRef<HTMLDivElement>(null)
-  const [picked, setPicked] = useState('')
-  const [showStructure, setShowStructure] = useState(false)
+  // 表结构选中态交给工作区右栏 dock：SQL 工具栏下拉、编辑器右键与右侧表结构面板共用同一目标。
+  const structure = useWorkspaceStructure(tabId)
+  const pickedTable = structure.target && structure.target.schema === schema ? structure.target.table : ''
   const writable = canManualWrite(connection.environment)
   const [changed, setChanged] = useState<Record<string, Record<string, string | null>>>({})
   const [draftRows, setDraftRows] = useState<{ id: string; values: Record<string, string | null> }[]>([])
-  const workspaceVisible=useWorkspaceVisible();active=active&&workspaceVisible
+  const workspaceVisible=useTabVisible();active=active&&workspaceVisible
   const [editing, setEditing] = useState<{ row: number; col: number }>()
   // 编辑框里已改但还没提交的值：让页脚保存/撤销在输入过程中就可用，不必先点出单元格。
   const [editingDirty, setEditingDirty] = useState(false)
@@ -103,7 +106,7 @@ function SqlWorkspaceTabContents({
   const [archived, setArchived] = useState<ArchivedResultSet[]>([])
   // 当前结果与归档由同一页签共同持有：只统计一次， pending/ dirty 仍保护整个页签。
   const workspacePayload = useMemo(() => [steps, archived], [steps, archived])
-  useWorkspaceUsage(workspacePayload, busy || saving, Object.keys(changed).length > 0 || draftRows.length > 0)
+  useTabUsage(workspacePayload, busy || saving, Object.keys(changed).length > 0 || draftRows.length > 0)
   const oracleContext = connection.dialect === 'oracle'
     ? { bridge, connection, schema: capability?.schema || schema, table: capability?.table, capability }
     : undefined
@@ -119,8 +122,12 @@ function SqlWorkspaceTabContents({
   const singleSelect = steps.length === 1 && steps[0]?.status === 'ok' && steps[0]?.kind === 'select'
   useEffect(() => { onSqlRef.current(sql) }, [sql])
   const pickTable = (name: string) => {
-    setPicked(name)
-    setShowStructure(!!name)
+    structure.pick(name ? { schema, table: name } : null, schema)
+  }
+  // SQL 编辑器右键表名 →「显示表格」：与表结构下拉走同一份表结构目标。
+  const showTable = (target: { schema: string; table: string }) => {
+    if (target.schema !== schema) onSchemaChange(target.schema)
+    structure.pick(target, target.schema)
   }
   const detectEditable = (text: string, result: Result, target = schema, snapshot = snapshotRef.current) => checkEditable(text, result, target, snapshot)
   const runSql = async (text: string, signal: AbortSignal, target = schema, page?: number) => {
@@ -457,7 +464,7 @@ function SqlWorkspaceTabContents({
   }
   /**
    * 「清空」= 连本次执行的所有派生态一起清：正文、结果集、归档、网格草稿/选中、维护能力、运行快照。
-   * 只清 sql/steps 会留下幽灵脏状态——useWorkspaceUsage 一直报脏，32MB 驱逐永远跳过该页签，
+   * 只清 sql/steps 会留下幽灵脏状态——useTabUsage 一直报脏，32MB 驱逐永远跳过该页签，
    * 撤销按钮亮着却没有任何可撤销的内容。
    */
   const clearWorkspace = () => {
@@ -544,17 +551,32 @@ function SqlWorkspaceTabContents({
   const foot = resultFoot({ result, pane, busy, steps, activeStep })
   // 图表页签只按批次判断是否出现：若跟着当前结果变，点「结果1」时页签会凭空冒出并把其它页签挤位。
   const chartable = steps.some(step => (step.result?.columns.length || 0) > 0)
+  // V8 卡头条目片段：标题 / 详情·相似 / 版本·未保存 / ⋯ 与弹层，由 SqlRunWorkspace 拼进单行卡头。
+  const header = useSqlTabKnowledgeHeader({
+    title, setTitle, onTitle, unavailable, similarHits, binding, onSimilar, dirty, meta, setMeta, remote, applyRemote,
+    saveBound, saveAsNew, onCloseTab, saveError, saveOpen,
+    scope: schema ? `${schema} · ${connectionTypeTag(connection)?.code ?? connection.dialect}` : undefined,
+    sql,
+  })
   return <div className="db-sql-tab" ref={tabRef}>
     {confirmation}
     {staleResult && !staleNoticeClosed && <NoticeToast tone="warn"
       text={`原目标 ${resultSnapshot?.schema} 的结果仅供查看；网格草稿已冻结，请撤销修改并在当前目标重新查询。`}
       onClose={() => setStaleNoticeClosed(true)} />}
     {unknownWrite && <UnknownGridNotice snapshot={unknownWrite} connection={connection} onOpenTarget={() => onSchemaChange(unknownWrite.schema)} onRefresh={discardEdits} />}
-    <SqlTabKnowledgeHeader title={title} setTitle={setTitle} onTitle={onTitle} unavailable={unavailable} similarHits={similarHits} binding={binding} onSimilar={onSimilar} dirty={dirty} meta={meta} setMeta={setMeta} remote={remote} applyRemote={applyRemote} saveBound={saveBound} saveAsNew={saveAsNew} onCloseTab={onCloseTab} saveError={saveError} saveOpen={saveOpen} />
+    {header.banners}
     <SqlRunWorkspace
       className="db-sql-run-workspace"
+      headerCard
+      headerTitle={header.title}
+      entryActions={header.entryActions}
+      headerContext={header.context}
+      keepResults={keepResults}
+      onToggleKeepResults={() => setKeepResults(v => !v)}
+      saveLabel={binding ? '保存' : '保存到查询'}
       connection={connection}
       schema={schema}
+      schemas={schemas}
       cache={cache}
       sql={sql}
       // 结果收起时恢复条给出「N 行」提示：打开已有结果不自动展开，但不能让人以为结果丢了。
@@ -562,6 +584,7 @@ function SqlWorkspaceTabContents({
       onChange={setSql}
       onSelectionChange={setSelection}
       onCursorChange={offset => { cursorRef.current = offset }}
+      onShowTable={showTable}
       onRun={(text, mode) => void execute(text, mode === 'current' ? 'current' : 'all')}
       onExplain={text => void explain(text)}
       busy={busy}
@@ -576,10 +599,9 @@ function SqlWorkspaceTabContents({
       actions={{ ai: false, applyToQuery: false, runAll: false }}
       iconActions
       readOnly={unavailable}
-      canSave={!unavailable}
-      toolbarEnd={!dirty ? <span className="db-muted db-toolbar-status">{binding ? `已保存到《${binding.title}》` : savedExperience ? '已保存到查询' : undefined}</span> : undefined}
-      toolbarExtra={<SqlTabToolbarExtras connection={connection} schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange} picked={picked} onPickTable={pickTable} keepResults={keepResults} setKeepResults={setKeepResults} />}
-      editorExtra={showStructure && picked ? <TableStructurePane onClose={() => setShowStructure(false)} cache={cache} connection={connection} schema={schema} table={picked} /> : undefined}
+      canSave={!unavailable && (!binding || dirty)}
+      toolbarExtra={<SqlPickersSlot connection={connection} schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange} picked={pickedTable} onPickTable={pickTable} onConnect={onConnect} />}
+      toolbarEnd={header.end}
       resultFrame={viewingSet ? <ArchivedResultView key={viewingSet.id} set={viewingSet} connection={connection} valueContext={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? oracleContext : undefined} catalog={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? { connection, cache } : undefined} secondaryHeader={resultSetTabs} pane={pane} onPaneChange={setPane} /> : <QueryResultFrame
         keepFoot={RESULT_FOOT_KEEP}
         keepBody
@@ -678,6 +700,7 @@ function SqlWorkspaceTabContents({
         })()}
       </QueryResultFrame>}
     />
+    {header.overlays}
     {confirmWrite && <ConfirmWriteDialog
       busy={saving}
       error={gridHint}

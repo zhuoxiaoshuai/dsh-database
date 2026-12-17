@@ -6,7 +6,7 @@ import { duplicateSelectionOrLine, insertFlushNewline, toggleLineCommentAtLineSt
 import { editorSearchExtensions, openEditorSearch } from './workspace/parts/controls/editor-search.ts'
 import { sql, MySQL, MSSQL, PLSQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
 import { workbenchHighlighting, workbenchEditorTheme } from './workspace/parts/theme/editor-theme.ts'
-import { closeCompletion } from '@codemirror/autocomplete'
+import { closeCompletion, completionStatus } from '@codemirror/autocomplete'
 import type { Connection, Dialect, SqlDialect } from '../shared/workbench.ts'
 import { locateStatement } from '../shared/sql-lex.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
@@ -14,10 +14,11 @@ import { createEditorCompletionRefresh, createSqlCompletionSource, opensTableSlo
 import { createCompletionInteraction } from './completion/interaction.ts'
 import { hasUserTextChange, useEditorHost } from './workspace/parts/hooks/editor-host.ts'
 import { clientWorkspaceDescriptor } from '../shared/data-sources/registry.ts'
-import { useWorkspaceVisible } from './workspace/parts/retained-workspace.tsx'
+import { useTabVisible } from './workspace/tab-host.tsx'
 import { TreeMenu, TreeMenuSeparator } from './workspace/tree/tree-menu.tsx'
 import { copyText } from './workspace/parts/feedback/clipboard.ts'
 import { captureSqlEditorFormat, sqlFormatEdit, type SqlEditorHandle } from './sql/editor-format.ts'
+import { resolveEditorTableAt } from './sql/table-ref.ts'
 
 function dialectSupport(dialect: Dialect) {
   const source = clientWorkspaceDescriptor(dialect)
@@ -30,6 +31,7 @@ export function SqlEditor(props: {
   value: string
   dialect: Dialect
   schema: string
+  schemas?: string[]
   connection?: Connection
   cache?: SchemaCache
   visible?: boolean
@@ -43,16 +45,18 @@ export function SqlEditor(props: {
   onSave?(): void
   /** 美化（格式化）SQL：与工具栏「格式化」同一入口，范围按当前选区/全文由编辑器句柄决定。 */
   onFormat?(): void
+  /** 右键 SQL 中的表名 →「显示表格」：右侧按表结构下拉同一路径展开结构面板。 */
+  onShowTable?(target: { schema: string; table: string }): void
   formatRef?: React.Ref<SqlEditorHandle>
 }) {
-  const visible = useWorkspaceVisible() && props.visible !== false
-  // 菜单在打开时快照：选区是否有内容、文档是否为空、撤销/重做栈深度。
-  const [menu, setMenu] = useState<{ element: HTMLElement; x?: number; y?: number; text: string; empty: boolean; docEmpty: boolean; canUndo: boolean; canRedo: boolean }>()
+  const visible = useTabVisible() && props.visible !== false
+  // 菜单在打开时快照：选区是否有内容、文档是否为空、撤销/重做栈深度，以及右键词是否为已知表。
+  const [menu, setMenu] = useState<{ element: HTMLElement; x?: number; y?: number; text: string; empty: boolean; docEmpty: boolean; canUndo: boolean; canRedo: boolean; table?: { schema: string; table: string } }>()
   const [menuNote, setMenuNote] = useState('')
   const dialectConf = useRef(new Compartment())
   const refreshCompletions = useRef(createEditorCompletionRefresh())
   const { root, view, current } = useEditorHost({ ...props, disabled: props.readOnly, visible }, current => {
-    const source = createSqlCompletionSource(() => current.current)
+    const source = createSqlCompletionSource(() => current.current, refreshCompletions.current)
     const interaction = createCompletionInteraction(source, { onClose: editor => refreshCompletions.current.dismiss(editor), activateOnCompletion: completion => opensTableSlot(completion.label) })
     return { extensions: [
       lineNumbers(), history(), drawSelection(), EditorView.lineWrapping, ...interaction.extensions, workbenchHighlighting, workbenchEditorTheme,
@@ -89,6 +93,11 @@ export function SqlEditor(props: {
           if (current.current.visible === false) return false
           closeCompletion(editor)
           setMenuNote('')
+          const coords = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null
+          const offset = coords ? editor.posAtCoords(coords) : null
+          const table = current.current.onShowTable && offset != null
+            ? resolveEditorTableAt({ sql: editor.state.doc.toString(), offset, dialect: current.current.dialect, connection: current.current.connection, cache: current.current.cache, schema: current.current.schema, schemas: current.current.schemas })
+            : undefined
           setMenu({
             element: editor.contentDOM,
             ...(event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : {}),
@@ -97,6 +106,7 @@ export function SqlEditor(props: {
             docEmpty: editor.state.doc.length === 0,
             canUndo: undoDepth(editor.state) > 0,
             canRedo: redoDepth(editor.state) > 0,
+            table,
           })
           return true
         },
@@ -105,6 +115,17 @@ export function SqlEditor(props: {
       EditorView.updateListener.of(update => {
         if (hasUserTextChange({ transactions: update.transactions.filter(transaction => !transaction.annotation(sqlFormatEdit)) })) current.current.onChange(update.state.doc.toString())
         if (update.docChanged) setMenu(undefined)
+        if (!update.docChanged && update.selectionSet && !update.view.composing && completionStatus(update.startState) !== null) {
+          const before = update.startState.selection.main, after = update.state.selection.main
+          if (before.head !== after.head) {
+            const state = update.state
+            queueMicrotask(() => {
+              if (update.view.state !== state || update.view.state.selection.main.head !== after.head || update.view.composing) return
+              if (!after.empty) closeCompletion(update.view)
+              else source.requery(update.view)
+            })
+          }
+        }
         if (update.docChanged || update.selectionSet) {
           refreshCompletions.current.observe(update.view, current.current)
           const text = update.state.sliceDoc(update.state.selection.main.from, update.state.selection.main.to)
@@ -176,6 +197,7 @@ export function SqlEditor(props: {
     return props.cache.subscribe(() => {
       const instance = view.current
       if (!instance) return
+      if (current.current.visible === false || !instance.hasFocus) return
       refreshCompletions.current(instance, current.current)
     })
   }, [props.cache])
@@ -225,6 +247,10 @@ export function SqlEditor(props: {
     {/* 分组与顺序对齐 Navicat 右键菜单；只保留本产品真实存在的能力，缺失项不占位。
         includeAnchor=false：锚点是正文容器，点在正文里必须关菜单（此前点编辑器不消失的根因）。 */}
     {menu && visible && <TreeMenu anchor={menu} close={() => setMenu(undefined)} label="SQL 编辑器操作" includeAnchor={false}>
+      {menu.table && props.onShowTable && <>
+        <button type="button" onClick={() => { if (menu.table) props.onShowTable?.(menu.table) }}>显示表格</button>
+        <TreeMenuSeparator/>
+      </>}
       <button type="button" disabled={menu.empty || props.runDisabled} onClick={() => props.onRun(menu.text, 'current')}>运行已选择的</button>
       <button type="button" disabled={props.runDisabled} onClick={() => props.onRun(undefined, 'all')}>运行全部</button>
       <TreeMenuSeparator/>

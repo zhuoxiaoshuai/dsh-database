@@ -2,7 +2,6 @@ import { obText } from '../../shared/connection-text.ts'
 import { oceanbaseOracleSource } from '../../shared/data-sources/oceanbase-oracle.ts'
 import { endpointRow, hostPortConnectionInput } from '../workspace/connection/connection-form-endpoint.tsx'
 import { sqlConnectionPermissionNote } from '../workspace/connection/connection-form-types.ts'
-import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'
 import { sqlHistory } from './sql-history.tsx'
 import type { ClientSourceModule } from './types.ts'
 
@@ -27,5 +26,4 @@ export const oceanbaseOracleModule: ClientSourceModule = {
       </>
     },
   },
-  workspace: { mode: 'standard', useBindings: useSqlWorkspaceBindings },
 }

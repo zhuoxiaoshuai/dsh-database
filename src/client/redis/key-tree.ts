@@ -30,3 +30,43 @@ export function buildKeyTree(names: string[]): { folders: KeyFolder[]; leaves: s
   }
   return { folders: [...root.values()].map(node => freeze(node, '')), leaves }
 }
+
+/** 默认自动展开的可见行预算；超过后只展开顶层，避免“加载全部”一次挂载上万行。 */
+export const KEY_TREE_AUTO_EXPAND_BUDGET = 500
+
+/** 仅含 Key 本身的末端目录在树里直接渲染成 Key 行，不参与展开。 */
+const isKeyLeaf = (folder: KeyFolder): boolean => !folder.children.length && folder.key !== undefined
+
+const subtreeRows = (folder: KeyFolder): number =>
+  isKeyLeaf(folder) ? 1 : 1 + (folder.key ? 1 : 0) + folder.children.reduce((sum, child) => sum + subtreeRows(child), 0)
+
+/** 默认展开的目录路径：预算内全部展开到 Key 层；超预算只展开顶层目录。 */
+export function defaultExpandedFolders(folders: readonly KeyFolder[], budget = KEY_TREE_AUTO_EXPAND_BUDGET): Set<string> {
+  const paths = new Set<string>()
+  const total = folders.reduce((sum, folder) => sum + subtreeRows(folder), 0)
+  const collect = (folder: KeyFolder) => {
+    if (isKeyLeaf(folder)) return
+    paths.add(folder.path)
+    folder.children.forEach(collect)
+  }
+  if (total <= budget) folders.forEach(collect)
+  else folders.forEach(folder => { if (!isKeyLeaf(folder)) paths.add(folder.path) })
+  return paths
+}
+
+/** 指定 Key 的目录链（顶层到直接父目录）；顶层平铺 Key 返回空数组。 */
+export function keyFolderPaths(folders: readonly KeyFolder[], key: string): string[] {
+  const find = (folder: KeyFolder): string[] | undefined => {
+    if (folder.key === key) return isKeyLeaf(folder) ? [] : [folder.path]
+    for (const child of folder.children) {
+      const found = find(child)
+      if (found) return [folder.path, ...found]
+    }
+    return undefined
+  }
+  for (const folder of folders) {
+    const found = find(folder)
+    if (found) return found
+  }
+  return []
+}

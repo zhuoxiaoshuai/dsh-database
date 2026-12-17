@@ -1,27 +1,22 @@
 import type {CatalogObjectSelection, WorkspaceAction} from '../workspace-action.ts'
 import {useWorkspaceCatalogs} from '../../sql/workspace-catalogs.ts'
 import {ConfirmationHost} from '../parts/overlay/confirm.tsx'
-import {RetainedWorkspaces} from '../parts/retained-workspace.tsx'
-import {SchemaCache} from '../../schema/schema-cache.ts'
-import type {WorkspaceSourceContext} from '../../workspace-sources.tsx'
 import {SearchField} from '../parts/controls/search-field.tsx'
 import {WorkbenchTooltips} from '../parts/overlay/tooltip.tsx'
 import {DrawerBackdrop,DrawerClose} from '../parts/layout/drawer-chrome.tsx'
 import type {MenuAnchor} from '../parts/overlay/floating-surface.tsx'
 import {SqlConnectionTree} from '../../sql/connection-tree.tsx'
 import {refreshCatalogLayer} from '../../schema/refresh.ts'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FolderTree } from 'lucide-react'
-import { useSqlCatalogController } from '../../sql/catalog-controller.ts'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { FolderTree, Table2, TableProperties, Pencil, RefreshCw, Copy, Trash2, Eraser } from 'lucide-react'
+import { disposeSqlCatalogController, getSqlCatalogController, useSqlCatalogController } from '../../sql/catalog-controller.ts'
 import { ConnectionTreeBranch } from './connection-tree-branch.tsx'
 import { ConnectionTreeList } from './connection-tree-list.tsx'
 import { PaneGutter, PANE_GUTTER, PANE_RAIL } from './pane-gutter.tsx'
 import { createWorkspaceHost } from './workspace-host.ts'
 import { usePersistedTabsWriter } from './use-persisted-tabs-writer.ts'
-import { ConnectionContent } from './workbench-source-content.tsx'
 import { usePersistedTabRestore } from './use-persisted-tab-restore.ts'
 import { catalogChildren, noArrange } from './workspace-tree.ts'
-import { resolveConnectionSchema } from './connection-schema.ts'
 import { describeOwnedWorkspaceTab } from './workbench-tab-description.tsx'
 import {createConnectionWorkspaceBridge} from '../connection-workspace-bridge.ts'
 import { clientModules } from '../../data-sources/registry.ts'
@@ -35,14 +30,27 @@ import { usePanelSize } from '../parts/hooks/use-panel-size.ts'
 import { useDrawerFocus } from '../parts/overlay/use-drawer-focus.ts'
 import { ConnectionSearchNotice, useConnectionSearch } from './connection-search.tsx'
 import { WorkspaceTabs, type WorkspaceTab, type WorkspaceTaskAction } from '../parts/layout/workspace-tabs.tsx'
-import { useWorkspaceNavigation } from '../source/workspace-navigation.ts'
+import { useWorkspaceNavigation, type NavigationItem } from '../source/workspace-navigation.ts'
 import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
 import { applyVisibleOrder, resolveTabTarget, nextQueryTabName, nextTabSequence } from '../../../shared/workbench-tabs.ts'
 import { kafkaObjectTab } from '../../kafka/object-tab.ts'
 import { copyText } from '../parts/feedback/clipboard.ts'
 import { DialogFrame } from '../parts/overlay/dialog-frame.tsx'
 import { allowNavigation } from '../parts/navigation-guard.ts'
-import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, ensureHomeTab, newQueryTabId, patchHomeList, readHomeList, type ObjectListState } from '../source/object-list.ts'
+import { OBJECT_LIST_TAB_ID, OBJECT_LIST_TAB_KIND, aiTabId, newQueryTabId, patchHomeList, readHomeList, type ObjectListState } from '../source/object-list.ts'
+import { connectionDefaultTabs, selectStripTabs } from '../source/navigation-policy.ts'
+import { TabHost } from '../tab-host.tsx'
+import { SqlObjectListTab, SqlObjectTab, SqlQueryTab, SqlAiTab, useSqlBrowsingCatalogs, useSqlWorkbenchTools, resolveTabSchema, tabSchemas, type ResultStatus } from '../../sql/workspace-bindings.tsx'
+import { KafkaAiTab, KafkaCommandTab, KafkaObjectListTab, KafkaObjectTab } from '../../data-sources/kafka.tsx'
+import { RedisAiTab, RedisCommandTab, RedisObjectListTab } from '../../redis/workspace.tsx'
+import { NacosObjectListTab, NacosPageTab } from '../../nacos/workspace.tsx'
+import { WorkspaceDetailDock } from '../../workspace-detail-dock.tsx'
+import { WorkspaceStructureProvider } from '../../workspace-structure-context.tsx'
+import { NoticeToast } from '../parts/feedback/notice-toast.tsx'
+import { TreeMenu, TreeMenuSeparator } from '../tree/tree-menu.tsx'
+import { composeTableSelect } from '../../../shared/workbench.ts'
+import { canManualWrite } from '../../../shared/workbench.ts'
+import { createCommandQueryTab } from '../source/source-workspace.tsx'
 
 /** 缺失目标的 SQL 页签另存：纯前端落一个 .sql 文件，不依赖已删除的连接。 */
 function saveSqlFile(name: string, sql: string) {
@@ -57,8 +65,27 @@ function saveSqlFile(name: string, sql: string) {
 }
 
 
+/** 状态行只订阅自己的页签状态，执行结果落盘不带着整个工作台重渲染。 */
+function ActiveTabStatus({ navigation, activeTab, connections }: {
+  navigation: ReturnType<typeof useWorkspaceNavigation>
+  activeTab?: NavigationItem
+  connections: Connection[]
+}) {
+  const [, force] = useReducer((value: number, _action: number) => value + 1, 0)
+  useEffect(() => navigation.subscribeStatus(() => force(1)), [navigation.subscribeStatus])
+  if (!activeTab) return null
+  const status = navigation.runtimeFor(activeTab.id).memory.get('status') as ResultStatus | undefined
+  const detail = status?.failed ? (status.message || '执行失败')
+    : status && status.rows !== undefined ? `${status.rows} 行${status.elapsedMs !== undefined ? ` · ${status.elapsedMs} ms` : ''}`
+    : status?.elapsedMs !== undefined ? `${status.elapsedMs} ms`
+    : activeTab.kind === 'sql' ? (activeTab.target && resolveTabTarget(activeTab.target, connections).status === 'ready' ? '就绪' : '目标不可用')
+    : activeTab.kind === 'query' ? '命令台' : ''
+  return detail ? <span style={{ marginLeft: 'auto', color: status?.failed ? 'var(--db-danger, #e03131)' : undefined }}>{detail}</span> : null
+}
+
+
 export function WorkbenchShell({
-  bridge, connection, connections, folders, busyConnections, onPick, onAdd, onEdit, onCopy, onConnect, onCancelConnect, onRecovery, onDisconnect, onDelete, onDeleteMany, onUnavailable, onWorkbench, onVisibleSchemas, onArrange, onOpenBrowser, onReturnDsh,
+  bridge, connection, connections, folders, busyConnections, onPick, onAdd, onEdit, onCopy, onConnect, onCancelConnect, onRecovery, onDisconnect, onDelete, onDeleteMany, onUnavailable, onVisibleSchemas, onArrange, onOpenBrowser, onReturnDsh,
   tabs: persistedTabs, activeTabId: persistedActiveTabId, onSaveTabs,
 }: {
   bridge: WorkspaceBridge
@@ -93,21 +120,29 @@ export function WorkbenchShell({
 }) {
   const gestureTarget = useRef<string>()
   const [search, setSearch] = useState('')
-  // 查询页签是工作台级的：一条页签条横跨所有连接，页签自带目标连接与库。
+  // 页签按 id 独立：导航 store 只保存轻量元数据，草稿/保存句柄/缓存额度在 tab runtime。
   const workbenchTabs = useWorkspaceNavigation()
   const tabsRef = useRef(workbenchTabs.tabs)
   tabsRef.current = workbenchTabs.tabs
   const connectionsRef = useRef(connections)
   connectionsRef.current = connections
-  // 新查询页签的序号按连接各自从 1 起：连接 A 的「a 1」不会把连接 B 顶成「b 3」。
-  const querySequence = useRef<Record<string, number>>({})
-  const { tabSeeded } = usePersistedTabRestore(persistedTabs, persistedActiveTabId, workbenchTabs.setTabs, workbenchTabs.setActive)
-  // 关闭确认上移到工作台：页签混排后，连接各自的 beforeClose 会互相覆盖。
-  const tabSavers = useRef(new Map<string, () => Promise<boolean>>())
+  const { tabSeeded } = usePersistedTabRestore(persistedTabs, persistedActiveTabId, workbenchTabs)
   const [closeAsk, setCloseAsk] = useState<{ id: string; name: string; kind: string; resolve(close: boolean): void }>()
   const [discardAsk, setDiscardAsk] = useState<{ id: string; name: string; resolve(close: boolean): void }>()
   const [closeBusy, setCloseBusy] = useState(false)
-  usePersistedTabsWriter(workbenchTabs.tabs, workbenchTabs.active, tabSeeded.current, onSaveTabs)
+  usePersistedTabsWriter(workbenchTabs, tabSeeded.current, onSaveTabs)
+  const [hint, setHint] = useState<{ text: string; tone: 'info' | 'error' }>()
+  const showHint = useCallback((text: string, tone: 'info' | 'error' = 'info') => setHint({ text, tone }), [])
+  useEffect(() => {
+    if (!hint || hint.tone !== 'info') return
+    const timer = setTimeout(() => setHint(current => current === hint ? undefined : current), 3500)
+    return () => clearTimeout(timer)
+  }, [hint])
+  // 状态行驻留在页签 runtime：执行结果更新不触发 WorkbenchShell / 页签条重渲染。
+  const setStatus = useCallback((id: string, next: ResultStatus) => {
+    workbenchTabs.runtimeFor(id).memory.set('status', next)
+    workbenchTabs.notifyStatus()
+  }, [workbenchTabs.runtimeFor, workbenchTabs.notifyStatus])
   const shellRef = useRef<HTMLElement>(null)
   const sideRef = useRef<HTMLElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -171,78 +206,103 @@ export function WorkbenchShell({
   const activeSearch = searchState.query
   /** 名称不命中、但已加载子级命中的连接：搜索时保留在树里并自动展开。 */
   const searchKeepIds = useMemo(() => new Set(searchState.index.connections.keys()), [searchState.index])
-  const [controllers,setControllers] = useState<Record<string,ReturnType<typeof useSqlCatalogController>>>({})
-  const registerController=useCallback((key:string,controller?:ReturnType<typeof useSqlCatalogController>)=>setControllers(old=>{if(old[key]===controller || (!controller && !old[key]))return old;const next={...old};if(controller)next[key]=controller;else delete next[key];return next}),[])
-  const sql=controllers[connection.id]
   const {cache,cacheTick}=catalogs
+  // 当前浏览连接只共享一份目录控制器；页签执行按自己的 id 解析目标连接与 generation。
+  const sqlController = useSqlCatalogController(connection, cache)
+  const connectionFamily = clientWorkspaceDescriptor(connection.dialect).family
+  const sqlCatalogs = useSqlBrowsingCatalogs({ connection: connectionFamily === 'sql' ? connection : undefined, cache, catalog: sqlController, showHint })
   const refreshConnection = useCallback((target: Connection) => {
     if (clientWorkspaceDescriptor(target.dialect).showsSchemaTree) void refreshCatalogLayer(cache, target, { layer: 'connection' }).catch(() => {})
     setSourceRefresh(previous => ({ ...previous, [target.id]: (previous[target.id] || 0) + 1 }))
   }, [cache])
-  const schema=sql?.schema || connection.workbench?.schema || ''
+  const schema = sqlController.schema || connection.workbench?.schema || ''
   /** 关闭页签的唯一入口：脏态确认、保存并关闭都在这里做；返回值告诉批量关闭是否继续。 */
   const requestCloseTab = async (id: string): Promise<boolean> => {
-    const tab = workbenchTabs.tabs.find(item => item.id === id) as
-      { id: string; kind?: string; name?: string; dataId?: string; dirty?: boolean; binding?: unknown; target?: { connectionId: string }; ownerConnectionId?: string } | undefined
+    const tab = workbenchTabs.currentTabs().find(item => item.id === id)
     if (!tab) return false
     const ownerId = tab.target?.connectionId || tab.ownerConnectionId || connection.id
     if (tab.kind === 'object' && tab.dirty) {
       const ok = await allowNavigation({ connectionId: ownerId, pageId: id }, 'close-page')
-      if (ok) void workbenchTabs.close(id)
+      if (ok) workbenchTabs.close(id)
       return ok
     }
-    // Nacos 配置类页签的脏态确认走工作台顶层弹窗：Nacos pane 可能隐藏，不能依赖其内部 confirmation。
+    // Nacos 配置类页签的脏态确认走工作台顶层弹窗：页签可能隐藏，不能依赖其内部 confirmation。
     if ((tab.kind === 'config' || tab.kind === 'detail' || tab.kind === 'history' || tab.kind === 'listeners') && tab.dirty) {
       const ok = await new Promise<boolean>(resolve => setDiscardAsk({ id, name: tab.dataId || tab.name || '配置', resolve }))
-      if (ok) void workbenchTabs.close(id)
+      if (ok) workbenchTabs.close(id)
       return ok
     }
     if (tab.kind === 'sql' && tab.binding && tab.dirty) {
       const ok = await new Promise<boolean>(resolve => setCloseAsk({ id, name: tab.name || '未命名查询', kind: 'sql', resolve }))
-      if (ok) void workbenchTabs.close(id)
+      if (ok) workbenchTabs.close(id)
       return ok
     }
-    void workbenchTabs.close(id)
+    workbenchTabs.close(id)
     return true
   }
   /** 批量关闭严格串行：前一个页签的脏态确认被取消时，后面的页签保持原样。 */
   const requestCloseTabs = async (ids: readonly string[]) => {
     for (const id of ids) if (!await requestCloseTab(id)) break
   }
-  /** 关闭确认里的「保存并关闭」：句柄由页签自己注册，工作台只负责调。 */
+  /** 关闭确认里的「保存并关闭」：句柄由页签自己注册在 runtime 上，工作台只负责调。 */
   const saveThenClose = () => {
     if (!closeAsk) return
     setCloseBusy(true)
-    const save = tabSavers.current.get(closeAsk.id)
+    const save = workbenchTabs.runtimeFor(closeAsk.id).saveHandle
     void Promise.resolve(save ? save() : true).then(ok => {
       setCloseBusy(false)
       closeAsk.resolve(ok)
       setCloseAsk(undefined)
     })
   }
+  /** 页签目标连接的可执行库：共享控制器当前库 → 页签已保存库 → 目录默认库。 */
+  const schemaForConnection = (target: Connection) => {
+    if (clientWorkspaceDescriptor(target.dialect).family !== 'sql') return ''
+    return getSqlCatalogController(target, cache).schema || resolveTabSchema(target, { id: '', kind: 'sql', target: { connectionId: target.id, schema: '' } } as NavigationItem, cache)
+  }
   /**
    * 查询页签的唯一实现：所有数据源共用同一套壳——同样的 id 规则、命名、归属与关闭行为，
    * 只有页签内容按 family 不同（SQL 是 SQL 编辑器，Kafka/Redis 是命令台）。
+   * 草稿写在 tab runtime，不进入结构 store；关闭后 runtime 一并删除。
    */
-  const createQueryTab = (target: Connection, targetSchema: string, draft = '') => {
-    // 序号按连接分别顺延：重挂会丢内存里的计数，所以还要跳过已存在的同名页签。
-    const sequence = querySequence.current[target.id] || 1
-    const { name, nextSequence } = nextQueryTabName(target.name, sequence, tabsRef.current.map(tab => (tab as { name?: string }).name || ''))
-    querySequence.current[target.id] = nextSequence
+  const createQueryTab = (target: Connection, targetSchema: string, draft = '', extra?: { title?: string; binding?: NavigationItem['binding'] }) => {
+    const previous = workbenchTabs.currentTabs()
+    const names = previous.map(tab => tab.name || '')
+    const { name } = nextQueryTabName(target.name, 1, names)
+    const id = newQueryTabId()
     const isSql = clientWorkspaceDescriptor(target.dialect).family === 'sql'
+    workbenchTabs.writeDraft(id, draft)
     workbenchTabs.open({
-      id: newQueryTabId(),
+      id,
       kind: isSql ? 'sql' : 'query',
-      name,
-      sequence: nextTabSequence(workbenchTabs.tabs as { sequence?: unknown }[]),
-      sql: isSql ? draft : '',
-      text: isSql ? '' : draft,
+      name: extra?.title || name,
+      sequence: nextTabSequence(previous),
       ownerConnectionId: target.id,
       target: { connectionId: target.id, schema: targetSchema },
-    } as { id: string })
+      ...(extra?.binding ? { binding: extra.binding, bindingConnectionId: target.id } : {}),
+    })
+    return id
   }
-  /** 连接的可执行库：该连接控制器当前库 → 上次保存的库 → 目录里的默认库。 */
-  const schemaForConnection = (target: Connection) => resolveConnectionSchema(target, controllers, cache)
+  const createSqlTab = (connectionId: string, input: { schema?: string; sql?: string; title?: string; binding?: NavigationItem['binding'] }) => {
+    const target = connectionsRef.current.find(row => row.id === connectionId)
+    if (!target) return
+    createQueryTab(target, input.schema ?? schemaForConnection(target), input.sql || '', { title: input.title, binding: input.binding })
+  }
+  const openObjectTab = (connectionId: string, schemaName: string, name: string, objectKind: 'table' | 'view', sub?: string) => {
+    const id = `object:${connectionId}:${schemaName}:${objectKind}:${name}`
+    const existing = workbenchTabs.currentTabs().find(tab => tab.id === id)
+    if (existing) {
+      if (sub && existing.sub !== sub) workbenchTabs.patchTab(id, tab => ({ ...tab, sub }))
+      workbenchTabs.setActive(id)
+      return
+    }
+    workbenchTabs.open({ id, kind: 'object', schema: schemaName, name, objectKind, ownerConnectionId: connectionId, ...(sub ? { sub } : {}) })
+  }
+  const openCommandQueryFor = (connectionId: string, text = '') => {
+    const target = connectionsRef.current.find(row => row.id === connectionId)
+    if (!target) return
+    createCommandQueryTab(workbenchTabs, target, text)
+  }
   const openQuery = (targetSchema?: string, sqlText = '') => createQueryTab(connection, targetSchema ?? schema, sqlText)
   /**
    * 连接右键的「新建查询」：与「＋」同源。
@@ -250,7 +310,7 @@ export function WorkbenchShell({
    * 从未打开过的连接解析不出库，页签建出来右侧就没有编辑器。
    */
   const openQueryFor = async (connectionId: string) => {
-    const target = connections.find(row => row.id === connectionId)
+    const target = connectionsRef.current.find(row => row.id === connectionId)
     if (!target) return
     await pickConnection(connectionId)
     if (clientWorkspaceDescriptor(target.dialect).family !== 'sql') { createQueryTab(target, ''); return }
@@ -259,7 +319,15 @@ export function WorkbenchShell({
     if (target.live) await refreshCatalogLayer(cache, target, { layer: 'connection' }, undefined, { cascade: false }).catch(() => {})
     createQueryTab(target, schemaForConnection(target))
   }
-  const treeBusy=sql?.treeBusy || false, treeFocus=sql?.treeFocus
+  const sqlTools = useSqlWorkbenchTools({
+    connections,
+    hostFor: connectionId => {
+      const target = connectionsRef.current.find(row => row.id === connectionId)
+      return target ? workspaceHostFor(target) : undefined
+    },
+    cache, navigation: workbenchTabs, createSqlTab, openObjectTab, showHint,
+  })
+  const treeBusy = sqlController.treeBusy
   useEffect(() => {
     setExpandedIds(ids => {
       // 断开/连接失败的连接不保留展开记录：离线目录没有可用数据，重连后由用户重新展开。
@@ -341,24 +409,32 @@ export function WorkbenchShell({
     resizeOrigin.current = { width: renderedSideContentWidth(), collapsed }
     startResize(event)
   }
-  const [actions, setActions] = useState<Record<string, WorkspaceAction>>({})
-  const acknowledge=useCallback((key:string,id:number)=>setActions(old=>{if(old[key]?.actionId!==id)return old;const next={...old};delete next[key];return next}),[])
   const actionSequence = useRef(0)
+  const [sqlMenu, setSqlMenu] = useState<MenuAnchor & { connectionId: string; schema: string; name: string; objectKind: 'table' | 'view' }>()
   // 页签条是工作台级的稳定集合（查询跨连接常驻），点连接不再改 active，因此不需要「每连接上次页签」。
-  /** 每个连接的家与常量页签：对象（全局唯一）+ AI（按连接唯一，Nacos 除外），缺了就补。 */
-  const ensureConnectionTabs = (id: string) => workbenchTabs.setTabs(previous => {
-    const aiId = aiTabId(id)
-    const withHome = ensureHomeTab(previous.filter(tab => tab.id !== aiId))
-    const target = connections.find(row => row.id === id)
+  /** 每个连接首次访问时补齐默认页签（对象列表 + 非 Nacos 的 AI）；同一连接关闭后的默认页签不重复补回。 */
+  const ensuredConnectionTabs = useRef(new Set<string>())
+  const ensureConnectionTabs = (id: string) => {
+    const target = connectionsRef.current.find(row => row.id === id)
     const family = target ? clientWorkspaceDescriptor(target.dialect).family : 'sql'
-    if (family === 'nacos') return withHome
-    return withHome.some(tab => tab.id === aiId)
-      ? withHome
-      : [...withHome, { id: aiId, kind: 'ai', ownerConnectionId: id } as never]
-  })
+    const key = `${id}\0${family}`
+    if (ensuredConnectionTabs.current.has(key)) return
+    ensuredConnectionTabs.current.add(key)
+    workbenchTabs.setTabs(previous => connectionDefaultTabs(previous, { connectionId: id, family, homeId: OBJECT_LIST_TAB_ID, homeKind: OBJECT_LIST_TAB_KIND, aiId: aiTabId(id) }))
+  }
+  useEffect(() => {
+    for (const key of [...ensuredConnectionTabs.current]) {
+      const [id, family] = key.split('\0')
+      const row = connections.find(item => item.id === id)
+      if (!row || clientWorkspaceDescriptor(row.dialect).family !== family) ensuredConnectionTabs.current.delete(key)
+    }
+  }, [connections])
   useEffect(() => {
     ensureConnectionTabs(connection.id)
-  }, [connection.id, connection.dialect, workbenchTabs.setTabs])
+  }, [connection.id, connection.dialect])
+  useEffect(() => {
+    if (!workbenchTabs.active && workbenchTabs.tabs.some(tab => tab.id === OBJECT_LIST_TAB_ID)) workbenchTabs.setActive(OBJECT_LIST_TAB_ID)
+  }, [workbenchTabs.active, workbenchTabs.tabs, workbenchTabs.setActive])
   const pickConnection = async (id: string) => {
     const result = await onPick(id)
     if (result === false) return false
@@ -367,14 +443,6 @@ export function WorkbenchShell({
     // 前台页签不动：正在看的查询/详情不会被抢走，也不会因为换连接而乱跳。
     return result
   }
-  const dispatch = async (item: Connection, payload: WorkspaceAction['payload']) => {
-    const actionId = ++actionSequence.current
-    if (item.id !== connection.id && await pickConnection(item.id) === false) return
-    if (actionSequence.current !== actionId) return
-    setActions(() => ({[item.id]: {connectionId:item.id,generation:item.generation,actionId,payload}}))
-  }
-  useEffect(()=>{setActions(old=>{const entries=Object.entries(old).filter(([,action])=>connections.some(row=>row.id===action.connectionId && row.generation===action.generation));return entries.length===Object.keys(old).length?old:Object.fromEntries(entries)})},[connections])
-  const contexts = useRef(new Map<string, Omit<WorkspaceSourceContext,'catalogRoot'|'refreshToken'> & {cache:SchemaCache}>())
   const scopedHosts = useRef(new Map<string,{source:WorkspaceBridge;generation?:string;host:ReturnType<typeof createConnectionWorkspaceBridge>}>())
   const workspaceHostFor = (item: Connection) => {
     const cached = scopedHosts.current.get(item.id)
@@ -383,41 +451,71 @@ export function WorkbenchShell({
     scopedHosts.current.set(item.id,{source:host,generation:item.generation,host:scoped})
     return scoped
   }
-  for(const [key,context] of contexts.current)if(!connections.some(row=>row.id===context.connection.id))contexts.current.delete(key)
   for(const key of scopedHosts.current.keys())if(!connections.some(row=>row.id===key))scopedHosts.current.delete(key)
-  const contextKey = connection.id
-  const describeOwnedTab = (item: unknown) => describeOwnedWorkspaceTab(item, connections)
-  const ownedStrip: WorkspaceTab[] = workbenchTabs.tabs.flatMap(item => {
-    const tab = item as { kind?: string; ownerConnectionId?: string; target?: { connectionId?: string } }
-    if (tab.kind === OBJECT_LIST_TAB_KIND) return []
-    // AI 是钉在最左的常驻页签，由 stripTabs 单独拼装，这里不再出条。
-    if (tab.kind === 'ai') return []
-    // 查询页签跨连接常驻：所有连接的查询排在同一条上，点连接不改动它们。
-    if (tab.kind === 'sql' || tab.kind === 'query') {
-      const described = describeOwnedTab(item)
-      return described ? [described] : []
+  // 连接被删除后释放其共享目录控制器；仍在的连接改配置或断开都不清目录控制器。
+  const knownConnectionIds = useRef<Set<string>>(new Set(connections.map(row => row.id)))
+  useEffect(() => {
+    const nextIds = new Set(connections.map(row => row.id))
+    for (const id of knownConnectionIds.current) if (!nextIds.has(id)) disposeSqlCatalogController(cache, id)
+    knownConnectionIds.current = nextIds
+  }, [connections, cache])
+  /** 左树动作直接作用在动作所属连接上：先切后台浏览上下文，但页签内容与草稿不依赖浏览连接。 */
+  const treeAction = async (item: Connection, payload: WorkspaceAction['payload']) => {
+    const actionId = ++actionSequence.current
+    if (item.id !== connection.id && await pickConnection(item.id) === false) return
+    if (actionSequence.current !== actionId) return
+    const controller = getSqlCatalogController(item, cache)
+    if (payload.kind === 'catalog') {
+      setCatalogRoot(payload.root, item.id)
+      if (payload.selection && clientWorkspaceDescriptor(item.dialect).family === 'kafka') selectCatalogObject(item, payload.root, payload.selection)
+      return
     }
-    const owner = tab.target?.connectionId || tab.ownerConnectionId
-    // 所属连接已删除的页签仍要出现在页签条上，用户才能点开看到提示并关闭。
-    if (owner !== connection.id && !(owner && !connections.some(row => row.id === owner))) return []
-    const described = describeOwnedTab(item)
-    return described ? [described] : []
+    if (payload.kind === 'focus') {
+      controller.onTreeFocus(payload.focus)
+      if (payload.focus && 'schema' in payload.focus && payload.focus.schema) {
+        controller.onSchema(payload.focus.schema)
+        if ('table' in payload.focus && payload.focus.table) updateHomeList(item.id, { ...(readHomeList(workbenchTabs.currentTabs(), item.id) || { category: 'tables' }), category: readHomeList(workbenchTabs.currentTabs(), item.id)?.category === 'views' ? 'views' : 'tables', schema: payload.focus.schema, name: payload.focus.table } as ObjectListState)
+      }
+      return
+    }
+    if (payload.kind === 'open-object') {
+      controller.onSchema(payload.schema)
+      controller.onTreeFocus({ kind: 'table', schema: payload.schema, table: payload.name, objectKind: payload.objectKind })
+      updateHomeList(item.id, { category: payload.objectKind === 'view' ? 'views' : 'tables', schema: payload.schema, name: payload.name })
+      openObjectTab(item.id, payload.schema, payload.name, payload.objectKind)
+      return
+    }
+    if (payload.kind === 'queries') {
+      const schemaName = payload.scope.schema || controller.schema
+      if (schemaName) controller.onSchema(schemaName)
+      updateHomeList(item.id, { category: 'queries', schema: schemaName })
+      workbenchTabs.setActive(OBJECT_LIST_TAB_ID)
+      return
+    }
+    if (payload.kind === 'new-query') { void openQueryFor(item.id); return }
+    if (payload.kind === 'knowledge') { sqlTools.handleTreeKnowledge(item.id, controller.schema || item.workbench?.schema || '', payload.id, payload.action); return }
+    if (payload.kind === 'menu') {
+      controller.onSchema(payload.schema)
+      controller.onTreeFocus({ kind: 'table', schema: payload.schema, table: payload.name, objectKind: payload.objectKind })
+      setSqlMenu({ connectionId: item.id, schema: payload.schema, name: payload.name, objectKind: payload.objectKind, element: payload.event.currentTarget as HTMLElement | null, x: payload.event.clientX, y: payload.event.clientY })
+    }
+  }
+  const describeOwnedTab = (item: unknown) => describeOwnedWorkspaceTab(item, connections)
+  const stripExtraTabs: WorkspaceTab[] = selectStripTabs(workbenchTabs.tabs, {
+    browsingConnectionId: connection.id,
+    knownConnectionIds: new Set(connections.map(row => row.id)),
+    excludeKinds: new Set([OBJECT_LIST_TAB_KIND, 'ai']),
+    describe: describeOwnedTab,
   })
-  // 内容区跟着活跃查询页签走：页签属哪个连接，就显示哪个连接的容器。
-  const activeSqlTab = workbenchTabs.tabs.find(item => item.id === workbenchTabs.active && ((item as { kind?: string }).kind === 'sql' || (item as { kind?: string }).kind === 'query')) as
-    { id: string; kind?: string; sql?: string; target?: { connectionId: string; schema: string }; binding?: { title: string }; bindingConnectionId?: string } | undefined
-  const activeSqlOwner = activeSqlTab?.target?.connectionId
-  const activeTab = workbenchTabs.tabs.find(item => item.id === workbenchTabs.active) as
-    { id: string; kind?: string; name?: string; sql?: string; text?: string; ownerConnectionId?: string } | undefined
-  // 主区跟随活跃页签的归属；点连接时由 pickConnection 把 active 切到该连接。
-  const activeTabOwner = activeSqlOwner || activeTab?.ownerConnectionId
+  // 页签目标按 id 解析当前连接；连接改配置/断开都不改变页签的显示与草稿。
+  const activeTab = workbenchTabs.tabs.find(item => item.id === workbenchTabs.active)
+  const activeSqlTab = activeTab && (activeTab.kind === 'sql' || activeTab.kind === 'query') ? activeTab : undefined
   const activeTarget = activeSqlTab?.target ? resolveTabTarget(activeSqlTab.target, connections) : undefined
   const targetIssue = activeTarget && activeTarget.status !== 'ready' ? activeTarget : undefined
   // 知识库条目按连接隔离：页签切到别的连接后，原条目仍属原连接，保存会在新连接下新建一条。
   const foreignBinding = activeSqlTab?.binding && activeSqlTab.bindingConnectionId && activeSqlTab.bindingConnectionId !== activeSqlTab.target?.connectionId
     ? { title: activeSqlTab.binding.title, owner: connections.find(row => row.id === activeSqlTab.bindingConnectionId)?.name || '已删除的连接' }
     : undefined
-  const visibleScope = activeTabOwner || contextKey
   // 对象页签是全局唯一的家：内容跟随当前浏览连接，所有数据源都有（取不到对象列表的源整块换成概览）。
   // 对象与 AI 都钉在页签条最左（pinned）：查询再多、滚到哪一段，它们都不动。
   const objectListTab: WorkspaceTab = { id: OBJECT_LIST_TAB_ID, kind: OBJECT_LIST_TAB_KIND, closable: false, pinned: true, label: '对象', title: connection.name }
@@ -426,7 +524,7 @@ export function WorkbenchShell({
   const aiStripTab: WorkspaceTab | undefined = aiTab
     ? { id: aiTab.id, kind: 'ai', closable: false, pinned: true, label: 'AI', title: `AI 查询 · ${connection.name}` }
     : undefined
-  const stripTabs: WorkspaceTab[] = [objectListTab, ...(aiStripTab ? [aiStripTab] : []), ...ownedStrip]
+  const stripTabs: WorkspaceTab[] = [objectListTab, ...(aiStripTab ? [aiStripTab] : []), ...stripExtraTabs]
   // 点连接不改 active：正在看的详情/配置页签属于别的连接时，也要留在条上并保持高亮。
   if (activeTab && !stripTabs.some(tab => tab.id === activeTab.id)) {
     const activeStripTab: WorkspaceTab | undefined = activeTab.kind === 'ai'
@@ -447,31 +545,89 @@ export function WorkbenchShell({
     // Nacos 没有独立的查询编辑器：动作只占位不显示，避免切到 Nacos 时页签条左右跳动。
     return [{ id: 'query', label: '新建查询', disabled: !connection.live || (currentFamily === 'sql' && !schema), hidden: currentFamily === 'nacos', onOpen: () => openQuery() }]
   })()
-  // 页签容器按需创建：活跃页签可能指向左侧从未选中的连接，不能只在当前连接上建上下文。
-  const buildContext = (item: Connection) => {
-    const family = clientWorkspaceDescriptor(item.dialect).family
-    const usesList = family === 'sql' || family === 'kafka'
-    return {
-      host: workspaceHostFor(item), connection: item, cache,
-      // 分类根只驱动左树高亮；对象列表由 onHomeList 单独写入，Redis/Nacos 不写。
-      onCatalogRoot: (root: string) => setCatalogRoot(root, item.id),
-      onHomeList: (list: ObjectListState) => { if (usesList) updateHomeList(item.id, list) },
-      navigation: workbenchTabs,
-      connections,
-      hostFor: (id: string) => workspaceHostFor(connections.find(row => row.id === id) || item),
-      // pane 内动作绑定本 pane 的连接，不跟随当前浏览连接（active 可能属于别的连接）。
-      openQuery: (targetSchema?: string, sqlText = '') => {
-        const latest = connectionsRef.current.find(row => row.id === item.id) || item
-        createQueryTab(latest, targetSchema ?? schemaForConnection(latest), sqlText)
-      },
-      requestCloseTab: (id: string) => { void requestCloseTab(id) },
-      registerSaveHandle: (tabId: string, handler?: () => Promise<boolean>) => { if (handler) tabSavers.current.set(tabId, handler); else tabSavers.current.delete(tabId) },
-      onCatalogObject: (root: string, selection: CatalogObjectSelection) => { if (family === 'kafka') selectCatalogObject(item, root, selection) },
-      onWorkbench: (_id: string, patch: ConnectionWorkbench) => onWorkbench?.(item.id, patch),
-    }
+  const rowRef = useRef<HTMLDivElement>(null)
+  const { width: rowWidth } = usePanelSize(rowRef)
+  const activeOwnerConnection = activeTab
+    ? connections.find(row => row.id === (activeTab.target?.connectionId || activeTab.ownerConnectionId || connection.id))
+    : connection
+  const activeConnection = activeOwnerConnection || connection
+  const renderMissingTab = (tab: NavigationItem) => {
+    const text = tab.kind === 'sql' || tab.kind === 'query' ? workbenchTabs.readDraft(tab.id) : ''
+    const readable = tab.kind === 'sql' || tab.kind === 'query'
+    return <div style={{display:'flex',flexDirection:'column',gap:8,padding:16,height:'100%',minHeight:0,overflow:'auto'}}>
+      <div className="db-info-note" role="status">{readable ? '页签的目标连接已删除，正文已只读保留，可复制或另存后关闭此页签。' : `页签的目标连接已删除${tab.name ? `（${tab.name}）` : ''}，内容无法恢复，仅可关闭此页签。`}</div>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        {readable && <><button type="button" className="db-text-button" onClick={() => { void copyText(text) }}>复制{tab.kind === 'sql' ? ' SQL' : '内容'}</button>
+          {tab.kind === 'sql' && <button type="button" className="db-text-button" onClick={() => saveSqlFile(tab.name || 'query', text)}>另存为 .sql</button>}</>}
+        <button type="button" className="db-text-button" onClick={() => { void requestCloseTab(tab.id) }}>关闭页签</button>
+      </div>
+      {readable && <pre style={{margin:0,padding:12,borderRadius:6,background:'var(--db-surface-sunken, rgba(127,127,127,0.08))',overflow:'auto',whiteSpace:'pre-wrap',wordBreak:'break-word',fontFamily:'var(--db-font-mono, ui-monospace, monospace)',fontSize:13,lineHeight:1.5}}>{text}</pre>}
+    </div>
   }
-  contexts.current.set(contextKey, buildContext(connection))
-  return <ConfirmationHost><section ref={shellRef} className={`db-shell${narrow ? ' is-connection-compact' : ''}${drawerOpen ? ' is-connection-open' : ''}`} aria-label="数据库工作台">
+  const commandOpen = (connectionId: string, text = '') => openCommandQueryFor(connectionId, text)
+  // 基础修订只随连接目标/目录数据变化；浏览连接切换只影响全局对象页签，避免让所有隐藏页签跟着重渲染。
+  const tabHostBaseRevision = `${connections.map(item => `${item.id}:${item.generation || ''}:${item.live ? 1 : 0}:${item.name}:${item.dialect}:${item.environment || ''}:${JSON.stringify(item.workbench?.schema ?? '')}:${JSON.stringify(item.workbench?.visibleSchemas ?? [])}:${JSON.stringify(item.databases ?? [])}`).join('|')}\0${cacheTick}\0${sqlTools.templateEpoch}\0${JSON.stringify(sourceRefresh)}`
+  const tabHostRevision = (tab: NavigationItem) => tab.kind === OBJECT_LIST_TAB_KIND
+    ? `${tabHostBaseRevision}\0${connection.id}:${connection.generation || ''}:${connection.live ? 1 : 0}:${connection.dialect}\0${JSON.stringify(catalogRoots)}`
+    : tabHostBaseRevision
+  const renderTab = (tab: NavigationItem, active: boolean) => {
+    const kind = tab.kind
+    if (kind === OBJECT_LIST_TAB_KIND) {
+      const family = connectionFamily
+      const host = workspaceHostFor(connection)
+      if (family === 'sql') return <SqlObjectListTab tab={tab} connection={connection} host={host} cache={cache} catalogs={sqlCatalogs} catalog={sqlController} navigation={workbenchTabs} active={active} tools={sqlTools} createSqlTab={createSqlTab} openObjectTab={openObjectTab} showHint={showHint}/>
+      if (family === 'kafka') return <KafkaObjectListTab connection={connection} host={host} refreshToken={sourceRefresh[connection.id] || 0} active={active} navigation={workbenchTabs} onCatalogRoot={root => setCatalogRoot(root, connection.id)}/>
+      if (family === 'redis') return <RedisObjectListTab connection={connection} host={host} refreshToken={sourceRefresh[connection.id] || 0} active={active} navigation={workbenchTabs} root={catalogRoots[connection.id] || connection.workbench?.schema || ''}/>
+      if (family === 'nacos') return <NacosObjectListTab connection={connection} host={host} root={catalogRoots[connection.id] || ''} active={active} navigation={workbenchTabs}/>
+      return null
+    }
+    if (kind === 'sql') {
+      if (!tab.target) return renderMissingTab(tab)
+      const resolved = resolveTabTarget(tab.target, connections)
+      if (resolved.status === 'missing') return renderMissingTab(tab)
+      const target = resolved.connection
+      return <SqlQueryTab tab={tab} connection={target} host={workspaceHostFor(target)} cache={cache} schema={resolveTabSchema(target, tab, cache)} schemas={tabSchemas(target, cache)} navigation={workbenchTabs} active={active} tools={sqlTools} setStatus={setStatus} requestCloseTab={id => { void requestCloseTab(id) }} onConnect={onConnect ? () => onConnect(target.id) : undefined}/>
+    }
+    const ownerId = tab.target?.connectionId || tab.ownerConnectionId
+    const owner = ownerId ? connections.find(row => row.id === ownerId) : undefined
+    if (kind === 'query') {
+      if (!owner) return renderMissingTab(tab)
+      const family = clientWorkspaceDescriptor(owner.dialect).family
+      const host = workspaceHostFor(owner)
+      if (family === 'kafka') return <KafkaCommandTab tab={tab} connection={owner} host={host} navigation={workbenchTabs} active={active} openCommandQuery={commandOpen}/>
+      if (family === 'redis') return <RedisCommandTab tab={tab} connection={owner} host={host} navigation={workbenchTabs} active={active} openCommandQuery={commandOpen}/>
+    }
+    if (kind === 'object') {
+      if (!owner || !tab.name) return owner ? null : renderMissingTab(tab)
+      const family = clientWorkspaceDescriptor(owner.dialect).family
+      const host = workspaceHostFor(owner)
+      if (family === 'sql') return <SqlObjectTab tab={tab} connection={owner} host={host} cache={cache} navigation={workbenchTabs} active={active} setStatus={setStatus}/>
+      if (family === 'kafka') return <KafkaObjectTab tab={tab} connection={owner} host={host} refreshToken={sourceRefresh[owner.id] || 0} active={active} openCommandQuery={commandOpen}/>
+      return null
+    }
+    if (kind === 'ai') {
+      if (!owner) return renderMissingTab(tab)
+      const family = clientWorkspaceDescriptor(owner.dialect).family
+      const host = workspaceHostFor(owner)
+      if (family === 'sql') return <SqlAiTab tab={tab} connection={owner} host={host} cache={cache} schema={resolveTabSchema(owner, tab, cache)} schemas={tabSchemas(owner, cache)} active={active} tools={sqlTools} createSqlTab={createSqlTab}/>
+      if (family === 'kafka') return <KafkaAiTab connection={owner} host={host} createCommandQuery={commandOpen}/>
+      if (family === 'redis') return <RedisAiTab connection={owner} host={host} createCommandQuery={commandOpen}/>
+      return null
+    }
+    if (kind === 'config' || kind === 'detail' || kind === 'history' || kind === 'listeners' || kind === 'service' || kind === 'activity') {
+      if (!owner) return renderMissingTab(tab)
+      if (clientWorkspaceDescriptor(owner.dialect).family !== 'nacos') return null
+      return <NacosPageTab tab={tab} connection={owner} host={workspaceHostFor(owner)} navigation={workbenchTabs}/>
+    }
+    return null
+  }
+  const dockHidden = !(activeTab && activeConnection.id === connection.id && connectionFamily === 'sql' && (activeTab.kind === 'sql' || activeTab.kind === 'ai'))
+  const dockSchema = activeTab?.kind === 'sql' ? resolveTabSchema(connection, activeTab, cache) : sqlController.schema
+  const dockHighlight = readHomeList(workbenchTabs.tabs, connection.id)?.name || ''
+  const menuConnection = sqlMenu ? connections.find(row => row.id === sqlMenu.connectionId) : undefined
+  const menuCanWrite = !!menuConnection && menuConnection.live && canManualWrite(menuConnection.environment)
+    && !!workspaceHostFor(menuConnection).maintenance && dialectCapabilities(menuConnection.dialect).supportsStructureMaintenance !== false
+  return <ConfirmationHost><WorkspaceStructureProvider tabId={activeTab?.id || ''}><section ref={shellRef} className={`db-shell${narrow ? ' is-connection-compact' : ''}${drawerOpen ? ' is-connection-open' : ''}`} aria-label="数据库工作台">
     <WorkbenchTooltips/>
     <div className="db-shell-body">
       {narrow && drawerOpen && <DrawerBackdrop className="db-connection-backdrop" label="关闭连接导航" close={closeDrawer}/>}
@@ -515,21 +671,21 @@ export function WorkbenchShell({
                 const list = readHomeList(workbenchTabs.tabs, item.id)
                 if (!list?.name || (list.category !== 'topics' && list.category !== 'groups')) return undefined
                 return { ref: `${list.category === 'topics' ? 'topic' : 'group'}:${encodeURIComponent(list.name)}`, title: list.name, kind: list.category === 'topics' ? 'topic' as const : 'group' as const, root: list.category }
-              })()} refreshToken={sourceRefresh[item.id] || 0} onSelect={id => {void dispatch(item,{kind:"catalog",root:id})}} onSelectObject={(root, selection) => { void dispatch(item,{kind:"catalog",root,selection}) }} /> : clientWorkspaceDescriptor(item.dialect).showsSchemaTree && expanded ? <SqlConnectionTree item={item} cache={cache} selected={selected} schema={selected?schema:""} search={activeSearch} searchHit={searchHit} treeFocus={selected?treeFocus:undefined} onPick={()=>{void onPick(item.id)}}
+              })()} refreshToken={sourceRefresh[item.id] || 0} onSelect={id => {void treeAction(item,{kind:"catalog",root:id})}} onSelectObject={(root, selection) => { void treeAction(item,{kind:"catalog",root,selection}) }} /> : clientWorkspaceDescriptor(item.dialect).showsSchemaTree && expanded ? <SqlConnectionTree item={item} cache={cache} selected={selected} schema={selected?schema:""} search={activeSearch} searchHit={searchHit} treeFocus={selected?sqlController.treeFocus:undefined} onPick={()=>{void onPick(item.id)}}
                             onFocus={next => {
-                void dispatch(item,{kind:'focus',focus:next})
+                void treeAction(item,{kind:'focus',focus:next})
               }}
               onOpen={(schemaName, tableName, kind) => {
-                void dispatch(item,{kind:'open-object',schema:schemaName,name:tableName,objectKind:kind})
+                void treeAction(item,{kind:'open-object',schema:schemaName,name:tableName,objectKind:kind})
 
               }}
               onMenu={(event, schemaName, tableName, kind) => {
-                void dispatch(item,{kind:'menu',schema:schemaName,name:tableName,objectKind:kind,event:{clientX:event.clientX,clientY:event.clientY,currentTarget:event.currentTarget}})
+                void treeAction(item,{kind:'menu',schema:schemaName,name:tableName,objectKind:kind,event:{clientX:event.clientX,clientY:event.clientY,currentTarget:event.currentTarget}})
               }}
               bridge={host}
-              onQueries={scope => { void dispatch(item,{kind:'queries',scope}) }}
-              onNewQuery={() => { void dispatch(item,{kind:'new-query'}) }}
-              onKnowledge={(id, action) => { void dispatch(item,{kind:'knowledge',id,action}) }}
+              onQueries={scope => { void treeAction(item,{kind:'queries',scope}) }}
+              onNewQuery={() => { void treeAction(item,{kind:'new-query'}) }}
+              onKnowledge={(id, action) => { void treeAction(item,{kind:'knowledge',id,action}) }}
  /> : undefined}
               selected={selected}
               picked={picked}
@@ -540,7 +696,7 @@ export function WorkbenchShell({
               search={activeSearch}
               expanded={expanded}
               overflow={connectionMenu?.id === item.id ? connectionMenu : undefined}
-              onPick={() => { ++actionSequence.current; setActions({}); void pickConnection(item.id) }}
+              onPick={() => { ++actionSequence.current; void pickConnection(item.id) }}
               onConnect={() => onConnect?.(item.id)}
               onRecovery={resume=>onRecovery?.(item.id,resume)}
               onCancelConnect={() => onCancelConnect?.(item.id)}
@@ -562,7 +718,7 @@ export function WorkbenchShell({
               }}
               catalogRoot={selected ? catalogRoot : ''}
               onActivateRoot={id => {
-                void dispatch(item,{kind:"catalog",root:id})
+                void treeAction(item,{kind:"catalog",root:id})
               }}
               onOpenOverflow={next => setConnectionMenu({id:item.id,...next})}
               onCloseOverflow={() => setConnectionMenu(current => current?.id === item.id ? undefined : current)}
@@ -586,7 +742,7 @@ export function WorkbenchShell({
           onClose={id => { void requestCloseTab(id) }}
           onCloseMany={ids => { void requestCloseTabs(ids) }}
           actions={newTaskActions} />}
-        {targetIssue && targetIssue.status !== 'missing' && <div className="db-info-note" role="status">
+        {targetIssue && targetIssue.status !== 'missing' && activeSqlTab?.kind !== 'sql' && <div className="db-info-note" role="status">
           <>页签目标「{targetIssue.connection.name}」未连接。
             <button type="button" className="db-text-button" onClick={() => onConnect?.(targetIssue.connection.id)}>连接</button>
           </>
@@ -594,37 +750,31 @@ export function WorkbenchShell({
         {foreignBinding && <div className="db-info-note" role="status">
           已绑定查询《{foreignBinding.title}》，条目属于「{foreignBinding.owner}」。保存会在当前目标连接下新建条目，原条目保持不变。
         </div>}
-        <RetainedWorkspaces scope={visibleScope} connectionId={visibleScope} knownIds={connections.map(row=>row.id)} mounted={[contextKey]} render={key=>{
-          const existing = contexts.current.get(key)
-          const target = existing ? undefined : connections.find(row => row.id === key)
-          const context = existing || (target ? buildContext(target) : undefined)
-          if (context && !existing) contexts.current.set(key, context)
-          // 目标连接确实不存在时不建容器、也不解引用；保留只读正文与关闭入口，不能变成空白。
-          if (!context) {
-            const missingTab = activeTab && ((activeTab.kind === 'sql' || activeTab.kind === 'query') ? activeSqlOwner === key || activeTab.ownerConnectionId === key : activeTab.ownerConnectionId === key) ? activeTab : undefined
-            if (missingTab && (missingTab.kind === 'sql' || missingTab.kind === 'query')) {
-              const sqlText = missingTab.sql ?? missingTab.text ?? ''
-              return <div style={{display:'flex',flexDirection:'column',gap:8,padding:16,height:'100%',minHeight:0,overflow:'auto'}}>
-                <div className="db-info-note" role="status">页签的目标连接已删除，正文已只读保留，可复制或另存后关闭此页签。</div>
-                <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-                  <button type="button" className="db-text-button" onClick={() => { void copyText(sqlText) }}>复制 SQL</button>
-                  <button type="button" className="db-text-button" onClick={() => saveSqlFile(missingTab.name || 'query', sqlText)}>另存为 .sql</button>
-                  <button type="button" className="db-text-button" onClick={() => { void requestCloseTab(missingTab.id) }}>关闭页签</button>
-                </div>
-                <pre style={{margin:0,padding:12,borderRadius:6,background:'var(--db-surface-sunken, rgba(127,127,127,0.08))',overflow:'auto',whiteSpace:'pre-wrap',wordBreak:'break-word',fontFamily:'var(--db-font-mono, ui-monospace, monospace)',fontSize:13,lineHeight:1.5}}>{sqlText}</pre>
-              </div>
-            }
-            return <div style={{display:'flex',flexDirection:'column',gap:8,padding:16}}>
-              <div className="db-info-note" role="status">页签的目标连接已删除{missingTab?.name ? `（${missingTab.name}）` : ''}，内容无法恢复，仅可关闭此页签。</div>
-              {missingTab && <div><button type="button" className="db-text-button" onClick={() => { void requestCloseTab(missingTab.id) }}>关闭页签</button></div>}
-            </div>
-          }
-          const latest=connections.find(row=>row.id===context.connection.id) || context.connection
-          return <ConnectionContent context={{...context,host:workspaceHostFor(latest),catalogRoot:catalogRoots[key] ?? preferredCatalogRoot(catalogChildren(latest),'',latest.workbench?.visibleSchemas),refreshToken:sourceRefresh[key] || 0,connection:latest}} action={actions[key]} register={registerController} acknowledge={acknowledge}/>
-        }}>{null}</RetainedWorkspaces>
-
+        <div ref={rowRef} className="db-shell-row">
+          <TabHost tabs={workbenchTabs.tabs} active={workbenchTabs.active} navigation={workbenchTabs} revision={tabHostRevision} renderTab={renderTab}/>
+          {activeConnection && <WorkspaceDetailDock connection={connection} cache={cache} schema={dockSchema} treeFocus={sqlController.treeFocus}
+            objects={sqlCatalogs.objects as unknown as Record<string, unknown>[]} highlight={dockHighlight} containerWidth={rowWidth} hidden={dockHidden}/>}
+        </div>
+        <footer className="db-shell-status" role="status">
+          <span className="db-status-dot" data-live={activeConnection.live ? 'true' : 'false'} style={{ width: 6, height: 6, borderRadius: '50%', background: activeConnection.live ? 'var(--db-ok, #2f9e44)' : 'var(--db-muted, #999)' }}/>
+          <span>{activeConnection.name}</span>
+          <span>{activeConnection.live ? '已连接' : '未连接'}</span>
+          <ActiveTabStatus navigation={workbenchTabs} activeTab={activeTab} connections={connections}/>
+        </footer>
       </div>
     </div>
+    {sqlMenu && menuConnection && <TreeMenu anchor={sqlMenu} label={`${sqlMenu.name} 操作`} close={() => setSqlMenu(undefined)}>
+      <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); createSqlTab(menuConnection.id, { schema: sqlMenu.schema, sql: composeTableSelect(menuConnection.dialect, sqlMenu.schema, sqlMenu.name, {}) }) }}><Table2 size={14} />查询数据</button>
+      <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); openObjectTab(menuConnection.id, sqlMenu.schema, sqlMenu.name, sqlMenu.objectKind, 'columns') }}><TableProperties size={14} />查看结构</button>
+      <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); void copyText(sqlMenu.name); showHint('已复制名称') }}><Copy size={14} />复制名称</button>
+      {menuCanWrite && <><TreeMenuSeparator />
+        <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); sqlTools.openStructure(menuConnection.id, sqlMenu.schema, sqlMenu.name) }}><Pencil size={14} />编辑表</button>
+        {sqlMenu.objectKind === 'table' && <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); sqlTools.openStructure(menuConnection.id, sqlMenu.schema, sqlMenu.name, 'truncate') }}><Eraser size={14} />清空表</button>}
+        <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); sqlTools.openStructure(menuConnection.id, sqlMenu.schema, sqlMenu.name, 'drop') }}><Trash2 size={14} />删除{sqlMenu.objectKind === 'view' ? '视图' : '表'}</button></>}
+      <TreeMenuSeparator />
+      <button type="button" role="menuitem" onClick={() => { setSqlMenu(undefined); refreshConnection(menuConnection) }}><RefreshCw size={14} />刷新</button>
+    </TreeMenu>}
+    {hint && <NoticeToast text={hint.text} tone={hint.tone} onClose={() => setHint(undefined)}/>}
     {filterConnection && <VisibleCatalogDialog
       open
       items={filterItems}
@@ -660,6 +810,6 @@ export function WorkbenchShell({
     </>}>
       <p>《{discardAsk.name}》有未保存的修改，确定放弃并关闭？</p>
     </DialogFrame>}
-  </section></ConfirmationHost>
+  </section></WorkspaceStructureProvider></ConfirmationHost>
 }
 

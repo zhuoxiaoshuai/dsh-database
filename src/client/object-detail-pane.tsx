@@ -1,23 +1,20 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Columns3, Sparkles, Table2 } from 'lucide-react'
-import { DrawerBackdrop, DrawerClose } from './workspace/parts/layout/drawer-chrome.tsx'
+import { ChevronLeft, ChevronRight, Sparkles, Table2 } from 'lucide-react'
+import { DrawerBackdrop } from './workspace/parts/layout/drawer-chrome.tsx'
 import { EmptyState } from './workspace/parts/feedback/empty-state.tsx'
 import { useDrawerFocus } from './workspace/parts/overlay/use-drawer-focus.ts'
 import { useDragResize } from './workspace/parts/hooks/use-drag-resize.ts'
-import { formatBytesText, formatCount } from './table-structure.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
 
-// 右栏三段：设计稿 §20 右栏图标轨（40px）展开后的页签入口。
-// 对象页（ObjectHome）与工作区级 dock 共用这一份定义，避免两处文案/图标各写一遍。
-export type DetailTab = 'object' | 'field' | 'ai'
+// 右栏顶层入口只保留「表结构 / AI」；图标轨常驻最右 40px。
+export type DetailTab = 'structure' | 'ai'
 
 export const DETAIL_TABS: readonly { id: DetailTab; label: string; icon: typeof Table2 }[] = [
-  { id: 'object', label: '对象', icon: Table2 },
-  { id: 'field', label: '字段', icon: Columns3 },
+  { id: 'structure', label: '表结构', icon: Table2 },
   { id: 'ai', label: 'AI', icon: Sparkles },
 ]
 
-// 设计值：展开 264（可拖 200–520）/ 收起图标轨 40 / 容器 <760 抽屉 280。
+// 设计值：对象页展开 264（可拖 200–520）/ 工作区表结构面板默认 470 / 图标轨 40 / 抽屉 280。
 const DETAIL_WIDTH = 264
 const DETAIL_RAIL_WIDTH = 40
 const DETAIL_DRAWER_WIDTH = 280
@@ -48,9 +45,13 @@ export function formatDate(value: unknown): string {
  * defaultCollapsed=false（对象页）时跟随 ≤1024 断点默认收窄；=true（工作区 dock）本身就默认收起，
  * 不再让断点回写，避免用户手动展开后被窗口尺寸变化重置。
  */
-export function useObjectDetailState({ defaultCollapsed, containerWidth }: { defaultCollapsed: boolean; containerWidth: number }) {
-  const [width, setWidth] = useState(DETAIL_WIDTH)
-  const [tab, setTab] = useState<DetailTab>('field')
+export function useObjectDetailState({ defaultCollapsed, containerWidth, defaultWidth = DETAIL_WIDTH }: {
+  defaultCollapsed: boolean
+  containerWidth: number
+  defaultWidth?: number
+}) {
+  const [width, setWidth] = useState(defaultWidth)
+  const [tab, setTab] = useState<DetailTab>('structure')
   const [collapsed, setCollapsed] = useState(defaultCollapsed)
   const [open, setOpen] = useState(false)
   const detailRef = useRef<HTMLDivElement>(null)
@@ -70,14 +71,28 @@ export function useObjectDetailState({ defaultCollapsed, containerWidth }: { def
   widthRef.current = width
   const dragRef = useRef<{ start: React.PointerEvent; width: number } | null>(null)
   const startResize = useDragResize((start, next) => {
+    // 图标轨常驻，给编辑器至少留出与窄栏相称的可用宽度。
     const max = Math.min(DETAIL_RESIZE_MAX, Math.max(280, (containerWidth || 800) * 0.55))
     if (dragRef.current?.start !== start) dragRef.current = { start, width: widthRef.current }
     const origin = dragRef.current.width
     setWidth(Math.round(Math.min(max, Math.max(DETAIL_RESIZE_MIN, origin + (start.clientX - next.clientX)))))
   })
+  const reveal = (next: DetailTab) => {
+    setTab(next)
+    if (compact) setOpen(true)
+    else setCollapsed(false)
+  }
+  const hidePanel = () => {
+    if (compact) setOpen(false)
+    else setCollapsed(true)
+  }
   return {
     width, tab, collapsed, open, compact, detailRef, triggerRef, startResize,
-    setTab, setCollapsed, setOpen,
+    setTab, setCollapsed, setOpen, reveal, hidePanel,
+    togglePanel() {
+      if (compact) setOpen(value => !value)
+      else setCollapsed(value => !value)
+    },
     pick(next: DetailTab) {
       setTab(next)
       if (compact) setOpen(true)
@@ -93,82 +108,47 @@ export function ObjectDetailResizer({ onPointerDown }: { onPointerDown(event: Re
   return <div className="db-object-home-resizer" role="separator" aria-orientation="vertical" aria-label="拖拽调整详情区宽度" onPointerDown={onPointerDown} />
 }
 
-function DetailRail({ state, label, onExpand }: { state: ObjectDetailState; label: string; onExpand(): void }) {
+function DetailRail({ state, label, expanded }: { state: ObjectDetailState; label: string; expanded: boolean }) {
+  const Arrow = expanded ? ChevronRight : ChevronLeft
   return <div className="db-detail-rail" role="toolbar" aria-label={label}>
-    <button ref={state.triggerRef} type="button" className="db-detail-rail-btn" aria-label="展开右栏" title="展开右栏" onClick={onExpand}><ChevronLeft size={14}/></button>
+    <button ref={state.triggerRef} type="button" className="db-detail-rail-btn" aria-label={expanded ? '收起右栏' : '展开右栏'} title={expanded ? '收起右栏' : '展开右栏'} aria-expanded={expanded} onClick={() => state.togglePanel()}><Arrow size={14}/></button>
     <span className="db-detail-rail-sep" aria-hidden="true"/>
-    {DETAIL_TABS.map(item => <button key={item.id} type="button" className={`db-detail-rail-btn${state.tab === item.id ? ' is-active' : ''}`} aria-label={item.label} title={item.label} aria-pressed={state.tab === item.id}
+    {DETAIL_TABS.map(item => <button key={item.id} type="button" className={`db-detail-rail-btn${state.tab === item.id && expanded ? ' is-active' : ''}`} aria-label={item.label} title={item.label} aria-pressed={state.tab === item.id}
       onClick={() => state.pick(item.id)}><item.icon size={14}/></button>)}
   </div>
 }
 
 /**
- * 右栏外壳：40 图标轨 / 264 面板 / 280 抽屉三种形态只在这里定义，
- * 宿主只提供各段内容（renderTab），不复制结构。
+ * 右栏外壳：40 图标轨常驻最右；展开时左侧拼接面板（对象页 264 / 工作区面板默认 470），
+ * 容器 <760 时面板退化为贴右抽屉并保留图标轨入口。宿主只提供各段内容（renderTab）。
  */
-export function ObjectDetailSurface({ state, label, railInCompact = false, renderTab }: {
+export function ObjectDetailSurface({ state, label, topTabs = false, renderTab }: {
   state: ObjectDetailState
   label: string
-  /** 容器 <760 时是否保留 40 轨作为抽屉入口（工作区 dock 需要，对象页由工具栏「详情」按钮承担）。 */
-  railInCompact?: boolean
+  /** 窄面板（对象页）额外保留顶层「表结构 / AI」页签；宽面板由常驻图标轨承担切换。 */
+  topTabs?: boolean
   renderTab(tab: DetailTab): ReactNode
 }) {
   const ref = state.detailRef
-  if (state.compact) {
-    return <>
-      {state.open && <DrawerBackdrop label={`关闭${label}`} close={() => state.setOpen(false)}/>}
-      {railInCompact && !state.open && <div className="db-object-home-detail is-rail" style={{ width: DETAIL_RAIL_WIDTH, flexShrink: 0 }}><DetailRail state={state} label={`${label}图标轨`} onExpand={() => state.setOpen(true)}/></div>}
-      {/* 关闭时宽度归零：absolute 已脱离 flex，宽度为 0 才能保证不占任何布局/测量宽。 */}
-      <div ref={ref} tabIndex={-1} className={`db-object-home-detail${state.open ? ' is-open' : ''}`} aria-hidden={!state.open} style={{ width: state.open ? DETAIL_DRAWER_WIDTH : 0, flexShrink: 0 }}>
-        {/* 压缩档保留页签条（设计 narrow-v2 L580-586 右栏三段入口）：抽屉内不给入口时，
-            对象页（railInCompact=false）的「对象/字段/AI」后两段在 <760 完全不可达。 */}
-        {state.open && <>
-          <div className="db-detail-tabs" role="tablist" aria-label={label}>
-            {DETAIL_TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={state.tab === item.id} className={`db-detail-tab${state.tab === item.id ? ' is-active' : ''}`} onClick={() => state.setTab(item.id)}>{item.label}</button>)}
-            <DrawerClose label={`关闭${label}`} close={() => state.setOpen(false)} className="db-detail-tab-collapse"/>
-          </div>
-          <div className="db-detail-body">{renderTab(state.tab)}</div>
-        </>}
-      </div>
-    </>
-  }
-  if (state.collapsed) {
-    return <div ref={ref} tabIndex={-1} className="db-object-home-detail is-rail" style={{ width: DETAIL_RAIL_WIDTH, flexShrink: 0 }}>
-      <DetailRail state={state} label={`${label}图标轨`} onExpand={() => state.setCollapsed(false)}/>
+  const panelVisible = state.compact ? state.open : !state.collapsed
+  const panelWidth = state.compact ? DETAIL_DRAWER_WIDTH : state.width
+  const totalWidth = panelVisible ? panelWidth + DETAIL_RAIL_WIDTH : DETAIL_RAIL_WIDTH
+  const classes = `db-object-home-detail${state.compact ? ' is-compact' : ''}${panelVisible ? ' is-open' : ' is-rail'}`
+  return <>
+    {state.compact && state.open && <DrawerBackdrop label={`关闭${label}`} close={() => state.setOpen(false)}/>}
+    <div ref={ref} tabIndex={-1} className={classes} style={{ width: totalWidth, flexShrink: 0 }}>
+      {panelVisible && <div className="db-detail-panel" style={{ width: panelWidth }}>
+        {topTabs && <div className="db-detail-tabs" role="tablist" aria-label={label}>
+          {DETAIL_TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={state.tab === item.id} className={`db-detail-tab${state.tab === item.id ? ' is-active' : ''}`} onClick={() => state.setTab(item.id)}>{item.label}</button>)}
+        </div>}
+        <div className="db-detail-body">{renderTab(state.tab)}</div>
+      </div>}
+      <DetailRail state={state} label={`${label}图标轨`} expanded={panelVisible}/>
     </div>
-  }
-  return <div ref={ref} tabIndex={-1} className="db-object-home-detail" style={{ width: state.width, flexShrink: 0 }}>
-    <div className="db-detail-tabs" role="tablist" aria-label={label}>
-      {DETAIL_TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={state.tab === item.id} className={`db-detail-tab${state.tab === item.id ? ' is-active' : ''}`} onClick={() => state.setTab(item.id)}>{item.label}</button>)}
-      <button type="button" className="db-detail-rail-btn db-detail-tab-collapse" aria-label="收起右栏" title="收起右栏" onClick={() => state.setCollapsed(true)}><ChevronRight size={14}/></button>
-    </div>
-    <div className="db-detail-body">{renderTab(state.tab)}</div>
-  </div>
+  </>
 }
 
 /** 右栏「AI」段：全量执行记录在中栏「AI 查询」工作台，这里不重复承载。 */
 export function DetailAiHint(): React.ReactElement {
   return <EmptyState>AI 执行记录在 AI 查询工作台查看。</EmptyState>
-}
-
-/** 右栏「对象」段：选中对象的 7 项元信息；无选中时给一句引导。 */
-export function ObjectFacts({ selected, stats, folder, empty }: {
-  selected?: Record<string, unknown>
-  stats?: DetailStatsState
-  folder: 'table' | 'view'
-  empty?: string
-}): React.ReactElement {
-  // 注释可能很长：整行块 + title 全文，由样式做多行截断，避免单行把 250px 窄栏撑破。
-  const comment = String(selected?.comment || '')
-  return <div className="db-detail-object">
-    {selected ? <dl>
-      <div><dt>名称</dt><dd>{String(selected.name)}</dd></div>
-      <div><dt>类型</dt><dd>{folder === 'view' ? '视图' : '表'}</dd></div>
-      <div><dt>引擎</dt><dd>{statText(stats, selected.engine ?? selected.tablespace, String)}</dd></div>
-      <div><dt>行数</dt><dd>{statText(stats, selected.estimatedRows, value => formatCount(value)?.value ?? String(value))}</dd></div>
-      <div><dt>数据大小</dt><dd>{statText(stats, selected.dataBytes, formatBytesText)}</dd></div>
-      <div><dt>修改日期</dt><dd>{statText(stats, selected.updatedAt ?? selected.createdAt, formatDate)}</dd></div>
-      <div className="is-block"><dt>注释</dt><dd title={comment || undefined}>{comment || '—'}</dd></div>
-    </dl> : <EmptyState>{empty || '在左侧选择一张表查看对象信息。'}</EmptyState>}
-  </div>
 }

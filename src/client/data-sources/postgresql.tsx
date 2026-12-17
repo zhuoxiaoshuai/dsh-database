@@ -1,6 +1,5 @@
 import { postgresqlSource } from '../../shared/data-sources/postgresql.ts'
 import { postgresqlConnectionForm } from '../workspace/connection/connection-form-postgresql.tsx'
-import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'
 import type { ClientSourceModule } from './types.ts'
 import { sqlHistory } from './sql-history.tsx'
 
@@ -16,5 +15,4 @@ const logo = { viewBox: '25.5 14.5 77 99', artwork: (
 
 export const postgresqlModule: ClientSourceModule = {
   id: 'postgresql', descriptor: postgresqlSource, connection: postgresqlConnectionForm, history: sqlHistory('postgresql'), logo,
-  workspace: { mode: 'standard', useBindings: useSqlWorkspaceBindings },
 }

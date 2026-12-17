@@ -2,7 +2,14 @@ import {useEffect,useRef} from 'react'
 import {resolveWorkbenchTheme,subscribeWorkbenchTheme} from '../theme/workbench-theme.ts'
 import {hostAliasedVariables} from '../theme/theme-tokens.ts'
 import {workbenchBoundary} from './overlay-events.ts'
-const installed=new WeakMap<Element,{count:number;dispose():void}>()
+const installed=new WeakMap<Element,{count:number;dispose():void;dismiss(element?:Element|null):void}>()
+/** 收起指定元素（或其所在子树）的悬停提示；用于展开下拉等需要立即隐藏完整文本提示的场景。 */
+export function dismissWorkbenchTooltip(element?:Element|null){
+  if(!element)return
+  const owner=element.closest('.db-workbench')
+  if(!owner)return
+  installed.get(owner)?.dismiss(element)
+}
 /** One delegated tooltip host per workbench, including controls supplied by source modules. */
 export function WorkbenchTooltips(){
   const marker=useRef<HTMLSpanElement>(null)
@@ -49,13 +56,24 @@ export function WorkbenchTooltips(){
         target.setAttribute('aria-describedby',[description,tip.id].filter(Boolean).join(' '));document.body.append(tip);render()
       },delay)
     }
-    const enter=(event:Event)=>{const el=(event.target as Element)?.closest<HTMLElement>('[title],[data-db-tooltip]');if(el&&workbenchBoundary(el)===owner)show(el,event.type==='focusin'?0:300)}
+    const dismiss=(element?:Element|null)=>{
+      if(!target)return
+      if(element&&element!==target&&!target.contains(element)&&!element.contains(target))return
+      hide()
+    }
+    const enter=(event:Event)=>{
+      const el=(event.target as Element)?.closest<HTMLElement>('[title],[data-db-tooltip]')
+      if(!el||workbenchBoundary(el)!==owner)return
+      const raw=el.getAttribute('data-db-tooltip-delay')
+      const configured=raw!==null&&raw.trim()!==''?Number(raw):NaN
+      show(el,event.type==='focusin'?0:Number.isFinite(configured)?Math.max(0,configured):300)
+    }
     const leave=(event:Event)=>{if(target&&!target.contains((event as FocusEvent).relatedTarget as Node))hide()}
     const key=(event:KeyboardEvent)=>{if(event.key==='Escape')hide()}
     document.addEventListener('pointerover',enter);document.addEventListener('pointerout',leave);document.addEventListener('focusin',enter);document.addEventListener('focusout',leave)
     window.addEventListener('keydown',key);window.addEventListener('scroll',hide,true);window.addEventListener('resize',hide)
     const stop=subscribeWorkbenchTheme(render)
-    const entry={count:1,dispose:()=>{hide();stop();document.removeEventListener('pointerover',enter);document.removeEventListener('pointerout',leave);document.removeEventListener('focusin',enter);document.removeEventListener('focusout',leave);window.removeEventListener('keydown',key);window.removeEventListener('scroll',hide,true);window.removeEventListener('resize',hide)}}
+    const entry={count:1,dispose:()=>{hide();stop();document.removeEventListener('pointerover',enter);document.removeEventListener('pointerout',leave);document.removeEventListener('focusin',enter);document.removeEventListener('focusout',leave);window.removeEventListener('keydown',key);window.removeEventListener('scroll',hide,true);window.removeEventListener('resize',hide)},dismiss}
     installed.set(owner,entry)
     return()=>{if(--entry.count===0){entry.dispose();installed.delete(owner)}}
   },[])

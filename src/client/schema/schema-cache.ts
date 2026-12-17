@@ -53,6 +53,7 @@ export class SchemaCache {
   #tables = new Map<string, LoadState<CachedTable[]>>()
   #columns = new Map<string, LoadState<CatalogResult>>()
   #details = new Map<string, LoadState<CachedDetail>>()
+  #definitions = new Map<string, LoadState<CatalogResult>>()
   #statsModel: SchemaStats
   #listeners = new Set<() => void>()
   #catalog: NonNullable<WorkspaceBridge['catalog']>
@@ -139,7 +140,7 @@ export class SchemaCache {
     }
     this.#markGeneration(gen)
     this.#currentGeneration.set(connection.id, gen)
-    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns] as const) {
+    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns, this.#definitions] as const) {
       for (const key of [...map.keys()]) {
         if (key.startsWith(prefix) && key !== gen && !key.startsWith(gen + '\0')) map.delete(key)
       }
@@ -171,6 +172,9 @@ export class SchemaCache {
   }
   detailStatus(connection: Connection, schema: string, table: string): LoadState<CachedDetail> | undefined {
     return this.#details.get(this.#detailKey(connection, schema, table))
+  }
+  definitionSnapshot(connection: Connection, schema: string, table: string): CatalogResult | undefined {
+    return this.#definitions.get(this.#detailKey(connection, schema, table))?.value
   }
   columnsSnapshot(connection: Connection, schema: string, table: string): CatalogResult | undefined {
     const detail = this.detailSnapshot(connection, schema, table)
@@ -320,7 +324,7 @@ export class SchemaCache {
   }
   #retireGeneration(key: string): void {
     this.#retired.add(key)
-    for (const map of [this.#schemas,this.#summaries,this.#tables,this.#details,this.#columns]) for (const [entryKey,entry] of map) if(entryKey===key||entryKey.startsWith(key+'\0')) entry.task?.controller.abort()
+    for (const map of [this.#schemas,this.#summaries,this.#tables,this.#details,this.#columns,this.#definitions]) for (const [entryKey,entry] of map) if(entryKey===key||entryKey.startsWith(key+'\0')) entry.task?.controller.abort()
     this.#jobs = this.#jobs.filter(job => this.#generationKey(job.connection) !== key)
     for (const job of this.#running) if (this.#generationKey(job.connection) === key) job.controller.abort()
     for (const controller of this.#requests.get(key) || []) controller.abort()
@@ -502,6 +506,13 @@ export class SchemaCache {
       return {...detail,primaryKeys}
     },value=>!value.detailScope||value.detailScope==='full'||value.detailScope===options.detailScope)
   }
+  /** 建表语句单独缓存，不能复用 #details 键：definition 只是单类详情，会覆盖整表结构快照。 */
+  async loadTableDefinition(connection: Connection, schema: string, table: string, options: LoadOptions = {}): Promise<CatalogResult> {
+    this.#prune(connection)
+    const key = this.#detailKey(connection, schema, table)
+    return this.#load(this.#definitions, key, options, '无法读取建表语句',
+      signal => this.#fetchCatalog(connection, { kind: 'table', schema, table, detailScope: 'definition', refresh: options.refresh, background: options.background }, signal))
+  }
   async loadIndexes(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CachedDetail>{
     this.#prune(connection);const key=this.#detailKey(connection,schema,table)
     return this.#load<CachedDetail>(this.#details,key,options,'无法读取索引',async signal=>{
@@ -542,6 +553,7 @@ export class SchemaCache {
     this.#carryMap(this.#tables, from, to)
     this.#carryMap(this.#details, from, to)
     this.#carryMap(this.#columns, from, to)
+    this.#carryMap(this.#definitions, from, to)
     this.#statsModel.carryGeneration(from)
   }
   #carryMap<T>(map: Map<string, LoadState<T>>, from: string, to: string): void {
@@ -558,7 +570,7 @@ export class SchemaCache {
     const key = this.#generationKey(connection)
     this.#retireGeneration(key)
     const prefix = key + '\0'
-    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns] as const) {
+    for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns, this.#definitions] as const) {
       for (const key of [...map.keys()]) if (key.startsWith(prefix) || key === this.#generationKey(connection)) this.#revoke(map as Map<string,LoadState<unknown>>,key)
     }
     this.#statsModel.invalidateGeneration(key)
@@ -568,6 +580,7 @@ export class SchemaCache {
     const key = this.#detailKey(connection,schema,table)
     this.#revoke(this.#details,key)
     this.#revoke(this.#columns,key)
+    this.#revoke(this.#definitions,key)
     this.#statsModel.invalidateTable(connection,schema,table)
     this.#emit()
   }

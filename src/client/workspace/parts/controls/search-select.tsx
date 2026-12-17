@@ -2,8 +2,10 @@ import {useFloatingSurface} from '../overlay/floating-surface.tsx'
 import {listboxKeyDown} from './listbox.ts'
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
 import { overlayMenuClass } from '../overlay-menu.ts'
 import { useWorkbenchTheme } from '../theme/use-workbench-theme.ts'
+import { dismissWorkbenchTooltip } from '../overlay/tooltip.tsx'
 
 export type SearchSelectFieldProps = Pick<React.InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-describedby' | 'aria-invalid'>
 
@@ -37,6 +39,8 @@ export function SearchSelect({
   keysHint,
   openOnHover = false,
   selectedKey,
+  onClear,
+  clearLabel = '清除选择',
 }: {
   value: string
   options: readonly SearchOption[]
@@ -45,6 +49,9 @@ export function SearchSelect({
   ariaLabel: string
   className?: string
   emptyLabel?: string
+  /** 提供后选中值非空时在框内显示清除按钮（如 SQL 命令条的表结构选择器）。 */
+  onClear?(): void
+  clearLabel?: string
   loading?: boolean
   onOpen?(): void
   allowCustom?: boolean
@@ -95,6 +102,11 @@ export function SearchSelect({
   const close = (restore = false) => { setOpen(false); setQuery(value); if (restore) restoreFocus() }
   const openList = () => {
     const wasOpen = open
+    // 打开下拉立即收起整段文本提示：输入框 title 随 open 移除，但提示宿主需主动 hide 才不残留。
+    if (input.current) {
+      dismissWorkbenchTooltip(input.current)
+      input.current.removeAttribute('title')
+    }
     setOpen(true)
     if (!wasOpen) onOpen?.()
     if (!wasOpen && query === value && !allowCustom) { setQuery(''); onSearch?.('') }
@@ -131,7 +143,7 @@ export function SearchSelect({
     </div>,
     document.body,
   ) : null
-  return <div className={`db-menu-owner db-search-select ${className}`.trim()} ref={box}
+  return <div className={`db-menu-owner db-search-select ${onClear && value ? 'has-clear' : ''} ${className}`.trim()} ref={box}
     onMouseEnter={openOnHover ? () => {
       if (open || hoverTimer.current) return
       // 停留 260ms 才摊开：鼠标横向扫过工具条时不会连环弹层。
@@ -149,7 +161,8 @@ export function SearchSelect({
       aria-label={ariaLabel}
       aria-expanded={open}
       placeholder={placeholder}
-      title={open ? undefined : (value || placeholder)}
+      title={open || !value ? undefined : value}
+      data-db-tooltip-delay="0"
       value={open ? query : value}
       onKeyDown={event=>{
         if (allowCustom && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); pick(query); return }
@@ -174,6 +187,13 @@ export function SearchSelect({
       // Esc 关闭后焦点仍在输入框，再点一次必须能重新展开。
       onClick={() => { if (!open) openList() }}
     />
+    {onClear && value && <button
+      type="button"
+      className="db-search-select-clear"
+      aria-label={clearLabel}
+      onMouseDown={event => { event.preventDefault(); event.stopPropagation() }}
+      onClick={event => { event.stopPropagation(); onClear(); setOpen(false); setQuery(''); restoreFocus() }}
+    ><X size={11} strokeWidth={2} aria-hidden="true"/></button>}
     {trailingIcon}
     {list}
   </div>

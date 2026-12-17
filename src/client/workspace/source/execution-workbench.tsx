@@ -12,9 +12,10 @@ const NARROW_LAYOUT_QUERY = '(max-width: 1024px)'
 
 /** The editor and result renderer belong to the source; split, resize and collapse belong here. */
 export function ExecutionWorkbench({ className = '', toolbar, editor, result, resultHint, resultOpen: controlledResultOpen,
-  onResultOpenChange, resultKey, editorOpen: controlledEditorOpen, onEditorOpenChange, editorRatio: controlledRatio, onRatioChange,
+  onResultOpenChange, resultKey, editorOpen: controlledEditorOpen, onEditorOpenChange, editorRatio: controlledRatio, onRatioChange, rootRef,
 }: {
   className?: string
+  rootRef?: React.Ref<HTMLDivElement>
   toolbar?: React.ReactNode
   editor: React.ReactNode | ((visible: boolean) => React.ReactNode)
   result: React.ReactNode
@@ -93,7 +94,7 @@ export function ExecutionWorkbench({ className = '', toolbar, editor, result, re
   // 收起结果收敛到结果头右侧（GA-06），分隔条不再提供同名按钮，避免两个入口。
   const dockSplit = useMemo(() => ({ beginSteal, stealEditor, collapseResult }), [beginSteal, stealEditor, collapseResult])
   return <DockSplitContext.Provider value={dockSplit}>
-    <div className={`${className}${resultOpen ? ' is-result-open' : ' is-result-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}${compact ? ` is-compact-view showing-${compactView}` : ''}`}>
+    <div ref={rootRef} className={`${className}${resultOpen ? ' is-result-open' : ' is-result-collapsed'}${editorOpen ? '' : ' is-editor-collapsed'}${compact ? ` is-compact-view showing-${compactView}` : ''}`}>
       {compact && <div className="db-execution-view-switch" role="tablist" aria-label="编辑与结果"><button type="button" role="tab" aria-selected={compactView==='editor'} onClick={()=>{setEditorOpen(true);setCompactView('editor')}}>编辑</button><button type="button" role="tab" aria-selected={compactView==='result'} onClick={()=>{setResultOpen(true);setCompactView('result')}}>结果</button></div>}
       {editorOpen && toolbar}
       <div className="db-sql-split" ref={splitRef} style={{ gridTemplateRows: compact ? (compactView === 'editor' ? `${EDITOR_HEIGHT_NARROW}px` : 'minmax(0,1fr)') : splitGridRows(editorOpen, resultOpen, ratio, splitHeight) }}>
