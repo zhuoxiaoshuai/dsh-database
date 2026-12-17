@@ -8,7 +8,6 @@ import { DbTable } from '../workspace/parts/layout/db-table.tsx'
 import { KafkaGroupDetail, kafkaPartitionLagKey } from './group-detail.tsx'
 import { kafkaLagState, kafkaLowerBound } from './group-summary.ts'
 import { useKafkaInspection } from './use-kafka-inspection.ts'
-import { KafkaTopicGroupDrilldown } from './topic-group-drilldown.tsx'
 import { KafkaTableToolbar } from './table-toolbar.tsx'
 
 type Context = { bridge: WorkspaceBridge; connection: Connection; refreshToken?: number }
@@ -36,12 +35,6 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
   // 与分区页签同口径：默认不勾选，先给全量组，需要聚焦时再按积压/消费方收窄（勾了才是白名单）
   const [onlyLag, setOnlyLag] = useState(false)
   const [onlyConsumed, setOnlyConsumed] = useState(false)
-  const [drilldown, setDrilldown] = useState<{ groupId: string }>()
-  // 收起中的行：仍挂着播收起动画，动画播完才切换/卸载，形成「一级展开、一级被合上」的渐进过渡
-  const [closing, setClosing] = useState('')
-  const shownGroup = useRef('')
-  const pendingGroup = useRef<string>()
-  const swapTimer = useRef<ReturnType<typeof setTimeout>>()
   const request = useRef<AbortController>()
   const loadedKey = useRef('')
   const lagKey = useRef('')
@@ -67,8 +60,7 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
     void load(undefined, refreshToken > 0 || lagVersion > 0).then(done => { if (!done && loadedKey.current === key) loadedKey.current = '' })
     return () => request.current?.abort()
   }, [active, connection.id, connection.generation, topic, refreshToken, lagVersion])
-  useEffect(() => { setDrilldown(undefined); setClosing(''); setConsumerFilter(''); setOnlyLag(false); setOnlyConsumed(false); setLag({}) }, [topic, connection.id, connection.generation])
-  useEffect(() => () => { if (swapTimer.current) clearTimeout(swapTimer.current) }, [])
+  useEffect(() => { setConsumerFilter(''); setOnlyLag(false); setOnlyConsumed(false); setLag({}) }, [topic, connection.id, connection.generation])
   const last = pages.at(-1)
   const groups = [...new Map(pages.flatMap(page => page.associations || []).map(item => [item.groupId, item])).values()]
   const groupsKey = groups.map(item => item.groupId).join('\0')
@@ -164,27 +156,7 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
       if (known > maxLag || (known === maxLag && item.groupId < maxGroup)) { maxLag = known; maxGroup = item.groupId }
     } catch { /* 非法数字不参与最大组比较 */ }
   }
-  // 同一时刻只允许一个一级行展开：点另一行时先让旧行播完收起，再展开新行（切换不再「瞬间换屏」）。
-  shownGroup.current = drilldown?.groupId || ''
-  const collapseDelay = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 140)
-  const openGroup = (groupId: string) => {
-    const shown = shownGroup.current
-    if (swapTimer.current) { clearTimeout(swapTimer.current); swapTimer.current = undefined }
-    // 没有展开行：直接展开，进入动画由二级卡片自身播放
-    if (!shown) { setDrilldown({ groupId }); setClosing(''); return }
-    // 目标为空 = 再次点击同一行收起；两种情况都先播旧行的收起动画
-    pendingGroup.current = shown === groupId ? undefined : groupId
-    setClosing(shown)
-    swapTimer.current = setTimeout(() => {
-      swapTimer.current = undefined
-      const next = pendingGroup.current
-      setDrilldown(next ? { groupId: next } : undefined)
-      setClosing('')
-    }, collapseDelay())
-  }
-  useEffect(() => {
-    if (drilldown && !groups.some(item => item.groupId === drilldown.groupId)) setDrilldown(undefined)
-  }, [groupsKey, drilldown?.groupId])
+  const openGroup = (groupId: string) => { onNavigate(groupId, topic) }
   return <div className="db-kafka-panel">
     {/* 刷新状态只在按钮上表达，不再插入「正在刷新…」文本行，避免切页签时内容被顶动 */}
     <ResourceReadState error={error} hasContent={pages.length > 0}/>
@@ -207,15 +179,8 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
         </div>
       </KafkaTableToolbar>
       <div className="db-kafka-table-scroll">
-      {!emptyComplete && <DbTable rows={visibleGroups} activeKey={drilldown?.groupId} rowKey={item => item.groupId} fixed
-        expandedKey={drilldown?.groupId}
-        renderExpanded={item => drilldown?.groupId === item.groupId
-          ? <div className={`db-kafka-drilldown-slot${closing === item.groupId ? ' is-closing' : ''}`}>
-            <KafkaTopicGroupDrilldown bridge={bridge} connection={connection} topic={topic} groupId={item.groupId}
-              refreshToken={refreshToken} active={active}/>
-          </div>
-          : null}
-        onRowDoubleClick={item => onNavigate(item.groupId, topic)}
+      {!emptyComplete && <DbTable rows={visibleGroups} rowKey={item => item.groupId} fixed
+        onRowClick={item => openGroup(item.groupId)}
         empty={busy ? '正在查找…' : complete ? (query || onlyLag || onlyConsumed ? '没有符合筛选条件的消费组。' : '未发现关联组。') : '尚未找到关联组，结果不完整。'}
         columns={[
           { key: 'groupId', title: '消费组', width: '34%', render: item => {
@@ -223,7 +188,7 @@ export function KafkaTopicGroups({ bridge, connection, topic, onNavigate, onLagS
             const value = lag[item.groupId]
             const sub = [hosts.length ? hosts.join(', ') : '无当前消费 IP', value ? `有积压 ${value.abnormalPartitions}/${value.partitionCount}` : ''].filter(Boolean).join(' · ')
             return <div className="db-kfk-cell-stack">
-              <button className="db-text-button" title="单击展开消费方 IP，双击打开完整消费组" aria-label={`查看消费组 ${item.groupId} 的消费明细`} onClick={() => openGroup(item.groupId)}>{item.groupId}</button>
+              <button className="db-text-button" title="打开消费组与 Topic 关系页" aria-label={`查看消费组 ${item.groupId} 的消费明细`} onClick={event => { event.stopPropagation(); openGroup(item.groupId) }}>{item.groupId}</button>
               <span className="db-kfk-cell-sub">{sub}</span>
             </div>
           } },

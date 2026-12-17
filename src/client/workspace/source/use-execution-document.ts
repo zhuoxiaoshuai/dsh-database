@@ -1,6 +1,6 @@
 import { createLatestSaveScheduler } from './latest-save.ts'
 import { useNavigationGuard } from '../parts/navigation-guard.ts'
-import { useTabUsage } from '../tab-host.tsx'
+import { useTabUsage, useTabVisible } from '../tab-host.tsx'
 import { useEffect, useReducer, useRef } from 'react'
 import type { Connection, WorkspaceBridge } from '../../../shared/workbench.ts'
 import { emptyExecutionDocument, sameStringMap, type ExecutionDocument } from '../../../shared/execution-document.ts'
@@ -60,6 +60,7 @@ function reducer(s: State, a: Action): State {
 
 export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connection, executionContext: Record<string, string> = {}, executionContextKey = '') {
   const [state, dispatch] = useReducer(reducer, connection.dialect, initial)
+  const visible = useTabVisible()
   // Async work reads the current reducer state, not an independently mutable document.
   const current = useRef(state)
   const commit = (action: Action) => { current.current = reducer(current.current, action); dispatch(action) }
@@ -236,7 +237,7 @@ export function useExecutionDocument(bridge: WorkspaceBridge, connection: Connec
   useExecutionItems(bridge, page => {
     if (page.gap) { void load().catch(caught => commit({ type: 'read-failed', error: caught instanceof Error ? caught.message : '文档恢复失败。' })); return }
     for (const event of page.events || []) applyEvent(event)
-  }, () => { void load().catch(() => {}) })
+  }, () => { void load().catch(() => {}) }, !visible || !connection.live)
   const formatText = (request: SqlEditorFormatRequest): Promise<ExecutionDocument> => {
     if (formatting.current) return formatting.current
     const owner = identity, version = current.current.version, snapshot = current.current.draft

@@ -1,4 +1,4 @@
-import {useTabUsage} from './workspace/tab-host.tsx'
+import {useTabUsage, useTabVisible} from './workspace/tab-host.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge, WorkspaceStorageStatus } from '../shared/workbench.ts'
 import { sameDocumentResultTarget, documentResult, ownsDocumentResult, preferLiveGrid, sqlDisplay } from '../shared/query-sync.ts'
@@ -8,14 +8,14 @@ import { inferExecutionType, isInternalExecutionType, type DocumentExecutionResu
 type ExecutionPage = { revision?: number; items: ExecutionRecord[]; events?: WorkbenchEvent[]; gap?: boolean; storage?: WorkspaceStorageStatus }
 type ExecutionListener = (page: ExecutionPage, error: string) => void
 const subscriptions = new WeakMap<WorkspaceBridge, { listeners: Set<ExecutionListener>; controller: AbortController; page: ExecutionPage }>()
-export function useExecutionItems(bridge: WorkspaceBridge | undefined, onPage?: (page: ExecutionPage) => void, onError?: () => void): { items: ExecutionRecord[]; error: string; storage?: WorkspaceStorageStatus } {
+export function useExecutionItems(bridge: WorkspaceBridge | undefined, onPage?: (page: ExecutionPage) => void, onError?: () => void, paused = false): { items: ExecutionRecord[]; error: string; storage?: WorkspaceStorageStatus } {
   const [storage, setStorage] = useState<WorkspaceStorageStatus>()
   const [items, setItems] = useState<ExecutionRecord[]>([])
   const [error, setError] = useState('')
   const callback = useRef({ onPage, onError })
   callback.current = { onPage, onError }
   useEffect(() => {
-    if (!bridge?.executions) return
+    if (paused || !bridge?.executions) return
     let hub = subscriptions.get(bridge)
     const listener: ExecutionListener = (page, failure) => {
       setItems(page.items || []); setError(failure)
@@ -50,7 +50,7 @@ export function useExecutionItems(bridge: WorkspaceBridge | undefined, onPage?: 
       shared.listeners.delete(listener)
       if (!shared.listeners.size) { shared.controller.abort(); subscriptions.delete(bridge) }
     }
-  }, [bridge])
+  }, [bridge, paused])
   return { items, error, storage }
 }
 /** One owner for current coediting results across all sources. */
@@ -58,6 +58,7 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
   bridge: WorkspaceBridge; connection?: Connection; document: ExecutionDocument; unsaved?: boolean; conversationId?: string
 }) {
   const [current, setCurrent] = useState<DocumentExecutionResult>()
+  const tabVisible = useTabVisible()
   useTabUsage(current,false,unsaved)
   const owner = { connectionId: connection?.id || '', generation: connection?.generation, conversationId, document, unsaved }
   const ownerRef = useRef(owner); ownerRef.current = owner
@@ -102,11 +103,11 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
       }
     }
     if (page.gap) void hydrate()
-  }, () => { void hydrate() })
+  }, () => { void hydrate() }, !tabVisible || !connection?.live)
   useEffect(() => {
     if (current && !sameDocumentResultTarget(current.identity, ownerRef.current)) setCurrent(undefined)
-    if (!unsaved) void hydrate()
-  }, [key])
+    if (!unsaved && tabVisible) void hydrate()
+  }, [key, tabVisible])
   return { items, current: visible, stale, display: sqlDisplay(visible), accept, hydrate, error }
 }
 

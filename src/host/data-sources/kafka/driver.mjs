@@ -8,6 +8,7 @@ import { assertKafkaGroupId, assertKafkaTopic, kafkaPeekStart, kafkaBytes } from
 import { groupTopicRows, unionTopicNames, visibleGroupIds } from './group.mjs'
 import { createKafkaOperationScope, withKafkaReadScope } from './operation-scope.mjs'
 import { runKafkaOffsetMutation } from './runtime.mjs'
+import { matchSearchFields } from '../../../shared/search-match.mjs'
 
 const { Kafka, logLevel, AssignerProtocol, ConfigResourceTypes,
   AclResourceTypes, AclOperationTypes, AclPermissionTypes, ResourcePatternTypes } = kafkaPackage
@@ -349,9 +350,9 @@ async function mutateKafkaGroupOffsets(runtime, operation, signal) {
 export async function listKafkaTopics(runtime, input = {}, signal) {
   return withKafkaReadScope(signal, async read => {
   const topics = (await read(() => runtime.admin.listTopics())).sort()
-  const search = typeof input.search === 'string' ? input.search.slice(0, 256).toLowerCase() : ''
-  const filtered = search ? topics.filter(topic => topic.toLowerCase().includes(search)) : topics
-  return kafkaNamePage(filtered, input.cursor, 'topics', { kind: 'topics', ...(search ? { search } : {}) })
+  const search = typeof input.search === 'string' ? input.search.trim().slice(0, 256) : ''
+  const filtered = search ? topics.filter(topic => matchSearchFields(search, [topic]).matched) : topics
+  return kafkaNamePage(filtered, input.cursor, 'topics', { kind: 'topics', ...(search ? { search: search.toLocaleLowerCase() } : {}) })
   })
 }
 
@@ -497,9 +498,9 @@ export async function listKafkaGroups(runtime, input = {}, signal) {
   return withKafkaReadScope(signal, async read => {
   const listed = await read(() => runtime.admin.listGroups())
   const ids = visibleGroupIds((listed.groups || []).map(group => group.groupId))
-  const search = typeof input.search === 'string' ? input.search.slice(0, 256).toLowerCase() : ''
-  const filtered = search ? ids.filter(id => id.toLowerCase().includes(search)) : ids
-  return kafkaNamePage(filtered, input.cursor, 'groups', { kind: 'groups', ...(search ? { search } : {}) })
+  const search = typeof input.search === 'string' ? input.search.trim().slice(0, 256) : ''
+  const filtered = search ? ids.filter(id => matchSearchFields(search, [id]).matched) : ids
+  return kafkaNamePage(filtered, input.cursor, 'groups', { kind: 'groups', ...(search ? { search: search.toLocaleLowerCase() } : {}) })
   })
 }
 

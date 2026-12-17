@@ -1,6 +1,7 @@
 import type { NormalizedTemplate, TemplateFeatures } from './sql-template-normalizer.ts'
 import type { KnowledgeTidySnapshot } from '../shared/knowledge.ts'
 import { isWritableLineageHead } from './sql-template-lineage.ts'
+import { matchSearchFields, searchTerms } from '../shared/search-match.mjs'
 
 export type TemplateIndex = {
   id: string
@@ -144,19 +145,25 @@ export function latestPublishedByFamily<T extends TemplateIndex>(templates: T[])
 }
 
 export function searchTemplates<T extends TemplateIndex>(query: string, templates: T[], dialect?: string, connectionId?: string): T[] {
-  const needles = tokens(query)
+  const needles = searchTerms(query).map(term => term.toLocaleLowerCase())
   const scored = templates.filter(item => !item.archived).map(item => {
     if (connectionId && item.connectionId !== connectionId) return { item, score: 0 }
     if (dialect && item.dialect !== 'any' && item.dialect !== dialect) return { item, score: 0 }
-    const hay = `${item.title} ${item.summary} ${item.tags.join(' ')} ${item.features.tables.join(' ')} ${item.features.columns.join(' ')}`.toLowerCase()
     if (!needles.length) return { item, score: 0.01 + Math.min(item.usageCount, 20) / 100 }
-    let score = 0
+    const matched = matchSearchFields(query, [
+      { text: item.title, weight: 1 },
+      { text: item.features.tables.join(' '), weight: 0.8 },
+      { text: item.tags.join(' '), weight: 0.7 },
+      { text: item.summary, weight: 0.5 },
+      { text: item.features.columns.join(' '), weight: 0.4 },
+    ])
+    if (!matched.matched) return { item, score: 0 }
+    let score = matched.score
     for (const needle of needles) {
-      if (hay.includes(needle)) score += 1
-      if (item.features.tables.some(table => table.toLowerCase() === needle)) score += 1.5
-      if (item.tags.some(tag => tag.toLowerCase() === needle)) score += 1.2
+      if (item.features.tables.some(table => table.toLowerCase() === needle)) score += 1500
+      if (item.tags.some(tag => tag.toLowerCase() === needle)) score += 1200
     }
-    score += Math.min(item.usageCount, 20) / 50
+    score += Math.min(item.usageCount, 20) * 10
     return { item, score }
   })
   return scored.filter(row => row.score > 0).sort((a, b) => b.score - a.score || b.item.updatedAt.localeCompare(a.item.updatedAt)).slice(0, 30).map(row => row.item)

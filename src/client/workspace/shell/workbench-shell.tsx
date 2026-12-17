@@ -627,7 +627,7 @@ export function WorkbenchShell({
   const menuConnection = sqlMenu ? connections.find(row => row.id === sqlMenu.connectionId) : undefined
   const menuCanWrite = !!menuConnection && menuConnection.live && canManualWrite(menuConnection.environment)
     && !!workspaceHostFor(menuConnection).maintenance && dialectCapabilities(menuConnection.dialect).supportsStructureMaintenance !== false
-  return <ConfirmationHost><WorkspaceStructureProvider tabId={activeTab?.id || ''}><section ref={shellRef} className={`db-shell${narrow ? ' is-connection-compact' : ''}${drawerOpen ? ' is-connection-open' : ''}`} aria-label="数据库工作台">
+  return <ConfirmationHost><WorkspaceStructureProvider tabId={activeTab?.id || ''}><section ref={shellRef} className={`db-shell${connectionFamily === 'kafka' ? ' db-kfk-shell' : ''}${narrow ? ' is-connection-compact' : ''}${drawerOpen ? ' is-connection-open' : ''}`} aria-label="数据库工作台">
     <WorkbenchTooltips/>
     <div className="db-shell-body">
       {narrow && drawerOpen && <DrawerBackdrop className="db-connection-backdrop" label="关闭连接导航" close={closeDrawer}/>}

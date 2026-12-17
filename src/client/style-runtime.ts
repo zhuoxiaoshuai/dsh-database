@@ -14,7 +14,7 @@ export function ensureDatabaseStyle(): void {
   if (!style) {
     style = document.createElement('style')
     style.dataset.databaseWorkspace = 'true'
+    style.textContent = databaseCss
     document.head.appendChild(style)
   }
-  style.textContent = databaseCss
 }

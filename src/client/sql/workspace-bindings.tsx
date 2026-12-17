@@ -94,11 +94,13 @@ export function useSqlBrowsingCatalogs(options: {
         if (seq !== treeSeq.current) return
         setSchemas(items)
         const picked = pickDefaultSchema({ dialect: connection.dialect, schemas: items, savedSchema: targetSchema, database: connection.database, username: connection.settings?.username })
-        if (picked && picked !== schema) setSchema(picked)
         if (!picked) return
         const names = items.map(row => catalogSchemaName(row)).filter(Boolean)
         if (!names.includes(picked) && !(dialectCapabilities(connection.dialect).namespaceCaseInsensitive && names.some(name => name.toLowerCase() === picked.toLowerCase()))) return
         await cache.loadTables(connection, picked, { signal: controller.signal })
+        if (seq !== treeSeq.current) return
+        // 放在 loadTables 之后：schema 变化触发 effect 重跑时表查询已完成，不再打断在途请求。
+        if (picked !== schema) setSchema(picked)
       } catch (error) {
         if (isAbortError(error, controller.signal) || seq !== treeSeq.current) return
         showHint(error instanceof Error ? error.message : '无法读取对象')

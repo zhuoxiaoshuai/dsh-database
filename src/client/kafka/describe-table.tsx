@@ -195,37 +195,25 @@ export function KafkaDescribeTable({ topic, partitions, onUse, lag, heading = tr
       </div>
       {inspect && (() => {
         const current = picked ?? rows[0]?.partition
-        const lagTotal = Object.values(consumption || {}).reduce((sum, entry) => sum + (Number(entry?.lag) || 0), 0)
-        return <KafkaPartitionStatus row={rows.find(item => item.partition === current)} consumption={current === undefined ? undefined : consumption?.[current]} topic={topic} onUse={onUse} lagTotal={lagTotal}/>
+        return <KafkaPartitionStatus row={rows.find(item => item.partition === current)} consumption={current === undefined ? undefined : consumption?.[current]} topic={topic} onUse={onUse}/>
       })()}
     </div>
   </div>
 }
 
 /** 选中分区的全部解释压成一行：谁在拖、拖到哪、离末尾多远、占多少份额。 */
-function KafkaPartitionStatus({ row, consumption, topic, onUse, lagTotal = 0 }: {
+function KafkaPartitionStatus({ row, consumption, topic, onUse }: {
   row?: KafkaPartitionRow
   consumption?: KafkaPartitionConsumption
   topic: string
   onUse?(text: string): void
-  lagTotal?: number
 }): React.ReactElement {
   if (!row) return <div className="db-kfk-status is-empty">选中一行，这里给出位点、副本与份额。</div>
   const lag = consumption?.lag
-  let committed: string | undefined
-  try {
-    if (lag != null && lag !== '') committed = (BigInt(row.high || '0') - BigInt(lag)).toString()
-  } catch { committed = undefined }
-  const share = lag != null && lag !== '' && lagTotal > 0 ? `${(Number(lag) / lagTotal * 100).toFixed(1)}%` : '-'
   return <div className="db-kfk-status" role="status" aria-label="选中分区详情">
     <strong className="db-kfk-status-no">#{row.partition}</strong>
-    <span><em>Leader</em>{kafkaLeaderText(row.leader)}</span>
-    <span><em>Earliest</em>{row.low ? groupDigits(row.low) : '-'}</span>
-    <span><em>End</em>{row.high ? groupDigits(row.high) : '-'}</span>
-    {lag != null && lag !== '' && <span><em>Committed</em>{committed ? groupDigits(committed) : '-'}</span>}
-    {lag != null && lag !== '' && <span><em>份额</em>{share}</span>}
-    <span><em>副本</em>{kafkaReplicasText(row.replicas)}</span>
-    <span><em>ISR</em>{row.isr?.join(',') || '-'}</span>
+    <span><em>位点</em>{row.low ? groupDigits(row.low) : '-'} → {row.high ? groupDigits(row.high) : '-'}</span>
+    {lag != null && lag !== '' && <span><em>积压</em>{groupDigits(lag)}</span>}
     {onUse && <button type="button" className="db-text-button db-kfk-status-action" title="用临时消费组读取这个分区的消息" onClick={() => onUse(kafkaPeekCommand(topic, row.partition))}>
       <Terminal size={13} strokeWidth={1.8} aria-hidden="true"/>读取消息</button>}
   </div>

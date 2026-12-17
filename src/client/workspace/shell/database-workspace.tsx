@@ -22,11 +22,6 @@ import {Button} from '../parts/controls/button.tsx'
 import { connectionMoveFromArrangement, removeConnectionFolder } from './connection-tree-model.ts'
 import { mergeRecentDialects, parseRecentDialects, pushRecentDialect, RECENT_DIALECTS_KEY } from './recent-dialects.ts'
 
-function ensureStyle(): void {
-  // 样式注入已抽到 style-runtime，对话里的结果卡片也会调用同一份。
-  ensureDatabaseStyle()
-}
-
 type ToastKind = 'error' | 'ok' | 'info'
 type WorkspaceToast = { text: string; kind: ToastKind }
 
@@ -93,7 +88,7 @@ const readStoredRecentDialects = () => {
 }
 
 export function DatabaseWorkspace({ conversationId, visible = true, preview = false, windowMode = false, onActive, onDialogChange, bridge: bridgeOverride }: Props): React.ReactElement {
-  ensureStyle()
+  ensureDatabaseStyle()
   const [connections, setConnections] = useState<Connection[]>([])
   const connectionsRef = useRef(connections); connectionsRef.current = connections
   /** 真实使用顺序（最近在前）；只存方言，最多 8 条，跨会话保留。 */

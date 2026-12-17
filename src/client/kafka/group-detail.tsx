@@ -101,6 +101,10 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, topicC
     {topicCount !== undefined && <span className="db-muted">Topic {topicCount}</span>}
     {collected}
   </>
+  const owners = new Map<string, number>()
+  members.forEach((member, index) => { for (const [topic, partitions] of Object.entries(member.assignment || {})) for (const p of partitions || []) owners.set(`${topic}\0${p}`, index) })
+  const ownTopics = [...new Set(members.flatMap(member => Object.keys(member.assignment || {})).filter(topic => [...owners.keys()].some(key => key.startsWith(`${topic}\0`))))]
+  const ownMembers = members
   return <div className="db-kafka-results db-kafka-group-detail" aria-busy={loading || undefined}>
     {group?.warning
       ? <p className="db-warning-note">{group.warning}</p>
@@ -152,6 +156,21 @@ export function KafkaGroupDetail({ group, heading = true, partitionCount, topicC
               }},
           ]}/></div>}
     </div>
+    {!loading && !heading && ownTopics.length > 0 && <div className="db-kfk-own-panel" aria-label="分区归属">
+      <div className="db-kfk-own-head"><span className="db-kfk-own-title">分区归属</span><span className="db-muted">按成员着色 · 点击成员表查看持有分区</span></div>
+      {ownTopics.map(topic => {
+        const parts = [...new Set(members.flatMap(member => member.assignment?.[topic] || []))].sort((a, b) => a - b)
+        return <div key={topic} style={{ marginBottom: 10 }}>
+          <div className="db-kfk-own-title" style={{ fontSize: 12, marginBottom: 6, fontFamily: 'var(--db-mono)' }}>{topic}</div>
+          <div className="db-kfk-own-grid">{parts.map(p => {
+            const owner = owners.get(`${topic}\0${p}`)
+            const member = owner !== undefined ? ownMembers[owner] : undefined
+            const host = member?.clientHost?.replace(/^\//, '') || member?.clientId || '未分配'
+            return <div key={p} className={`db-kfk-own-cell${owner === undefined ? ' empty' : ` m${(owner % 3) + 1}`}`} title={`分区 ${p} · ${host}`}>P{p}</div>
+          })}</div>
+        </div>
+      })}
+    </div>}
     {!loading && <div className="db-kfk-status" role="status" aria-label="成员概览">
       {summary}
     </div>}
@@ -294,7 +313,7 @@ export function KafkaGroupOffsetDraft({ detail, onUse, canWrite = false }: { det
     </div></details>
 }
 
-export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite = false, focusLag = false, plain = false, offsetDraft = true }: { detail: KafkaGroupTopicResult; heading?: boolean; onUse?(text: string): void; canWrite?: boolean; focusLag?: boolean; plain?: boolean; /** 位点草稿是否内联在这张表下面；详情页改为放到底部，避免撑动第二张表。 */ offsetDraft?: boolean }): React.ReactElement {
+export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite = false, focusLag = false, plain = false, offsetDraft = true, onOpenDrawer }: { detail: KafkaGroupTopicResult; heading?: boolean; onUse?(text: string): void; canWrite?: boolean; focusLag?: boolean; plain?: boolean; /** 位点草稿是否内联在这张表下面；详情页改为放到底部，避免撑动第二张表。 */ offsetDraft?: boolean; /** 打开右侧“消费消息”抽屉：tab=lag 积压 / history 已提交 */ onOpenDrawer?(partition: KafkaGroupTopicResult['partitions'][number], tab: 'lag' | 'history'): void }): React.ReactElement {
   const [onlyLag, setOnlyLag] = useState(focusLag)
   const [selectedPartition, setSelectedPartition] = useState<number | null>(null)
   useEffect(() => { setOnlyLag(focusLag); setSelectedPartition(null) }, [focusLag, detail.groupId, detail.topic])
@@ -317,15 +336,23 @@ export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite 
             : <span>{item.partition}</span>}
           <span className="db-kfk-cell-sub" title={`已提交位点 ${kafkaNumber(item.current)} · 末尾位点 ${kafkaNumber(item.end)}`}>{kafkaNumber(item.current)} → {kafkaNumber(item.end)}</span>
         </div> },
-        { key: 'current', title: '已提交位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => kafkaNumber(item.current) },
+        { key: 'current', title: '已提交位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => {
+          const abnormal = !!item.status && item.status !== 'normal'
+          if (onOpenDrawer) return <button type="button" className={`db-kfk-lagd-link${abnormal || item.current == null ? ' zero' : ''}`} title={abnormal ? `分区状态 ${item.status}，只读查看说明` : '查看已提交历史消息（只读）'} aria-label={`查看已提交历史 分区 ${item.partition}`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'history') }}>{abnormal ? '—' : kafkaNumber(item.current)}</button>
+          return abnormal ? <span className="db-muted">—</span> : kafkaNumber(item.current)
+        } },
         { key: 'end', title: '末尾位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => kafkaNumber(item.end) },
-        { key: 'lag', title: <span title="Offset 差值，不代表精确消息条数；Lag=0 也不等于下游已处理。">积压</span>, width: 96, sortable: true, compare: compareDbIntegers, render: item => item.lag == null || item.lag === ''
-          ? '-'
-          : item.lag === '0'
+        { key: 'lag', title: <span title="Offset 差值，不代表精确消息条数；Lag=0 也不等于下游已处理。">积压</span>, width: 96, sortable: true, compare: compareDbIntegers, render: item => {
+          const abnormal = !!item.status && item.status !== 'normal'
+          if (abnormal) return onOpenDrawer ? <button type="button" className="db-kfk-lagd-link zero" title={`分区状态 ${item.status}，只读查看说明`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'lag') }}>—</button> : <span className="db-muted">—</span>
+          if (item.lag == null || item.lag === '') return <span className="db-muted">—</span>
+          if (onOpenDrawer) return <button type="button" className={`db-kfk-lagd-link${item.lag === '0' ? ' zero' : ''}`} title="查看积压消息（只读）" aria-label={`查看积压消息 分区 ${item.partition}`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'lag') }}>{item.lag === '0' ? '0' : kafkaNumber(item.lag)}</button>
+          return item.lag === '0'
             ? <span className="db-kafka-lag-zero">0</span>
             : Number(item.lag) >= 5000
               ? <span className="db-kfk-lag is-hot"><i aria-hidden="true"/>{kafkaNumber(item.lag)}</span>
-              : <span className="db-kfk-lag">{kafkaNumber(item.lag)}</span> },
+              : <span className="db-kfk-lag">{kafkaNumber(item.lag)}</span>
+        } },
         { key: 'water', title: <span title="已提交位点在 [Earliest, End] 中的位置：色条到 committed，右端游标为 End。">位点水位</span>, width: 'auto', className: 'db-kfk-col-optional', render: item => {
           try {
             const low = BigInt(item.earliest || '0'), high = BigInt(item.end || '0'), committed = BigInt(item.current || '0'), span = high - low
@@ -342,9 +369,13 @@ export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite 
       {selected
         ? <>
             <strong className="db-kfk-status-no">#{selected.partition}</strong>
-            <span><em>已提交</em>{kafkaNumber(selected.current)}</span>
+            <span><em>已提交</em>{onOpenDrawer
+              ? <button type="button" className="db-kfk-lagd-link sb" aria-label={`已提交位点 分区 ${selected.partition}`} onClick={() => onOpenDrawer(selected, 'history')}>{kafkaNumber(selected.current)}</button>
+              : kafkaNumber(selected.current)}</span>
             <span><em>末尾</em>{kafkaNumber(selected.end)}</span>
-            <span><em>积压</em>{kafkaNumber(selected.lag)}</span>
+            <span><em>积压</em>{onOpenDrawer && selected.lag != null && selected.lag !== ''
+              ? <button type="button" className="db-kfk-lagd-link sb" aria-label={`积压消息 分区 ${selected.partition}`} onClick={() => onOpenDrawer(selected, 'lag')}>{kafkaNumber(selected.lag)}</button>
+              : kafkaNumber(selected.lag)}</span>
             <span><em>消费 IP</em>{kafkaMetric(selected.host)}</span>
             {onUse && <button type="button" className="db-text-button db-kfk-status-action" onClick={() => onUse(kafkaPeekCommand(detail.topic, selected.partition, { fromOffset: String(selected.current ?? '') }))}>读取消息</button>}
           </>

@@ -94,8 +94,7 @@ try {
       await workspace.getByText('"a": 1', { exact: false }).waitFor()
       await workspace.getByRole('button', { name: '查看原文' }).click()
       const download = page.waitForEvent('download')
-      // 结果操作默认收进摘要行末尾的“操作”折叠，先展开再导出。
-      await workspace.locator('.db-kafka-result-actions > summary').click()
+      // 结果操作常驻摘要条，可直接导出。
       await workspace.getByRole('button', { name: '导出当前结果 JSON' }).click()
       const file = await (await download).path()
       const exported = JSON.parse(await readFile(file, 'utf8'))

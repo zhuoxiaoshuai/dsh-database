@@ -3,8 +3,9 @@ import { memo, useCallback, useEffect } from 'react'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
 import {SearchField} from './workspace/parts/controls/search-field.tsx'
 import {EmptyState} from './workspace/parts/feedback/empty-state.tsx'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { catalogObjectKind } from '../shared/workbench.ts'
+import { matchSearchFields } from '../shared/search-match.mjs'
 import { canManualWrite } from '../shared/workbench.ts'
 import { dialectCapabilities } from '../shared/dialect-capabilities.ts'
 import type { Connection, WorkspaceBridge } from '../shared/workbench.ts'
@@ -81,8 +82,12 @@ function ObjectHomeContents({
     && canManualWrite(connection.environment) && !!bridge.maintenance
     && dialectCapabilities(connection.dialect).supportsStructureMaintenance !== false
   const { compact } = detail
-  const rows = objects.filter(item => folder === 'view' ? catalogObjectKind(item.kind) === 'view' : catalogObjectKind(item.kind) === 'table')
-    .filter(item => !query.trim() || String(item.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) || String(item.comment || '').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const rows = useMemo(() => objects
+    .filter(item => folder === 'view' ? catalogObjectKind(item.kind) === 'view' : catalogObjectKind(item.kind) === 'table')
+    .filter(item => matchSearchFields(query, [
+      { text: String(item.name), weight: 1 },
+      { text: String(item.comment || ''), weight: 0.45 },
+    ]).matched), [objects, folder, query])
   // 名字先到先渲染；统计延后到空闲窗口分批补齐，不再在列表到达时全量排队。
   useEffect(() => {
     if (!connection.live || !schema) return

@@ -62,7 +62,6 @@ export class ConnectionStateStore {
         if (isSqlDataSourceId(dialect)) void this.host.templates.ingestUnpublished(sqls, dialect).catch(error => { console.warn('[database] 迁移未发布的 SQL 模板失败。', error instanceof Error ? error.message : 'unknown') })
       }
       this.legacyTemplates.clear()
-      void this.host.store.primeSecrets(this.rows.values()).catch(() => {})
     }
     return this.rows
   }

@@ -12,6 +12,7 @@ import { EXECUTION_INITIATOR_LABELS, EXECUTION_STATUS_LABELS, executionChain, ex
 import { type Connection, type WorkspaceBridge } from '../shared/workbench.ts'
 import type { ExecutionDocumentController } from './workspace/source/use-execution-document.ts'
 import { activeExecution, useExecutionItems } from './ai-query-bus.ts'
+import { useTabVisible } from './workspace/tab-host.tsx'
 import { executionDetailSource } from './workspace/source/execution-details.tsx'
 import type { ExecutionResultEnvelope } from '../shared/execution-result.ts'
 import { previewJson } from './workspace/parts/preview-json.tsx'
@@ -270,7 +271,8 @@ export function AiQueryFrame(props: React.ComponentProps<typeof AiExecutionChrom
 }
 
 function SubscribedAiQueryFrame({ bridge, connection, children, subject }: { bridge: WorkspaceBridge; connection: Connection; children: React.ReactNode; subject?: ExecutionInitiator }): React.ReactElement {
-  const { items, error } = useExecutionItems(bridge)
+  const visible = useTabVisible()
+  const { items, error } = useExecutionItems(bridge, undefined, undefined, !visible || !connection.live)
   return <AiQueryFrame
     label="AI 查询"
     items={items}

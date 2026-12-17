@@ -1,6 +1,7 @@
 import type { Dialect } from '../../../shared/workbench.ts'
 import { dialectCapabilities } from '../../../shared/dialect-capabilities.ts'
 import { locateStatement, skipRegion, type StatementRange } from '../../../shared/sql-lex.ts'
+import { lowerText, scoreTextMatch } from '../../../shared/search-match.mjs'
 
 export { enumerateStatements, isInsideCommentOrLiteral, locateStatement, type StatementRange } from '../../../shared/sql-lex.ts'
 
@@ -543,61 +544,7 @@ export function shouldOfferCompletions(query: string, explicit: boolean, context
   return !!context.qualifier && context.type === 'column'
 }
 
-type LowerText = { text: string; starts: number[]; ends: number[] }
 type TextMatch = { score: number; ranges: number[] }
-
-function lowerText(text: string): LowerText {
-  let lowered = ''
-  const starts: number[] = [], ends: number[] = []
-  for (let index = 0; index < text.length;) {
-    const char = String.fromCodePoint(text.codePointAt(index)!)
-    const next = char.toLowerCase()
-    for (let i = 0; i < next.length; i++) { starts.push(index); ends.push(index + char.length) }
-    lowered += next
-    index += char.length
-  }
-  return { text: lowered, starts, ends }
-}
-
-function mergeRanges(ranges: number[]): number[] {
-  const merged: number[] = []
-  for (let index = 0; index < ranges.length; index += 2) {
-    const start = ranges[index], end = ranges[index + 1]
-    if (merged.length && start <= merged[merged.length - 1]) merged[merged.length - 1] = Math.max(merged[merged.length - 1], end)
-    else merged.push(start, end)
-  }
-  return merged
-}
-
-function scoreTextMatch(query: string, text: LowerText): TextMatch {
-  const rangeOf = (from: number, to: number) => {
-    const start = text.starts[from], end = text.ends[Math.min(to, text.ends.length) - 1]
-    return start === undefined || end === undefined ? [] : [start, end]
-  }
-  const lower = text.text
-  if (lower === query) return { score: 20000, ranges: rangeOf(0, lower.length) }
-  if (lower.startsWith(query)) return { score: 15000 - Math.min(lower.length - query.length, 500), ranges: rangeOf(0, query.length) }
-  const idx = lower.indexOf(query)
-  if (idx >= 0) {
-    const boundary = /[._\s]/.test(lower[idx - 1])
-    return { score: (boundary ? 12000 : 8000) - idx - Math.min(lower.length - query.length, 500), ranges: rangeOf(idx, idx + query.length) }
-  }
-  if (query.length < 2) return { score: 0, ranges: [] }
-  let from = 0, score = 3000, consecutive = 0
-  const ranges: number[] = []
-  for (const ch of query) {
-    const found = lower.indexOf(ch, from)
-    if (found === -1) return { score: 0, ranges: [] }
-    if (found === from) consecutive += 1
-    else consecutive = 0
-    if (found === 0 || /[._\s]/.test(lower[found - 1])) score += 80
-    score += consecutive * 12
-    score -= found - from
-    ranges.push(...rangeOf(found, found + ch.length))
-    from = found + ch.length
-  }
-  return { score: Math.max(1, score - Math.min(lower.length - query.length, 400)), ranges: mergeRanges(ranges) }
-}
 
 /** 单次匹配同时给出排序分和显示 label 上的命中区间（扁平 [start, end, ...]）。 */
 export function matchSuggestion(query: string, item: Suggestion): TextMatch {

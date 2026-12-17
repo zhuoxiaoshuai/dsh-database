@@ -15,6 +15,7 @@ import { knowledgePolicies } from './knowledge-policy-registry.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
 import { formatSqlExperience, sameSqlExperience } from '../shared/sql-experience.ts'
 import { splitStatements } from '../shared/sql-lex.ts'
+import { matchSearchFields } from '../shared/search-match.mjs'
 import { buildTidyBatch, parseTidyProposals, TIDY_CHANGE_LIMIT, type TidySubject } from './knowledge-tidy.ts'
 import type { KnowledgeArchiveGuard, KnowledgeClusterGroup, KnowledgeItem, KnowledgeTidyBatch, KnowledgeTidyChange, KnowledgeTidyRisk } from '../shared/knowledge.ts'
 
@@ -358,9 +359,13 @@ export class SqlTemplateStore {
   }
 
   searchKnowledge(sourceId: DataSourceId, connectionId: string, query = ''): KnowledgeItem[] {
-    const needle = query.trim().toLocaleLowerCase()
     return this.ensure().commands.filter(item => !item.archived && item.sourceId === sourceId && item.connectionId === connectionId
-      && (!needle || [item.title, item.summary, item.text, ...item.tags].some(value => value.toLocaleLowerCase().includes(needle))))
+      && matchSearchFields(query, [
+        { text: item.title, weight: 1 },
+        { text: item.summary, weight: 0.6 },
+        { text: item.text, weight: 0.4 },
+        { text: item.tags.join(' '), weight: 0.8 },
+      ]).matched)
       .map(item => withArchiveGuard(item))
   }
 

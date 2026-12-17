@@ -6,6 +6,7 @@ import { KafkaOverview } from '../kafka/overview.tsx'
 import { KafkaObjectList } from '../kafka/object-list.tsx'
 import { KafkaCatalogTree } from '../kafka/catalog-tree.tsx'
 import { KafkaCommandEditor } from '../kafka/editor.tsx'
+import { KafkaConsole } from '../kafka/command-console.tsx'
 import { KafkaResultView } from '../kafka/results.tsx'
 import { kafkaParameterHint } from '../kafka/completion.ts'
 import { namesFromKafkaResult } from '../kafka/name-cache.ts'
@@ -17,7 +18,7 @@ import type { Connection } from '../../shared/workbench.ts'
 import type { ConnectionWorkspaceBridge } from '../workspace/connection-workspace-bridge.ts'
 import type { NavigationItem, WorkspaceNavigation } from '../workspace/source/workspace-navigation.ts'
 import { useKafkaConnectionNames } from '../workspace/connection-resources.ts'
-import { CommandAiTab, CommandObjectListTab, CommandQueryTab, createCommandQueryTab, type CommandResultProps, type CommandSourceConfig } from '../workspace/source/source-workspace.tsx'
+import { CommandAiTab, CommandObjectListTab, createCommandQueryTab, type CommandResultProps, type CommandSourceConfig } from '../workspace/source/source-workspace.tsx'
 
 /* 三个圆点 + 连线的实际外框是 3..28 × 3..29，32 画布留白会让图标缩水到 78%，这里裁到墨迹。 */
 const logo = { viewBox: '2.5 2.5 26 27', artwork: (
@@ -50,12 +51,12 @@ function useKafkaConfig(connection: Connection, host: ConnectionWorkspaceBridge)
     if (props.onUse) queueMicrotask(() => onNames(namesFromKafkaResult(props.result)))
     return <KafkaResultView {...props} canWrite={connection.environment === 'sit' && !!props.onUse} />
   }, [onNames, connection.environment])
-  const runText = async (text: string, signal?: AbortSignal) => {
+  const runText = async (text: string, signal?: AbortSignal, context?: Record<string, string>) => {
     if (!host.executeText) throw new Error('Kafka 执行通道不可用。')
     if (writeCommand.test(text) && connection.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
     if (!await confirmPublish(text, confirm)) throw new Error('已取消发布。')
     if (identityRef.current !== identity || signal?.aborted) throw new Error('执行目标已改变。')
-    return host.executeText(connection, text, {}, signal)
+    return host.executeText(connection, text, context || {}, signal)
   }
   const config: CommandSourceConfig = {
     sourceName: 'Kafka', editorContext: names, Editor: KafkaCommandEditor,
@@ -76,7 +77,7 @@ export function KafkaCommandTab({ tab, connection, host, navigation, openCommand
   active: boolean
 }) {
   const { config } = useKafkaConfig(connection, host)
-  return <CommandQueryTab tab={tab} connection={connection} host={host} config={config} navigation={navigation} openCommandQuery={openCommandQuery} active={active} />
+  return <KafkaConsole tab={tab} connection={connection} bridge={host} navigation={navigation} openCommandQuery={openCommandQuery} config={config} active={active} />
 }
 
 export function KafkaAiTab({ connection, host, createCommandQuery }: {
@@ -110,7 +111,7 @@ export function KafkaObjectListTab({ connection, host, refreshToken, active, nav
   return <CommandObjectListTab connection={connection} host={host} config={config} active={active}
     openCommandQuery={(connectionId, text) => { createCommandQueryTab(navigation, connection, text || ''); void connectionId }}
     overview={(overviewActive) => <KafkaObjectList bridge={host} connection={connection} category={category} refreshToken={refreshToken} active={overviewActive}
-      selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={name => openObject('topic', name)} onOpenGroup={name => openObject('group', name)} />} />
+      selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={name => openObject('topic', name)} onOpenGroup={name => openObject('group', name)} onUse={text => createCommandQueryTab(navigation, connection, text || '')} />} />
 }
 
 export function KafkaObjectTab({ tab, connection, host, refreshToken, active, openCommandQuery }: {
