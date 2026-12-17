@@ -4,7 +4,7 @@ import { useColumnResize, COLUMN_RESIZE_MAX_WIDTH } from './workspace/parts/hook
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pin } from 'lucide-react'
 import type { Result } from '../shared/workbench.ts'
-import { formatGridCell, formatGridCellDetail, isBinaryCell, isLongCell } from '../shared/cell-value.ts'
+import { formatGridCell, formatGridCellDetail, isBinaryCell, isBinaryPlaceholder, isLongCell } from '../shared/cell-value.ts'
 import { selectionContains, type CellPos, type GridSelection } from './grid-copy/selection.ts'
 
 export { isBinaryCell }
@@ -40,7 +40,7 @@ const GRID_COL_PIN_GAP = 4
  */
 const VIRTUAL_ROW_THRESHOLD = 120
 const VIRTUAL_OVERSCAN = 10
-const VIRTUAL_INITIAL_ROWS = 60
+const VIRTUAL_INITIAL_ROWS = 24
 /** 与 CSS --db-row-height 同源，读取失败时兜底。 */
 const ROW_HEIGHT_FALLBACK = 23
 
@@ -107,9 +107,9 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   const notifyDirty = useRef(onEditDirty)
   notifyDirty.current = onEditDirty
   const [draft, setDraft] = useState('')
-  const identity = new Set(autoIncrement || [])
-  const editable = editableColumns ? new Set(editableColumns) : undefined
-  const insertable = insertableColumns ? new Set(insertableColumns) : editable
+  const identity = useMemo(() => new Set(autoIncrement || []), [autoIncrement])
+  const editable = useMemo(() => editableColumns ? new Set(editableColumns) : undefined, [editableColumns])
+  const insertable = useMemo(() => insertableColumns ? new Set(insertableColumns) : editable, [insertableColumns, editable])
   const canEditExisting = !readOnly
   const canEditDraft = allowInsert ?? !readOnly
   // 列置顶：只换渲染顺序；`data-col`、选中、编辑、查找、详情仍全部用原始列下标，因此没有第二套坐标。
@@ -231,24 +231,52 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
       input.select()
     })
   }, [editing, result, draftRows, changed])
-  const rowKey = (row: (string | null)[], index: number) => gridRowKey(result, primaryKeys, row, index)
+  // 每格每轮都要用的查询数据一次算好：行键（主键 JSON 序列化）、列名→原始列下标、未完整读取的单元格集合、
+  // 逐列静态锁定标记与二进制列集合。滚动/拖选/查找触发的重渲染只做 O(1) 查表，不再每格扫 cellStates。
+  const gridIndex = useMemo(() => {
+    const columns = result.columns
+    const colIndexOf = new Map<string, number>()
+    columns.forEach((column, index) => { if (!colIndexOf.has(column)) colIndexOf.set(column, index) })
+    const rowKeys = result.rows.map((row, index) => gridRowKey(result, primaryKeys, row, index))
+    const incomplete = new Set<string>()
+    for (const state of result.cellStates ?? []) {
+      if (state.status !== 'complete') incomplete.add(`${state.row}:${state.column}`)
+    }
+    const notWritable = columns.map((_, index) => result.columnMeta?.[index]?.capabilities?.writable === false)
+    const complexKind = columns.map((_, index) => ['object', 'lob', 'xml'].includes(result.columnMeta?.[index]?.kind || ''))
+    const identityColumn = columns.map(column => identity.has(column))
+    const binaryIndices = Array.isArray(result.binaryColumns) ? new Set(result.binaryColumns) : null
+    return { colIndexOf, rowKeys, incomplete, notWritable, complexKind, identityColumn, binaryIndices }
+  }, [result, primaryKeys, identity])
+  const columnOf = (column: string) => gridIndex.colIndexOf.get(column) ?? -1
+  const isBinaryValue = (index: number, value: string | null) => gridIndex.binaryIndices ? gridIndex.binaryIndices.has(index) : isBinaryPlaceholder(value)
   const display = (row: number, col: number, value: string | null) => {
-    const key = result.rows[row] ? rowKey(result.rows[row], row) : ''
-    if (key && changed[key] && Object.prototype.hasOwnProperty.call(changed[key], result.columns[col])) return changed[key][result.columns[col]]
+    const key = gridIndex.rowKeys[row]
+    if (!key) return value
+    const overlay = changed[key]
+    if (overlay && Object.prototype.hasOwnProperty.call(overlay, result.columns[col])) return overlay[result.columns[col]]
     return value
   }
-  const lockedCell = (column: string, value: string | null, row: number, draft = false) => result.columnMeta?.[result.columns.indexOf(column)]?.capabilities?.writable === false || (!draft && result.cellStates?.some(state=>state.column===result.columns.indexOf(column)&&state.row===row&&state.status!=='complete')) || ['object','lob','xml'].includes(result.columnMeta?.[result.columns.indexOf(column)]?.kind || '') || identity.has(column) || ((draft ? insertable : editable) ? !(draft ? insertable : editable)!.has(column) : false) || isBinaryCell(result, result.columns.indexOf(column), value)
+  const lockedCell = (column: string, value: string | null, row: number, draft = false) => {
+    const index = columnOf(column)
+    if (gridIndex.notWritable[index]) return true
+    if (!draft && gridIndex.incomplete.has(`${row}:${index}`)) return true
+    if (gridIndex.complexKind[index]) return true
+    if (gridIndex.identityColumn[index]) return true
+    const allowed = draft ? insertable : editable
+    if (allowed && !allowed.has(column)) return true
+    return isBinaryValue(index, value)
+  }
   /** 锁定原因：所有拦截路径都必须能说清“为什么不能改”，供调用方展示可见反馈。 */
   const lockedReason = (column: string, value: string | null, row: number, draft = false) => {
-    const index = result.columns.indexOf(column)
-    const meta = result.columnMeta?.[index]
-    if (meta?.capabilities?.writable === false) return '该字段不可编辑。'
-    if (!draft && result.cellStates?.some(state => state.column === index && state.row === row && state.status !== 'complete')) return '该单元格内容尚未完整读取，暂不可编辑。'
-    if (['object','lob','xml'].includes(meta?.kind || '')) return '复杂类型字段请在字段详情中查看。'
-    if (identity.has(column)) return '自增列或生成列不可修改。'
+    const index = columnOf(column)
+    if (gridIndex.notWritable[index]) return '该字段不可编辑。'
+    if (!draft && gridIndex.incomplete.has(`${row}:${index}`)) return '该单元格内容尚未完整读取，暂不可编辑。'
+    if (gridIndex.complexKind[index]) return '复杂类型字段请在字段详情中查看。'
+    if (gridIndex.identityColumn[index]) return '自增列或生成列不可修改。'
     const allowed = draft ? insertable : editable
     if (allowed && !allowed.has(column)) return '该字段不在当前维护能力范围内。'
-    if (isBinaryCell(result, index, value)) return '二进制字段只支持查看。'
+    if (isBinaryValue(index, value)) return '二进制字段只支持查看。'
     return ''
   }
   const startEdit = (pos: CellPos, writable: boolean, value: string | null) => {
@@ -309,24 +337,34 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   useLayoutEffect(() => {
     const table = tableRef.current
     if (!table) return
-    for (const td of table.querySelectorAll<HTMLTableCellElement>('tbody td[data-row][data-col]')) {
-      const text = td.querySelector('.db-cell-text')
-      const clipped = text !== null && text.scrollWidth > text.clientWidth + 1
+    const cells = table.querySelectorAll<HTMLTableCellElement>('tbody td[data-row][data-col]')
+    // 两段式：第一遍只读几何（数据层已截断的格子不再量宽），算出每格 title；
+    // 第二遍统一写属性，读写不交替，避免逐格强制同步布局。
+    const titles: string[] = new Array(cells.length)
+    for (let i = 0; i < cells.length; i++) {
+      const td = cells[i]
+      const text = td.firstElementChild
+      const clipped = text instanceof HTMLElement && text.classList.contains('db-cell-text') && text.scrollWidth > text.clientWidth + 1
       // 数据层截断（80 字 + 省略号）也算「显示值不完整」：列被拖宽后视觉不再溢出，
       // 若不看这个标记，这类格子会既无全文入口、又逃过 title 判据。
       const truncated = clipped || td.dataset.truncated === 'true'
       const row = Number(td.dataset.row)
       const col = Number(td.dataset.col)
-      const value = row < 0
-        ? draftRows[-row - 1]?.values[result.columns[col]] ?? null
-        : display(row, col, result.rows[row]?.[col] ?? null)
+      const value = truncated
+        ? row < 0
+          ? draftRows[-row - 1]?.values[result.columns[col]] ?? null
+          : display(row, col, result.rows[row]?.[col] ?? null)
+        : null
       // 二进制原值不能整段挂到 DOM 属性上，只能走字段详情查看。
-      const full = truncated && value != null && !isBinaryCell(result, col, value)
+      const full = truncated && value != null && !isBinaryValue(col, value)
         ? value.length > CELL_TITLE_LIMIT ? `${value.slice(0, CELL_TITLE_LIMIT)}…` : value
         : ''
-      const title = [full, td.dataset.editable === 'true' ? '双击编辑' : ''].filter(Boolean).join(' · ')
-      if (title) td.title = title
-      else td.removeAttribute('title')
+      titles[i] = [full, td.dataset.editable === 'true' ? '双击编辑' : ''].filter(Boolean).join(' · ')
+    }
+    for (let i = 0; i < cells.length; i++) {
+      const title = titles[i]
+      if (title) cells[i].title = title
+      else cells[i].removeAttribute('title')
     }
     // 只在影响截断的输入变化时重扫：否则每次按键渲染都要对 400 个格做一次强制布局测量。
     // 窗口化后还会随可视窗口变化重扫，保证新进视口的行同样有 title。

@@ -76,3 +76,21 @@ export function selectionColumns(selection: GridSelection, columnCount: number):
   if (selection.columns) return selection.columns.slice()
   return Array.from({ length: columnCount }, (_, i) => i).filter(col => col >= Math.min(selection.c1, selection.c2) && col <= Math.max(selection.c1, selection.c2))
 }
+
+function sameColumns(a: readonly number[], b: readonly number[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** 框选拖拽每帧都要比较前后选区：全等时返回 true，调用方据此跳过提交与新对象分配。 */
+export function sameSelection(a: GridSelection | null | undefined, b: GridSelection | null | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  if (a.kind === 'columns' && b.kind === 'columns') return sameColumns(a.columns, b.columns)
+  if (a.kind === 'columns' || b.kind === 'columns') return false
+  if (a.r1 !== b.r1 || a.c1 !== b.c1 || a.r2 !== b.r2 || a.c2 !== b.c2) return false
+  if (a.columns === undefined || b.columns === undefined) return a.columns === b.columns
+  return sameColumns(a.columns, b.columns)
+}

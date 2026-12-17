@@ -2,14 +2,14 @@ import React, { cloneElement, useContext, useEffect, useRef, useState } from 're
 import type { CellPos, DataGridProps } from '../data-grid.tsx'
 import type { Dialect } from '../../shared/workbench.ts'
 import { cellsInSelection, formatCommaList, formatInsert, formatTsv, formatUpdate, plainCell, writeClipboard, type CopyShape } from './format.ts'
-import { cellSelection, selectColumn, selectionColumns, selectionContains, selectionRows, type GridSelection } from './selection.ts'
+import { cellSelection, sameSelection, selectColumn, selectionColumns, selectionContains, selectionRows, type GridSelection } from './selection.ts'
 import { canPinColumns, columnsBetween } from '../grid-column-order.ts'
 import { GridCopyMenu, type CopyAction } from './menu.tsx'
 import { ResultCopyContext, ResultRowDeleteContext } from '../result-head-context.ts'
 
 export function GridCopyShell({
   children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, extraMenu, onCopyError, onDeleteRows, canDeleteRows, deleteHint,
-  columnOrder, pinnedColumns, onPinColumns,
+  columnOrder, pinnedColumns, onPinColumns, overlay,
 }: {
   children: React.ReactElement
   /** 从 DataGrid 调用方传入的网格状态包；GridCopyShell 从此解构 result/draftRows/changed/primaryKeys/selected/editing，
@@ -35,6 +35,8 @@ export function GridCopyShell({
   pinnedColumns?: readonly number[]
   /** 置顶/取消置顶：names 为列名，next=false 表示取消。不传则菜单不出现列操作。 */
   onPinColumns?(names: string[], next: boolean): void
+  /** 叠在网格之上、不占布局的附属层（滚动条 overlay 等），渲染在 .db-grid-copy 内、DataGrid 之后。 */
+  overlay?: React.ReactNode
 }): React.ReactElement {
   const { result, draftRows, changed, primaryKeys, selected, editing } = grid
   const root = useRef<HTMLDivElement>(null)
@@ -183,44 +185,65 @@ export function GridCopyShell({
     suppressClick.current = false
     const last = Math.max(0, result.columns.length - 1)
     const start = { x: event.clientX, y: event.clientY, row: cell?.row ?? 0, col: column ?? Math.max(0, cell!.col), header: column !== null, rowMode, moved: false }
-    const move = (ev: PointerEvent) => {
-      if (!start.moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) return
-      const target = document.elementFromPoint(ev.clientX, ev.clientY)
+    // 指针事件按帧合流：一帧内多次 pointermove 只按最后一次坐标算选区并提交一次。
+    let frame = 0
+    let latest: { x: number; y: number } | null = null
+    const beginDrag = () => {
+      start.moved = true
+      setDragging(true)
+      setMenu(undefined)
+      if (start.rowMode) {
+        anchor.current = { row: start.row, col: 0 }
+        columnAnchor.current = null
+      } else if (start.header) {
+        anchor.current = null
+        columnAnchor.current = start.col
+      } else {
+        anchor.current = { row: start.row, col: start.col }
+        columnAnchor.current = null
+      }
+      // 只清一次浏览器文本选区：每 move 都清会反复触发布局/选区树更新。
+      window.getSelection()?.removeAllRanges()
+      focusGrid()
+    }
+    const flush = () => {
+      frame = 0
+      const point = latest
+      latest = null
+      if (!point) return
+      const target = document.elementFromPoint(point.x, point.y)
       if (start.rowMode) {
         const row = cellFrom(target, root.current)?.row
         if (row === undefined || (!start.moved && row === start.row)) return
-        if (!start.moved) {
-          start.moved = true
-          setDragging(true)
-          setMenu(undefined)
-          anchor.current = { row: start.row, col: 0 }
-          columnAnchor.current = null
-          focusGrid()
-        }
-        window.getSelection()?.removeAllRanges()
-        if (ev.cancelable) ev.preventDefault()
-        setSelection({ kind: 'range', r1: start.row, c1: 0, r2: row, c2: last })
+        if (!start.moved) beginDrag()
+        const next: GridSelection = { kind: 'range', r1: start.row, c1: 0, r2: row, c2: last }
+        setSelection(previous => sameSelection(previous, next) ? previous : next)
         return
       }
       const next = start.header ? { row: 0, col: columnFrom(target, root.current) ?? -1 } : cellFrom(target, root.current)
       if (!next || next.col < 0 || (!start.moved && next.row === start.row && next.col === start.col)) return
-      if (!start.moved) {
-        start.moved = true
-        setDragging(true)
-        setMenu(undefined)
-        anchor.current = start.header ? null : { row: start.row, col: start.col }
-        columnAnchor.current = start.header ? start.col : null
-        focusGrid()
-      }
-      window.getSelection()?.removeAllRanges()
-      if (ev.cancelable) ev.preventDefault()
+      if (!start.moved) beginDrag()
       // 列重排后「视觉相邻 ≠ 原始下标相邻」：跨列拖选按显示位取列集，恒等排列仍走原区间。
       const span = columnsBetween(columnOrder, start.col, next.col)
-      setSelection(start.header
+      const selection: GridSelection = start.header
         ? selectColumn(undefined, next.col, start.col, true, false, columnOrder)
-        : { kind: 'range', r1: start.row, c1: Math.min(start.col, next.col), r2: next.row, c2: Math.max(start.col, next.col), ...(span ? { columns: span } : {}) })
+        : { kind: 'range', r1: start.row, c1: Math.min(start.col, next.col), r2: next.row, c2: Math.max(start.col, next.col), ...(span ? { columns: span } : {}) }
+      setSelection(previous => sameSelection(previous, selection) ? previous : selection)
+    }
+    const move = (ev: PointerEvent) => {
+      if (!start.moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) return
+      // preventDefault 必须在事件派发期同步调用，挪进 rAF 就失效了。
+      if (ev.cancelable) ev.preventDefault()
+      latest = { x: ev.clientX, y: ev.clientY }
+      if (!frame) frame = requestAnimationFrame(flush)
     }
     const up = (ev?: PointerEvent) => {
+      if (frame) {
+        cancelAnimationFrame(frame)
+        // 松手落在新格子上时用松手坐标补一次最终提交，避免最后一格丢失。
+        if (ev?.type === 'pointerup') latest = { x: ev.clientX, y: ev.clientY }
+        flush()
+      }
       if (start.moved) {
         setDragging(false)
         if (ev?.type === 'pointerup' && ev.target instanceof Node && root.current?.contains(ev.target)) {
@@ -350,6 +373,7 @@ export function GridCopyShell({
   return <div className={`db-grid-copy${dragging ? ' is-drag-selecting' : ''}`} ref={root} onKeyDown={onKeyDown} onPointerDown={onPointerDown}
     onClickCapture={event => { if (suppressClick.current) { suppressClick.current = false; event.stopPropagation() } }} onClick={onClick} onDoubleClick={onDoubleClick}>
     {cloneElement(children as React.ReactElement<Pick<DataGridProps, 'selection' | 'onContext' | 'onColumnSelect' | 'onColumnContext'>>, { selection: selection ?? undefined, onContext: openMenu, onColumnSelect, onColumnContext })}
+    {overlay}
     {menu && (() => {
       // 列头与 `#` 表头右键不出现删除：前者是整列，后者会把整表当成一次删除目标。
       const rows = menu.header || menu.allRows ? [] : deletionRows(menu.rowMode ? (selection ?? { kind: 'range', r1: menu.row, c1: 0, r2: menu.row, c2: Math.max(0, result.columns.length - 1) }) : span())

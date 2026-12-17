@@ -46,6 +46,7 @@ export function GridSearchBar({
   const [fieldOpen, setFieldOpen] = React.useState(false)
   const [fieldIndex, setFieldIndex] = React.useState(0)
   const fieldRef = React.useRef<HTMLSpanElement>(null)
+  const fieldListRef = React.useRef<HTMLDivElement>(null)
   const fieldQuery = query.trim().toLowerCase()
   const fieldList = React.useMemo(
     () => (scope === 'field' ? fields.filter(name => name.toLowerCase().includes(fieldQuery)) : []),
@@ -61,7 +62,33 @@ export function GridSearchBar({
     return () => document.removeEventListener('pointerdown', closeOnOutside)
   }, [fieldOpen])
   React.useEffect(() => { setFieldIndex(0) }, [fieldQuery, scope])
-  React.useEffect(() => { if (scope !== 'field') setFieldOpen(false) }, [scope])
+  // 候选可见性：scope=field 时由「聚焦 / 输入 / 点击输入框 / ↑↓ / 从条件下拉切到查找字段」重新打开，
+  // 仅由「选字段 / Esc / 点候选外 / 切回查找数据」关闭（不再只靠一次 onFocus）。
+  const previousScope = React.useRef(scope)
+  React.useEffect(() => {
+    if (scope !== 'field') {
+      setFieldOpen(false)
+      previousScope.current = scope
+      return
+    }
+    const switched = previousScope.current !== 'field'
+    previousScope.current = scope
+    if (switched) {
+      setFieldOpen(true)
+      queueMicrotask(() => inputRef.current?.focus())
+    }
+  }, [scope])
+  // 高亮项滚动到候选列表可视区内（只滚列表自身，不带动外层滚动容器）。
+  React.useEffect(() => {
+    if (!fieldOpen || scope !== 'field') return
+    const list = fieldListRef.current
+    const item = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!list || !item) return
+    const itemRect = item.getBoundingClientRect()
+    const listRect = list.getBoundingClientRect()
+    if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top
+    else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
+  }, [fieldOpen, fieldIndex, scope, fieldList])
   React.useEffect(() => {
     if (!menuOpen) return
     const closeOnOutside = (event: PointerEvent) => {
@@ -130,15 +157,20 @@ export function GridSearchBar({
         aria-label={scope === 'field' ? '在当前结果中查找字段' : '在当前结果中查找'}
         aria-expanded={scope === 'field' ? fieldOpen : undefined}
         placeholder={scope === 'field' ? '查找字段' : '查找'}
-        onChange={event => onQuery(event.target.value)}
+        onChange={event => {
+          onQuery(event.target.value)
+          if (scope === 'field') setFieldOpen(true)
+        }}
         onFocus={() => { if (scope === 'field') setFieldOpen(true) }}
+        onClick={() => { if (scope === 'field') setFieldOpen(true) }}
         onKeyDown={event => {
           // 上游若在捕获阶段 preventDefault，浏览器默认删除会被吞：走共享补偿函数代删一次。
           if (compensateDelete(event)) return
-          // 「查找字段」候选：上下键移动、回车确认；空态时回车只收浮层。
-          if (fieldOpen && scope === 'field' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+          // 「查找字段」候选：上下键未开先开（不动高亮）；已开移动高亮；回车确认，空态回车只收浮层。
+          if (scope === 'field' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
             event.preventDefault()
             event.stopPropagation()
+            if (!fieldOpen) { setFieldOpen(true); return }
             if (fieldList.length) {
               const step = event.key === 'ArrowDown' ? 1 : -1
               setFieldIndex(current => (current + step + fieldList.length) % fieldList.length)
@@ -179,7 +211,7 @@ export function GridSearchBar({
         }}
       />
       <span className="db-grid-search-count" aria-live="polite">{total ? shown : '0/0'}</span>
-      {fieldOpen && scope === 'field' && <div className="db-grid-search-fields" role="listbox" aria-label="字段候选">
+      {fieldOpen && scope === 'field' && <div className="db-grid-search-fields" role="listbox" aria-label="字段候选" ref={fieldListRef}>
         {fieldList.length === 0 && <div className="db-grid-search-fields-empty">无匹配字段</div>}
         {fieldList.map((name, position) => (
           <div
@@ -188,7 +220,7 @@ export function GridSearchBar({
             aria-selected={position === fieldIndex}
             className={`db-grid-search-fields-item${position === fieldIndex ? ' is-active' : ''}`}
             onPointerDown={event => { event.preventDefault(); confirmField(name) }}
-            onMouseEnter={() => setFieldIndex(position)}
+            onMouseMove={() => setFieldIndex(position)}
           >{name}</div>
         ))}
       </div>}

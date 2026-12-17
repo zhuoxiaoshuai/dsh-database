@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { searchCells, searchColumns } from '../src/client/grid-search/match.ts'
+import { buildSearchIndex, searchCells, searchColumns } from '../src/client/grid-search/match.ts'
 import { revealInScroller } from '../src/client/grid-search/reveal.ts'
 import { compensateSuppressedDelete } from '../src/client/text-input-delete.ts'
 
@@ -89,6 +89,24 @@ test('should respect the case switch when matchCase is on', () => {
   assert.deepEqual(searchCells({ ...query, query: 'Ada', matchCase: true }), [{ row: 0, col: 1 }])
   assert.deepEqual(searchColumns(['id', 'name'], 'NAME', true), [])
   assert.deepEqual(searchColumns(['id', 'name'], 'name', true), [1])
+})
+
+test('prebuilt lowercase index yields the same hits as direct scan', () => {
+  // Arrange：草稿行、非空 unsaved 覆盖、NULL、空串、大小写都覆盖到
+  const input = {
+    result,
+    draftRows: [{ values: { id: null, name: 'Draft', note: 'first' } }, { values: { id: null, name: 'second', note: 'zzz' } }],
+    changed: { '["3"]': { name: 'Edited' } },
+    primaryKeys: ['id'],
+  }
+  const index = buildSearchIndex(input)
+  // Act & Assert
+  for (const query of ['ada', 'TAIL', 'nu', 'Null', 'draft', 'edited', 'old', 'second', '', '  ', 'x']) {
+    assert.deepEqual(searchCells({ ...input, query, index }), searchCells({ ...input, query }), `query=${JSON.stringify(query)}`)
+  }
+  // 大小写敏感查找忽略小写索引，仍按原文匹配
+  assert.deepEqual(searchCells({ ...input, query: 'Edited', matchCase: true, index }), searchCells({ ...input, query: 'Edited', matchCase: true }))
+  assert.deepEqual(searchCells({ ...input, query: 'edited', matchCase: true, index }), [])
 })
 
 test('should compensate exactly one delete when upstream already prevented the default', () => {

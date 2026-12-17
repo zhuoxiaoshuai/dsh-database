@@ -4,9 +4,10 @@ import { CellDetailViewer, type CellDetailViewerHandle } from './cell-detail-vie
 import { isBinaryCell } from '../shared/cell-value.ts'
 import { DataGrid, type CellPos, type DataGridHandle, type DataGridProps } from './data-grid.tsx'
 import { GridCopyShell } from './grid-copy/shell.tsx'
+import { GridScrollbars } from './grid-scrollbars.tsx'
 import { GridSearchBar } from './grid-search/bar.tsx'
 import { Search } from 'lucide-react'
-import { searchCells, searchColumns, type SearchScope } from './grid-search/match.ts'
+import { buildSearchIndex, searchCells, searchColumns, type SearchScope } from './grid-search/match.ts'
 import { revealInScroller } from './grid-search/reveal.ts'
 import { useFindShortcut } from './grid-search/use-find-shortcut.ts'
 import { useDockSplit } from './dock-split-context.ts'
@@ -142,9 +143,10 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   useEffect(() => {
     if (!searchOpen) return
     const onDown = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Element)) return
-      if (target.closest('.db-grid-search-popover') || target.closest('[data-db-action="grid-search"]')) return
+      // 用派发时固定的 composedPath 判断内外：字段候选/按钮在 pointerdown 里同步收起后节点已脱离 DOM，
+      // 冒泡到 document 时 target.closest 会误判成“点了外面”，把整个查找浮层也关掉。
+      const inside = event.composedPath().some(node => node instanceof Element && (node.matches('.db-grid-search-popover') || node.matches('[data-db-action="grid-search"]')))
+      if (inside) return
       setSearchOpen(false)
     }
     document.addEventListener('pointerdown', onDown)
@@ -158,6 +160,14 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
     if (query) setQuery('')
     if (index) setIndex(0)
   }
+  // 小写文本索引只在「查找条打开 + 查询非空 + 查找数据 + 大小写不敏感」时惰性构建，
+  // 清空查询/关闭查找条/切大小写即随 useMemo 释放，不常驻在结果上（多页签、多窗口不放大内存）。
+  const searchIndex = useMemo(
+    () => query.trim() && scope === 'data' && !matchCase
+      ? buildSearchIndex({ result: grid.result, draftRows: grid.draftRows, changed: grid.changed, primaryKeys: grid.primaryKeys })
+      : undefined,
+    [query.trim() !== '', scope, matchCase, grid.result, grid.draftRows, grid.changed, grid.primaryKeys],
+  )
   const hits = useMemo(() => searchCells({
     result: grid.result,
     draftRows: grid.draftRows,
@@ -166,7 +176,8 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
     query,
     scope,
     matchCase,
-  }), [grid.result, grid.draftRows, grid.changed, grid.primaryKeys, query, scope, matchCase])
+    index: searchIndex,
+  }), [grid.result, grid.draftRows, grid.changed, grid.primaryKeys, query, scope, matchCase, searchIndex])
   const columns = useMemo(
     () => scope === 'field' ? searchColumns(grid.result.columns, query, matchCase) : [],
     [scope, grid.result.columns, query, matchCase],
@@ -335,7 +346,7 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
       onMatchCaseChange={value => { locateArmed.current = progressive; setMatchCase(value); setIndex(0) }}
     /></div>}
     <GridCopyShell grid={grid} dialect={grid.result.sqlSource?.dialect || dialect} schema={schema || insert?.schema} table={table || insert?.table} columnTypes={copyTypes} insertColumns={table ? undefined : insert?.columns} insertUnavailable={insertUnavailable} extraMenu={extraMenu} onCopyError={onCopyError} onDeleteRows={onRowsDelete} canDeleteRows={canDeleteRows} deleteHint={deleteHint}
-      columnOrder={columnOrder} pinnedColumns={pinnedColumns} onPinColumns={pinning ? changePinned : undefined}>
+      columnOrder={columnOrder} pinnedColumns={pinnedColumns} onPinColumns={pinning ? changePinned : undefined} overlay={<GridScrollbars />}>
       <DataGrid ref={forwardedRef} {...grid} columnComments={grid.columnComments || metadata?.comments} matches={query.trim() && scope === 'data' && highlightAll ? hits : undefined} currentMatch={current} headerMatchColumns={headerMatches} onDetailEdit={openDetail}
         columnOrder={columnOrder} pinnedColumns={pinnedColumns}
         onColumnUnpin={pinning ? col => { const name = grid.result.columns[col]; if (name) changePinned([name], false) } : undefined} />

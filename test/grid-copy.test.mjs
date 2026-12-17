@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cellsInSelection, formatCommaList, formatInsert, formatTsv, formatUpdate, sqlLiteral } from '../src/client/grid-copy/format.ts'
-import { selectColumn, selectionContains, selectionRows } from '../src/client/grid-copy/selection.ts'
+import { selectColumn, sameSelection, selectionContains, selectionRows } from '../src/client/grid-copy/selection.ts'
 import { placeCopyMenu } from '../src/client/grid-copy/placement.ts'
 
 const columns = ['a字段', 'b字段', 'c字段']
@@ -122,6 +122,20 @@ test('update sets the selected columns and filters by primary key', () => {
   )
   // 唯一还拦的情况：完全没有 SET 字段。
   assert.throws(() => formatUpdate('mysql', 'records', rows, names, [], [], [0]), /字段/)
+})
+
+test('sameSelection compares ranges, explicit column sets and column selections', () => {
+  const range = { kind: 'range', r1: 1, c1: 0, r2: 5, c2: 3 }
+  assert.equal(sameSelection(range, { ...range }), true)
+  assert.equal(sameSelection(range, { ...range, r2: 6 }), false)
+  assert.equal(sameSelection(range, { kind: 'columns', columns: [0, 1, 2, 3] }), false)
+  assert.equal(sameSelection(range, { ...range, columns: [0, 1, 2, 3] }), false)
+  assert.equal(sameSelection({ ...range, columns: [0, 1, 2, 3] }, { ...range, columns: [0, 1, 2, 3] }), true)
+  assert.equal(sameSelection({ ...range, columns: [0, 2] }, { ...range, columns: [0, 1] }), false)
+  assert.equal(sameSelection({ kind: 'columns', columns: [2, 0] }, { kind: 'columns', columns: [0, 2] }), false)
+  assert.equal(sameSelection({ kind: 'columns', columns: [2, 0] }, { kind: 'columns', columns: [2, 0] }), true)
+  assert.equal(sameSelection(null, undefined), false)
+  assert.equal(sameSelection(null, null), true)
 })
 
 test('range copy keeps edits and draft rows in screen order', () => {
