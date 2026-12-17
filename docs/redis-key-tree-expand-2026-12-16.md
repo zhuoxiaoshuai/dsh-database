@@ -36,3 +36,9 @@ Redis Key 树原先所有目录默认收起，扫描/搜索后根层只看到文
 - `node --experimental-strip-types --test test/redis.test.mjs`：48/48 通过。
 - `npm run typecheck`：通过。
 - `npm run build`：通过。
+
+## 2026-12-17 补充
+
+- **切换 Key 防闪**：切换时不再先清空为“正在读取 Key…”空白态。详情头立即显示新 Key（类型优先取扫描结果，TTL 显示“读取中…”），正文保留上一个 Key 的内容并置灰不可交互（`.db-redis-key-body.is-stale`），新详情返回后一次性替换；读取失败时清掉旧内容，避免张冠李戴。
+- **TTL 直接可改**：详情头里的 TTL 文本改为可点击按钮（虚线提示，点开即内联 TTL 编辑面板，预填当前剩余秒数，可设为永久）；「更多 Key 操作」里的「修改 TTL」保留。`onExpire`/`onPersist` 改为 await 结果，成功后关闭编辑面板。
+- `test/redis.test.mjs` 新增 `expire` / `persist` 到 `EXPIRE` / `PERSIST` 的映射与非法秒数校验测试。

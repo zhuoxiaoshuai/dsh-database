@@ -54,6 +54,13 @@ export function defaultExpandedFolders(folders: readonly KeyFolder[], budget = K
   return paths
 }
 
+/** 目录下包含的全部 Key（含目录本身对应的 Key）。 */
+export function folderKeys(folder: KeyFolder): string[] {
+  const keys: string[] = folder.key ? [folder.key] : []
+  for (const child of folder.children) keys.push(...folderKeys(child))
+  return keys
+}
+
 /** 指定 Key 的目录链（顶层到直接父目录）；顶层平铺 Key 返回空数组。 */
 export function keyFolderPaths(folders: readonly KeyFolder[], key: string): string[] {
   const find = (folder: KeyFolder): string[] | undefined => {

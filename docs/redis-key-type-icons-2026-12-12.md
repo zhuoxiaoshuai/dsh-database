@@ -18,7 +18,7 @@ Redis 的 Key 列表原先对每个 Key 都用同一个索引图标（`SolidInde
 | 绘制语言 | 沿用 `solid-icons.tsx`：24 网格、`fill=currentColor`、`evenodd` 镂空、无描边 | 和 `SolidFolder` / `SolidTable` / `SolidPrimaryKey` 同一套，17px 下笔画粗细一致 |
 | 尺寸 | 树内 17px（`--db-tree-icon`），Key 详情头 18px | 树内跟文件夹图标同一列宽；详情头用 18px 是因为实心字形比 24px 的 lucide 描边图标视觉更重，24px 会压住 14px 的标题 |
 | 未知类型 | 回退中性 Key 图标（`SolidPrimaryKey`） | TYPE 为空（加载中、ACL 拒绝、模块类型认不出）时不猜类型，避免给出错误信息 |
-| 行尾类型文字 | 保留 | 图标只表达"大类"，模块类型（`ReJSON-RL`→`json`）的精确名字还得靠文字 |
+| 行尾类型文字 | 树内不显示（2026-12-17 调整：只留图标，类型名会和 Key 名粘连混淆）；详情头继续显示 | 图标表达大类，模块类型的精确名字在详情头给出 |
 
 ## 字形分配
 

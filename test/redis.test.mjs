@@ -382,6 +382,75 @@ function redisMock(reply) {
   return { client, calls }
 }
 
+test('Redis key expire and persist map to EXPIRE/PERSIST', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const mock = redisMock(command => command === 'EXPIRE' || command === 'PERSIST' ? 1 : new Error(command))
+  await driver.key(mock.client, { key: 'k', operation: 'expire', seconds: 90 })
+  await driver.key(mock.client, { key: 'k', operation: 'persist' })
+  const expire = mock.calls.find(([command]) => command === 'EXPIRE')
+  assert.equal(expire[1][2], '90')
+  assert.ok(mock.calls.some(([command]) => command === 'PERSIST'))
+  await assert.rejects(driver.key(mock.client, { key: 'k', operation: 'expire', seconds: 0 }), /TTL 秒数无效/)
+})
+
+test('key read attaches best-effort memory, encoding and idle metadata', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const full = redisMock((command, args) => {
+    if (command === 'TYPE') return 'hash'
+    if (command === 'TTL') return 60
+    if (command === 'HSCAN') return ['0', ['f', 'v']]
+    if (command === 'HTTL') return [9]
+    if (command === 'MEMORY') return 2048
+    if (command === 'OBJECT') return args[1] === 'ENCODING' ? 'listpack' : 120
+    throw new Error(command)
+  })
+  const detail = await driver.key(full.client, { key: 'h', operation: 'read' })
+  assert.deepEqual(detail.meta, { memoryBytes: 2048, encoding: 'listpack', idleSeconds: 120 })
+  assert.equal(detail.rows[0].cells.ttl, '9')
+
+  const partial = redisMock(command => {
+    if (command === 'TYPE') return 'string'
+    if (command === 'TTL') return -1
+    if (command === 'GET') return 'v'
+    if (command === 'OBJECT') return 'embstr'
+    throw new Error(command)
+  })
+  const stringKey = await driver.key(partial.client, { key: 's', operation: 'read' })
+  assert.deepEqual(stringKey.meta, { encoding: 'embstr' })
+
+  const none = redisMock(command => {
+    if (command === 'TYPE') return 'string'
+    if (command === 'TTL') return -1
+    if (command === 'GET') return 'v'
+    throw new Error(command)
+  })
+  assert.equal('meta' in await driver.key(none.client, { key: 's', operation: 'read' }), false)
+})
+
+test('hash field TTL can be cleared and unsupported Redis versions get a clear error', async () => {
+  const driver = getRedisDataSource('redis').driver
+  const cleared = redisMock(command => command === 'HPERSIST' ? 1 : new Error(command))
+  await driver.key(cleared.client, { key: 'h', operation: 'hpersist', field: 'f' })
+  const persistCall = cleared.calls.find(([command]) => command === 'HPERSIST')
+  assert.equal(persistCall[1][2], 'FIELDS')
+  assert.equal(persistCall[1][3], '1')
+
+  const atomic = redisMock(command => command === 'EVAL' ? 1 : new Error(command))
+  await driver.key(atomic.client, { key: 'h', operation: 'hset', field: 'f', value: 'v', persistTtl: true })
+  const evalCall = atomic.calls.find(([command]) => command === 'EVAL')
+  assert.equal(evalCall[1][6], '')
+  assert.equal(evalCall[1][7], '')
+  assert.equal(evalCall[1][8], '1')
+  await assert.rejects(driver.key(atomic.client, { key: 'h', operation: 'hset', field: 'f', value: 'v', seconds: 30, persistTtl: true }), /Key 编辑参数无效/)
+
+  const missingPersist = redisMock(() => new Error('ERR unknown command `HPERSIST`'))
+  await assert.rejects(driver.key(missingPersist.client, { key: 'h', operation: 'hpersist', field: 'f' }), /7\.4\+/)
+  const missingExpire = redisMock(command => command === 'HEXPIRE' ? new Error('ERR unknown command `HEXPIRE`') : new Error(command))
+  await assert.rejects(driver.key(missingExpire.client, { key: 'h', operation: 'hexpire', field: 'f', seconds: 30 }), /7\.4\+/)
+  const missingHset = redisMock(command => command === 'EVAL' ? new Error('ERR user_script: unknown command HEXPIRE') : new Error(command))
+  await assert.rejects(driver.key(missingHset.client, { key: 'h', operation: 'hset', field: 'f', value: 'v', seconds: 30 }), /7\.4\+/)
+})
+
 const createOnlyCases = [
   { operation: 'set', input: { value: 'new' }, seed: value => ({ type: 'string', value }), apply: (_state, args) => 'OK' },
   { operation: 'hset', input: { field: 'new-field', value: 'new' }, seed: value => ({ type: 'hash', value: new Map([['old-field', value]]) }), apply: (state, args) => { state.value.set(args[0], args[1]); return 1 } },

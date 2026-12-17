@@ -211,3 +211,69 @@ function base64Text(value: string): string {
 function formatHex(bytes: Uint8Array): string {
   return [...bytes].map(byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ')
 }
+
+export interface RedisKeyMeta { memoryBytes?: number; encoding?: string; idleSeconds?: number }
+
+/** 从 redis-key read 的 detail 里取宿主附带的元信息；缺失/非法字段直接忽略。 */
+export function redisKeyMeta(detail: unknown): RedisKeyMeta | undefined {
+  if (!detail || typeof detail !== 'object') return undefined
+  const raw = (detail as { meta?: unknown }).meta
+  if (!raw || typeof raw !== 'object') return undefined
+  const record = raw as Record<string, unknown>
+  const meta: RedisKeyMeta = {}
+  if (typeof record.memoryBytes === 'number' && Number.isFinite(record.memoryBytes) && record.memoryBytes >= 0) meta.memoryBytes = record.memoryBytes
+  if (typeof record.encoding === 'string' && record.encoding) meta.encoding = record.encoding
+  if (typeof record.idleSeconds === 'number' && Number.isFinite(record.idleSeconds) && record.idleSeconds >= 0) meta.idleSeconds = record.idleSeconds
+  return Object.keys(meta).length ? meta : undefined
+}
+
+export function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return ''
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1 }
+  const fixed = value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2)
+  return `${fixed.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')} ${units[unit]}`
+}
+
+export function formatIdleSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return ''
+  const total = Math.floor(seconds)
+  if (total < 60) return `${total} 秒`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时`
+  return `${Math.floor(hours / 24)} 天`
+}
+
+/** 详情头元信息行：按「内存 / 编码 / 空闲」顺序，缺失项省略。 */
+export function redisKeyMetaItems(detail: unknown): { label: string; value: string }[] {
+  const meta = redisKeyMeta(detail)
+  if (!meta) return []
+  const items: { label: string; value: string }[] = []
+  if (meta.memoryBytes !== undefined) items.push({ label: '内存', value: formatByteSize(meta.memoryBytes) })
+  if (meta.encoding) items.push({ label: '编码', value: meta.encoding })
+  if (meta.idleSeconds !== undefined) items.push({ label: '空闲', value: formatIdleSeconds(meta.idleSeconds) })
+  return items
+}
+
+export type HashFieldTtlChange =
+  | { kind: 'none' }
+  | { kind: 'persist' }
+  | { kind: 'seconds'; seconds: number }
+  | { kind: 'invalid'; message: string }
+
+/** Hash 字段 TTL 编辑意图：空或 -1 表示永久（需要 HPERSIST 清除旧 TTL），正整数表示剩余秒数。 */
+export function hashFieldTtlChange(input: string | undefined, previous: string | undefined): HashFieldTtlChange {
+  const next = (input ?? '').trim()
+  const before = (previous ?? '').trim()
+  if (next === '' || next === '-1') return before === '' || before === '-1' ? { kind: 'none' } : { kind: 'persist' }
+  if (next === before) return { kind: 'none' }
+  if (!/^\d+$/.test(next)) return { kind: 'invalid', message: '字段 TTL 秒数无效。' }
+  const seconds = Number(next)
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 2147483647) return { kind: 'invalid', message: '字段 TTL 秒数无效。' }
+  return { kind: 'seconds', seconds }
+}

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { defaultSortKey, displayCell, filterRows, nextPage, presentEncoding, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind } from '../src/client/redis/key-model.ts'
+import { defaultSortKey, displayCell, filterRows, formatByteSize, formatIdleSeconds, hashFieldTtlChange, nextPage, presentEncoding, redisKeyMeta, redisKeyMetaItems, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind } from '../src/client/redis/key-model.ts'
+import { REDIS_KEY_TYPE_FILTER_OTHER, redisKeyTypeMatches } from '../src/client/redis/type-model.ts'
 
 test('key viewers pick one content area and column set', () => {
   assert.equal(viewKind('string', 'text'), 'string')
@@ -66,6 +67,52 @@ test('table cells escape invisible bytes but keep stream field newlines', () => 
   const joined = 'user=a' + String.fromCharCode(0x0a) + 'ok=1'
   assert.equal(displayCell(joined), 'user=a\\x0Aok=1')
   assert.equal(displayCell(joined, { keepNewlines: true }), 'user=a\nok=1')
+})
+
+test('key meta formats memory, encoding and idle time for the detail header', () => {
+  assert.equal(formatByteSize(512), '512 B')
+  assert.equal(formatByteSize(1536), '1.5 KB')
+  assert.equal(formatByteSize(1024 * 1024), '1 MB')
+  assert.equal(formatByteSize(20 * 1024 * 1024), '20 MB')
+  assert.equal(formatByteSize(150 * 1024), '150 KB')
+  assert.equal(formatByteSize(-1), '')
+  assert.equal(formatIdleSeconds(42), '42 秒')
+  assert.equal(formatIdleSeconds(60), '1 分钟')
+  assert.equal(formatIdleSeconds(3600), '1 小时')
+  assert.equal(formatIdleSeconds(86400 * 3), '3 天')
+  assert.equal(redisKeyMeta({ meta: { memoryBytes: 1024, encoding: 'listpack', idleSeconds: 3600 } }).encoding, 'listpack')
+  assert.equal(redisKeyMeta({ meta: { memoryBytes: 'bad' } }), undefined)
+  assert.deepEqual(redisKeyMetaItems({ meta: { memoryBytes: 1536, encoding: 'hashtable', idleSeconds: 120 } }), [
+    { label: '内存', value: '1.5 KB' },
+    { label: '编码', value: 'hashtable' },
+    { label: '空闲', value: '2 分钟' },
+  ])
+  assert.deepEqual(redisKeyMetaItems({ meta: { encoding: 'embstr' } }), [{ label: '编码', value: 'embstr' }])
+  assert.deepEqual(redisKeyMetaItems({}), [])
+  assert.deepEqual(redisKeyMetaItems(undefined), [])
+})
+
+test('hash field TTL edits distinguish set, clear and unchanged', () => {
+  assert.deepEqual(hashFieldTtlChange('', '-1'), { kind: 'none' })
+  assert.deepEqual(hashFieldTtlChange('-1', ''), { kind: 'none' })
+  assert.deepEqual(hashFieldTtlChange('30', '30'), { kind: 'none' })
+  assert.deepEqual(hashFieldTtlChange('30', '-1'), { kind: 'seconds', seconds: 30 })
+  assert.deepEqual(hashFieldTtlChange('0', '-1'), { kind: 'invalid', message: '字段 TTL 秒数无效。' })
+  assert.deepEqual(hashFieldTtlChange('abc', '-1'), { kind: 'invalid', message: '字段 TTL 秒数无效。' })
+  assert.deepEqual(hashFieldTtlChange('', '30'), { kind: 'persist' })
+  assert.deepEqual(hashFieldTtlChange('-1', '30'), { kind: 'persist' })
+})
+
+test('key type filter matches known families and groups unknown types under other', () => {
+  assert.equal(redisKeyTypeMatches('string', ''), true)
+  assert.equal(redisKeyTypeMatches('ReJSON-RL', 'json'), true)
+  assert.equal(redisKeyTypeMatches('TSDB-TYPE', 'timeseries'), true)
+  assert.equal(redisKeyTypeMatches('MBbloom--', 'bloom'), true)
+  assert.equal(redisKeyTypeMatches('hash', 'string'), false)
+  assert.equal(redisKeyTypeMatches('', REDIS_KEY_TYPE_FILTER_OTHER), true)
+  assert.equal(redisKeyTypeMatches('weird-type', REDIS_KEY_TYPE_FILTER_OTHER), true)
+  assert.equal(redisKeyTypeMatches('string', 'string'), true)
+  assert.equal(redisKeyTypeMatches('string', REDIS_KEY_TYPE_FILTER_OTHER), false)
 })
 
 test('scan-ordered collections default to a stable sort column', () => {

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildKeyTree } from '../src/client/redis/key-tree.ts'
-import { defaultExpandedFolders, keyFolderPaths } from '../src/client/redis/key-tree.ts'
+import { defaultExpandedFolders, folderKeys, keyFolderPaths } from '../src/client/redis/key-tree.ts'
 
 test('accumulated Redis keys are deduped before colon grouping and folders count loaded keys', () => {
   const names = ['solo', 'solo', 'a:b', 'a:b', 'a:c:d']
@@ -33,4 +33,13 @@ test('keyFolderPaths returns the folder chain of a key and empty for top-level k
   assert.deepEqual(keyFolderPaths(tree.folders, 'a:b'), ['a'])
   assert.deepEqual(keyFolderPaths(tree.folders, 'solo'), [])
   assert.deepEqual(keyFolderPaths(tree.folders, 'missing'), [])
+})
+
+test('folderKeys collects the folder key and all descendant keys for batch selection', () => {
+  const tree = buildKeyTree(['a:b', 'a:c', 'a:c:d', 'a:c:e', 'solo'])
+  const folderA = tree.folders.find(folder => folder.label === 'a')
+  assert.deepEqual(folderKeys(folderA).sort(), ['a:b', 'a:c', 'a:c:d', 'a:c:e'])
+  const folderC = folderA.children.find(folder => folder.label === 'c')
+  assert.deepEqual(folderKeys(folderC).sort(), ['a:c', 'a:c:d', 'a:c:e'])
+  assert.deepEqual(folderKeys({ label: 'empty', path: 'empty', children: [], count: 0 }), [])
 })

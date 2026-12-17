@@ -12,6 +12,7 @@ import { useRedisConnectionResource } from '../workspace/connection-resources.ts
 import { CommandAiTab, CommandObjectListTab, CommandQueryTab, createCommandQueryTab, type CommandEditorProps, type CommandResultProps, type CommandSourceConfig } from '../workspace/source/source-workspace.tsx'
 import type { NavigationItem, WorkspaceNavigation } from '../workspace/source/workspace-navigation.ts'
 import { readHomeList } from '../workspace/source/object-list.ts'
+import { redisDangerPrompt } from '../../shared/redis-danger.ts'
 
 type Suggestion = 'loading' | 'partial' | 'complete' | 'failed'
 type EditorContext = { bridge: ConnectionWorkspaceBridge; connection: Connection; database: string; keys: readonly string[]; metadata?: RedisCommandMetadata; ensureMetadata?(): Promise<RedisCommandMetadata>; onSuggestion(status: Suggestion): void }
@@ -79,6 +80,7 @@ function useRedisCommandConfig(connection: Connection, host: ConnectionWorkspace
       if (identityRef.current === identity && !signal?.aborted) resource.addHistory(text)
       return result
     },
+    confirmRun: text => redisDangerPrompt(text, { connectionName: connection.name, database }),
   }
   return { config, resource }
 }
@@ -104,13 +106,14 @@ export function RedisAiTab({ connection, host, createCommandQuery }: {
   return <CommandAiTab connection={connection} host={host} config={config} createCommandQuery={createCommandQuery} />
 }
 
-export function RedisObjectListTab({ connection, host, refreshToken, active, navigation, root }: {
+export function RedisObjectListTab({ connection, host, refreshToken, active, navigation, root, openCommandQuery }: {
   connection: Connection
   host: ConnectionWorkspaceBridge
   refreshToken: number
   active: boolean
   navigation: WorkspaceNavigation
   root?: string
+  openCommandQuery?(connectionId: string, text?: string): void
 }) {
   const { config } = useRedisCommandConfig(connection, host)
   const homeList = readHomeList(navigation.tabs, connection.id)
@@ -118,8 +121,9 @@ export function RedisObjectListTab({ connection, host, refreshToken, active, nav
   const selectedDatabase = redisSelectedDatabase(connection, catalogRoot)
   const database = selectedDatabase || connection.database || '0'
   const resource = useRedisConnectionResource(host, connection, database)
+  const createQuery = openCommandQuery ?? ((_connectionId: string, text?: string) => { createCommandQueryTab(navigation, connection, text || '') })
   return <CommandObjectListTab connection={connection} host={host} config={config} active={active}
-    openCommandQuery={(_connectionId, text) => { createCommandQueryTab(navigation, connection, text || '') }}
+    openCommandQuery={createQuery}
     overview={() => <RedisOverview bridge={host} connection={connection} refreshToken={refreshToken} database={database}
       onKeys={found => { resource.onKeys(found) }}
       onKeyChange={change => { resource.onKeyChange(change) }} />} />

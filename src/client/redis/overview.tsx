@@ -21,8 +21,10 @@ import { useTabUsage } from '../workspace/tab-host.tsx'
 import { SearchTree, SearchTreeNode, SearchTreeSplit } from '../workspace/tree/search-tree.tsx'
 import { redisKeyMatches, redisScanMatch } from '../../shared/redis-scan-match.ts'
 import { displayBytes, parseBytes, encodeTextBytes } from '../../shared/redis-bytes.ts'
-import { buildKeyTree, defaultExpandedFolders, keyFolderPaths, type KeyFolder } from './key-tree.ts'
-import { detailCard, detailRows, nextPage, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind, type KeyRow, type StringEncoding } from './key-model.ts'
+import { buildKeyTree, defaultExpandedFolders, folderKeys, keyFolderPaths, type KeyFolder } from './key-tree.ts'
+import { REDIS_KEY_TYPE_FILTER_OTHER, redisKeyTypeMatches } from './type-model.ts'
+import { TreePick } from '../workspace/tree/tree-pick.tsx'
+import { detailCard, detailRows, hashFieldTtlChange, nextPage, redisKeyMetaItems, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind, type KeyRow, type StringEncoding } from './key-model.ts'
 import { RedisKeyToolbar } from './key-toolbar.tsx'
 import { RedisKeyString } from './key-string.tsx'
 import { RedisKeyTable } from './key-table.tsx'
@@ -30,10 +32,25 @@ import { RedisKeyStream } from './key-stream.tsx'
 import { RedisKeyBitmap } from './key-bitmap.tsx'
 import { RedisKeyCard } from './key-card.tsx'
 import { RedisTypeIcon } from './type-icons.tsx'
-import { redisTypeLabel } from './type-model.ts'
 
 const SCAN_ALL_PAGES = 200
 const SCAN_PAGE_LIMIT = 10
+const BATCH_KEY_LIMIT = 200
+const TYPE_FILTER_OPTIONS: { value: string; label: string }[] = [
+  { value: 'string', label: 'String' },
+  { value: 'hash', label: 'Hash' },
+  { value: 'list', label: 'List' },
+  { value: 'set', label: 'Set' },
+  { value: 'zset', label: 'ZSet' },
+  { value: 'stream', label: 'Stream' },
+  { value: 'bitmap', label: 'Bitmap' },
+  { value: 'hyperloglog', label: 'HyperLogLog' },
+  { value: 'geo', label: 'Geo' },
+  { value: 'json', label: 'JSON' },
+  { value: 'timeseries', label: 'TimeSeries' },
+  { value: 'bloom', label: 'Bloom' },
+  { value: REDIS_KEY_TYPE_FILTER_OTHER, label: '其他' },
+]
 type KeyKind = 'string' | 'hash' | 'list' | 'set' | 'zset'
 
 /** Overview must never be a silent blank pane: a render error shows a visible message. */
@@ -49,6 +66,8 @@ type KeyView = StringEncoding | 'bit'
 type KeyDraft = {
   name: string
   detail?: Record<string, unknown>
+  /** 最近一次详情到达时间，用于 TTL 本地倒计时。 */
+  detailAt?: number
   value: string
   view: KeyView
   pageCursor: string
@@ -71,19 +90,28 @@ function flagText(payload: Record<string, unknown> | undefined): string {
 function redisKeyIcon(keyTypes: Record<string, string>, name: string): React.ReactElement {
   return <RedisTypeIcon type={keyTypes[name]} className="db-search-tree-icon" />
 }
-function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes, isExpanded, onToggle }: { folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void; keyTypes: Record<string, string>; isExpanded(path: string): boolean; onToggle(path: string, open: boolean): void }): React.ReactElement {
+function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes, isExpanded, onToggle, checkedKeys, onToggleKeys }: {
+  folder: KeyFolder; depth: number; active?: string; onOpen(name: string): void; keyTypes: Record<string, string>
+  isExpanded(path: string): boolean; onToggle(path: string, open: boolean): void
+  checkedKeys: ReadonlySet<string>; onToggleKeys(keys: readonly string[], next: boolean): void
+}): React.ReactElement {
   const icon = <SolidFolder className="db-search-tree-icon" />
-  const typeTrailing = (name: string) => {
-    const label = redisTypeLabel(keyTypes[name])
-    return label ? <span className="db-muted">{label}</span> : undefined
+  const keyPick = (key: string) => {
+    const checked = checkedKeys.has(key)
+    return <TreePick checked={checked} label={`选择 Key ${displayBytes(key)}`} onToggle={() => onToggleKeys([key], !checked)} />
   }
   if (!folder.children.length && folder.key) {
-    return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />
+    return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} pick={keyPick(folder.key)} onSelect={() => onOpen(folder.key!)} />
   }
+  const keys = folderKeys(folder)
+  const all = keys.length > 0 && keys.every(key => checkedKeys.has(key))
+  const some = keys.some(key => checkedKeys.has(key))
   // 默认自动展开到 Key 层（超预算时只展开顶层）；用户折叠过的目录保持折叠。
-  return <SearchTreeNode folder open={isExpanded(folder.path)} onToggle={next => onToggle(folder.path, next)} text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}>
-    {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} trailing={typeTrailing(folder.key)} onSelect={() => onOpen(folder.key!)} />}
-    {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={onToggle} />)}
+  // 类型只由图标表达，不再在行尾重复类型名（会和 Key 名粘连）。
+  return <SearchTreeNode folder open={isExpanded(folder.path)} onToggle={next => onToggle(folder.path, next)} text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}
+    pick={<TreePick checked={all} indeterminate={some && !all} label={`选择 ${folder.label} 下的 ${keys.length} 个 Key`} onToggle={() => onToggleKeys(keys, !all)} />}>
+    {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} pick={keyPick(folder.key)} onSelect={() => onOpen(folder.key!)} />}
+    {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={onToggle} checkedKeys={checkedKeys} onToggleKeys={onToggleKeys} />)}
   </SearchTreeNode>
 }
 
@@ -97,6 +125,12 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   onKeyChange?(change: { operation: 'add' | 'remove' | 'rename'; name: string; next?: string }): void
 }): React.ReactElement {
   const [pattern, setPattern] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
+  const [checkedKeys, setCheckedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [batchError, setBatchError] = useState('')
+  const [batchTtlOpen, setBatchTtlOpen] = useState(false)
+  const [batchTtlSeconds, setBatchTtlSeconds] = useState('')
   const [created, setCreated] = useState<string[]>([])
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [started, setStarted] = useState(false)
@@ -128,6 +162,7 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   databaseRef.current = database
   const pageRef = useRef({ cursor: '0', offset: 0, bits: false })
   const writingRef = useRef(false)
+  const batchRef = useRef(false)
   patternRef.current = pattern
   const {confirm,confirmation}=useWorkbenchConfirm()
   const startTreeResize = useDragResize((start, next) => {
@@ -209,6 +244,11 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     setDetailError('')
     setKeyTypes({})
     setFolderToggles(new Map())
+    setTypeFilter('')
+    setCheckedKeys(new Set())
+    setBatchError('')
+    setBatchTtlOpen(false)
+    setBatchTtlSeconds('')
     setCreating(false)
     loadedIdentity.current = ''
     refreshGate.current = { id: refreshGate.current.id, queued: false }
@@ -237,11 +277,14 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     if (!patternReady.current) { patternReady.current = true; return }
     // 新搜索从干净的展开状态开始，命中路径下的目录直接展开。
     setFolderToggles(new Map())
+    setCheckedKeys(new Set())
+    setBatchError('')
     if (!connection.live || !database) return
     if (patternTimer.current) clearTimeout(patternTimer.current)
     patternTimer.current = setTimeout(() => { void fresh() }, 300)
     return () => { if (patternTimer.current) clearTimeout(patternTimer.current) }
   }, [pattern])
+  useEffect(() => { setCheckedKeys(new Set()); setBatchError('') }, [typeFilter])
 
   const read = async (name: string, nextCursor = '0', nextOffset = 0, mode: { bits?: boolean } = {}) => {
     // 键名为空（树里没有名字的行）不发起读取，避免空 Key 请求与详情区停在加载态。
@@ -257,18 +300,24 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
       if (!readScope.current.isCurrent(ticket) || shownKey.current !== name) return
       const loaded = stringFromDetail(result)
       setDraft(current => {
-        if (!current || shownKey.current !== name) return current
+        if (shownKey.current !== name) return current
+        // 切换 Key 时保留旧内容直到新详情返回，避免整块闪成“正在读取”。
+        const base = current?.name === name ? current : blankDraft(name)
         const keyName = String(result.keyType || '')
-        const view = keyName === 'bitmap' ? 'bit' : current.view === 'bit' && keyName === 'string' ? 'text' : current.view
+        const view = keyName === 'bitmap' ? 'bit' : base.view === 'bit' && keyName === 'string' ? 'text' : base.view
         return {
-          ...current, detail: result, dirty: false, view,
+          ...base, detail: result, detailAt: Date.now(), dirty: false, view,
           value: view === 'json' ? formatValue(loaded.text, 'json') : loaded.text,
           pageCursor: typeof result.cursor === 'string' ? result.cursor : '0',
           offset: Number(result.offset) || nextOffset,
         }
       })
     } catch (caught) {
-      if (readScope.current.isCurrent(ticket)) setDetailError(caught instanceof Error ? caught.message : '读取 Key 失败。')
+      if (readScope.current.isCurrent(ticket)) {
+        setDetailError(caught instanceof Error ? caught.message : '读取 Key 失败。')
+        // 切换失败时清掉上一个 Key 的残留内容，避免张冠李戴。
+        setDraft(current => current && current.name !== name ? blankDraft(name) : current)
+      }
     } finally {readScope.current.finish(ticket);if(readScope.current.isCurrent(ticket))setReading(false)}
   }
   useTabUsage([paged.items, draft, newName, newValue, newField, newScore], paged.loading || reading || writing, !!draft?.dirty || creating)
@@ -283,7 +332,6 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     setDrawerOpen(false)
     shownKey.current = name
     setSelected(name)
-    setDraft(blankDraft(name))
     void read(name)
   }
   const edit = async (name: string, operation: string, extra: Record<string, unknown> = {}) => {
@@ -312,7 +360,6 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
         })
         onKeyChange?.({ operation: 'rename', name, next })
         setSelected(next)
-        setDraft(blankDraft(next))
         await read(next)
         return { ok: true as const }
       }
@@ -364,7 +411,6 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
       onKeyChange?.({ operation: 'add', name })
       shownKey.current = name
       setSelected(name)
-      setDraft(blankDraft(name))
       setCreating(false)
       await read(name)
     } catch (caught) {
@@ -376,8 +422,84 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
     try { if(!await writeClipboard(text))throw new Error('复制失败') }
     catch { setDetailError('复制失败，请选中文字复制') }
   }
+  const toggleKeys = useCallback((keys: readonly string[], next: boolean) => {
+    setCheckedKeys(previous => {
+      const updated = new Set(previous)
+      for (const key of keys) { if (next) updated.add(key); else updated.delete(key) }
+      return updated
+    })
+  }, [])
+  // 批量操作按顺序调用单 Key 通道：失败不阻断后续，结束后汇总失败项并保留其勾选。
+  const runBatch = async (operation: 'delete' | 'expire' | 'persist', seconds?: number, explicitTargets?: readonly string[]) => {
+    const targets = [...(explicitTargets ?? checkedKeys)]
+    if (!targets.length || batchRef.current || writingRef.current) return
+    if (targets.length > BATCH_KEY_LIMIT) { setBatchError(`一次最多批量操作 ${BATCH_KEY_LIMIT} 个 Key，请减少选择。`); return }
+    const owner = keyOwner
+    batchRef.current = true
+    setBatchRunning(true)
+    setBatchError('')
+    const succeeded: string[] = []
+    const failed: string[] = []
+    const failedMessages: string[] = []
+    try {
+      for (const key of targets) {
+        if (currentKeyOwner.current !== owner) break
+        try {
+          await redisKey({ key, operation, ...(seconds !== undefined ? { seconds } : {}) })
+          succeeded.push(key)
+        } catch (caught) {
+          failed.push(key)
+          failedMessages.push(`${displayBytes(key)}：${caught instanceof Error ? caught.message : '执行失败'}`)
+        }
+      }
+    } finally {
+      if (currentKeyOwner.current === owner) {
+        if (succeeded.length && operation === 'delete') {
+          setRemoved(previous => { const updated = new Set(previous); for (const key of succeeded) updated.add(key); return updated })
+          setCreated(previous => previous.filter(key => !succeeded.includes(key)))
+          setKeyTypes(previous => {
+            const updated = { ...previous }
+            let changed = false
+            for (const key of succeeded) if (key in updated) { delete updated[key]; changed = true }
+            return changed ? updated : previous
+          })
+          for (const key of succeeded) onKeyChange?.({ operation: 'remove', name: key })
+          if (shownKey.current && succeeded.includes(shownKey.current)) { shownKey.current = ''; setSelected(undefined); setDraft(undefined) }
+        }
+        if (succeeded.length && operation !== 'delete' && shownKey.current && succeeded.includes(shownKey.current) && !draft?.dirty) void read(shownKey.current, '0', 0)
+        setCheckedKeys(new Set(failed))
+        setBatchError(failed.length ? `${succeeded.length} 个成功，${failed.length} 个失败：${failedMessages.slice(0, 3).join('；')}${failedMessages.length > 3 ? '…' : ''}` : '')
+      }
+      batchRef.current = false
+      setBatchRunning(false)
+    }
+  }
+  const batchDelete = async () => {
+    const targets = [...checkedKeys]
+    if (!targets.length || batchRef.current || writingRef.current) return
+    if (targets.length > BATCH_KEY_LIMIT) { setBatchError(`一次最多批量操作 ${BATCH_KEY_LIMIT} 个 Key，请减少选择。`); return }
+    if (!await confirm({ title: '批量删除 Key', body: `删除选中的 ${targets.length} 个 Key？此操作不可撤销。`, confirmLabel: '删除所选', danger: true })) return
+    if (batchRef.current || writingRef.current || currentKeyOwner.current !== keyOwner) return
+    await runBatch('delete', undefined, targets)
+  }
+  const applyBatchTtl = () => {
+    const value = Number(batchTtlSeconds)
+    if (!Number.isInteger(value) || value < 1) { setBatchError('TTL 秒数无效。'); return }
+    setBatchTtlOpen(false)
+    void runBatch('expire', value)
+  }
   const names = useMemo(() => [...new Set([...paged.items, ...created].filter(name => !removed.has(name) && redisKeyMatches(displayBytes(name), pattern)))], [paged.items, created, removed, pattern])
-  const tree = useMemo(() => buildKeyTree(names), [names])
+  const visibleNames = useMemo(() => !typeFilter ? names : names.filter(name => redisKeyTypeMatches(keyTypes[name], typeFilter)), [names, typeFilter, keyTypes])
+  const tree = useMemo(() => buildKeyTree(visibleNames), [visibleNames])
+  // 刷新扫描或删除后，清掉已不存在的 Key，避免批量操作选中幽灵项。
+  useEffect(() => {
+    setCheckedKeys(previous => {
+      if (!previous.size) return previous
+      const alive = new Set(names)
+      const next = new Set([...previous].filter(name => alive.has(name)))
+      return next.size === previous.size ? previous : next
+    })
+  }, [names])
   const autoExpanded = useMemo(() => defaultExpandedFolders(tree.folders), [tree])
   const isExpanded = useCallback((path: string) => folderToggles.get(path) ?? autoExpanded.has(path), [folderToggles, autoExpanded])
   const toggleFolder = useCallback((path: string, next: boolean) => {
@@ -399,8 +521,9 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   const dbTotal = database ? connection.databaseKeyCounts?.[database] : undefined
   // 连接时统计可能落后于本地新增的 Key，展示值不小于已加载数，避免出现 101/100。
   const dbTotalShown = dbTotal === undefined ? undefined : Math.max(dbTotal, names.length)
+  const shownCount = typeFilter ? `${visibleNames.length}/${names.length}` : String(names.length)
   const dbTitle = database
-    ? `db${database}${started ? ` · ${names.length}${dbTotalShown === undefined ? '' : `/${dbTotalShown}`}${paged.nextCursor ? ' · 未扫完' : ''}` : dbTotalShown === undefined ? '' : ` · 共 ${dbTotalShown} 个 Key`}`
+    ? `db${database}${started ? ` · ${shownCount}${dbTotalShown === undefined ? '' : `/${dbTotalShown}`}${paged.nextCursor ? ' · 未扫完' : ''}` : dbTotalShown === undefined ? '' : ` · 共 ${dbTotalShown} 个 Key`}`
     : '数据库'
   const keyType = String(draft?.detail?.keyType || '')
   const kind = draft?.detail ? viewKind(keyType, draft.view) : undefined
@@ -418,25 +541,24 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   const scanDone = started && !paged.nextCursor
   const ttl = typeof draft?.detail?.ttl === 'number' ? draft.detail.ttl : undefined
   const encoded = draft?.detail?.value as { result?: { type?: string }; truncated?: boolean } | undefined
+  // 切换 Key 时 header 立即显示新 Key（类型优先取扫描结果），正文保留旧内容置灰直到新详情返回。
+  const headerKey = selected ?? draft?.name ?? ''
+  const currentDetail = !!draft && draft.name === selected
+  const switching = !!selected && draft?.name !== selected
+  const headerType = currentDetail ? keyType : (keyTypes[headerKey] ?? '')
   const saveString = () => {
     if (!draft) return
     const reason = rejectStringSave(encoding, draft.value)
     if (reason) { setDetailError(reason); return }
     void edit(draft.name, keyType === 'json' ? 'jsonset' : 'set', { value: encodeTextBytes(draft.value) })
   }
-  const fieldTtl = (values: Record<string, string>, previous?: string) => {
-    if (!values.ttl || values.ttl === '-1' || values.ttl === previous) return undefined
-    const seconds = Number(values.ttl)
-    if (!Number.isInteger(seconds) || seconds < 1) { setDetailError('TTL 秒数无效。'); return false as const }
-    return seconds
-  }
   const saveCreate = (items: Record<string, string>[]) => {
     if (!draft || items.some(item => !rowSubmittable(keyType, item))) return
     const values = items[0]
     if (keyType === 'hash') {
-      const seconds = fieldTtl(values)
-      if (seconds === false) return
-      void edit(draft.name, 'hset', { field: values.field, value: values.value ?? '', ...(seconds ? { seconds } : {}) })
+      const ttl = hashFieldTtlChange(values.ttl, '-1')
+      if (ttl.kind === 'invalid') { setDetailError(ttl.message); return }
+      void edit(draft.name, 'hset', { field: values.field, value: values.value ?? '', ...(ttl.kind === 'seconds' ? { seconds: ttl.seconds } : {}) })
     } else if (keyType === 'list') void edit(draft.name, 'lpush', { value: values.value })
     else if (keyType === 'set') void edit(draft.name, 'sadd', { value: values.member })
     else if (keyType === 'zset') void edit(draft.name, 'zadd', { value: values.member, score: Number(values.score) })
@@ -446,9 +568,14 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
   const saveEdit = (row: KeyRow, values: Record<string, string>) => {
     if (!draft || !rowSubmittable(keyType, values)) return
     if (keyType === 'hash') {
-      const seconds = fieldTtl(values, row.cells.ttl)
-      if (seconds === false) return
-      void edit(draft.name, 'hset', { field: values.field, value: values.value ?? '', ...(row.cells.field !== values.field ? { previous: row.cells.field } : {}), ...(seconds ? { seconds } : {}) })
+      const ttl = hashFieldTtlChange(values.ttl, row.cells.ttl)
+      if (ttl.kind === 'invalid') { setDetailError(ttl.message); return }
+      void edit(draft.name, 'hset', {
+        field: values.field, value: values.value ?? '',
+        ...(row.cells.field !== values.field ? { previous: row.cells.field } : {}),
+        ...(ttl.kind === 'seconds' ? { seconds: ttl.seconds } : {}),
+        ...(ttl.kind === 'persist' ? { persistTtl: true } : {}),
+      })
     } else if (keyType === 'list') void edit(draft.name, 'lset', { index: Number(row.cells.index), value: values.value })
     else if (keyType === 'set') void edit(draft.name, 'sadd', { value: values.member, ...(row.cells.member !== values.member ? { previous: row.cells.member } : {}) })
     else if (keyType === 'zset') void edit(draft.name, 'zadd', { value: values.member, score: Number(values.score), ...(row.cells.member !== values.member ? { previous: row.cells.member } : {}) })
@@ -474,37 +601,53 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
         width={treeWidth} onResize={startTreeResize} search={pattern} onSearch={setPattern} onSubmitSearch={() => void fresh()} onRefresh={() => void refreshKeys()}
         busy={paged.loading} disabled={!connection.live || !database} error={paged.error}
         onClose={()=>setDrawerOpen(false)} closeLabel="关闭 Key 列表" createAction={{id:'create',label:'新建 Key',disabled:!connection.live||!database||writing,onClick:()=>{setCreateError('');setNewName('');setNewType('string');setNewField('');setNewScore('0');setNewValue('');setCreating(true)}}}
-        empty={<p className="db-muted">{!database ? '在左侧选择数据库。' : (paged.loading || !started ? '正在扫描 Key…' : paged.nextCursor ? '本轮尚未找到匹配的 Key，扫描未完成，请继续加载。' : '没有匹配的 Key。')}</p>}
-        footer={<><span className="db-muted db-tree-foot-note"
+        filter={<label className="db-redis-type-filter"><span className="db-muted">类型</span>
+          <select aria-label="按类型筛选 Key" value={typeFilter} onChange={event => setTypeFilter(event.target.value)} disabled={!connection.live || !database}>
+            <option value="">全部</option>
+            {TYPE_FILTER_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>}
+        empty={<p className="db-muted">{!database ? '在左侧选择数据库。' : (paged.loading || !started ? '正在扫描 Key…' : typeFilter && names.length > 0 ? '当前类型筛选下没有 Key。' : paged.nextCursor ? '本轮尚未找到匹配的 Key，扫描未完成，请继续加载。' : '没有匹配的 Key。')}</p>}
+        footer={<>
+          {checkedKeys.size > 0 && <div className="db-redis-batch-bar" role="group" aria-label="批量操作">
+            <span className="db-muted">已选 {checkedKeys.size} 个</span>
+            <button className="db-redis-btn" type="button" disabled={batchRunning || !connection.live || writing} onClick={() => { setBatchError(''); setBatchTtlSeconds(''); setBatchTtlOpen(true) }}>设 TTL</button>
+            <button className="db-redis-btn" type="button" disabled={batchRunning || writing} onClick={() => { void copyText([...checkedKeys].map(name => displayBytes(name)).join('\n')) }}>复制名称</button>
+            <button className="db-redis-btn" type="button" disabled={batchRunning || !connection.live || writing} onClick={() => { void batchDelete() }}>删除</button>
+            <button className="db-text-button" type="button" disabled={batchRunning} onClick={() => { setCheckedKeys(new Set()); setBatchError('') }}>清空选择</button>
+            {batchError && <span className="db-redis-batch-error" role="alert">{batchError}</span>}
+          </div>}
+          <span className="db-muted db-tree-foot-note"
           title={database ? dbTitle : undefined}>
-          {started && database ? `${names.length}${dbTotalShown === undefined ? '' : `/${dbTotalShown}`} 个 Key${paged.nextCursor ? ' · 未扫完' : ''}` : ''}
+          {started && database ? `${typeFilter ? `${visibleNames.length}/${names.length} 个匹配 Key` : `${names.length}${dbTotalShown === undefined ? '' : `/${dbTotalShown}`} 个 Key`}${paged.nextCursor ? ' · 未扫完' : ''}` : ''}
         </span>
           <span className="db-tree-foot-actions">
             <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="SCAN 可能返回空页或重复 Key。" onClick={() => void more(false)}>加载更多</button>
             <button className="db-redis-btn" type="button" disabled={paged.loading || !connection.live || !database || scanDone} title="连续 SCAN 直到本轮结束或达到上限。" onClick={() => void more(true)}>加载全部</button>
           </span></>}>
-        {names.length ? <>
-          {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={toggleFolder} />)}
+        {visibleNames.length ? <>
+          {tree.folders.map(folder => <RedisKeyBranch key={folder.path} folder={folder} depth={0} active={selected} onOpen={openKey} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={toggleFolder} checkedKeys={checkedKeys} onToggleKeys={toggleKeys} />)}
           {tree.leaves.map(name => {
-            const label = redisTypeLabel(keyTypes[name])
+            const checked = checkedKeys.has(name)
             return <SearchTreeNode key={name} text={displayBytes(name)} title={displayBytes(name)} selected={selected === name} icon={redisKeyIcon(keyTypes, name)}
-              trailing={label ? <span className="db-muted">{label}</span> : undefined} onSelect={() => openKey(name)} />
+              pick={<TreePick checked={checked} label={`选择 Key ${displayBytes(name)}`} onToggle={() => toggleKeys([name], !checked)} />} onSelect={() => openKey(name)} />
           })}
         </> : null}
       </SearchTree>}
       detail={<div className="db-redis-key-detail">
         {detailError && <ResourceError message={detailError}/>}
         {paged.error && <ResourceError message={paged.error}/>}
-        {draft && <RedisKeyToolbar scopeIdentity={keyOwner} key={draft.name} name={draft.name} keyType={draft.detail ? keyType : ''} ttl={ttl} operable={operable} canRefresh={live && !writing}
-          onRename={async next => (await edit(draft.name, 'rename', { value: next })).ok}
-          onExpire={seconds => { void edit(draft.name, 'expire', { seconds }) }}
-          onPersist={() => { void edit(draft.name, 'persist') }}
-          onDelete={() => { void edit(draft.name, 'delete') }}
-          onRefresh={() => { void read(draft.name, '0', 0, { bits: draft.view === 'bit' }) }}
-          onCopy={() => { void copyText(displayBytes(draft.name)) }}
+        {(draft || selected) && <RedisKeyToolbar key={headerKey} scopeIdentity={keyOwner} name={headerKey} keyType={headerType} ttl={currentDetail ? ttl : undefined} ttlAt={currentDetail ? draft?.detailAt : undefined} meta={currentDetail ? redisKeyMetaItems(draft?.detail) : []} pending={switching} operable={currentDetail && operable} canRefresh={live && !writing}
+          onRename={async next => (await edit(headerKey, 'rename', { value: next })).ok}
+          onExpire={async seconds => (await edit(headerKey, 'expire', { seconds })).ok}
+          onPersist={async () => (await edit(headerKey, 'persist')).ok}
+          onDelete={() => { void edit(headerKey, 'delete') }}
+          onRefresh={() => { void read(headerKey, '0', 0, { bits: draft?.view === 'bit' }) }}
+          onCopy={() => { void copyText(displayBytes(headerKey)) }}
           onTtlError={setDetailError} />}
-        {draft && <div className="db-redis-key-body">
-          {!draft.detail && !detailError && <EmptyState loading>正在读取 Key…</EmptyState>}
+        {(draft || selected) && <div className={`db-redis-key-body${switching && draft ? ' is-stale' : ''}`} aria-busy={switching || undefined}>
+          {(!draft || !draft.detail) && !detailError && <EmptyState loading>正在读取 Key…</EmptyState>}
+          {draft && <>
           {keyType === 'none' && <EmptyState>该 Key 不存在。</EmptyState>}
           {kind === 'string' && <RedisKeyString encoding={encoding} value={draft.value} dirty={draft.dirty} binary={loaded.binary} truncated={loaded.truncated} size={size} busy={writing} readOnly={!!loaded.binary || loaded.truncated}
             onEncoding={next => setDraft(current => current ? { ...current, view: next, value: next === 'json' ? formatValue(current.value, 'json') : current.value } : current)}
@@ -532,9 +675,19 @@ function RedisOverviewInner({ bridge, connection, refreshToken = 0, database = '
             onText={keyType === 'hyperloglog' ? () => { setDraft(current => current ? { ...current, view: 'text' } : current); void read(draft.name, '0', 0) } : undefined} />}
           {kind === 'raw' && <div className="db-redis-value"><div className="db-redis-reply-body"><Value data={encoded?.result as RedisValue | undefined} />{encoded?.truncated && <p className="db-muted">值已截断。</p>}</div><p className="db-muted">此类型没有专用编辑区，可在命令台操作。</p></div>}
           {draft.detail?.more === true && (kind === 'table' || kind === 'stream' || kind === 'bitmap') && <div className="db-redis-value-more"><button className="db-redis-btn" type="button" disabled={writing} onClick={loadPage}>加载更多</button></div>}
+          </>}
         </div>}
-        {!draft && <EmptyState loading={!!connection.live&&!!database&&!started}>{!connection.live?'连接后可浏览 Key。':!database?'在左侧选择数据库后显示 Key。':started?'选择 Key 查看类型、TTL 和内容。':'正在扫描 Key…'}</EmptyState>}
+        {!selected && !draft && <EmptyState loading={!!connection.live&&!!database&&!started}>{!connection.live?'连接后可浏览 Key。':!database?'在左侧选择数据库后显示 Key。':started?'选择 Key 查看类型、TTL 和内容。':'正在扫描 Key…'}</EmptyState>}
       </div>} />
+    {batchTtlOpen && <DialogFrame title="批量设置 TTL" close={() => { if (!batchRunning) setBatchTtlOpen(false) }} busy={batchRunning} footer={<>
+        <button type="button" className="db-btn" disabled={batchRunning} onClick={() => setBatchTtlOpen(false)}>取消</button>
+        <button type="button" className="db-btn" disabled={batchRunning} onClick={() => { setBatchTtlOpen(false); void runBatch('persist') }}>设为永久</button>
+        <button type="button" className="db-primary" disabled={batchRunning} onClick={applyBatchTtl}>{batchRunning ? '正在应用…' : '应用'}</button>
+      </>}>
+      {batchError && <ResourceError message={batchError}/>}
+      <p className="db-muted">将对已选的 {checkedKeys.size} 个 Key 设置过期时间；输入秒数后点击应用，或设为永久。</p>
+      <FormField label="TTL 秒数"><input autoFocus type="number" min={1} value={batchTtlSeconds} placeholder="秒" onChange={event => setBatchTtlSeconds(event.target.value)} /></FormField>
+    </DialogFrame>}
     {creating && <DialogFrame title="新建 Key" close={()=>setCreating(false)} busy={writing} footer={      <>
         <button type="button" className="db-btn" disabled={writing} onClick={() => setCreating(false)}>取消</button>
         <button type="button" className="db-primary" disabled={writing || !connection.live} onClick={() => void createKey()}>{writing ? '正在创建…' : '创建'}</button>

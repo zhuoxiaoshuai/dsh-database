@@ -11,7 +11,7 @@ const SCAN_COUNT = 500
 const PAGE = 100
 const MEMBER_PAGE = 256
 const ATOMIC_GEO_RENAME = "local added=redis.call('GEOADD',KEYS[1],ARGV[1],ARGV[2],ARGV[3]); if ARGV[4] ~= '' and ARGV[4] ~= ARGV[3] then redis.call('ZREM',KEYS[1],ARGV[4]) end; return added"
-const ATOMIC_HSET_RENAME_TTL = "local changed=redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); if ARGV[3] ~= '' and ARGV[3] ~= ARGV[1] then redis.call('HDEL',KEYS[1],ARGV[3]) end; if ARGV[4] ~= '' then redis.call('HEXPIRE',KEYS[1],ARGV[4],'FIELDS',1,ARGV[1]) end; return changed"
+const ATOMIC_HSET_RENAME_TTL = "local changed=redis.call('HSET',KEYS[1],ARGV[1],ARGV[2]); if ARGV[3] ~= '' and ARGV[3] ~= ARGV[1] then redis.call('HDEL',KEYS[1],ARGV[3]) end; if ARGV[4] ~= '' then redis.call('HEXPIRE',KEYS[1],ARGV[4],'FIELDS',1,ARGV[1]) elseif ARGV[5] == '1' then redis.call('HPERSIST',KEYS[1],'FIELDS',1,ARGV[1]) end; return changed"
 const ATOMIC_MEMBER_RENAME = "local changed=redis.call(ARGV[1],KEYS[1],ARGV[2],ARGV[3]); if ARGV[4] ~= '' and ARGV[4] ~= ARGV[3] then redis.call(ARGV[5],KEYS[1],ARGV[4]) end; return changed"
 const ATOMIC_SADD_RENAME = "local changed=redis.call('SADD',KEYS[1],ARGV[1]); if ARGV[2] ~= '' and ARGV[2] ~= ARGV[1] then redis.call('SREM',KEYS[1],ARGV[2]) end; return changed"
 const ATOMIC_ZADD_RENAME = "local changed=redis.call('ZADD',KEYS[1],ARGV[1],ARGV[2]); if ARGV[3] ~= '' and ARGV[3] ~= ARGV[2] then redis.call('ZREM',KEYS[1],ARGV[3]) end; return changed"
@@ -447,7 +447,14 @@ async function mutateKey(client, name, operation, input) {
   if (operation === 'hexpire') {
     const field = bounded(input.field, 4096)
     if (!field || !Number.isInteger(input.seconds) || input.seconds < 1 || input.seconds > 2147483647) invalidEdit()
-    return { result: encodeReply(await send(client, ['HEXPIRE', target, String(input.seconds), 'FIELDS', '1', member(field)])) }
+    try { return { result: encodeReply(await send(client, ['HEXPIRE', target, String(input.seconds), 'FIELDS', '1', member(field)])) } }
+    catch (error) { throw fieldTtlError(error) }
+  }
+  if (operation === 'hpersist') {
+    const field = bounded(input.field, 4096)
+    if (!field) invalidEdit()
+    try { return { result: encodeReply(await send(client, ['HPERSIST', target, 'FIELDS', '1', member(field)])) } }
+    catch (error) { throw fieldTtlError(error) }
   }
   const field = input.field
   const value = input.value
@@ -473,9 +480,13 @@ async function mutateKey(client, name, operation, input) {
   }
   const previous = typeof input.previous === 'string' && input.previous && input.previous !== (operation === 'hset' ? field : value) ? input.previous : ''
   const seconds = operation === 'hset' && Number.isInteger(input.seconds) && input.seconds >= 1 && input.seconds <= 2147483647 ? input.seconds : undefined
-  if (operation === 'hset' && (previous || seconds !== undefined)) {
-    const reply = await send(client, ['EVAL', ATOMIC_HSET_RENAME_TTL, '1', target, member(field), member(value), previous ? member(previous) : '', seconds === undefined ? '' : String(seconds)])
-    return { result: encodeReply(reply) }
+  const persistTtl = operation === 'hset' && input.persistTtl === true
+  if (persistTtl && seconds !== undefined) invalidEdit()
+  if (operation === 'hset' && (previous || seconds !== undefined || persistTtl)) {
+    try {
+      const reply = await send(client, ['EVAL', ATOMIC_HSET_RENAME_TTL, '1', target, member(field), member(value), previous ? member(previous) : '', seconds === undefined ? '' : String(seconds), persistTtl ? '1' : ''])
+      return { result: encodeReply(reply) }
+    } catch (error) { throw seconds !== undefined || persistTtl ? fieldTtlError(error) : error }
   }
   if ((operation === 'sadd' || operation === 'zadd') && previous) {
     const script = operation === 'sadd' ? ATOMIC_SADD_RENAME : ATOMIC_ZADD_RENAME
@@ -487,13 +498,38 @@ async function mutateKey(client, name, operation, input) {
   const reply = await send(client, command)
   return { result: encodeReply(reply) }
 }
+function fieldTtlError(error) {
+  return commandMissing(error) ? new Error('当前 Redis 版本不支持 Hash 字段 TTL（需要 7.4+）。') : error
+}
+async function keyMeta(client, target) {
+  const [memory, encoding, idle] = await Promise.all([
+    send(client, ['MEMORY', 'USAGE', target]).catch(() => undefined),
+    send(client, ['OBJECT', 'ENCODING', target]).catch(() => undefined),
+    send(client, ['OBJECT', 'IDLETIME', target]).catch(() => undefined),
+  ])
+  const meta = {}
+  const present = value => value !== undefined && value !== null
+  const memoryBytes = present(memory) ? Number(text(memory)) : NaN
+  if (Number.isFinite(memoryBytes) && memoryBytes >= 0) meta.memoryBytes = memoryBytes
+  const encodingText = present(encoding) ? text(encoding) : ''
+  if (encodingText) meta.encoding = encodingText.slice(0, 64)
+  const idleSeconds = present(idle) ? Number(text(idle)) : NaN
+  if (Number.isFinite(idleSeconds) && idleSeconds >= 0) meta.idleSeconds = idleSeconds
+  return Object.keys(meta).length ? meta : undefined
+}
 async function readKey(client, name, input) {
   const target = keyBytes(name)
-  const type = text(await send(client, ['TYPE', target])).toLowerCase()
-  const ttl = Number(text(await send(client, ['TTL', target])))
+  // TYPE / TTL / 元信息并行发出（同连接流水线）；元信息任一项失败只缺该项，不影响读取。
+  const [typeReply, ttlReply, meta] = await Promise.all([
+    send(client, ['TYPE', target]),
+    send(client, ['TTL', target]),
+    keyMeta(client, target),
+  ])
+  const type = text(typeReply).toLowerCase()
+  const ttl = Number(text(ttlReply))
   const offset = Number.isInteger(input.offset) && input.offset >= 0 && input.offset <= (input.bits === true ? 4294967295 : 1000000) ? input.offset : 0
   const cursor = numericCursor(input)
-  const base = { key: name, ttl, offset }
+  const base = { key: name, ttl, offset, ...(meta ? { meta } : {}) }
   if (type === 'none') return { ...base, keyType: 'none', value: encodeReply(null), more: false }
   if (type === 'string') return readString(client, name, input, base, offset)
   if (type === 'list') return readList(client, name, base, offset)

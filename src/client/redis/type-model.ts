@@ -23,3 +23,13 @@ export function redisTypeFamily(type: string | undefined): RedisTypeFamily | und
   const label = redisTypeLabel(type)
   return FAMILIES.has(label) ? label as RedisTypeFamily : undefined
 }
+
+/** Key 树类型筛选里“其他”的哨兵值（匹配未知/空类型）。 */
+export const REDIS_KEY_TYPE_FILTER_OTHER = '__other__'
+
+/** 类型筛选判定：空筛选全部通过；其他只匹配无法识别出类型的 Key。 */
+export function redisKeyTypeMatches(type: string | undefined, filter: string): boolean {
+  if (!filter) return true
+  const family = redisTypeFamily(type)
+  return filter === REDIS_KEY_TYPE_FILTER_OTHER ? !family : family === filter
+}

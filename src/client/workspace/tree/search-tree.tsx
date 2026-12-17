@@ -50,7 +50,7 @@ export function SearchTreeSplit({ open, onOpenChange, openLabel, toggle, tree, a
 }
 
 export function SearchTree({ label, title, onClose, closeLabel='关闭列表', createAction, search, searchPlaceholder, resetSearchValue = '', refreshLabel = '刷新', onSearch, onSubmitSearch, onRefresh, busy, disabled,
-  error, empty, children, footer, width, onResize }: {
+  error, empty, filter, children, footer, width, onResize }: {
   label: string
   title: React.ReactNode
   onClose?():void
@@ -67,6 +67,8 @@ export function SearchTree({ label, title, onClose, closeLabel='关闭列表', c
   disabled?: boolean
   error?: string
   empty?: React.ReactNode
+  /** 第二行筛选槽位（位于搜索栏下方），不传则不占行。 */
+  filter?: React.ReactNode
   children: React.ReactNode
   footer?: React.ReactNode
   width?: number
@@ -75,14 +77,15 @@ export function SearchTree({ label, title, onClose, closeLabel='关闭列表', c
   const bodyRef = useRef<HTMLDivElement>(null)
   useTruncatedTitles(bodyRef)
   return <ResourceList title={label} className="db-search-tree" style={width === undefined ? undefined : { '--db-search-tree-width': `${width}px` } as React.CSSProperties}
-    header={<>
+    header={<div className="db-search-tree-head">
     <div className="db-sidebar-toolbar">
       <SearchField label={label} title={typeof title==='string'?title:undefined} placeholder={searchPlaceholder||label} value={search} onChange={onSearch} onSubmit={onSubmitSearch} resetValue={resetSearchValue} clearLabel="重置匹配"/>
       <button className="db-icon-button" type="button" aria-label={refreshLabel} disabled={busy || disabled} onClick={onRefresh}><RefreshCw size={14} className={busy ? 'db-spin' : undefined} /></button>
       {createAction&&createAction.visible!==false&&<IconButton label={createAction.label} disabled={createAction.disabled||!!createAction.disabledReason||createAction.busy} title={createAction.disabledReason||createAction.label} onClick={createAction.onClick}>{createAction.icon||<Plus size={14}/>}</IconButton>}
       {onClose&&<IconButton className="db-search-tree-close" label={closeLabel} onClick={onClose}><X size={13}/></IconButton>}
     </div>
-</>} bodyClassName="db-search-tree-body db-conn-tree" bodyRef={bodyRef} error={error} loading={busy} loadingContent={null}
+    {filter && <div className="db-sidebar-filter-row">{filter}</div>}
+    </div>} bodyClassName="db-search-tree-body db-conn-tree" bodyRef={bodyRef} error={error} loading={busy} loadingContent={null}
     empty={!Children.count(children)} emptyContent={empty} paging={footer} pagingClassName="db-search-tree-foot"
     extra={onResize && <PaneGutter axis="x" onResize={onResize} />}>
     {Children.count(children) ? children : busy ? empty : null}
@@ -90,12 +93,14 @@ export function SearchTree({ label, title, onClose, closeLabel='关闭列表', c
 }
 
 /** Connection-tree row inside a search shell. `depth` is kept for callers; indent comes from nested branches. */
-export function SearchTreeNode({ text, title, depth = 0, selected = false, icon, trailing, subline, onSelect, folder = false, defaultOpen = false, open: controlledOpen, onOpen, onToggle, children }: {
+export function SearchTreeNode({ text, title, depth = 0, selected = false, icon, trailing, subline, pick, onSelect, folder = false, defaultOpen = false, open: controlledOpen, onOpen, onToggle, children }: {
   text: string
   title?: string
   depth?: number
   selected?: boolean
   icon?: React.ReactNode
+  /** 行首多选槽（透传给 TreeBranch；不传时保留占位空槽）。 */
+  pick?: React.ReactNode
   /** 行内附加内容（如状态徽章），渲染在名称之后 */
   trailing?: React.ReactNode
   /** 第二行内容（如状态与积压徽章），与名称同在一个行框内换行显示 */
@@ -121,6 +126,7 @@ export function SearchTreeNode({ text, title, depth = 0, selected = false, icon,
   return <TreeBranch
     expanded={folder && open}
     selected={selected}
+    pick={pick}
     showTwist={folder}
     twistLabel={open ? `折叠 ${text}` : `展开 ${text}`}
     onToggle={toggle}
