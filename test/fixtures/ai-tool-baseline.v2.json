@@ -1,0 +1,22 @@
+{
+  "toolCount": 15,
+  "descriptionBytes": 1867,
+  "schemaBytes": 17752,
+  "tools": [
+    { "name": "db_describe", "descriptionBytes": 157, "schemaBytes": 1889 },
+    { "name": "db_editor", "descriptionBytes": 122, "schemaBytes": 509 },
+    { "name": "db_execute", "descriptionBytes": 163, "schemaBytes": 1176 },
+    { "name": "db_history", "descriptionBytes": 107, "schemaBytes": 433 },
+    { "name": "db_import", "descriptionBytes": 114, "schemaBytes": 978 },
+    { "name": "db_list", "descriptionBytes": 170, "schemaBytes": 2498 },
+    { "name": "db_read", "descriptionBytes": 144, "schemaBytes": 2313 },
+    { "name": "db_status", "descriptionBytes": 143, "schemaBytes": 834 },
+    { "name": "db_templates", "descriptionBytes": 118, "schemaBytes": 1075 },
+    { "name": "kafka_create_topic", "descriptionBytes": 46, "schemaBytes": 557 },
+    { "name": "kafka_produce", "descriptionBytes": 143, "schemaBytes": 1212 },
+    { "name": "kafka_scan", "descriptionBytes": 108, "schemaBytes": 1342 },
+    { "name": "kafka_set_group_offsets", "descriptionBytes": 89, "schemaBytes": 984 },
+    { "name": "kafka_tombstone", "descriptionBytes": 88, "schemaBytes": 657 },
+    { "name": "nacos_config_write", "descriptionBytes": 155, "schemaBytes": 1295 }
+  ]
+}

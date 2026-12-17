@@ -98,6 +98,7 @@ test('should 在登录前拒绝缺 topic 的积压查询 when Kafka 目标离线
   const receipt = await surface.invoke('db_describe', { kind: 'group', name: 'billing', detail: 'lag' })
   assert.equal(receipt.ok, false)
   assert.equal(receipt.code, 'MISSING_ARGUMENT')
+  assert.equal(receipt.target.connectionId, 'kafka-a', '登录前拒绝仍需保留已解析目标')
   assert.deepEqual(receipt.missing, ['topic'])
   assert.equal(control.state.logins, 0, '缺参不得先触发按需登录')
   assert.deepEqual(business(), [])

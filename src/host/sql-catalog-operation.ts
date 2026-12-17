@@ -93,7 +93,7 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     : kind === 'tables' ? (args.search ? `查找 ${clipName(args.schema)} 中匹配“${clipName(args.search, 24)}”的表，定位业务表` : `查找 ${clipName(args.schema)} 中的表，确认有哪些业务表`)
     : `查看 ${clipName(args.schema)}.${clipName(args.table)} 的结构，确认字段后再写查询`
   const reason = kind === 'schemas' ? '为确认可见 Schema 和表数量。'
-    : kind === 'tables' ? (args.search ? `按名称或字段匹配“${clipName(args.search, 24)}”，定位可用业务表。` : `浏览 ${clipName(args.schema)} 的表和视图，便于后续查询。`)
+    : kind === 'tables' ? (args.search ? `按表名包含匹配“${clipName(args.search, 24)}”（不区分大小写），定位可用业务表。` : `浏览 ${clipName(args.schema)} 的表和视图，便于后续查询。`)
     : '为确认字段、索引和约束后再写查询。'
   const metadata: OperationMetadata = { operation: 'database_catalog', type: 'catalog', historyVisible: false, initiator: 'ai', title, reason,
     schema: kind === 'schemas' ? undefined : args.schema, tables: kind === 'table' ? [args.table!] : undefined }

@@ -61,13 +61,14 @@ test('apply 立即把数据库注册进工作集，而不是只在卸载时执�
     const declaration = host.registrations[0]
     assert.equal(declaration.plugin, 'dsh-db-suite')
     assert.equal(declaration.label, '数据库')
-    // 只声明实时字段：连接与库（现枚举）；静态业务字段与目标/实例段都不再声明。
+    // 只声明实时字段：建议连接（现枚举）；静态业务字段与目标/实例段都不再声明。
     assert.deepEqual(declaration.fields.map(field => field.key), ['scope'])
     const [scope] = declaration.fields
     assert.equal(scope.type, 'tree-multi-select')
-    assert.equal(scope.label, '连接与库')
+    assert.equal(scope.label, '建议连接（仅提示）')
     assert.equal(typeof scope.options, 'function', '连接树必须现枚举，不能把连接快照写死在声明里')
     assert.equal(scope.expose, 'prompt')
+    assert.equal(declaration.needsEnvironment, true, '数据库工具依赖外部连接：首次调用前要让工作集请用户确认环境')
     assert.equal('instances' in declaration, false, '工作集声明不再有目标/实例段')
     assert.equal('hideTargets' in declaration, false, '不再靠标记隐藏目标段')
     assert.ok(host.tools.size > 0)

@@ -39,6 +39,8 @@ type FailureDetails = {
   limitCap?: unknown
   /** 已解析目标：v2 的 local 路由在工具内部解析，抛错时挂在 error 上供回执钉住目标。 */
   aiTarget?: unknown
+  /** 登录阶段失败（未派发业务请求）：不靠原始文案猜测类别。 */
+  loginFailed?: unknown
 }
 
 function statusToolFor(tool: string, v2Surface = false): string {
@@ -251,11 +253,13 @@ function failureCategory(details: FailureDetails, message: string): { category: 
   if (code === CONNECTION_ERROR_CODES.busy) return { category: 'busy' }
   if (code === CONNECTION_ERROR_CODES.timeout) return { category: 'timeout' }
   if (code === CONNECTION_ERROR_CODES.cancelled) return { category: 'cancelled' }
-  if (/请先在数据库工作台输入密码登录/.test(message)) return { category: 'no-password' }
+  if (/请先在数据库工作台输入密码登录|未保存密码/.test(message)) return { category: 'no-password' }
   if (/权限|无权|只读|不允许|未授权|拒绝访问/.test(message)) return { category: 'permission-denied' }
   if (/超时/.test(message)) return { category: 'timeout' }
   if (/断开|网络|ECONN|socket/i.test(message)) return { category: 'disconnected' }
   if (/invalid arguments|不是已声明|additionalProperties|必须|请提供|请传|不支持|最多|不能|禁止|须为|格式|无效/.test(message)) return { category: 'validation' }
+  // 登录阶段失败：特定原因（缺密码/权限/超时）已在前面的分支归类；其余文案含糊的错误（如 Connection lost）算连接不可用。
+  if (details.loginFailed === true) return { category: 'connection-missing' }
   return { category: 'execution-failed' }
 }
 
@@ -313,6 +317,8 @@ export type FailureNextContext = {
   partialSuccess?: boolean
   /** 派发前拒绝的结构化 code：个别 code 不能套用通用状态建议。 */
   code?: string
+  /** 登录阶段失败：不提示立即重试同一目标。 */
+  loginFailed?: boolean
   /** 本次实际生效的行数上限：有工作集收窄时，建议不能超过它。 */
   limitCap?: number
 }
@@ -462,10 +468,18 @@ function categoryAdvice(ctx: FailureNextContext): FailureAdvice {
   const status = statusToolFor(ctx.tool, ctx.v2Surface)
   const statusArgs = statusArgsOf(ctx)
   if (ctx.category === 'no-password') return { next: [{ tool: status, args: statusArgs, note: '请用户先在数据库工作台输入密码登录，然后重试。' }] }
-  // 参数错误时不再把原工具名 + 空参数回给模型：那是一条缺必填字段、照抄必失败的建议。
-  if (ctx.category === 'validation') return { next: [{ tool: status, args: statusArgs, note: '按提示修正参数后重试；本次未派发任何请求。' }] }
+  // 参数错误没有可照抄的下一次调用：给修正方向即可，不把 db_status 伪装成「下一步」（note 与 next 会自相矛盾）。
+  if (ctx.category === 'validation') return { next: [], help: '按提示修正参数后重试；本次未派发任何请求。' }
   // 未执行即中断：原工具 + 完整参数可以直接重试（缺任一必填字段都会让照抄失败）。
   if (ctx.category === 'retryable') return { next: [{ tool: ctx.tool, args: retryArgs(ctx.args), note: '请求未执行即被中断，可直接重试原操作。' }] }
+  // 未连接且登录未成功：再调同一目标只会再撞一次登录，先让用户处理连接或换成在线目标。
+  if (ctx.category === 'connection-missing' && ctx.phase === 'check') {
+    return {
+      retryable: false,
+      next: [{ tool: status, args: statusArgs, note: '目标未连接且自动登录未成功：请先让用户在工作台确认该连接可登录，或改用在线连接；不要立即重试同一目标。' }],
+      help: '本次未派发任何业务请求。',
+    }
+  }
   return { next: [{ tool: status, args: statusArgs }] }
 }
 
@@ -521,6 +535,7 @@ function advisoryContext(input: {
   const effect = v2TextOf(facts.effect)
   const executionStatus = v2TextOf(facts.executionStatus)
   const code = v2TextOf(facts.code)
+  const loginFailed = facts.loginFailed === true ? true : undefined
   const limitCap = typeof facts.limitCap === 'number' && Number.isFinite(facts.limitCap) ? facts.limitCap : undefined
   return {
     tool: input.tool,
@@ -533,6 +548,7 @@ function advisoryContext(input: {
     ...(phase === undefined ? {} : { phase }),
     ...(effect === undefined ? {} : { effect }),
     ...(executionStatus === undefined ? {} : { executionStatus }),
+    ...(loginFailed === undefined ? {} : { loginFailed }),
     ...(code === undefined ? {} : { code }),
     ...(facts.lateResult === true ? { lateResult: true } : {}),
     ...(partialSuccessOf(facts) ? { partialSuccess: true } : {}),

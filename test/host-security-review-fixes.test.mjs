@@ -64,7 +64,7 @@ test('empty redaction rules still mask sensitive columns and credential-bearing 
   assert.deepEqual(redacted.redaction, ['mask', 'mask'])
   assert.equal(JSON.stringify(redacted).includes('hunter2'), false)
   assert.equal(JSON.stringify(redacted).includes('abc.def.ghi'), false)
-  const ordinary = redactQueryResult({ ...base, columns: ['note'], rows: [['secret']] })
+  const ordinary = redactQueryResult({ ...base, sql: 'SELECT note FROM users', columns: ['note'], rows: [['secret']] })
   assert.deepEqual(ordinary.rows, [['secret']])
   const allowed = redactQueryResult({ ...base, rules: [{ column: 'password', action: 'allow' }] })
   assert.equal(allowed.redaction[0], 'mask')

@@ -147,6 +147,8 @@ export function launchSystemBrowser(url: string): void {
 export interface WorksetTreeNode {
   value: string
   label: string
+  /** 提示词路径专用的干净名称：去掉状态与计数，避免模型把目录计数当成已选数量。 */
+  promptLabel?: string
   dialect?: string
   status?: 'online' | 'offline'
   childLabel?: string
@@ -316,6 +318,7 @@ export async function assembleWorksetTree(
     return {
       value: connection.id,
       label: connectionTreeLabel(connection, status, children.length, truncated),
+      promptLabel: connection.name,
       dialect: connection.dialect,
       status,
       childLabel: WORKSET_CHILD_LABEL[connectionFamily(connection.dialect)] ?? '数据库',
@@ -330,13 +333,14 @@ export async function assembleWorksetTree(
     return {
       value: `${WORKSET_FOLDER_PREFIX}${folder.id}`,
       label: count === 0 ? `${folder.name} · 空` : `${folder.name} · ${count} 个连接`,
+      promptLabel: folder.name,
       // 目录习惯：先子文件夹、后直属连接。
       children: [...nested.map(folderNode), ...own.map(nodeOf)],
     }
   }
   const tree = rootFolders.map(folderNode)
   if (ungrouped.length > 0) {
-    tree.push({ value: WORKSET_UNGROUPED_VALUE, label: `未分组 · ${ungrouped.length} 个连接`, children: ungrouped.map(nodeOf) })
+    tree.push({ value: WORKSET_UNGROUPED_VALUE, label: `未分组 · ${ungrouped.length} 个连接`, promptLabel: '未分组', children: ungrouped.map(nodeOf) })
   }
   return tree
 }

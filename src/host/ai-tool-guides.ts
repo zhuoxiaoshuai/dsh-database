@@ -1,4 +1,8 @@
 /** On-demand call guides. Keep these out of tool schemas so they are not resident each turn. */
+/**
+ * v1 回退面的按需指南：只随 v1 工具面注册，冻结维护。
+ * 新增说明只写 v2 的 V2_GUIDES（src/host/ai-tools-v2.ts），两处文案不得再分叉修改。
+ */
 import { AI_EXECUTE_MAX_STATEMENTS, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
 
 export const DATABASE_GUIDE_TOPICS = [
@@ -15,7 +19,7 @@ export type DatabaseGuideTopic = typeof DATABASE_GUIDE_TOPICS[number]
 const GUIDES: Record<DatabaseGuideTopic, { args: string; guide: string }> = {
   workflow: {
     args: 'topic=workflow',
-    guide: 'connectionId、generation、schema 都可省略：执行与目录工具自动使用当前已登录连接，schema 按方言默认推导。用户说当前 SQL、这个 SQL、看一下数据库 SQL 时，调用 database_execute_sql 传 action=read。结构用 database_catalog。查数或改数同一工具传入 sql。经验库用 database_templates 查询（只读）。SIT 的 DML/DDL 直接执行、不弹审批；UAT/PVT 对 AI 只读。',
+    guide: 'connectionId、generation、schema 都可省略：执行与目录工具自动使用当前已登录连接，schema 按方言默认推导。用户说当前 SQL、这个 SQL、看一下数据库 SQL 时，调用 database_execute_sql 传 action=read。结构用 database_catalog。查数或改数同一工具传入 sql。经验库用 database_templates 查询（只读）。SIT 可写，写入受连接权限与审批策略约束；UAT/PVT 对 AI 只读。',
   },
   database_status: {
     args: 'topic? 省略或工具名或 workflow',
@@ -31,7 +35,7 @@ const GUIDES: Record<DatabaseGuideTopic, { args: string; guide: string }> = {
   },
   database_execute_sql: {
     args: 'connectionId?, generation?, schema?, sql?, action=read?, scope=sql|tabs, publish?=workbench|model, limit?, taskId?, expect?',
-    guide: `当前 SQL/这个 SQL/看数据库 SQL 只传 action=read；查看页各页签再加 scope=tabs。有 sql 即执行，带 action=read 也执行，含 EXPLAIN。schema 可省略：MySQL 用当前库、Oracle 用登录用户，显式优先；连接无默认目标时才要求 schema。结构用 database_catalog，不要 SHOW TABLES。最多 ${AI_EXECUTE_MAX_STATEMENTS} 条，顺序执行、首错停止。SIT 回原值（每条最多 ${DEFAULT_QUERY_ROW_LIMIT} 行），写入直接执行；UAT/PVT 只读；危险操作硬拦。publish=model 只回模型；publish=workbench 发布到工作台；语句总会真实执行，不是预演。单条 COUNT/EXISTS/SELECT 1 才算验证。禁止 FOR UPDATE。expect：{rowCount?, firstRow?:{列:值}}，verdict=pass/fail/unknown。`,
+    guide: `当前 SQL/这个 SQL/看数据库 SQL 只传 action=read；查看页各页签再加 scope=tabs。有 sql 即执行，带 action=read 也执行，含 EXPLAIN。schema 可省略：MySQL 用当前库、Oracle 用登录用户，显式优先；连接无默认目标时才要求 schema。结构用 database_catalog，不要 SHOW TABLES。最多 ${AI_EXECUTE_MAX_STATEMENTS} 条，顺序执行、首错停止。SIT 回原值（每条最多 ${DEFAULT_QUERY_ROW_LIMIT} 行），写入受连接权限与审批策略约束；UAT/PVT 只读；危险操作硬拦。publish=model 只回模型；publish=workbench 发布到工作台；语句总会真实执行，不是预演。单条 COUNT/EXISTS/SELECT 1 才算验证。禁止 FOR UPDATE。expect：{rowCount?, firstRow?:{列:值}}，verdict=pass/fail/unknown。`,
   },
   database_templates: {
     args: 'action=libraries|search|get|cluster；search 可选 query/dialect/connectionId；get 必填 id',

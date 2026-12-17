@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { queryColumnsReliable, redactQueryResult } from '../src/host/ai-redaction.ts'
+import { redactQueryResult, selectListSources } from '../src/host/ai-redaction.ts'
 import { nativeErrorText } from '../src/host/connect-error.mjs'
 
 test('default allow returns cell values when columns are reliable', () => {
@@ -26,19 +26,21 @@ test('allow mask omit apply per column and join sources omit unreliable sql', ()
   assert.deepEqual(allowed.rows[0][0], '1')
   assert.equal(allowed.rows[0][1].masked, true)
   assert.equal(allowed.rows[0][2], 'x')
-  assert.equal(queryColumnsReliable('SELECT a.id FROM records a JOIN other b ON a.id=b.id', 2), false)
+  assert.deepEqual(selectListSources('SELECT a.id FROM records a JOIN other b ON a.id=b.id', 1), [['a', 'id']])
   const joined = redactQueryResult({
     sql: 'SELECT a.id FROM records a JOIN other b ON a.id=b.id', tables: ['records', 'other'],
     columns: ['id'], rows: [['1']], truncated: false, elapsedMs: 1, executionId: 'e2',
     rules: [{ column: 'id', action: 'allow' }],
   })
-  assert.equal(joined.rows, undefined)
+  assert.deepEqual(joined.redaction, ['allow'])
+  assert.deepEqual(joined.rows, [['1']])
   const expr = redactQueryResult({
     sql: 'SELECT COUNT(id) FROM records', tables: ['records'],
     columns: ['COUNT(id)'], rows: [['2']], truncated: false, elapsedMs: 1, executionId: 'e3',
     rules: [{ column: 'COUNT(id)', action: 'allow' }],
   })
-  assert.equal(expr.rows, undefined)
+  assert.deepEqual(expr.redaction, ['allow'])
+  assert.deepEqual(expr.rows, [['2']])
 })
 
 test('tool errors pass secrets through unchanged', () => {
@@ -61,7 +63,87 @@ test('native error text does not truncate or redact', () => {
 test('aliases cannot bypass source column redaction',()=>{
   for(const sql of ['SELECT note AS public FROM records','SELECT note public FROM records']) {
     const result=redactQueryResult({sql,tables:['records'],columns:['public'],rows:[['secret']],truncated:false,elapsedMs:1,executionId:'e',rules:[{column:'note',action:'mask'}]})
-    assert.equal(result.rows,undefined)
+    assert.deepEqual(result.redaction,['mask'])
+    assert.equal(JSON.stringify(result).includes('secret'),false)
+  }
+})
+
+test('aggregates, aliases, joins and subqueries return rows with source-column rules applied', () => {
+  const counted = redactQueryResult({
+    sql: 'SELECT COUNT(*) AS total FROM records', tables: ['records'],
+    columns: ['total'], rows: [['42']], truncated: false, elapsedMs: 1, executionId: 'e1',
+  })
+  assert.deepEqual(counted.redaction, ['allow'])
+  assert.deepEqual(counted.rows, [['42']])
+
+  const joined = redactQueryResult({
+    sql: 'SELECT r.id, u.note AS public_note FROM records r JOIN users u ON r.id = u.record_id',
+    tables: ['records', 'users'], schema: 'app', connectionId: 'c1',
+    columns: ['id', 'public_note'], rows: [['1', 'secret']], truncated: false, elapsedMs: 1, executionId: 'e2',
+    rules: [{ column: 'note', action: 'mask' }],
+  })
+  assert.deepEqual(joined.redaction, ['allow', 'mask'])
+  assert.equal(joined.rows[0][0], '1')
+  assert.equal(joined.rows[0][1].masked, true)
+  assert.equal(JSON.stringify(joined).includes('secret'), false)
+
+  const sub = redactQueryResult({
+    sql: 'SELECT r.id, r.note FROM records r WHERE r.id IN (SELECT l.record_id FROM links l)',
+    tables: ['records', 'links'], columns: ['id', 'note'], rows: [['1', 'secret']], truncated: false, elapsedMs: 1, executionId: 'e3',
+    rules: [{ column: 'note', action: 'mask' }],
+  })
+  assert.deepEqual(sub.redaction, ['allow', 'mask'])
+  assert.equal(JSON.stringify(sub).includes('secret'), false)
+
+  // 派生表用别名藏源列：整句标识符参与判定，仍命中 note。
+  const derived = redactQueryResult({
+    sql: 'SELECT x FROM (SELECT note AS x FROM records) t',
+    tables: ['records'], columns: ['x'], rows: [['secret']], truncated: false, elapsedMs: 1, executionId: 'e4',
+    rules: [{ column: 'note', action: 'mask' }],
+  })
+  assert.deepEqual(derived.redaction, ['mask'])
+  assert.equal(JSON.stringify(derived).includes('secret'), false)
+})
+
+test('SELECT * keeps name-based rules and credential floor', () => {
+  const star = redactQueryResult({
+    sql: 'SELECT * FROM records', tables: ['records'],
+    columns: ['id', 'note', 'password'], rows: [['1', 'secret', 'hunter2']], truncated: false, elapsedMs: 1, executionId: 'e1',
+    rules: [{ column: 'note', action: 'mask' }],
+  })
+  assert.deepEqual(star.redaction, ['allow', 'mask', 'mask'])
+  assert.equal(JSON.stringify(star).includes('secret'), false)
+  assert.equal(JSON.stringify(star).includes('hunter2'), false)
+})
+
+test('unmappable shapes stay fail-closed with omit', () => {
+  const union = redactQueryResult({
+    sql: 'SELECT note AS v FROM records UNION SELECT note FROM archive', tables: ['records', 'archive'],
+    columns: ['v'], rows: [['secret']], truncated: false, elapsedMs: 1, executionId: 'e1',
+    rules: [{ column: 'note', action: 'mask' }],
+  })
+  assert.deepEqual(union.redaction, ['omit'])
+  assert.equal(union.rows, undefined)
+
+  const mixed = redactQueryResult({
+    sql: 'SELECT id, * FROM records', tables: ['records'],
+    columns: ['id', 'note'], rows: [['1', 'secret']], truncated: false, elapsedMs: 1, executionId: 'e2',
+  })
+  assert.deepEqual(mixed.redaction, ['omit', 'omit'])
+  assert.equal(mixed.rows, undefined)
+})
+
+test('credential floor catches sensitive source columns behind aliases or expressions', () => {
+  for (const [sql, columns] of [
+    ['SELECT password AS x FROM users', ['x']],
+    ['SELECT COUNT(password) AS n FROM users', ['n']],
+  ]) {
+    const out = redactQueryResult({
+      sql, tables: ['users'], columns, rows: [['hunter2']], truncated: false, elapsedMs: 1, executionId: 'e',
+      rules: [{ column: columns[0], action: 'allow' }],
+    })
+    assert.deepEqual(out.redaction, ['mask'], sql)
+    assert.equal(JSON.stringify(out).includes('hunter2'), false)
   }
 })
 

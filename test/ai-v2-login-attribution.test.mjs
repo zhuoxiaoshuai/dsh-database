@@ -66,10 +66,35 @@ test('should report an undispatched statement when the connection disappears aft
   assert.equal(logins(control).length, 1)
   assert.deepEqual(business(control), [])
   assert.equal(receipt.ok, false)
+  assert.equal(receipt.category, 'connection-missing')
+  assert.equal(receipt.retryable, false, '目标仍未就绪时不应提示立即重试')
+  assert.match(receipt.next[0].note, /不要立即重试/)
   assert.equal(receipt.attempt.sent, false)
   assert.equal(receipt.phase, 'check')
   assert.equal(receipt.effect, 'none')
   assert.equal(receipt.target.connectionId, 'sql-1')
+})
+
+test('should classify an unclear login error as connection-missing and not suggest blind retry', async () => {
+  const { control, surface } = surfaceOf({
+    connections: [connectionOf({ id: 'sql-1', name: 'UAT 库', generation: 'gen-s', live: false })],
+    loginOutcome: () => { throw new Error('Connection lost') },
+  })
+
+  const receipt = await surface.invoke('db_execute', { command: 'SELECT 1', connectionId: 'sql-1' })
+
+  assert.equal(logins(control).length, 1)
+  assert.deepEqual(business(control), [], '登录失败时业务语句零派发')
+  assert.equal(receipt.ok, false)
+  assert.equal(receipt.category, 'connection-missing')
+  assert.equal(receipt.retryable, false, '登录失败不应提示原地重试')
+  assert.equal(receipt.attempt.sent, false)
+  assert.equal(receipt.phase, 'check')
+  assert.equal(receipt.effect, 'none')
+  assert.equal(receipt.target.connectionId, 'sql-1')
+  assert.equal(receipt.next[0].tool, 'db_status')
+  assert.match(receipt.next[0].note, /不要立即重试/)
+  assert.match(receipt.help, /未派发/)
 })
 
 test('should report zero login and zero dispatch when the login service is unavailable', async () => {

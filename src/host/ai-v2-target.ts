@@ -40,6 +40,21 @@ export function v2TargetMeta(connection: ConnectionRef): Record<string, unknown>
   }
 }
 
+/** 成功回执的最小复用块：低上下文模型只看最后一条回执也能拼出下一次调用的目标键。 */
+export function v2Reuse(connection: ConnectionRef, schema?: unknown): Record<string, unknown> {
+  return {
+    connectionId: connection.id,
+    ...(connection.generation ? { generation: connection.generation } : {}),
+    ...(typeof schema === 'string' && schema ? { schema } : {}),
+  }
+}
+
+/** 公共目标参数：各 v2 工具共用同一份短描述，重复长文案只会撑大常驻提示词。 */
+export const v2TargetParam = (description = '连接名称或 id；省略仅唯一在线目标自动选中。') => ({ type: 'string' as const, description })
+export const v2ConnectionIdParam = () => ({ type: 'string' as const, description: '显式目标 id；与 target/generation 交叉校验。' })
+export const v2GenerationParam = () => ({ type: 'string' as const, description: '连接代次；过期会被拒绝。' })
+export const v2EnvironmentParam = () => ({ type: 'string' as const, enum: ['sit', 'uat', 'pvt'], description: '按环境收窄候选。' })
+
 /** 失败回执骨架：category/code/retryable 由这里定，外层统一信封只补缺失字段。 */
 export function v2Failure(code: string, category: string, error: string, extra: Record<string, unknown> = {}, retryable = true): Record<string, unknown> {
   return { ok: false, category, code, retryable, error, message: error, ...extra }
@@ -125,14 +140,31 @@ function notFound(input: {
   }
 }
 
-function ambiguous(candidates: readonly ConnectionRef[], reason: string): { ok: false; receipt: Record<string, unknown> } {
+/** 多候选里的优先建议：会话最近用过的目标 > 唯一最近活跃 > 唯一在线；只做提示，不静默选中。 */
+function suggestedOf(candidates: readonly ConnectionRef[], recentTargetId?: string): ConnectionRef | undefined {
+  if (recentTargetId !== undefined) {
+    const recent = candidates.find(item => item.id === recentTargetId)
+    if (recent) return recent
+  }
+  const active = candidates.filter(item => item.lastActive === true)
+  if (active.length === 1) return active[0]
+  const live = candidates.filter(item => item.live)
+  if (live.length === 1) return live[0]
+  return undefined
+}
+
+function ambiguous(candidates: readonly ConnectionRef[], reason: string, recentTargetId?: string): { ok: false; receipt: Record<string, unknown> } {
+  const suggested = suggestedOf(candidates, recentTargetId)
   return {
     ok: false,
     receipt: v2Failure('AMBIGUOUS_TARGET', 'validation', reason, {
       candidateCount: candidates.length,
       candidates: candidates.slice(0, 10).map(v2Candidate),
       ...(candidates.length > 10 ? { candidatesOmitted: candidates.length - 10 } : {}),
-      help: '把候选里的 connectionId 回填到 target 或 connectionId 后重试；不要按列表顺序猜。',
+      ...(suggested === undefined ? {} : { suggested: v2Candidate(suggested) }),
+      help: suggested === undefined
+        ? '把候选里的 connectionId 回填到 target 或 connectionId 后重试；不要按列表顺序猜。'
+        : '用户未指定目标时优先用 suggested（回填其 connectionId）；否则请用户确认。不要按列表顺序猜。',
     }),
   }
 }
@@ -148,6 +180,8 @@ export function resolveV2Target(input: {
   connectionId?: unknown
   generation?: unknown
   environment?: unknown
+  /** 会话最近解析过的目标 id（可选）：只影响多候选回执的 suggested 排序。 */
+  recentTargetId?: string
 }): V2ResolvedTarget {
   const target = readV2Text('target', input.target)
   if (!target.ok) return { ok: false, receipt: target.receipt }
@@ -186,7 +220,7 @@ export function resolveV2Target(input: {
   if (declaredTarget !== undefined) {
     const matches = scope.filter(item => item.name === declaredTarget || item.id === declaredTarget)
     if (matches.length === 0) return notFound({ family: input.family, environment: env, scope, target: declaredTarget })
-    if (matches.length > 1) return ambiguous(matches, `target「${declaredTarget}」命中 ${matches.length} 个${label}目标。`)
+    if (matches.length > 1) return ambiguous(matches, `target「${declaredTarget}」命中 ${matches.length} 个${label}目标。`, input.recentTargetId)
     const only = matches[0]
     if (declaredGeneration !== undefined && only.generation !== declaredGeneration) {
       return { ok: false, receipt: v2Failure('CONNECTION_STALE', 'connection-changed', 'generation 已过期：连接可能已重连。', { target: v2Candidate(only) }) }
@@ -201,17 +235,19 @@ export function resolveV2Target(input: {
   const live = scope.filter(item => item.live && !!item.generation)
   if (live.length === 1) return { ok: true, connection: live[0], source: 'unique' }
   if (live.length === 0 && scope.length === 1) return { ok: true, connection: scope[0], source: 'unique' }
-  if (live.length === 0) return ambiguous(scope, `范围内有 ${scope.length} 个${label}目标，但都不在线。`)
-  return ambiguous(live, `范围内有 ${live.length} 个在线${label}目标，无法确定用哪一个。`)
+  if (live.length === 0) return ambiguous(scope, `范围内有 ${scope.length} 个${label}目标，但都不在线。`, input.recentTargetId)
+  return ambiguous(live, `范围内有 ${live.length} 个在线${label}目标，无法确定用哪一个。`, input.recentTargetId)
 }
 
-/** 离线目标沿用现有按需登录；登录失败按原错误上抛，由统一信封分类（不在这里改写语义）。 */
-/** 登录阶段失败：业务请求一次都没派发，回执与 attempt 都必须按 check/none 处理。 */
-function markLoginFailure(error: unknown): unknown {
+/**
+ * 离线目标沿用现有按需登录；登录阶段失败：业务请求一次都没派发，回执与 attempt 都按 check/none 处理，
+ * 并标记 loginFailed，让失败信封按 connection-missing（而非不明文案的 execution-failed）归类。
+ */
+export function markLoginFailure(error: unknown): unknown {
   const detail = error !== null && typeof error === 'object' ? error as Record<string, unknown> : undefined
   if (detail && Object.isExtensible(detail)) {
     try {
-      Object.assign(detail, { phase: 'check', effect: 'none' })
+      Object.assign(detail, { phase: 'check', effect: 'none', loginFailed: true })
       return detail
     } catch { /* 冻结对象走下面的同形副本 */ }
   }
@@ -221,7 +257,7 @@ function markLoginFailure(error: unknown): unknown {
       if (detail[key] !== undefined) (wrapped as unknown as Record<string, unknown>)[key] = detail[key]
     }
   }
-  Object.assign(wrapped, { phase: 'check', effect: 'none' })
+  Object.assign(wrapped, { phase: 'check', effect: 'none', loginFailed: true })
   return wrapped
 }
 

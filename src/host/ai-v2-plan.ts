@@ -45,6 +45,8 @@ export function resolveV2PlannedTarget(input: {
   kind?: string
   family: V2Family
   args: Record<string, unknown>
+  /** 会话最近解析过的目标（可选）：只影响多候选回执的 suggested 排序。 */
+  recentTargetId?: string
 }): V2PlannedOutcome {
   const resolved = resolveV2Target({
     refs: input.refs,
@@ -53,6 +55,7 @@ export function resolveV2PlannedTarget(input: {
     connectionId: input.args.connectionId,
     generation: input.args.generation,
     environment: input.args.environment,
+    ...(input.recentTargetId === undefined ? {} : { recentTargetId: input.recentTargetId }),
   })
   if (!resolved.ok) return resolved
   if (input.plan === undefined) {

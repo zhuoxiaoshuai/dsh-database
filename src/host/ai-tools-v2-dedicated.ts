@@ -4,7 +4,8 @@ import type { ExecutionStore } from './execution-store.ts'
 import { toolOwner, type ToolExecution } from './ai-tool-context.ts'
 import type { AiDocumentPort, NacosAiPort, SqlAiPort } from './ai-service-ports.ts'
 import type { ConnectionRef } from './connection-view.ts'
-import { attachAiTarget, ensureV2TargetLive, v2Candidate, v2Failure, v2TargetMeta } from './ai-v2-target.ts'
+import { attachAiTarget, ensureV2TargetLive, v2Candidate, v2Failure, v2Reuse, v2TargetMeta } from './ai-v2-target.ts'
+import { recentTargetOf, rememberRecentTarget } from './ai-v2-session-target.ts'
 import { checkV2PlanRevision, createV2PlanGuard, resolveV2PlannedTarget, type V2PlanGuard, type V2PlanProvider, type V2PlanSnapshot } from './ai-v2-plan.ts'
 import { runKafkaAiOperation } from './data-sources/kafka/ai-actions.ts'
 import { runNacosAiOperation } from './data-sources/nacos/ai-actions.ts'
@@ -58,8 +59,10 @@ function resolveExclusive(deps: DedicatedDeps, tool: string, family: 'kafka' | '
     tool,
     family,
     args: args as Record<string, unknown>,
+    recentTargetId: recentTargetOf(session),
   })
   if (!resolved.ok) return { ok: false as const, receipt: resolved.receipt }
+  rememberRecentTarget(session, resolved.connection.id)
   if (write && resolved.source !== 'explicit') {
     return {
       ok: false as const,
@@ -125,8 +128,8 @@ async function kafkaRun(
       operation,
       ...(guard === undefined ? {} : { beforeDispatch: guard.assertCurrent }),
     })
-    // 成功回执同样保留实际目标（含登录后的真实代次）。
-    return JSON.stringify({ target: v2TargetMeta(live.connection), ...record })
+    // 成功回执同样保留实际目标（含登录后的真实代次）；reuse 给低上下文模型一份最小复用键。
+    return JSON.stringify({ target: v2TargetMeta(live.connection), reuse: v2Reuse(live.connection, (record as Record<string, unknown>).schema), ...record })
   } catch (error) {
     throw attachAiTarget(error, live.connection)
   }
@@ -193,7 +196,8 @@ async function nacosRun(
       args: input,
       ...(guard === undefined ? {} : { validateExtra: guard.assertCurrent }),
     })
-    return JSON.stringify({ target: v2TargetMeta(live.connection), ...(record as Record<string, unknown>) })
+    const success = record as Record<string, unknown>
+    return JSON.stringify({ target: v2TargetMeta(live.connection), reuse: v2Reuse(live.connection, success.schema), ...success })
   } catch (error) {
     throw attachAiTarget(error, live.connection)
   }

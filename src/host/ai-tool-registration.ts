@@ -2,6 +2,7 @@ import type { ConnectionService } from './connection-service.ts'
 import { toolOwner, type ToolExecution } from './ai-tool-context.ts'
 import { resolveAiConnection, type AiConnectionFamily } from './ai-connection-resolve.ts'
 import { aiToolFailure, aiToolResult } from './ai-tool-contract.ts'
+import { markLoginFailure } from './ai-v2-target.ts'
 import { aiResultMeta, aiResultView } from './ai-presentation.ts'
 import type { ResultFileFs } from './result-file.ts'
 
@@ -73,7 +74,8 @@ export function aiToolRegistration(register:(tool:unknown)=>void,service:Connect
       const resolved=resolveAiConnection({connections:refs,family:family as AiConnectionFamily,connectionId:args.connectionId,generation:args.generation,lastActiveId:refs.find(item=>(item as {lastActive?: boolean}).lastActive)?.id,requireLive:false,allowOffline:true})
       if(!resolved.ok)return JSON.stringify(resolved)
       const connection=resolved.connection
-      await service.ensureAiConnection(connection.id,execution.signal)
+      try{await service.ensureAiConnection(connection.id,execution.signal)}
+      catch(error){throw markLoginFailure(error)}
       const current=(service.refs ? service.refs() : service.list()).find(c=>c.id===connection.id)
       // 只有一开始就在线的连接才要求 generation 不变；离线重连本来就会换 generation。
       if(!current||(connection.live&&connection.generation!==current.generation))throw Object.assign(new Error('连接已变化，操作未派发。'),{effect:'none',phase:'check'})

@@ -128,6 +128,19 @@ test('F3-01 登录失败：保留已选目标，不切换连接', async () => {
   assert.deepEqual(business(), [])
 })
 
+test('F3-01 登录失败：跨源入口同样保留已选目标，不切换连接', async () => {
+  const { control, surface, business } = surfaceOf({
+    connections: [kafkaConnection({ live: false, generation: undefined })],
+    loginOutcome: () => { throw new Error('登录被拒绝。') },
+  })
+  const receipt = await surface.invoke('db_list', { kind: 'topic' })
+  assert.equal(receipt.ok, false)
+  assert.equal(receipt.target.connectionId, 'kafka-a')
+  assert.equal(receipt.target.name, '主库')
+  assert.equal(control.state.logins, 1)
+  assert.deepEqual(business(), [])
+})
+
 test('F3-01 冻结的异常对象：不产生二次异常且保留结构化字段', async () => {
   const { surface } = surfaceOf({
     queryOutcome: async () => {

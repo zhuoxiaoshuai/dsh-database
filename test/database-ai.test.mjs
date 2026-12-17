@@ -485,7 +485,9 @@ test('database_execute_sql action=read reads the AI Query editor', async t => {
   const wrongAction = await fails(exec(tools.get('database_execute_sql'), {}), /action=read/)
   assert.equal(wrongAction.category, 'validation')
   assert.equal(wrongAction.retryable, true)
-  assert.ok(Array.isArray(wrongAction.next) && wrongAction.next.length > 0)
+  // validation 不给可照抄的下一次调用：next 为空，help 说明修正参数后重试。
+  assert.ok(Array.isArray(wrongAction.next) && wrongAction.next.length === 0)
+  assert.match(wrongAction.help, /修正参数/)
   const unread = JSON.parse(await exec(tools.get('database_execute_sql'), { action: 'read' }))
   assert.equal(unread.ok, false)
   assert.match(unread.help, /database_status/)

@@ -56,10 +56,11 @@ export function apply(ctx: Context, config?: Config): void {
   } }), 'database: status route')
 }
 
-/** 树形多选的一个节点：value 全树唯一，label 给人看，children 是下一级。 */
+/** 树形多选的一个节点：value 全树唯一，label 给人看，promptLabel 给提示词用（干净名称），children 是下一级。 */
 export interface WorksetFieldOption {
   value: string
   label: string
+  promptLabel?: string
   children?: readonly WorksetFieldOption[]
 }
 
@@ -101,6 +102,8 @@ interface WorksetEntriesLike {
     label?: string
     category?: string
     order?: number
+    /** 数据库工具依赖外部环境/连接：首次调用前让工作集请用户确认环境。 */
+    needsEnvironment?: boolean
     tools: readonly string[]
     fields?: readonly WorksetFieldLike[]
   }): () => void
@@ -115,6 +118,7 @@ function toWorksetFieldOption(node: WorksetTreeNode): WorksetFieldOption {
   return {
     value: node.value,
     label: node.label,
+    ...(node.promptLabel === undefined ? {} : { promptLabel: node.promptLabel }),
     // 文件夹只是分组：工作集的值就是用户点过的节点，文件夹进值没有意义。
     ...connectionNode || children.length === 0 ? {} : { selectable: false },
     ...children.length === 0 ? {} : { children },
@@ -122,15 +126,15 @@ function toWorksetFieldOption(node: WorksetTreeNode): WorksetFieldOption {
 }
 
 /**
- * 「连接与库」是插件自己的普通字段：枚举当前全部连接与文件夹，让用户告诉 AI 这次用哪些连接。
- * 它不按任何「方案范围」过滤，也不读方案——工作集已没有目标/方案内连接这一维度。
+ * 「建议连接」是插件自己的普通字段：枚举当前全部连接与文件夹，给 AI 一个优先使用提示。
+ * 它不按任何「方案范围」过滤，也不读方案——方案不限定连接，AI 仍可按目标调用其他连接。
  */
 function worksetScopeField(tree: NonNullable<DatabaseRegistration['worksetTree']>): WorksetFieldLike {
   return {
     key: 'scope',
-    label: '连接与库',
+    label: '建议连接（仅提示）',
     type: 'tree-multi-select',
-    description: '第一层是连接文件夹，第二层是连接（带连接状态），已连接的连接再展开到数据库/逻辑库/主题/命名空间。勾文件夹或连接等于勾其下全部；folder: 前缀表示文件夹分组。',
+    description: '只作为提示告诉 AI 优先使用哪些连接；不是硬限制，方案不限定连接，AI 仍可调用其他连接。第一层是连接文件夹，第二层是连接（带连接状态），已连接的连接再展开到数据库/逻辑库/主题/命名空间。勾文件夹或连接等于勾其下全部；folder: 前缀表示文件夹分组。',
     options: async () => {
       // 连接服务未就绪时给空树，不让整块字段加载失败。
       try { return (await tree()).map(toWorksetFieldOption) } catch { return [] }
@@ -161,6 +165,7 @@ function registerWorksetEntries(ctx: Context, registration: ReturnType<typeof tr
       label: '数据库',
       category: 'database',
       order: 10,
+      needsEnvironment: true,
       tools,
       fields: worksetFieldsFor(registration.worksetTree),
     })
