@@ -28,6 +28,8 @@ export type QueryResultFrameProps = {
   resultTabs?: QueryResultTab[]
   activeResultTab?: string
   onResultTabChange?(key: string): void
+  /** 命令源结果区没有 SQL「消息」页时隐藏默认消息页签，只保留结果集/步骤页签。 */
+  hideMessageTab?: boolean
   /** 关闭单个结果页签：由调用方只移除该结果集；不传则不渲染关闭位。 */
   onResultTabClose?(key: string): void
   /** 是否允许关闭结果页签：设计 main-v2#L1745 规定只剩一个结果集时关闭位置灰（不可关尽）。 */
@@ -64,6 +66,7 @@ export function QueryResultFrame({
   resultTabs,
   activeResultTab,
   onResultTabChange,
+  hideMessageTab = false,
   onResultTabClose,
   canCloseResultTab = true,
   summary,
@@ -141,7 +144,7 @@ export function QueryResultFrame({
       </div>
       {onPaneChange && <div className="db-query-result-tabs" role="tablist" aria-label="结果视图" onKeyDown={moveResultTabFocus}>
         {/* 页签顺序（2026-12-12 裁决）：消息 → 摘要 → 结果 → 图表；图表用得少，压到最右。 */}
-        <button type="button" role="tab" aria-selected={pane === 'message'} onClick={() => onPaneChange('message')}>{messageLabel}</button>
+        {!hideMessageTab && <button type="button" role="tab" aria-selected={pane === 'message'} onClick={() => onPaneChange('message')}>{messageLabel}</button>}
         {summaryView !== undefined && <button type="button" role="tab" aria-selected={pane === 'summary'} onClick={() => onPaneChange('summary')}>{summaryLabel}</button>}
         {showResult && (tabs
           ? tabs.map(tab => <span className="rtab-item" key={tab.key}>

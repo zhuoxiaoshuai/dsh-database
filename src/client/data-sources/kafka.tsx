@@ -6,7 +6,8 @@ import { KafkaOverview } from '../kafka/overview.tsx'
 import { KafkaObjectList } from '../kafka/object-list.tsx'
 import { KafkaCatalogTree } from '../kafka/catalog-tree.tsx'
 import { KafkaCommandEditor } from '../kafka/editor.tsx'
-import { KafkaConsole } from '../kafka/command-console.tsx'
+import { KafkaCommandToolbar } from '../kafka/quick-create.tsx'
+import { KafkaShellExportTrigger } from '../kafka/shell-export.tsx'
 import { KafkaResultView } from '../kafka/results.tsx'
 import { kafkaParameterHint } from '../kafka/completion.ts'
 import { namesFromKafkaResult } from '../kafka/name-cache.ts'
@@ -18,7 +19,9 @@ import type { Connection } from '../../shared/workbench.ts'
 import type { ConnectionWorkspaceBridge } from '../workspace/connection-workspace-bridge.ts'
 import type { NavigationItem, WorkspaceNavigation } from '../workspace/source/workspace-navigation.ts'
 import { useKafkaConnectionNames } from '../workspace/connection-resources.ts'
-import { CommandAiTab, CommandObjectListTab, createCommandQueryTab, type CommandResultProps, type CommandSourceConfig } from '../workspace/source/source-workspace.tsx'
+import { CommandAiTab, CommandObjectListTab, CommandQueryTab, createCommandQueryTab, type CommandQueryOpen, type CommandResultProps, type CommandSourceConfig } from '../workspace/source/source-workspace.tsx'
+import { createKafkaBatch, kafkaStepLabel, kafkaWriteSummary, runKafkaBatch, type KafkaStep, type KafkaStepStatus } from '../../shared/kafka-batch.ts'
+import { nextConnectionTabSequence } from '../../shared/workbench-tabs.ts'
 
 /* 三个圆点 + 连线的实际外框是 3..28 × 3..29，32 画布留白会让图标缩水到 78%，这里裁到墨迹。 */
 const logo = { viewBox: '2.5 2.5 26 27', artwork: (
@@ -40,18 +43,35 @@ function confirmPublish(text: string, confirm: (options: ConfirmOptions) => Prom
   return confirm({ title: `确认 ${match[1].toUpperCase()}`, body: `在 SIT 执行 ${match[1].toUpperCase()}：${detail}？\n写入结果未知时请先核对，勿直接重试。`, confirmLabel: `执行 ${match[1].toUpperCase()}`, danger: true })
 }
 
-function useKafkaConfig(connection: Connection, host: ConnectionWorkspaceBridge): { config: CommandSourceConfig; names: ReturnType<typeof useKafkaConnectionNames>['names']; onNames: ReturnType<typeof useKafkaConnectionNames>['onNames'] } {
+/** 结果列表里的对象操作与 Topic/消费组页共用同一个页签构造与去重逻辑；只带一个页内定位参数。 */
+function openKafkaObject(navigation: WorkspaceNavigation, connection: Connection, kind: 'topic' | 'group', name: string, sub?: string): void {
+  const base = kafkaObjectTab(connection.id, kind, name)
+  const fromTabId = navigation.currentActive()
+  const tabs = navigation.currentTabs()
+  const existing = tabs.find(tab => tab.id === base.id)
+  if (existing) {
+    if (sub && existing.sub !== sub) navigation.patchTab(base.id, tab => ({ ...tab, sub }))
+    navigation.activateFromPage(base.id, fromTabId)
+    return
+  }
+  const sequence = nextConnectionTabSequence(tabs, { connectionId: connection.id, connectionName: connection.name }, id => id === connection.id ? connection.name : undefined)
+  navigation.open({ ...base, sequence, ...(sub ? { sub } : {}) }, { fromTabId })
+}
+
+function useKafkaConfig(connection: Connection, host: ConnectionWorkspaceBridge, options?: { openObject?(kind: 'topic' | 'group', name: string, sub?: string): void }): { config: CommandSourceConfig; names: ReturnType<typeof useKafkaConnectionNames>['names']; onNames: ReturnType<typeof useKafkaConnectionNames>['onNames'] } {
   const { confirm, confirmation } = useWorkbenchConfirm()
   const { names, onNames } = useKafkaConnectionNames(host, connection)
   const identity = `${connection.id}\0${connection.generation || ''}`
   const identityRef = React.useRef(identity)
   identityRef.current = identity
-  const Result = useMemo(() => function CachedKafkaResult(props: React.ComponentProps<typeof KafkaResultView>) {
+  const openObjectRef = React.useRef(options?.openObject)
+  openObjectRef.current = options?.openObject
+  const Result = useMemo(() => function CachedKafkaResult(props: CommandResultProps) {
     // Historical results remain visible but cannot seed the current generation name cache.
-    if (props.onUse) queueMicrotask(() => onNames(namesFromKafkaResult(props.result)))
-    return <KafkaResultView {...props} canWrite={connection.environment === 'sit' && !!props.onUse} />
-  }, [onNames, connection.environment])
-  const runText = async (text: string, signal?: AbortSignal, context?: Record<string, string>) => {
+    if (props.onUse && props.result) queueMicrotask(() => onNames(namesFromKafkaResult(props.result)))
+    return <KafkaResultView {...props} bridge={host} connection={connection} canWrite={connection.environment === 'sit' && !!props.onUse} onOpenObject={openObjectRef.current} />
+  }, [onNames, connection.environment, host, connection])
+  const runText = async (text: string, signal?: AbortSignal, context?: { source?: string }) => {
     if (!host.executeText) throw new Error('Kafka 执行通道不可用。')
     if (writeCommand.test(text) && connection.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
     if (!await confirmPublish(text, confirm)) throw new Error('已取消发布。')
@@ -64,6 +84,22 @@ function useKafkaConfig(connection: Connection, host: ConnectionWorkspaceBridge)
     hint: kafkaParameterHint,
     confirmDocumentRun: text => confirmPublish(text, confirm),
     runText,
+    toolbarActions: KafkaCommandToolbar,
+    batch: {
+      plan: text => {
+        const steps = createKafkaBatch(text)
+        if (kafkaWriteSummary(steps).length && connection.environment !== 'sit') throw new Error('Kafka 写操作仅在 SIT 开放。')
+        return steps
+      },
+      run: input => runKafkaBatch({
+        steps: input.steps as unknown as KafkaStep[],
+        signal: input.signal,
+        execute: (command, signal) => input.execute(command, signal),
+        onChange: next => input.onChange(next as unknown as Parameters<typeof input.onChange>[0]),
+      }) as unknown as ReturnType<NonNullable<CommandSourceConfig['batch']>['run']>,
+      stepLabel: step => `结果 ${Number(step.index) + 1} · ${String(step.text).split(/\s/, 1)[0].toUpperCase()} · ${kafkaStepLabel(String(step.status) as KafkaStepStatus)}`,
+    },
+    resultHeaderActions: ({ text, busy, live }) => <KafkaShellExportTrigger text={text} connection={connection} disabled={busy || !live} label="导出命令" />,
   }
   return { config: { ...config, extra: confirmation }, names, onNames }
 }
@@ -73,11 +109,12 @@ export function KafkaCommandTab({ tab, connection, host, navigation, openCommand
   connection: Connection
   host: ConnectionWorkspaceBridge
   navigation: WorkspaceNavigation
-  openCommandQuery(connectionId: string, text?: string): void
+  openCommandQuery: CommandQueryOpen
   active: boolean
 }) {
-  const { config } = useKafkaConfig(connection, host)
-  return <KafkaConsole tab={tab} connection={connection} bridge={host} navigation={navigation} openCommandQuery={openCommandQuery} config={config} active={active} />
+  const openObject = (kind: 'topic' | 'group', name: string, sub?: string) => openKafkaObject(navigation, connection, kind, name, sub)
+  const { config } = useKafkaConfig(connection, host, { openObject })
+  return <CommandQueryTab tab={tab} connection={connection} host={host} config={config} navigation={navigation} openCommandQuery={openCommandQuery} active={active} />
 }
 
 export function KafkaAiTab({ connection, host, createCommandQuery }: {
@@ -96,7 +133,7 @@ export function KafkaObjectListTab({ connection, host, refreshToken, active, nav
   active: boolean
   navigation: WorkspaceNavigation
   onCatalogRoot?(root: string): void
-  openCommandQuery?(connectionId: string, text?: string): void
+  openCommandQuery?: CommandQueryOpen
 }) {
   const { config } = useKafkaConfig(connection, host)
   const homeList = readHomeList(navigation.tabs, connection.id)
@@ -107,13 +144,13 @@ export function KafkaObjectListTab({ connection, host, refreshToken, active, nav
   }
   const openObject = (kind: 'topic' | 'group', name: string) => {
     patchList({ category: kind === 'group' ? 'groups' : 'topics', name })
-    navigation.open(kafkaObjectTab(connection.id, kind, name))
+    openKafkaObject(navigation, connection, kind, name)
   }
-  const createQuery = openCommandQuery ?? ((_connectionId: string, text?: string) => { createCommandQueryTab(navigation, connection, text || '') })
+  const createQuery: CommandQueryOpen = openCommandQuery ?? ((_connectionId, text) => { createCommandQueryTab(navigation, connection, text || '') })
   return <CommandObjectListTab connection={connection} host={host} config={config} active={active}
-    openCommandQuery={createQuery}
+    openCommandQuery={createQuery} showQueries={false} hideScopeHead
     overview={(overviewActive) => <KafkaObjectList bridge={host} connection={connection} category={category} refreshToken={refreshToken} active={overviewActive}
-      selectedName={homeList?.name} onCategory={next => patchList({ category: next })} onOpenTopic={name => openObject('topic', name)} onOpenGroup={name => openObject('group', name)} onUse={text => createQuery(connection.id, text || '')} />} />
+      selectedName={homeList?.name} onOpenTopic={name => openObject('topic', name)} onOpenGroup={name => openObject('group', name)} onUse={text => createQuery(connection.id, text || '')} />} />
 }
 
 export function KafkaObjectTab({ tab, connection, host, refreshToken, active, openCommandQuery }: {
@@ -122,12 +159,13 @@ export function KafkaObjectTab({ tab, connection, host, refreshToken, active, op
   host: ConnectionWorkspaceBridge
   refreshToken: number
   active: boolean
-  openCommandQuery(connectionId: string, text?: string): void
+  openCommandQuery: CommandQueryOpen
 }) {
   if (!tab.name) return null
+  const initialTab = tab.sub
   return tab.objectKind === 'group'
-    ? <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="groups" group={tab.name} refreshToken={refreshToken} onUse={text => openCommandQuery(connection.id, text)} active={active} />
-    : <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="topics" topic={tab.name} refreshToken={refreshToken} onUse={text => openCommandQuery(connection.id, text)} active={active} />
+    ? <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="groups" group={tab.name} initialTab={initialTab} refreshToken={refreshToken} onUse={text => openCommandQuery(connection.id, text)} active={active} />
+    : <KafkaOverview key={tab.id} bridge={host} connection={connection} catalog="topics" topic={tab.name} initialTab={initialTab} refreshToken={refreshToken} onUse={text => openCommandQuery(connection.id, text)} active={active} />
 }
 
 export const kafkaModule: ClientSourceModule = {

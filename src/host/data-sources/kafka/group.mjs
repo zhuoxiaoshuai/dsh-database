@@ -82,10 +82,11 @@ export function groupTopicRows({ committed = [], assignment = [], ends = null, c
     }
   }
   return [...ids].sort((left, right) => left - right).map(id => {
-    const currentOffset = current.has(id) ? current.get(id) : null
+    const committedReadable = committedKnown && !unreadable.has(id)
+    const currentOffset = committedReadable && current.has(id) ? current.get(id) : null
     const endOffset = endsOk ? (end.get(id)?.high ?? null) : null
     const earliest = endsOk ? (end.get(id)?.low ?? null) : null
-    const status = !committedKnown || endOffset == null || unreadable.has(id) ? 'unreadable' : currentOffset == null ? 'uncommitted'
+    const status = !committedReadable || endOffset == null ? 'unreadable' : currentOffset == null ? 'uncommitted'
       : BigInt(currentOffset) > BigInt(endOffset) ? 'beyond-end'
       : earliest != null && BigInt(currentOffset) < BigInt(earliest) ? 'before-earliest' : 'normal'
     const owner = consumer.get(id)
@@ -95,6 +96,8 @@ export function groupTopicRows({ committed = [], assignment = [], ends = null, c
       end: endOffset,
       earliest,
       status,
+      committedKnown: committedReadable,
+      endKnown: endOffset != null,
       lag: status === 'normal' ? lagBetween(endOffset, currentOffset) : null,
       consumer: owner?.consumer || null,
       consumerId: owner?.consumerId || null,

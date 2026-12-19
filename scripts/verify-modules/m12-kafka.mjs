@@ -177,7 +177,7 @@ const selectGroup = async (page, id) => {
 }
 
 const DETAIL = '.db-kafka-overview-detail:visible'
-const HEADING = `${DETAIL} .db-resource-heading:not(.is-section)`
+const HEADING = `${DETAIL} .db-kfk-pagehead:visible`
 const GROUP_TABS = `${DETAIL} .db-kafka-tabs`
 
 /** 在浏览器内解析 design token 的真实颜色（避免 color()/color-mix() 归一化坑） */
@@ -203,20 +203,20 @@ const sharedScale = page => page.evaluate(() => {
 
 const checks = [
   {
-    id: 'V1', dim: 'V', designRef: 'E §13 V1 / 575·560 窄栏标题',
+    id: 'V1', dim: 'V', designRef: 'v12 详情页标题行 / 575·560 窄栏标题',
     expected: '完整名进 title、动作按钮在标题行右缘内（两行夹取见 DESIGN-GAP-D27）',
     // 变异取证：完整名从 title 改挂 data-title，h3 不再有 title 属性 → titleAttr 为空 → 必须红。
     mutate: {
-      file: 'src/client/workspace/parts/layout/resource-list.tsx',
-      find: '<Title title={titleHover}',
-      replace: '<Title data-title={titleHover}',
+      file: 'src/client/kafka/overview.tsx',
+      find: 'title={groupTopicDetail ? undefined : paneTitle}',
+      replace: 'data-title={groupTopicDetail ? undefined : paneTitle}',
       description: '标题完整名改挂 data-title（无 title），实测 titleAttr="" → V1 必须红',
     },
     async run({ page }) {
       await selectGroup(page, GROUPS.stable)
-      const title = page.locator(`${DETAIL} .db-resource-title > h3`).first()
-      // 只量对象标题行的动作区；section 标题（如「Topic 消费汇总」）也有动作按钮，混进来会把边界算错。
-      const buttons = page.locator(`${HEADING} .db-resource-actions button`)
+      const title = page.locator(`${HEADING} h3`).first()
+      // 只量对象标题行的动作区；页面主标题行包含标题、内联指标与右侧动作。
+      const buttons = page.locator(`${HEADING} .db-kfk-head-right button:visible, ${HEADING} .db-kfk-head-right summary:visible`)
       await buttons.first().waitFor({ state: 'visible', timeout: 10000 })
       const box = await title.boundingBox()
       const style = await title.evaluate(node => {
@@ -244,12 +244,12 @@ const checks = [
   {
     id: 'V2', dim: 'V', designRef: 'E §13 V2 / 分组详情卡条最小高',
     expected: `页签条高 ≥${TABS_MIN_PX}，切页签后标题区顶边位移 ≤1px`,
-    // 变异取证：行内把页签条 min-height 从 34 压到 24，实测高度约 30px < 33 → 必须红。
+    // 变异取证：行内把页签条高度压到 20px（overflow hidden），实测 tabsHeight < 33 → 必须红。
     mutate: {
       file: 'src/client/kafka/overview.tsx',
       find: '<div className="db-catalog-tools db-kafka-tabs" role="group" aria-label={tabGroupLabel}>',
-      replace: '<div className="db-catalog-tools db-kafka-tabs" style={{ minHeight: 24 }} role="group" aria-label={tabGroupLabel}>',
-      description: '页签条 min-height 34→24（行内覆盖），实测 tabsHeight≈30 < 33 → V2 必须红',
+      replace: '<div className="db-catalog-tools db-kafka-tabs" style={{ height: 20, minHeight: 0, padding: 0, overflow: "hidden" }} role="group" aria-label={tabGroupLabel}>',
+      description: '页签条高度压到 20px（行内覆盖），实测 tabsHeight=20 < 33 → V2 必须红',
     },
     async run({ page }) {
       await selectGroup(page, GROUPS.stable)
@@ -296,14 +296,14 @@ const checks = [
     },
   },
   {
-    id: 'V5', dim: 'V', designRef: 'E §13 V5 / 复用全局表头与表行刻度（取 m14 token 解析值）',
-    expected: { head: '--db-row-head', row: '--db-row-height' },
-    // 变异取证：表头单元格行内撑到 40px，与 --db-row-head 解析值比对必失败 → 必须红。
+    id: 'V5', dim: 'V', designRef: 'v12 目录/详情表 / 单行紧凑表格',
+    expected: { head: 36, row: 44, singleLine: true, cellOverflow: 0 },
+    // 变异取证：单元格行内高度撑到 60px，成员行实测 60px 偏离 44 → V5 必须红。
     mutate: {
       file: 'src/client/workspace/parts/layout/db-table.tsx',
-      find: '{columns.map(column => <th key={column.key} className={column.className} style={{ width: column.width, textAlign: column.align }}>',
-      replace: '{columns.map(column => <th key={column.key} className={column.className} style={{ width: column.width, textAlign: column.align, height: 40 }}>',
-      description: '表头 th 行内高度 40px，实测 head=40 偏离 --db-row-head → V5 必须红',
+      find: '<td key={column.key} className={column.className} style={{ textAlign: column.align }}>',
+      replace: '<td key={column.key} className={column.className} style={{ textAlign: column.align, height: 60 }}>',
+      description: '表格单元格行内高度 60px（超过 44px 行高），实测行高 60 ≠ 44 → V5 必须红',
     },
     async run({ page }) {
       await selectGroup(page, GROUPS.stable)
@@ -316,28 +316,34 @@ const checks = [
       const head = await headNode.boundingBox()
       const rowNode = page.locator(`${visibleTable} tbody tr`).first()
       const row = await rowNode.boundingBox()
-      const rowCells = await rowNode.evaluate(row => ({
-        height: Number(row.getBoundingClientRect().height.toFixed(2)),
-        cells: [...row.children].map(cell => ({
-          height: Number(cell.getBoundingClientRect().height.toFixed(2)),
-          text: (cell.textContent || '').trim().slice(0, 12),
-          tallest: [...cell.querySelectorAll('*')]
-            .map(node => ({ tag: node.tagName, cls: String(node.className || ''), height: Number(node.getBoundingClientRect().height.toFixed(2)) }))
-            .sort((a, b) => b.height - a.height)[0] ?? null,
-        })),
-      }))
-      if (!scale) {
+      const rowCells = await rowNode.evaluate(row => {
+        const rowHeight = Number(row.getBoundingClientRect().height.toFixed(2))
         return {
-          expected: '--db-row-head / --db-row-height 可解析',
-          actual: { scale, head: head?.height, row: row?.height },
-          status: 'FAIL',
-          reason: 'm14 刻度 token 未在 .db-workbench 上解析出来（sharedScale 返回 null）',
+          height: rowHeight,
+          cells: [...row.children].map(cell => {
+            const rect = cell.getBoundingClientRect()
+            const stack = cell.querySelector('.db-kfk-cell-stack')
+            return {
+              height: Number(rect.height.toFixed(2)),
+              scrollHeight: cell.scrollHeight,
+              clientHeight: cell.clientHeight,
+              whiteSpace: getComputedStyle(cell).whiteSpace,
+              stackHeight: stack ? Number(stack.getBoundingClientRect().height.toFixed(2)) : null,
+              text: (cell.textContent || '').trim().slice(0, 12),
+            }
+          }),
         }
-      }
+      })
+      const overflow = rowCells.cells.filter(cell =>
+        cell.scrollHeight > cell.clientHeight + 1
+        || (cell.stackHeight != null && cell.stackHeight > rowCells.height + 1)
+        || cell.whiteSpace !== 'nowrap')
       return {
-        expected: { head: scale.head, row: scale.row, source: '--db-row-head / --db-row-height' },
-        actual: { head: head?.height, row: row?.height, scale, rowCells },
-        pass: head != null && row != null && near(head.height, scale.head) && near(row.height, scale.row),
+        expected: { head: 36, row: 44, singleLine: true, cellOverflow: 0, scale },
+        actual: { head: head?.height, row: row?.height, scale, rowCells, overflow },
+        pass: head != null && row != null
+          && near(head.height, 36) && near(row.height, 44)
+          && overflow.length === 0,
       }
     },
   },
@@ -420,11 +426,11 @@ const checks = [
       await selectGroup(page, GROUPS.dead)
       await waitReq(page, `read:group-summary:${GROUPS.dead}`)
       await page.locator(GROUP_TABS).getByRole('button', { name: 'Topic 汇总', exact: true }).click()
-      const heroNode = page.locator(`${DETAIL} .db-kfk-hero`).first()
-      await heroNode.waitFor({ state: 'visible', timeout: 15000 })
-      const hero = (await heroNode.textContent() ?? '').trim()
+      const headNode = page.locator(HEADING).first()
+      await headNode.waitFor({ state: 'visible', timeout: 15000 })
+      const head = (await headNode.textContent() ?? '').trim()
       const error = await probeColor(page, '--db-error')
-      return { expected: error, actual: { color, hero }, pass: color === error && /积压|Total Lag/.test(hero) }
+      return { expected: error, actual: { color, head }, pass: color === error && /总积压/.test(head) && /12/.test(head) }
     },
   },
   {
@@ -475,16 +481,16 @@ const checks = [
     // 只能证明「实现被改坏后该断言会红」，不能给出改坏后的指标读数，复核时按较低强度采信。
     mutate: {
       file: 'src/client/kafka/catalog-list.tsx',
-      find: "if (text === '0') return <span className=\"db-kafka-lag-zero\">0</span>",
-      replace: "if (false) return <span className=\"db-kafka-lag-zero\">0</span>",
-      description: 'Lag 标签恒显示（零积压也出数字）→ 3 个组都出积压单元格 → F3 必须红',
+      find: "if (text === '0') return <span className=\"db-kfk-lag zero\">0</span>",
+      replace: "if (text === '0') return <span className=\"db-kfk-lag\">0</span>",
+      description: 'Lag=0 也按非零积压徽标渲染（去掉 zero 类）→ 3 个组都出积压单元格 → F3 必须红',
     },
     async run({ page }) {
       await ensureGroupsRoot(page)
       await ensureListMode(page)
       // 目录统计与列表同源，进列表即自动拉取各组汇总，无需额外的「刷新本页消费汇总」按钮。
       await waitReq(page, `read:group-summary:${GROUPS.dead}`)
-      const chips = await page.locator(`${CATALOG_ROWS} .db-kfk-lag`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+      const chips = await page.locator(`${CATALOG_ROWS} .db-kfk-lag:not(.zero)`).evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
       return { actual: chips, pass: chips.length === 1 && chips[0].includes('12') }
     },
   },
@@ -496,44 +502,54 @@ const checks = [
     expected: '只读环境下写类型选项全部禁用、读类型仍可选且可生成',
     // 变异取证：撤掉选项级写禁用（改回恒不禁用）→ 写类型不再灰 → 必须红。
     mutate: {
-      file: 'src/client/kafka/command-builder.tsx',
-      find: "disabled={'write' in item && connection.environment !== 'sit'}",
-      replace: 'disabled={false}',
-      description: '非 SIT 连接不再禁用写类型选项 → F4 必须红',
+      file: 'src/client/kafka/quick-create.tsx',
+      find: 'const lockedItem = isWrite(item.kind) && !canWrite',
+      replace: 'const lockedItem = false',
+      description: '非 SIT 连接快速创建不再禁用写类型选项 → F4 必须红',
     },
     async run({ page }) {
       // runner 不支持按断言切夹具，这里自己在左树切到 prod 连接。
       await openLeftNav(page)
-      await page.locator('[data-connection-id="kafka-prod"] .db-tree-label').first().click()
+      await page.locator('[data-connection-id="kafka-prod"] .db-tree-label').first().dblclick()
       await closeLeftNav(page)
-      // 「修复左树点击被吞与对象页签不可达」后，点连接行不切 active；
-      // Kafka 属对象列表族，外层条有全局「对象」页签，点它才让目标工作区成为可见 scope。
+      // 单击只选中连接，双击才打开该连接的对象首页并激活对象页签。
       const prodHome = page.locator('.db-shell .db-shell-pane > .db-task-strip .db-query-tab[data-tab-kind="objects"]').first()
       await prodHome.waitFor({ state: 'visible', timeout: 10000 })
-      await prodHome.locator('button[role=tab]').click({ timeout: 5000 })
+      if (await prodHome.locator('button[role=tab]').getAttribute('aria-selected') !== 'true') await prodHome.locator('button[role=tab]').click({ timeout: 5000 })
       await page.waitForFunction(name => [...document.querySelectorAll('.db-shell-status-name')]
         .some(node => node.getClientRects().length > 0 && (node.textContent || '').trim() === name), 'Kafka Prod', { timeout: 15000 })
       await page.locator('.db-task-actions.is-new button:visible').first().click()
-      const trigger = page.getByRole('tab', { name: '构建模式', exact: true })
-      await trigger.waitFor({ state: 'visible', timeout: 15000 })
-      await trigger.click()
-      await page.locator('.db-kfk-build').waitFor({ state: 'visible', timeout: 10000 })
-      const options = await page.locator('.db-kfk-build select[aria-label="Kafka 命令操作"] option')
-        .evaluateAll(nodes => nodes.map(node => ({ disabled: node.disabled, text: (node.textContent || '').trim() })))
-      // 写类型在选项文案里带「仅 SIT」标记；其余为读类型。
-      const writeOptions = options.filter(item => item.text.includes('仅 SIT'))
-      const readOptions = options.filter(item => !item.text.includes('仅 SIT'))
-      const submitDisabled = await page.locator('.db-kfk-build').getByRole('button', { name: '生成草稿', exact: true }).isDisabled()
-      const readsUsable = readOptions.length > 0 && readOptions.some(item => !item.disabled)
+      const quick = page.locator('.db-kfk-quick-action:visible').first()
+      await quick.waitFor({ state: 'visible', timeout: 15000 })
+      await quick.click()
+      const panel = page.locator('.db-kfk-qc-panel').first()
+      await panel.waitFor({ state: 'visible', timeout: 10000 })
+      // 窄视口下弹层先显示命令详情，点「← 命令列表」才展开展示全部命令的分组列表。
+      const back = panel.locator('.db-kfk-qc-back')
+      if (await back.isVisible().catch(() => false)) await back.click()
+      await panel.locator('.db-kfk-qc-item').first().waitFor({ state: 'visible', timeout: 5000 })
+      const options = await panel.locator('.db-kfk-qc-item').evaluateAll(nodes => nodes.map(node => ({ disabled: node.disabled, text: (node.textContent || '').trim() })))
+      const writeLabels = ['创建 Topic', '扩容分区', '创建 ACL', '删除 Topic', '发布消息', '批量发布', '发布墓碑', '调整消费位点']
+      const writeOptions = options.filter(item => writeLabels.some(label => item.text === label))
+      const readOptions = options.filter(item => !writeLabels.some(label => item.text === label))
+      const readUsable = readOptions.length > 0 && readOptions.some(item => !item.disabled)
+      const topics = panel.locator('.db-kfk-qc-item').filter({ hasText: '列出 Topic' }).first()
+      await topics.click()
+      const fillEnabled = await panel.getByRole('button', { name: '填入编辑器', exact: true }).isEnabled()
       return {
-        actual: { writeOptions, readOptions, submitDisabled },
-        pass: writeOptions.length > 0 && writeOptions.every(item => item.disabled) && readsUsable && !submitDisabled,
+        actual: { writeOptions, readOptions, fillEnabled },
+        pass: writeOptions.length === writeLabels.length && writeOptions.every(item => item.disabled) && readUsable && fillEnabled,
       }
     },
     // 后续 I1/I2 仍按 SIT 连接断言：把可见 scope 切回 kafka-sit，避免 F4 的连接切换污染下一轮。
     restore: async ({ page }) => {
+      const panel = page.locator('.db-kfk-qc-panel')
+      if (await panel.isVisible().catch(() => false)) {
+        await panel.locator('.db-kfk-qc-close').click({ timeout: 5000 }).catch(() => {})
+        await panel.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+      }
       await openLeftNav(page)
-      await page.locator('[data-connection-id="kafka-sit"] .db-tree-label').first().click()
+      await page.locator('[data-connection-id="kafka-sit"] .db-tree-label').first().dblclick()
       await closeLeftNav(page)
       const sitHome = page.locator('.db-shell .db-shell-pane > .db-task-strip .db-query-tab[data-tab-kind="objects"]').first()
       if (await sitHome.count()) await sitHome.locator('button[role=tab]').click({ timeout: 5000 })
@@ -570,12 +586,12 @@ const checks = [
   {
     id: 'I2', dim: 'I', designRef: 'E §13 I2 / 刷新后指标一致',
     expected: '刷新前后指标条文本一致',
-    // 变异取证：刷新命中 version>0 分支时把 topicCount 清 0，实测刷新前后指标条文本不同 → 必须红。
+    // 变异取证：刷新命中 version>0 分支时把 topics 清空，实测刷新前后指标条不同（1→0 个 Topic）→ 必须红。
     mutate: {
       file: 'src/client/kafka/use-kafka-inspection.ts',
       find: '        setValue(result as T)',
-      replace: '        setValue(version > 0 ? Object.assign({}, result as object, { topicCount: 0 }) as T : result as T)',
-      description: '刷新后指标 topicCount 被清 0，实测 before≠after（Topic 数 1→0）→ I2 必须红',
+      replace: '        setValue(version > 0 ? Object.assign({}, result as object, { topics: [] }) as T : result as T)',
+      description: '刷新后指标 topics 被清空，实测 before≠after（Topic 数 1→0）→ I2 必须红',
     },
     async run({ page }) {
       await ensureGroupsRoot(page)
@@ -593,6 +609,262 @@ const checks = [
       await page.waitForTimeout(250)
       const after = await read()
       return { expected: before, actual: after, pass: before.length > 0 && JSON.stringify(before) === JSON.stringify(after) }
+    },
+  },
+  {
+    id: 'V7', dim: 'V', designRef: 'v14 目录页紧凑结构',
+    expected: '无对象/查询条与分类 tabbar；工具栏在表格卡内紧贴表头；底栏单行 ≤30px',
+    // 变异取证：在表格卡内插入已删除的分类 tabbar → 结构与断言同时命中 → V7 必须红。
+    mutate: {
+      file: 'src/client/kafka/catalog-list.tsx',
+      find: '<div className="db-kfk-table-card db-kafka-catalog-card">',
+      replace: '<div className="db-kfk-table-card db-kafka-catalog-card"><div className="db-kfk-tabbar" />',
+      description: '目录页重新出现分类 tabbar，结构断言直接变红',
+    },
+    async run({ page }) {
+      await ensureGroupsRoot(page)
+      await ensureListMode(page)
+      const geometry = await page.evaluate(() => {
+        const home = [...document.querySelectorAll('.db-object-home')].find(node => node.getClientRects().length > 0)
+        const card = home?.querySelector('.db-kafka-catalog-card')
+        const toolbar = card?.querySelector('.db-kfk-toolbar')
+        const th = card?.querySelector('.db-grid thead th')
+        const foot = card?.querySelector('.db-kfk-table-foot')
+        const rect = node => node ? node.getBoundingClientRect() : null
+        return {
+          scopeHead: home ? home.querySelectorAll('.db-object-scope-head').length : -1,
+          tabbar: home ? home.querySelectorAll('.db-kfk-tabbar').length : -1,
+          toolbarInCard: !!(card && toolbar && card.contains(toolbar)),
+          toolbar: rect(toolbar)?.height ?? null,
+          gap: toolbar && th ? th.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom : null,
+          foot: rect(foot)?.height ?? null,
+          footScroll: foot ? foot.scrollHeight <= foot.clientHeight + 1 : false,
+        }
+      })
+      return {
+        actual: geometry,
+        pass: geometry.scopeHead === 0 && geometry.tabbar === 0 && geometry.toolbarInCard
+          && geometry.toolbar != null && geometry.toolbar >= 28 && geometry.toolbar <= 36
+          && geometry.gap != null && Math.abs(geometry.gap) <= 2
+          && geometry.foot != null && geometry.foot <= 30 && geometry.footScroll,
+      }
+    },
+  },
+  {
+    id: 'V8', dim: 'V', designRef: 'v14 列表单击选中、双击打开',
+    expected: '单击目录行只高亮不打开详情；双击才打开',
+    // 变异取证：单双击都调用 open → 单击即打开详情 → V8 必须红。
+    mutate: {
+      file: 'src/client/kafka/catalog-list.tsx',
+      find: 'onRowClick={pick} onRowDoubleClick={open}',
+      replace: 'onRowClick={open} onRowDoubleClick={open}',
+      description: '列表行单击直接打开详情，单击后即出现详情页 → V8 必须红',
+    },
+    async run({ page }) {
+      await ensureGroupsRoot(page)
+      await ensureListMode(page)
+      const row = page.locator(CATALOG_ROWS).filter({ hasText: GROUPS.empty }).first()
+      await row.waitFor({ state: 'visible', timeout: 10000 })
+      await row.click()
+      await page.waitForTimeout(200)
+      const listVisibleAfterClick = await page.locator(CATALOG_ROWS).first().isVisible().catch(() => false)
+      const detailVisibleAfterClick = await page.locator(DETAIL).isVisible().catch(() => false)
+      const activeAfterClick = await row.evaluate(node => node.classList.contains('is-active'))
+      await row.dblclick()
+      await waitReq(page, `read:group:${GROUPS.empty}`)
+      const heading = (await page.locator(`${HEADING} h3`).first().textContent().catch(() => '')) ?? ''
+      return {
+        actual: { listVisibleAfterClick, detailVisibleAfterClick, activeAfterClick, heading: heading.trim() },
+        pass: listVisibleAfterClick && !detailVisibleAfterClick && activeAfterClick && heading.includes(GROUPS.empty),
+      }
+    },
+  },
+  {
+    id: 'V9', dim: 'V', designRef: 'v14 连接行单击只选中、双击打开对象页',
+    expected: '单击 Kafka 连接不切换当前连接/页签；双击才切换并打开对象首页',
+    // 变异取证：单击 onSelect 也调用 onOpenConnection → 单击立即切到 prod → V9 必须红。
+    mutate: {
+      file: 'src/client/workspace/shell/connection-tree-branch.tsx',
+      find: 'onSelect={() => onPick()}',
+      replace: 'onSelect={() => { onPick(); onOpenConnection?.() }}',
+      description: '连接行单击触发打开连接的 onOpenConnection → 单击后面板切到 prod → V9 必须红',
+    },
+    async run({ page }) {
+      await openLeftNav(page)
+      const prod = page.locator('[data-connection-id="kafka-prod"] .db-tree-label').first()
+      await prod.click()
+      await page.waitForTimeout(250)
+      const statusAfterClick = ((await page.locator('.db-shell-status-name:visible').first().textContent().catch(() => '')) ?? '').trim()
+      await prod.dblclick()
+      await page.waitForFunction(name => [...document.querySelectorAll('.db-shell-status-name')]
+        .some(node => node.getClientRects().length > 0 && (node.textContent || '').trim() === name), 'Kafka Prod', { timeout: 15000 })
+      const statusAfterDoubleClick = ((await page.locator('.db-shell-status-name:visible').first().textContent().catch(() => '')) ?? '').trim()
+      await page.locator('[data-connection-id="kafka-sit"] .db-tree-label').first().dblclick()
+      await page.waitForFunction(name => [...document.querySelectorAll('.db-shell-status-name')]
+        .some(node => node.getClientRects().length > 0 && (node.textContent || '').trim() === name), 'Kafka SIT', { timeout: 15000 })
+      await closeLeftNav(page)
+      return {
+        actual: { statusAfterClick, statusAfterDoubleClick },
+        pass: statusAfterClick === 'Kafka SIT' && statusAfterDoubleClick === 'Kafka Prod',
+      }
+    },
+  },
+  {
+    id: 'V10', dim: 'V', designRef: 'v14 快速创建 Topic/分区快捷选中',
+    expected: '点击显示候选，输入可过滤并手输，选中直接回填；分区候选随 Topic 加载',
+    // 变异取证：候选列表恒为空 → 点击 Topic 后没有 orders 候选 → V10 必须红。
+    mutate: {
+      file: 'src/client/kafka/builder-candidates.tsx',
+      find: 'options={[...new Set([...items, ...names])]}',
+      replace: 'options={[]}',
+      description: 'Topic 候选清空，点击后无 orders 选项 → V10 必须红',
+    },
+    async run({ page }) {
+      const objectsTab = page.locator('.db-shell .db-shell-pane > .db-task-strip .db-query-tab[data-tab-kind="objects"]').first()
+      if (await objectsTab.count()) await objectsTab.locator('button[role=tab]').click({ timeout: 5000 })
+      await ensureListMode(page)
+      await page.locator('.db-task-actions.is-new button:visible').first().click()
+      const quick = page.locator('.db-kfk-quick-action:visible').first()
+      await quick.waitFor({ state: 'visible', timeout: 15000 })
+      await quick.click()
+      const panel = page.locator('.db-kfk-qc-panel').first()
+      await panel.waitFor({ state: 'visible', timeout: 10000 })
+      const topic = panel.locator('input[aria-label="Topic"]')
+      await topic.click()
+      const list = page.locator('[role="listbox"]:visible')
+      let options = []
+      let candidateOk = false
+      try {
+        await list.locator('button[role="option"]').first().waitFor({ timeout: 3000 })
+        options = await list.locator('button[role="option"]').evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+        candidateOk = options.includes('orders')
+        if (candidateOk) {
+          await list.getByRole('option', { name: 'orders', exact: true }).click()
+          candidateOk = (await topic.inputValue()) === 'orders'
+        }
+      } catch { candidateOk = false }
+      if (!candidateOk) return { actual: { options, candidateOk }, pass: false }
+      await topic.fill('zzz-manual')
+      const typedOk = (await topic.inputValue()) === 'zzz-manual'
+      const customHint = ((await list.textContent().catch(() => '')) ?? '').includes('使用输入值')
+      await topic.fill('ord')
+      await list.getByRole('option', { name: 'orders', exact: true }).click()
+      const topicValue = await topic.inputValue()
+      const partition = panel.locator('input[aria-label="分区"]')
+      await partition.click()
+      let partitionOptions = []
+      let partitionOk = false
+      try {
+        await list.getByRole('option', { name: '0', exact: true }).waitFor({ timeout: 5000 })
+        partitionOptions = await list.locator('button[role="option"]').evaluateAll(nodes => nodes.map(node => (node.textContent || '').trim()))
+        await partition.fill('1')
+        await list.getByRole('option', { name: '1', exact: true }).waitFor({ timeout: 3000 })
+        await list.getByRole('option', { name: '1', exact: true }).click()
+        partitionOk = (await partition.inputValue()) === '1'
+      } catch { partitionOk = false }
+      await panel.locator('.db-kfk-qc-close').click()
+      return {
+        actual: { options, candidateOk, typedOk, customHint, topicValue, partitionOptions, partitionOk },
+        pass: candidateOk && typedOk && customHint && topicValue === 'orders' && partitionOk,
+      }
+    },
+  },
+  {
+    id: 'V11', dim: 'V', designRef: 'v14 详情页头部/页签/正文不重叠',
+    expected: '页头底边 ≤ 页签顶边、页签底边 ≤ 正文顶边，正文内首个控件可被命中',
+    // 变异取证：页签条负下边距把正文上拉 30px → 页签与正文几何重叠 → V11 必须红。
+    mutate: {
+      file: 'src/client/kafka/overview.tsx',
+      find: '<div className="db-catalog-tools db-kafka-tabs" role="group" aria-label={tabGroupLabel}>',
+      replace: '<div className="db-catalog-tools db-kafka-tabs" style={{ marginBottom: -30 }} role="group" aria-label={tabGroupLabel}>',
+      description: '页签条负 marginBottom 使正文上移重叠，几何断言直接变红',
+    },
+    async run({ page }) {
+      const objectsTab = page.locator('.db-shell .db-shell-pane > .db-task-strip .db-query-tab[data-tab-kind="objects"]').first()
+      if (await objectsTab.count()) await objectsTab.locator('button[role=tab]').click({ timeout: 5000 })
+      await ensureGroupsRoot(page)
+      await selectGroup(page, GROUPS.stable)
+      await waitReq(page, `read:group-summary:${GROUPS.stable}`)
+      const geometry = await page.evaluate(() => {
+        const detail = [...document.querySelectorAll('.db-kafka-overview-detail')].find(node => node.getClientRects().length > 0)
+        if (!detail) return null
+        const head = [...detail.querySelectorAll('.db-kfk-pagehead')].find(node => node.getBoundingClientRect().height > 0)
+        const tabs = detail.querySelector('.db-kafka-tabs')
+        const body = [...detail.querySelectorAll('.db-kafka-tab-body')].find(node => node.getClientRects().length > 0)
+        const target = body?.querySelector('input, .db-kafka-table-toolbar, button')
+        const rect = node => node ? node.getBoundingClientRect() : null
+        const h = rect(head), t = rect(tabs), b = rect(body), c = rect(target)
+        const hit = c ? document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2) : null
+        return {
+          headBottom: h?.bottom ?? null, headHeight: h?.height ?? null, tabsTop: t?.top ?? null, tabsBottom: t?.bottom ?? null,
+          bodyTop: b?.top ?? null, bodyHeight: b?.height ?? null,
+          targetHit: !!target && !!hit && (target === hit || target.contains(hit) || hit.contains(target)),
+        }
+      })
+      return {
+        actual: geometry,
+        pass: geometry != null && geometry.headBottom != null && geometry.headHeight > 0 && geometry.tabsTop != null && geometry.tabsBottom != null && geometry.bodyTop != null
+          && geometry.headBottom <= geometry.tabsTop + 1 && geometry.tabsBottom <= geometry.bodyTop + 1
+          && geometry.bodyHeight > 40 && geometry.targetHit,
+      }
+    },
+  },
+  {
+    id: 'V12', dim: 'V', designRef: 'v14 快速创建浮层与输入尺寸',
+    expected: '候选项异步到达后浮层按完整高度显示，Topic 输入框 36px，主按钮 34px，不被命令条样式压扁',
+    // 变异取证：浮层内容变化不再重算定位 → 菜单停在初始一行的 maxHeight → V12 必须红。
+    mutate: {
+      file: 'src/client/workspace/parts/overlay/floating-surface.tsx',
+      find: 'new MutationObserver(() => place())',
+      replace: 'new MutationObserver(() => {})',
+      description: '浮层内容变化监听置空，异步候选到达后仍卡在初始高度 → V12 必须红',
+    },
+    async run({ page }) {
+      const objectsTab = page.locator('.db-shell .db-shell-pane > .db-task-strip .db-query-tab[data-tab-kind="objects"]').first()
+      if (await objectsTab.count()) await objectsTab.locator('button[role="tab"]').click({ timeout: 5000 })
+      await ensureListMode(page)
+      await page.locator('.db-task-actions.is-new button:visible').first().click()
+      const quick = page.locator('.db-kfk-quick-action:visible').first()
+      await quick.waitFor({ state: 'visible', timeout: 15000 })
+      await quick.click()
+      const panel = page.locator('.db-kfk-qc-panel').first()
+      await panel.waitFor({ state: 'visible', timeout: 10000 })
+      const topic = panel.locator('input[aria-label="Topic"]')
+      await topic.click()
+      const list = page.locator('[role="listbox"]:visible')
+      await list.locator('button[role="option"]').first().waitFor({ timeout: 3000 })
+      await page.waitForTimeout(120)
+      const geometry = await page.evaluate(() => {
+        const panelEl = [...document.querySelectorAll('.db-kfk-qc-panel')].find(node => node.getClientRects().length > 0)
+        const box = [...document.querySelectorAll('[role="listbox"]')].find(node => node.getClientRects().length > 0)
+        if (!panelEl || !box) return null
+        const rect = node => node.getBoundingClientRect()
+        const input = panelEl.querySelector('input[aria-label="Topic"]')
+        const primary = panelEl.querySelector('.db-kfk-qc-btn.primary')
+        const boxRect = rect(box)
+        const options = [...box.querySelectorAll('button[role="option"]')].map(node => rect(node))
+        return {
+          inputHeight: input ? rect(input).height : 0,
+          inputWidth: input ? rect(input).width : 0,
+          primaryHeight: primary ? rect(primary).height : 0,
+          primaryWidth: primary ? rect(primary).width : 0,
+          listHeight: boxRect.height,
+          scrollHeight: box.scrollHeight,
+          optionCount: options.length,
+          lastOptionBottom: options.length ? Math.max(...options.map(item => item.bottom)) : 0,
+          boxBottom: boxRect.bottom,
+        }
+      })
+      await panel.locator('.db-kfk-qc-close').click()
+      return {
+        actual: geometry,
+        pass: geometry != null
+          && near(geometry.inputHeight, 36) && geometry.inputWidth > 120
+          && near(geometry.primaryHeight, 34) && geometry.primaryWidth > 40
+          && geometry.optionCount >= 1 && geometry.listHeight >= 30
+          && geometry.listHeight >= Math.min(geometry.scrollHeight, 280) - 1
+          && geometry.lastOptionBottom <= geometry.boxBottom + 1,
+      }
     },
   },
 ]

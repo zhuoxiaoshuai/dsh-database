@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, Clock3, Copy, Database, LoaderC
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { copyText } from '../workspace/parts/feedback/clipboard.ts'
 import { kafkaPeekCommand } from './describe.ts'
+import { trapDialogTabKey } from './dialog-focus.ts'
 import {
   LAGD_PAGE, kafkaBytesSize, kafkaBytesText, kafkaTimeFull, kafkaTimeText, lagdEmptyMeta, lagdNextCursor, lagdParsePeek,
   lagdReplayCommand, lagdSortDedupe, lagdStatusKind, lagdWindow, parseOffset, type LagdMessage, type LagdPartition, type LagdTab,
@@ -93,12 +94,7 @@ export function ConsumptionDrawer({ bridge, connection, topic, groupId, partitio
     panelRef.current?.focus()
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); return }
-      if (event.key !== 'Tab') return
-      const nodes = panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
-      if (!nodes?.length) return
-      const first = nodes[0], last = nodes[nodes.length - 1]
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+      trapDialogTabKey(event, panelRef.current)
     }
     document.addEventListener('keydown', onKey, true)
     return () => {
@@ -288,7 +284,7 @@ export function ConsumptionDrawer({ bridge, connection, topic, groupId, partitio
                 <span className={`db-kfk-lagd-card-ic${tab === 'history' ? ' blue' : ''}`}>{tab === 'lag' ? <Clock3 size={14} aria-hidden="true"/> : <CheckCircle2 size={14} aria-hidden="true"/>}</span>
                 {tab === 'lag' ? '积压消息' : '已提交历史'}
               </div>
-              <span className="mono" style={{ fontSize: 11.5, color: 'var(--kfk-ink3)' }}>{tab === 'lag' ? '升序 · [已提交, 末尾)' : '倒序 · [最早, 已提交)'}</span>
+              <span className="mono" style={{ fontSize: 12, color: 'var(--kfk-ink3)' }}>{tab === 'lag' ? '升序 · [已提交, 末尾)' : '倒序 · [最早, 已提交)'}</span>
             </div>
             <div className="db-kfk-lagd-rows" aria-busy={loading || loadingMore}>
               {loading && !messages.length && <div className="db-kfk-lagd-empty"><LoaderCircle size={20} className="db-spin" aria-hidden="true"/><span>正在读取消息…</span></div>}

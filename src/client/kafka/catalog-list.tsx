@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Database, Layers, RefreshCw, Search, SlidersHorizontal } from 'lucide-react'
+import { Activity, AlertTriangle, Copy, Database, Layers, RefreshCw, Search } from 'lucide-react'
 import type { ExplorerNode, ExplorerPage } from '../../shared/explorer.ts'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { DbTable } from '../workspace/parts/layout/db-table.tsx'
-import type { ObjectListShellTab } from '../workspace/parts/layout/object-list-shell.tsx'
+import { ResourceMetrics } from '../workspace/parts/layout/resource-metrics.tsx'
 import { ResourceStatus } from '../workspace/parts/feedback/resource-status.tsx'
 import { kafkaHealthTone, kafkaLowerBound, kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
 import { kafkaInternalTopic, kafkaPeekCommand } from './describe.ts'
@@ -13,7 +13,7 @@ import { matchSearchFields } from '../../shared/search-match.mjs'
 type Mode = 'topics' | 'groups'
 
 /** 目录列表页（v11 01/02）：KPI 卡 + 筛选 chips + 表格卡 + 底栏，全部使用私有 .db-kfk-* 样式。 */
-export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, active = true, onOpen, selectedRef, tabs, onCategory, onUse }: {
+export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, active = true, onOpen, selectedRef, onUse }: {
   bridge: WorkspaceBridge
   connection: Connection
   mode: Mode
@@ -21,8 +21,6 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
   active?: boolean
   onOpen(node: ExplorerNode): void
   selectedRef?: string
-  tabs?: readonly ObjectListShellTab[]
-  onCategory?(mode: Mode): void
   /** 行菜单「在命令台查看」：写入命令草稿 */
   onUse?(text: string): void
 }): React.ReactElement {
@@ -123,10 +121,8 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
     try { return BigInt(row.lag) > 0n } catch { return false }
   }).length
   const activeGroups = stats.ready ? Object.values(stats.groups).filter(row => row.active != null && row.active > 0).length : undefined
-  const summary = topics
-    ? `${total}${next ? '+' : ''} 个 Topic${groupCount != null ? ` · ${groupCount} 个消费组` : ''}${internalCount ? ` · ${internalCount} 个内部主题` : ''}`
-    : `${total}${next ? '+' : ''} 个消费组`
   const filteredNote = keyword || onlyLag || (onlyInternal && topics) || (onlyEmpty && !topics) ? ` · 当前显示 ${rowsNow.length}` : ''
+  const pick = (node: ExplorerNode) => { setPicked(node.ref); setMenu(null) }
   const open = (node: ExplorerNode) => { setPicked(node.ref); setMenu(null); onOpen(node) }
   const copyName = async (title: string) => {
     try { await navigator.clipboard.writeText(title); setNote(`已复制 ${title}`); setTimeout(() => setNote(''), 1500) } catch { setNote('复制失败') }
@@ -154,8 +150,7 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
   const columns = topics ? [
     { key: 'title', title: 'Topic', width: 'auto', render: (node: ExplorerNode) => <div className="db-kfk-row-name">
       <span className={`db-kfk-row-ic${kafkaInternalTopic(node.title) ? ' amber' : ''}`}><Database size={15} aria-hidden="true"/></span>
-      <span className="db-kfk-row-txt"><b className="mono">{node.title}{kafkaInternalTopic(node.title) && <span className="db-kfk-tag">内部</span>}</b>
-        <span className="db-kfk-row-sub">{kafkaInternalTopic(node.title) ? '系统主题' : '业务主题'}</span></span>
+      <b className="mono db-kfk-row-title">{node.title}{kafkaInternalTopic(node.title) && <span className="db-kfk-tag">内部</span>}</b>
     </div> },
     { key: 'partitions', title: '分区', width: '72px', align: 'right' as const, className: 'db-kfk-col-optional', render: (node: ExplorerNode) => <span className="db-num">{String(node.metadata?.partitionCount ?? '—')}</span> },
     { key: 'replication', title: 'RF', width: '56px', align: 'right' as const, className: 'db-kfk-col-optional', render: (node: ExplorerNode) => <span className="db-num">{String(node.metadata?.replicationFactor ?? '—')}</span> },
@@ -173,14 +168,10 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
     } },
     { key: 'more', title: '', width: '40px', render: (node: ExplorerNode) => rowMenu(node) },
   ] : [
-    { key: 'title', title: '消费组', width: 'auto', render: (node: ExplorerNode) => {
-      const stat = stats.groups[node.title]
-      return <div className="db-kfk-row-name">
-        <span className="db-kfk-row-ic indigo"><Layers size={15} aria-hidden="true"/></span>
-        <span className="db-kfk-row-txt"><b className="mono">{node.title}</b>
-          <span className="db-kfk-row-sub">{stat ? `${stat.topics} 个 Topic` : '统计中'}</span></span>
-      </div>
-    } },
+    { key: 'title', title: '消费组', width: 'auto', render: (node: ExplorerNode) => <div className="db-kfk-row-name">
+      <span className="db-kfk-row-ic indigo"><Layers size={15} aria-hidden="true"/></span>
+      <b className="mono db-kfk-row-title">{node.title}</b>
+    </div> },
     { key: 'state', title: '状态', width: '96px', className: 'db-kfk-col-status', render: (node: ExplorerNode) => <ResourceStatus tone={kafkaStateTone(node.metadata?.state)} title={String(node.metadata?.state ?? '')}>{kafkaStateLabel(node.metadata?.state)}</ResourceStatus> },
     { key: 'members', title: <span title="活跃成员数 · 总成员数；活跃 = 在线且当前持有分区。">成员</span>, width: '92px', align: 'right' as const, className: 'db-kfk-col-optional', render: (node: ExplorerNode) => {
       const stat = stats.groups[node.title]
@@ -205,11 +196,21 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
   const toggleLag = () => setOnlyLag(value => !value)
 
   return <div className="db-kfk-root db-kfk-page db-kafka-catalog-list">
-    <div className="db-kfk-pagehead">
-      <span className={`db-kfk-title-ic ${topics ? '' : 'indigo'}`}>{topics ? <Database size={20} strokeWidth={1.8} aria-hidden="true"/> : <Layers size={20} strokeWidth={1.8} aria-hidden="true"/>}</span>
-      <div className="db-kfk-title-txt">
+    <div className="db-kfk-pagehead db-kafka-catalog-head">
+      <span className={`db-kfk-title-ic ${topics ? '' : 'indigo'}`}>{topics ? <Database size={19} strokeWidth={1.8} aria-hidden="true"/> : <Layers size={19} strokeWidth={1.8} aria-hidden="true"/>}</span>
+      <div className="db-kfk-title-txt db-kfk-title-inline">
         <h3>{noun}</h3>
-        <div className="db-kfk-title-meta"><span>{summary}{filteredNote}</span></div>
+        <ResourceMetrics variant="inline" items={topics ? [
+          { id: 'total', label: 'Topic', value: stats.busy && !total ? '…' : String(total), icon: <Database size={13} aria-hidden="true"/>, tone: 'accent' },
+          { id: 'hot', label: '有积压', value: stats.ready ? hotRows : '…', icon: <AlertTriangle size={13} aria-hidden="true"/>, tone: 'warn', warning: stats.ready && hotRows > 0, onClick: toggleLag, pressed: onlyLag, hint: '筛出有积压的 Topic' },
+          { id: 'groups', label: '消费组', value: groupCount ?? (stats.busy ? '…' : '—'), icon: <Layers size={13} aria-hidden="true"/>, tone: 'sky' },
+          { id: 'lag', label: '总积压', value: lagText, icon: <Activity size={13} aria-hidden="true"/>, tone: 'warn', warning: stats.ready && hotRows > 0, hint: '全部 Topic 上关联消费组的积压合计；数据不完整时显示 ≥（已知下限）。' },
+        ] : [
+          { id: 'total', label: '消费组', value: stats.busy && !total ? '…' : String(total), icon: <Layers size={13} aria-hidden="true"/>, tone: 'indigo' },
+          { id: 'active', label: '活跃消费组', value: activeGroups ?? '…', icon: <Activity size={13} aria-hidden="true"/>, tone: 'green' },
+          { id: 'hot', label: '有积压', value: stats.ready ? hotRows : '…', icon: <AlertTriangle size={13} aria-hidden="true"/>, tone: 'warn', warning: stats.ready && hotRows > 0, onClick: toggleLag, pressed: onlyLag, hint: '筛出有积压的消费组' },
+          { id: 'lag', label: '总积压', value: lagText, icon: <Activity size={13} aria-hidden="true"/>, tone: 'warn', warning: stats.ready && hotRows > 0, hint: '全部消费组的积压合计；数据不完整时显示 ≥（已知下限）。' },
+        ]} />
       </div>
       <div className="db-kfk-head-right">
         <span className="db-kfk-pill">{connection.environment === 'sit' ? 'SIT' : (connection.environment || 'PROD').toUpperCase()}</span>
@@ -218,48 +219,32 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
         </button>
       </div>
     </div>
-    <div className="db-kfk-kpis">
-      {topics ? <>
-        <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic"><Database size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">Topic 总数</span><b className="db-kfk-kpi-v">{stats.busy && !total ? '…' : String(total)}</b></div></div>
-        <button type="button" className="db-kfk-kpi" aria-pressed={onlyLag} onClick={toggleLag} title="筛出有积压的 Topic"><span className="db-kfk-kpi-ic amber"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">有积压 Topic</span><b className="db-kfk-kpi-v amber">{stats.ready ? hotRows : '…'}</b></div></button>
-        <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic sky"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">消费组</span><b className="db-kfk-kpi-v">{groupCount ?? (stats.busy ? '…' : '—')}</b></div></div>
-        <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic green"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">总积压</span><b className="db-kfk-kpi-v">{lagText}</b></div></div>
-      </> : <>
-        <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic indigo"><Layers size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">消费组总数</span><b className="db-kfk-kpi-v">{stats.busy && !total ? '…' : String(total)}</b></div></div>
-        <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic green"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">活跃消费组</span><b className="db-kfk-kpi-v green">{activeGroups ?? '…'}</b></div></div>
-        <button type="button" className="db-kfk-kpi" aria-pressed={onlyLag} onClick={toggleLag} title="筛出有积压的消费组"><span className="db-kfk-kpi-ic amber"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">有积压消费组</span><b className="db-kfk-kpi-v amber">{stats.ready ? hotRows : '…'}</b></div></button>
-        <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic sky"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">总积压</span><b className="db-kfk-kpi-v">{lagText}</b></div></div>
-      </>}
-    </div>
-    <div className="db-kfk-tabbar" role="tablist" aria-label="Kafka 对象分类">
-      {(tabs || [{ id: 'topics', label: 'Topic' }, { id: 'groups', label: '消费组' }]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={mode === tab.id} className={`db-kfk-tab${mode === tab.id ? ' is-on' : ''}`} onClick={() => onCategory?.(tab.id as Mode)}>{tab.label}</button>)}
-    </div>
-    <div className="db-kfk-toolbar">
-      <label className="db-kfk-search">
-        <Search size={14} strokeWidth={1.8} aria-hidden="true"/>
-        <input aria-label={`筛选 ${noun} 列表`} placeholder={`筛选 ${noun}`} value={filter} onChange={event => setFilter(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submitSearch() }}/>
-        {filter && <button type="button" className="db-kfk-iconbtn" style={{width:20,height:20}} aria-label="清空筛选" onClick={() => setFilter('')}>×</button>}
-      </label>
-      <button type="button" className={`db-kfk-chip${!onlyLag && !onlyInternal && !onlyEmpty ? ' on' : ''}`} onClick={() => { setOnlyLag(false); setOnlyInternal(false); setOnlyEmpty(false) }}>全部 <em>{dataMode === mode ? nodes.length : 0}</em></button>
-      <button type="button" className={`db-kfk-chip${onlyLag ? ' on' : ''}`} disabled={!stats.ready && !onlyLag} onClick={toggleLag}>有积压 <em>{stats.ready ? hotRows : '…'}</em></button>
-      {topics && <button type="button" className={`db-kfk-chip${onlyInternal ? ' on' : ''}`} onClick={() => setOnlyInternal(value => !value)}>内部主题 <em>{internalCount}</em></button>}
-      {!topics && <button type="button" className={`db-kfk-chip${onlyEmpty ? ' on' : ''}`} onClick={() => setOnlyEmpty(value => !value)}>空组</button>}
-      <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--kfk-ink3)' }}>{note || (collectedAt ? `采集 ${collectedAt}` : '')}</span>
-    </div>
     {error && <p className="db-warning-note" role="alert">读取失败：{error}</p>}
     {warning && <p className="db-warning-note">{warning}</p>}
-    <div className="db-kfk-table-card">
+    <div className="db-kfk-table-card db-kafka-catalog-card">
+      <div className="db-kfk-toolbar">
+        <label className="db-kfk-search">
+          <Search size={14} strokeWidth={1.8} aria-hidden="true"/>
+          <input aria-label={`筛选 ${noun} 列表`} placeholder={`筛选 ${noun}`} value={filter} onChange={event => setFilter(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') submitSearch() }}/>
+          {filter && <button type="button" className="db-kfk-iconbtn" style={{width:20,height:20}} aria-label="清空筛选" onClick={() => setFilter('')}>×</button>}
+        </label>
+        <button type="button" className={`db-kfk-chip${!onlyLag && !onlyInternal && !onlyEmpty ? ' on' : ''}`} onClick={() => { setOnlyLag(false); setOnlyInternal(false); setOnlyEmpty(false) }}>全部 <em>{dataMode === mode ? nodes.length : 0}</em></button>
+        <button type="button" className={`db-kfk-chip${onlyLag ? ' on' : ''}`} disabled={!stats.ready && !onlyLag} onClick={toggleLag}>有积压 <em>{stats.ready ? hotRows : '…'}</em></button>
+        {topics && <button type="button" className={`db-kfk-chip${onlyInternal ? ' on' : ''}`} onClick={() => setOnlyInternal(value => !value)}>内部主题 <em>{internalCount}</em></button>}
+        {!topics && <button type="button" className={`db-kfk-chip${onlyEmpty ? ' on' : ''}`} onClick={() => setOnlyEmpty(value => !value)}>空组</button>}
+        <span className="db-kfk-toolbar-note" title={note || (collectedAt ? `采集 ${collectedAt}` : '')}>{note || (collectedAt ? `采集 ${collectedAt}` : '')}</span>
+      </div>
       <DbTable fixed rows={rowsNow} rowKey={node => node.ref} activeKey={selectedRef || picked}
-        onRowClick={open} onRowDoubleClick={open}
+        onRowClick={pick} onRowDoubleClick={open}
         empty={busy && !rowsNow.length ? `正在读取 ${noun}…` : error ? '读取失败' : (keyword || onlyLag || onlyInternal || onlyEmpty) ? `没有符合筛选条件的 ${noun}。` : `没有可见的 ${noun}。`}
         columns={columns}/>
       <div className="db-kfk-table-foot" role="status" aria-label={`${noun}汇总`}>
-        <strong>{total} 个 {noun}</strong>
-        <span><em>有积压</em>{stats.ready ? hotRows : '…'}</span>
-        {topics && <span><em>内部主题</em>{internalCount}</span>}
-        <span className="tail"><span className="db-kfk-pill">Kafka · {connection.name || connection.id}</span></span>
+        <strong title={`${total} 个 ${noun} · 有积压 ${stats.ready ? hotRows : '…'}${filteredNote}`}>{total} 个 {noun} · 有积压 {stats.ready ? hotRows : '…'}{filteredNote}</strong>
+        <span className="tail">
+          {next && <button type="button" className="db-text-button db-kfk-foot-more" disabled={busy} onClick={() => void load(next)}>{busy ? '正在读取…' : '加载更多'}</button>}
+          <span className="db-kfk-pill">Kafka · {connection.name || connection.id}</span>
+        </span>
       </div>
-      {next && <div style={{ padding: '0 14px 10px' }}><button type="button" className="db-text-button" disabled={busy} onClick={() => void load(next)}>{busy ? '正在读取…' : '加载更多'}</button></div>}
     </div>
   </div>
 }

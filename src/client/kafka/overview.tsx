@@ -1,12 +1,14 @@
 import { memo } from 'react'
-import { SlidersHorizontal } from 'lucide-react'
+import { Activity, AlertTriangle, Hash, Layers, SlidersHorizontal, Users } from 'lucide-react'
 import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/live-render.ts'
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
 import React, { useEffect, useRef, useState } from 'react'
 import {ResourceError} from '../workspace/parts/layout/resource-list.tsx'
+import {ResourceMetrics, type ResourceMetric} from '../workspace/parts/layout/resource-metrics.tsx'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { ExplorerNode } from '../../shared/explorer.ts'
+import { groupTopicRef } from '../../shared/kafka-refs.ts'
 import { createRequestScope } from '../workspace/parts/request-scope.ts'
 import { KafkaGroupOffsetDraft, KafkaGroupTopicDetail } from './group-detail.tsx'
 import { KafkaTopicPartitions } from './topic-partitions.tsx'
@@ -20,6 +22,8 @@ import { KafkaTopicGroupDrilldown } from './topic-group-drilldown.tsx'
 import { kafkaLowerBound, kafkaStateLabel, kafkaStateTone } from './group-summary.ts'
 import { KafkaTableToolbar } from './table-toolbar.tsx'
 import type { CatalogObjectSelection } from '../workspace/workspace-action.ts'
+import { assistNativeInputKeyDown } from '../workspace/parts/controls/native-input-assist.ts'
+import { TabBackButton, useTabBackLocation } from '../workspace/tab-back.tsx'
 
 type Mode = 'topics' | 'groups'
 type TopicDetail = { kind?: string; topic?: string; partitions?: KafkaPartitionRow[] }
@@ -33,7 +37,7 @@ function asGroupTopic(value: TopicDetail | KafkaGroupResult | KafkaGroupTopicRes
   return value
 }
 
-function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, group, refreshToken = 0, onUse, active = true, selection, jump, onNavigate, onReturn, onSelectObject }: {
+function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, group, initialTab, refreshToken = 0, onUse, active = true, selection, jump, onNavigate, onReturn, onSelectObject }: {
   bridge: WorkspaceBridge
   connection: Connection
   catalog?: Mode
@@ -41,6 +45,8 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   topic?: string
   /** 固定展示某个消费组的详情；由独立 object 页签传入。 */
   group?: string
+  /** 结果列表操作定位到的页内页签（分区 / 消费概览 / 成员 / Topic 汇总）。 */
+  initialTab?: string
   refreshToken?: number
   onUse(text: string): void
   active?: boolean
@@ -62,6 +68,13 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   const [topicTab, setTopicTab] = useState('partitions')
   const [groupTab, setGroupTab] = useState('members')
   const [relationTab, setRelationTab] = useState('partitions')
+  useEffect(() => {
+    if (!initialTab) return
+    if (initialTab === 'partitions') { if (mode === 'topics') setTopicTab('partitions'); else setRelationTab('partitions') }
+    else if (initialTab === 'consumption') setTopicTab('consumption')
+    else if (initialTab === 'members' || initialTab === 'topics') setGroupTab(initialTab)
+    else if (initialTab === 'consumers') setRelationTab('consumers')
+  }, [initialTab, mode, topic, group])
   const [drawer, setDrawer] = useState<{ partition: KafkaGroupTopicResult['partitions'][number]; tab: 'lag' | 'history' } | null>(null)
   useEffect(() => { setDrawer(null) }, [selected?.ref])
   // 关联消费组页签上报的积压汇总，供 Topic 指标条直接显示
@@ -135,6 +148,19 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     }
   }
   // object 详情页签：固定在传入的 Topic 上，不随左树选中态切换。
+  const isObjectTab = !!(topic || group)
+  useTabBackLocation('kafka-object:selection', selected && isObjectTab ? {
+    key: JSON.stringify([selected.ref, selected.kind || '']),
+    data: { ref: selected.ref, title: selected.title, kind: selected.kind, hasChildren: selected.hasChildren, metadata: selected.metadata },
+    label: selected.title,
+  } : undefined, data => {
+    if (!isObjectTab) return false
+    const node = data as ExplorerNode | undefined
+    if (!node || typeof node.ref !== 'string' || typeof node.title !== 'string') return false
+    if (!bridge.explorer || !connection.live) return false
+    void open(node)
+    return true
+  })
   useEffect(() => {
     if (!topic || !active || !connection.live) return
     void open(topicNode(topic))
@@ -156,7 +182,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     if (topic || !active || mode !== 'groups' || !jump) return
     if (jumpSeen.current === jump.sequence) return
     jumpSeen.current = jump.sequence
-    void open({ ref: `gtopic:${encodeURIComponent(jump.groupId)}:${encodeURIComponent(jump.topic)}`, title: jump.topic, kind: 'group-topic', hasChildren: false, metadata: { groupId: jump.groupId, topic: jump.topic } })
+    void open({ ref: groupTopicRef(jump.groupId, jump.topic), title: jump.topic, kind: 'group-topic', hasChildren: false, metadata: { groupId: jump.groupId, topic: jump.topic } })
   }, [jump?.sequence, mode])
   useEffect(() => {
     if (refreshToken > 0 && active) {
@@ -173,16 +199,14 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   // 组名直接从 ref（group:<id>）解析：详情未到时页签与面板就能先挂好，不再整块空白等详情。
   const selectedGroupId = selected?.kind === 'group' && selected.ref.startsWith('group:') ? decodeURIComponent(selected.ref.slice('group:'.length)) : ''
   const groupId = groupDetail?.groupId || groupTopicDetail?.groupId || selectedGroupId || String(selected?.metadata?.groupId || '')
-  const openGroupTopic = (topic: string) => void open({ ref: `gtopic:${encodeURIComponent(groupId)}:${encodeURIComponent(topic)}`, title: topic, kind: 'group-topic', hasChildren: false, metadata: { groupId, topic } })
+  const openGroupTopic = (topic: string) => void open({ ref: groupTopicRef(groupId, topic), title: topic, kind: 'group-topic', hasChildren: false, metadata: { groupId, topic } })
 
   const paneTitle = selected?.kind === 'topic' ? topicName
     : selected?.kind === 'group' ? (groupDetail?.groupId || selected.title)
     : selected?.kind === 'group-topic' && !groupTopicDetail ? selected.title
     : undefined
   // 组内 Topic 详情：标题渲染为面包屑（见渲染部分）
-  // 分区摘要：窄屏被隐藏时靠标题行 title 兜底
-  const topicSummary = selected?.kind === 'topic' && partitions.length > 0 ? `${partitions.length} 个分区 · 副本因子 ${[...new Set(partitions.map(p => p.replicas?.length ?? 0))].join('/')}` : undefined
-  // 安全禁令并入摘要行（0 额外行高）：内部 Topic 禁止直接消费/修改，不能因“减法”删掉。
+  // 安全禁令并入标题行（0 额外行高）：内部 Topic 禁止直接消费/修改，不能因“减法”删掉。
   const internalTopicNote = selected?.kind === 'topic' && kafkaInternalTopic(topicName)
   const showCommand = () => {
     if (selected?.kind === 'topic' && topicName) onUse(`DESCRIBE ${JSON.stringify(topicName)}`)
@@ -218,25 +242,41 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
 
   // 关系对象（组 × Topic）只保留积压与消费 IP 两个汇总口径，指标条已收成标题行。
   const relationPartitions = groupTopicDetail?.partitions || []
-  let relationLag = 0n
+  let relationLag = 0n, relationCommitted = 0n, relationEnd = 0n
+  let relationLagKnown = false, relationCommittedKnown = false, relationEndKnown = false
   let relationComplete = true
   const relationHosts = new Set<string>()
   for (const row of relationPartitions) {
     if (row.lag == null || row.lag === '') relationComplete = false
-    else { try { relationLag += BigInt(row.lag) } catch { relationComplete = false } }
+    else { try { relationLag += BigInt(row.lag); relationLagKnown = true } catch { relationComplete = false } }
+    if (row.current != null && row.committedKnown !== false) { try { relationCommitted += BigInt(row.current); relationCommittedKnown = true } catch { /* 忽略非法 offset */ } }
+    if (row.end != null) { try { relationEnd += BigInt(row.end); relationEndKnown = true } catch { /* 忽略非法 offset */ } }
     if (row.host) relationHosts.add(row.host)
   }
   const relationTopic = groupTopicDetail?.topic || String(selected?.metadata?.topic || selected?.title || '')
-  const relationSummary = groupTopicDetail ? `${relationPartitions.length} 个分区 · ${relationHosts.size} 个消费 IP` : undefined
-  const groupMeta = groupDetail && groupSummary ? `${kafkaStateLabel(groupDetail.state)}${groupDetail.protocol ? ` · ${groupDetail.protocol}` : ''} · ${groupSummary.memberCount ?? groupDetail.members.length} 个成员 · ${groupSummary.partitionCount} 个分区` : undefined
-  let relationCommitted = 0n, relationEnd = 0n
-  for (const row of relationPartitions) {
-    try { if (row.current != null) relationCommitted += BigInt(row.current); if (row.end != null) relationEnd += BigInt(row.end) } catch { /* 忽略非法 offset */ }
-  }
   const firstPartition = partitions[0]
   const firstRelation = relationPartitions[0]
-  const openRelation = (gid: string, t: string) => { onNavigate?.(gid, t); void open({ ref: `gtopic:${encodeURIComponent(gid)}:${encodeURIComponent(t)}`, title: t, kind: 'group-topic', hasChildren: false, metadata: { groupId: gid, topic: t } }) }
+  const openRelation = (gid: string, t: string) => { onNavigate?.(gid, t); void open({ ref: groupTopicRef(gid, t), title: t, kind: 'group-topic', hasChildren: false, metadata: { groupId: gid, topic: t } }) }
 
+  const topicLagText = topicLag ? kafkaLowerBound(topicLag.knownLag, topicLag.complete) : detailBusy ? '…' : '—'
+  const topicHasLag = !!topicLag && topicLag.knownLag !== '0'
+  const relationHasLag = relationLag > 0n
+  const metricsItems: ResourceMetric[] = kind === 'topic' ? [
+    { id: 'partitions', label: '分区', value: partitions.length || '—', icon: <Hash size={13} aria-hidden="true"/>, tone: 'accent' },
+    { id: 'groups', label: '关联组', value: topicLag ? topicLag.groupCount : detailBusy ? '…' : '—', icon: <Layers size={13} aria-hidden="true"/>, tone: 'sky' },
+    { id: 'lag', label: '总积压', value: topicLagText, icon: <Activity size={13} aria-hidden="true"/>, tone: 'warn', warning: topicHasLag },
+    { id: 'state', label: '状态', value: internalTopicNote ? '系统' : topicHasLag ? '有积压' : '正常', icon: <AlertTriangle size={13} aria-hidden="true"/>, tone: internalTopicNote ? 'default' : topicHasLag ? 'warn' : 'green' },
+  ] : kind === 'group' ? [
+    { id: 'members', label: '成员', value: groupSummary?.memberCount ?? groupDetail?.members?.length ?? '—', icon: <Users size={13} aria-hidden="true"/>, tone: 'indigo' },
+    { id: 'partitions', label: '已分配分区', value: groupSummary?.partitionCount ?? '—', icon: <Layers size={13} aria-hidden="true"/>, tone: 'sky' },
+    { id: 'lag', label: '总积压', value: groupSummary ? kafkaLowerBound(groupSummary.knownLag, groupSummary.complete) : '—', icon: <Activity size={13} aria-hidden="true"/>, tone: 'warn', warning: !!groupSummary && groupSummary.knownLag !== '0' },
+    { id: 'topics', label: 'Topic', value: groupSummary?.topicCount ?? '—', icon: <Hash size={13} aria-hidden="true"/>, tone: 'green' },
+  ] : [
+    { id: 'partitions', label: '已分配分区', value: relationPartitions.length || '—', icon: <Layers size={13} aria-hidden="true"/>, tone: 'sky' },
+    { id: 'committed', label: '已提交位点', value: groupTopicDetail ? (relationCommittedKnown ? relationCommitted.toString() : '—') : '—', icon: <Hash size={13} aria-hidden="true"/> },
+    { id: 'end', label: '消费末尾', value: groupTopicDetail ? (relationEndKnown ? relationEnd.toString() : '—') : '—', icon: <Hash size={13} aria-hidden="true"/> },
+    { id: 'lag', label: '积压', value: groupTopicDetail ? (relationLagKnown ? kafkaLowerBound(relationLag.toString(), relationComplete) : '—') : detailBusy ? '…' : '—', icon: <Activity size={13} aria-hidden="true"/>, tone: 'warn', warning: relationHasLag },
+  ]
   return <section className={`db-kfk-root db-kafka-overview-detail${!topic && !selected ? ' is-catalog' : ''}`}>
     {!topic && <div className="db-kafka-catalog-host" hidden={!!selected}>
       <KafkaCatalogList bridge={bridge} connection={connection} mode={mode} refreshToken={refreshToken} active={active} onUse={onUse}
@@ -259,26 +299,23 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
     {selected && <>
       {detailError && <ResourceError message={detailError}/>}
       {(kind === 'relation' || onReturn) && <div className="db-kfk-crumb">
+        {isObjectTab && <TabBackButton />}
         {onReturn && <button type="button" className="db-text-button" onClick={onReturn}>返回来源 Topic</button>}
         {groupTopicDetail
           ? <><button type="button" aria-label={`返回消费组 ${groupTopicDetail.groupId}`} onClick={() => void open({ ref: `group:${encodeURIComponent(groupTopicDetail.groupId)}`, title: groupTopicDetail.groupId, kind: 'group', hasChildren: true, metadata: { groupId: groupTopicDetail.groupId } })}>{groupTopicDetail.groupId}</button><span>/</span><span className="cur">{groupTopicDetail.topic}</span></>
           : <>{selected && !topic && !group && <button type="button" onClick={resetDetails}>返回列表</button>}</>}
       </div>}
       <div className="db-kfk-pagehead">
-        <span className={`db-kfk-title-ic ${kind === 'group' ? 'indigo' : kind === 'relation' ? 'sky' : ''}`}>{kind === 'group' ? <SlidersHorizontal size={19} strokeWidth={1.8} aria-hidden="true"/> : <SlidersHorizontal size={19} strokeWidth={1.8} aria-hidden="true"/>}</span>
-        <div className="db-kfk-title-txt">
-          <h3>{groupTopicDetail
-            ? <><span className="mono">{groupTopicDetail.groupId}</span><span style={{color:'var(--kfk-ink3)',fontWeight:400}}>/</span><span className="mono">{groupTopicDetail.topic}</span></>
+        {isObjectTab && !(kind === 'relation' || onReturn) && <TabBackButton />}
+        <span className={`db-kfk-title-ic ${kind === 'group' ? 'indigo' : kind === 'relation' ? 'sky' : ''}`}>{kind === 'group' ? <Users size={19} strokeWidth={1.8} aria-hidden="true"/> : <SlidersHorizontal size={19} strokeWidth={1.8} aria-hidden="true"/>}</span>
+        <div className="db-kfk-title-txt db-kfk-title-inline">
+          <h3 title={groupTopicDetail ? undefined : paneTitle}>{groupTopicDetail
+            ? <><span className="mono">{groupTopicDetail.groupId}</span><span style={{color:'var(--db-muted)',fontWeight:400}}>/</span><span className="mono">{groupTopicDetail.topic}</span></>
             : paneTitle ? <span className={selected?.kind === 'topic' ? 'mono' : undefined}>{paneTitle}</span> : (mode === 'groups' ? '消费组总览' : 'Topic 总览')}
             {groupTopicDetail?.state && <ResourceStatus tone={kafkaStateTone(groupTopicDetail.state)} title={groupTopicDetail.state}>{kafkaStateLabel(groupTopicDetail.state)}</ResourceStatus>}
           </h3>
-          <div className="db-kfk-title-meta">
-            {internalTopicNote && <span className="db-kafka-system-row"><ResourceStatus tone="info">系统 Topic</ResourceStatus><span className="db-kafka-system-note">请勿直接消费或修改</span></span>}
-            {kind === 'topic' && <><span>{topicSummary || 'Topic'}</span>{detailBusy && <span>刷新中…</span>}</>}
-            {kind === 'group' && <span>{groupMeta || '消费组'}</span>}
-            {kind === 'relation' && <span>{relationSummary || '组 × Topic 关系'}</span>}
-            {!selected && <span>{mode === 'groups' ? '单击选中，双击查看成员与 Topic 汇总。' : '单击选中，双击查看详情。'}</span>}
-          </div>
+          {selected && <ResourceMetrics variant="inline" items={metricsItems} />}
+          {internalTopicNote && <span className="db-kafka-system-row"><ResourceStatus tone="info">系统 Topic</ResourceStatus><span className="db-kafka-system-note">请勿直接消费或修改</span></span>}
         </div>
         <div className="db-kfk-head-right">
           <span className="db-kfk-pill">{connection.environment === 'sit' ? 'SIT' : (connection.environment || 'PROD').toUpperCase()}</span>
@@ -298,26 +335,6 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
       </div>
       {kind !== 'group' && !(detail as { warning?: string } | undefined)?.warning && (detail as { resultTruncated?: boolean } | undefined)?.resultTruncated && <p className="db-warning-note">详情达到大小上限，仅显示部分信息。</p>}
       {kind !== 'group' && (detail as { warning?: string } | undefined)?.warning && <p className="db-warning-note">{(detail as { warning: string }).warning}</p>}
-      <div className="db-kfk-kpis">
-        {kind === 'topic' && <>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">分区总数</span><b className="db-kfk-kpi-v">{partitions.length || '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic sky"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">关联消费组</span><b className="db-kfk-kpi-v">{topicLag ? topicLag.groupCount : detailBusy ? '…' : '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic amber"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">总积压</span><b className="db-kfk-kpi-v amber">{topicLag ? kafkaLowerBound(topicLag.knownLag, topicLag.complete) : detailBusy ? '…' : '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic green"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">状态</span><b className="db-kfk-kpi-v">{internalTopicNote ? '系统' : '正常'}</b></div></div>
-        </>}
-        {kind === 'group' && <>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic indigo"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">成员</span><b className="db-kfk-kpi-v">{groupSummary?.memberCount ?? groupDetail?.members?.length ?? '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic sky"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">已分配分区</span><b className="db-kfk-kpi-v">{groupSummary?.partitionCount ?? '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic amber"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">总积压</span><b className="db-kfk-kpi-v amber">{groupSummary ? kafkaLowerBound(groupSummary.knownLag, groupSummary.complete) : '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic green"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">Topic</span><b className="db-kfk-kpi-v">{groupSummary?.topicCount ?? '—'}</b></div></div>
-        </>}
-        {kind === 'relation' && <>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic sky"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">已分配分区</span><b className="db-kfk-kpi-v">{relationPartitions.length || '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">已提交位点</span><b className="db-kfk-kpi-v">{groupTopicDetail ? relationCommitted.toString() : '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">消费末尾</span><b className="db-kfk-kpi-v">{groupTopicDetail ? relationEnd.toString() : '—'}</b></div></div>
-          <div className="db-kfk-kpi"><span className="db-kfk-kpi-ic amber"><SlidersHorizontal size={17} aria-hidden="true"/></span><div className="db-kfk-kpi-m"><span className="db-kfk-kpi-k">积压</span><b className="db-kfk-kpi-v amber">{groupTopicDetail ? kafkaLowerBound(relationLag.toString(), relationComplete) : detailBusy ? '…' : '—'}</b></div></div>
-        </>}
-      </div>
       <div className="db-catalog-tools db-kafka-tabs" role="group" aria-label={tabGroupLabel}>{tabSpec.map(([id, label]) => {
         const count = tabCount(id)
         return <button className="db-text-button" aria-pressed={activeTab === id} key={id} onClick={() => selectTab(id)}>{label}
@@ -346,8 +363,8 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
       {connection.environment === 'sit' && <div hidden={operation !== 'produce'}><div className="db-resource-form db-resource-form-columns">
         <label>Key<input value={publishKey} onChange={event => setPublishKey(event.target.value)} /></label>
         <label>Value 格式<select value={publishEncoding} onChange={event => setPublishEncoding(event.target.value as 'utf8' | 'base64')}><option value="utf8">UTF-8</option><option value="base64">Base64 原始字节</option></select></label>
-        <label>Value<textarea value={publishValue} onChange={event => setPublishValue(event.target.value)} /></label>
-        <label>Headers JSON<textarea value={publishHeaders} onChange={event => setPublishHeaders(event.target.value)} /></label>
+        <label>Value<textarea value={publishValue} onChange={event => setPublishValue(event.target.value)} onKeyDown={event => { assistNativeInputKeyDown(event, publishValue, setPublishValue) }} /></label>
+        <label>Headers JSON<textarea value={publishHeaders} onChange={event => setPublishHeaders(event.target.value)} onKeyDown={event => { assistNativeInputKeyDown(event, publishHeaders, setPublishHeaders) }} /></label>
         <p className="db-muted">草稿会保存在共编文档中；单条解码后最多 64 KiB。</p>
         <button type="button" className="db-primary" onClick={() => {
           try { const headers = JSON.parse(publishHeaders); onUse(`PRODUCE ${JSON.stringify({ topic: topicName,
@@ -355,7 +372,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
           catch { setDetailError('Headers 必须是有效 JSON 对象。') }
         }}>填入发布草稿</button></div></div>}
       {connection.environment === 'sit' && <div hidden={operation !== 'batch'}><div className="db-resource-form db-resource-form-columns">
-        <label>消息数组 JSON（最多 10 条）<textarea value={batchMessages} onChange={event => setBatchMessages(event.target.value)} /></label>
+        <label>消息数组 JSON（最多 10 条）<textarea value={batchMessages} onChange={event => setBatchMessages(event.target.value)} onKeyDown={event => { assistNativeInputKeyDown(event, batchMessages, setBatchMessages) }} /></label>
         <button type="button" className="db-primary" onClick={() => { try { onUse(`PRODUCE_BATCH ${JSON.stringify({ topic: topicName, messages: JSON.parse(batchMessages) })}`) }
           catch { setDetailError('批量消息必须是有效 JSON 数组。') } }}>填入批量草稿</button></div></div>}
       {connection.environment === 'sit' && <div hidden={operation !== 'tombstone'}><div className="db-resource-form db-resource-form-columns">

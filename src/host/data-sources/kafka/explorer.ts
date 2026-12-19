@@ -1,8 +1,8 @@
 import type { ExplorerProvider } from '../../explorer-provider.ts'
+import { groupTopicRef } from '../../../shared/kafka-refs.ts'
 
 const topicRef = (topic: string) => `topic:${encodeURIComponent(topic)}`
 const groupRef = (groupId: string) => `group:${encodeURIComponent(groupId)}`
-const groupTopicRef = (groupId: string, topic: string) => `gtopic:${encodeURIComponent(groupId)}:${encodeURIComponent(topic)}`
 const GROUPS = 'folder:groups'
 
 function decodeComponent(value: string, max: number): string {

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Kafka, logLevel } from 'kafkajs'
 import { ConnectionService } from '../src/host/connection-service.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 import { kafkaAuthorizationDenial } from './lib/acceptance-gates.mjs'
 
 const exec = promisify(execFile)

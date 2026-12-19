@@ -47,7 +47,7 @@ export function KafkaTopicMetrics({ partitions, lag, consumption, consumptionSta
   const entries = consumption ? Object.values(consumption) : undefined
   const queued = entries ? entries.filter(entry => kafkaPartitionLagOverZero(entry.lag)).length : undefined
   const consumed = entries ? entries.filter(entry => entry.hosts?.length).length : undefined
-  return <ResourceMetrics items={[
+  return <ResourceMetrics variant="inline" items={[
     {id:'lag',label:'关联组 Lag',value:lagValue,emphasis:true,warning:!!lag && lag.knownLag !== '0',
       hint:reason ?? '各关联消费组在该 Topic 的积压之和；≥N 表示只读到部分分区'},
     {id:'partitions',label:'分区',value:partitions.length,hint:'该 Topic 的分区数（来自 DESCRIBE）'},

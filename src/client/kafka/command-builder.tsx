@@ -1,11 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { FormField } from '../workspace/parts/controls/form-field.tsx'
-import { SearchSelect, type SearchSelectFieldProps } from '../workspace/parts/controls/search-select.tsx'
-import { KafkaNameInput, useKafkaPartitions } from './builder-candidates.tsx'
-import { ACL_OPERATIONS, byteDraft, generateKafkaCommand, kafkaBuilderOperations, messageDraft, newBuilderDraft, partitionDraft, type BuilderDraft, type BuilderErrors, type BuilderKind, type ByteDraft, type MessageDraft } from './builder-model.ts'
+import { KafkaNameInput, KafkaPartitionInput, useKafkaPartitions } from './builder-candidates.tsx'
+import { ACL_OPERATIONS, byteDraft, generateKafkaCommand, kafkaBuilderOperations, messageDraft, needsPartitionCandidates, newBuilderDraft, partitionDraft, type BuilderDraft, type BuilderErrors, type BuilderKind, type ByteDraft, type MessageDraft, needsGroup as kafkaNeedsGroup, needsTopic as kafkaNeedsTopic } from './builder-model.ts'
 import type { KafkaNames } from './completion.ts'
 import { isKafkaWrite } from '../../shared/kafka-command.mjs'
+import { groupTopicRef } from '../../shared/kafka-refs.ts'
+import { assistNativeInputKeyDown } from '../workspace/parts/controls/native-input-assist.ts'
 
 function Field({ label, path, errors, help, children }: { label: string; path: string; errors: BuilderErrors; help?: string; children: React.ReactElement }) {
   return <div data-builder-field={path}><FormField label={label} error={errors[path]} help={help}>{children}</FormField></div>
@@ -13,14 +14,11 @@ function Field({ label, path, errors, help, children }: { label: string; path: s
 function BytesFields({ label, path, value, onChange, errors }: { label: string; path: string; value: ByteDraft; onChange(value: ByteDraft): void; errors: BuilderErrors }) {
   return <div className="db-kafka-byte-fields">
     <Field label={`${label}格式`} path={`${path}.encoding`} errors={errors}><select aria-label={`${label}格式`} value={value.encoding} onChange={event => onChange({ ...value, encoding: event.target.value as ByteDraft['encoding'] })}><option value="utf8">文本 · UTF-8</option><option value="base64">二进制 · Base64</option></select></Field>
-    <Field label={label} path={path} errors={errors}><textarea aria-label={label} rows={3} value={value.value} onChange={event => onChange({ ...value, value: event.target.value })} /></Field>
+    <Field label={label} path={path} errors={errors}><textarea aria-label={label} rows={3} value={value.value} onChange={event => onChange({ ...value, value: event.target.value })} onKeyDown={event => { assistNativeInputKeyDown(event, value.value, next => onChange({ ...value, value: next })) }} /></Field>
   </div>
 }
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange(value: boolean): void }) {
   return <label className="db-kafka-builder-toggle"><input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />{label}</label>
-}
-function PartitionInput({ value, onChange, candidates, label, ...inputProps }: { value: string; onChange(value: string): void; candidates: number[]; label: string } & SearchSelectFieldProps) {
-  return <SearchSelect {...inputProps} value={value} onPick={onChange} options={candidates.map(String)} allowCustom placeholder="选择或输入分区编号" ariaLabel={label} />
 }
 function MessageFields({ value, onChange, path, errors, partitions, tombstone = false, title }: { value: MessageDraft; onChange(value: MessageDraft): void; path: string; errors: BuilderErrors; partitions: number[]; tombstone?: boolean; title: string }) {
   const patch = (next: Partial<MessageDraft>) => onChange({ ...value, ...next })
@@ -31,7 +29,7 @@ function MessageFields({ value, onChange, path, errors, partitions, tombstone = 
     <details className="db-resource-disclosure db-kafka-builder-advanced"><summary>高级参数{title ? ` · ${title}` : ''}</summary><div className="db-kafka-builder-stack">
       {!tombstone && <><Toggle label="提供 Key（允许空文本）" checked={value.keyEnabled} onChange={keyEnabled => patch({ keyEnabled })} />{value.keyEnabled && <BytesFields label={`${title}Key`} path={`${path}.key`} value={value.key} onChange={key => patch({ key })} errors={errors} />}</>}
       <Toggle label="指定分区" checked={value.partitionEnabled} onChange={partitionEnabled => patch({ partitionEnabled })} />
-      {value.partitionEnabled && <Field label={`${title}分区`} path={`${path}.partition`} errors={errors}><PartitionInput label={`${title}分区`} value={value.partition} onChange={partition => patch({ partition })} candidates={partitions} /></Field>}
+      {value.partitionEnabled && <Field label={`${title}分区`} path={`${path}.partition`} errors={errors}><KafkaPartitionInput label={`${title}分区`} value={value.partition} onChange={partition => patch({ partition })} candidates={partitions} /></Field>}
       <Toggle label="提供 Headers" checked={value.headersEnabled} onChange={headersEnabled => patch({ headersEnabled })} />
       {value.headersEnabled && <div data-builder-field={`${path}.headers`} className="db-kafka-builder-stack">
         <p className="db-muted">同名 Header 自动合并为多个值；最多 16 个名称，每个名称最多 8 个值。</p>
@@ -63,12 +61,9 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
   const [offsetLoading, setOffsetLoading] = useState(false), [offsetError, setOffsetError] = useState('')
   React.useEffect(() => () => lookup.current?.abort(), [])
   React.useEffect(() => { lookup.current?.abort(); ++lookupTicket.current; setOffsetLoading(false); setOffsetError('') }, [draft.topic, draft.groupId, generation])
-  const partitionFields = ['peek', 'scan', 'set-group-offsets'].includes(kind)
-    || (kind === 'produce' || kind === 'tombstone') && draft.message.partitionEnabled
-    || kind === 'produce-batch' && draft.messages.some(item => item.partitionEnabled)
-  const partitions = useKafkaPartitions(bridge, connection, draft.topic, partitionFields)
-  const needsTopic = !['topics', 'groups', 'group', 'group-topics'].includes(kind)
-  const needsGroup = ['group', 'group-topics', 'group-topic', 'set-group-offsets'].includes(kind)
+  const partitions = useKafkaPartitions(bridge, connection, draft.topic, needsPartitionCandidates(kind, draft))
+  const needsTopic = kafkaNeedsTopic(kind)
+  const needsGroup = kafkaNeedsGroup(kind)
   const timeField = <Field label="日期时间" path="time" errors={errors} help={`时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}，自动转换为毫秒时间戳。`}><input aria-label="日期时间" type="datetime-local" step="0.001" value={draft.time} onChange={event => patch({ time: event.target.value })} /></Field>
   const loadOffsets = async () => {
     lookup.current?.abort()
@@ -80,7 +75,7 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
     setOffsetLoading(true); setOffsetError('')
     try {
       if (!bridge.explorer || !connection.live) throw new Error('当前位点读取不可用，请手工填写。')
-      const result = await bridge.explorer(connection, 'read', { ref: `gtopic:${encodeURIComponent(groupId)}:${encodeURIComponent(topic)}`, refresh: true }, controller.signal) as { partitions?: { partition: number; current?: string | null; status?: string }[] }
+      const result = await bridge.explorer(connection, 'read', { ref: groupTopicRef(groupId, topic), refresh: true }, controller.signal) as { partitions?: { partition: number; current?: string | null; status?: string }[] }
       if (!current()) return
       const latest = draftRef.current
       if (latest.topic !== topic || latest.groupId !== groupId) return
@@ -98,11 +93,11 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
     {needsTopic && <Field label={kind === 'create-topic' ? 'Topic 名称' : 'Topic'} path="topic" errors={errors} help={kind === 'create-topic' ? '仅 SIT 可执行，执行前会二次确认。' : undefined}>{kind === 'create-topic'
       ? <input aria-label="Topic 名称" value={draft.topic} onChange={event => patch({ topic: event.target.value })} />
       : <KafkaNameInput bridge={bridge} connection={connection} category="topics" value={draft.topic} onChange={topic => patch({ topic })} names={names.topics} label="Topic" />}</Field>}
-    {partitionFields && (partitions.loading || partitions.error) && <p className="db-muted" role="status">{partitions.loading ? '正在读取分区候选…' : <>{partitions.error} <button type="button" onClick={partitions.retry}>重试分区读取</button></>}</p>}
+    {needsPartitionCandidates(kind, draft) && (partitions.loading || partitions.error) && <p className="db-muted" role="status">{partitions.loading ? '正在读取分区候选…' : <>{partitions.error} <button type="button" onClick={partitions.retry}>重试分区读取</button></>}</p>}
     {['topics', 'groups'].includes(kind) && <Field label="名称片段（可选）" path="search" errors={errors}><input aria-label="名称片段" value={draft.search} onChange={event => patch({ search: event.target.value })} /></Field>}
     {['topics', 'groups', 'topic-groups', 'group-topics'].includes(kind) && <details className="db-resource-disclosure"><summary>高级参数</summary><Field label="分页游标（可选）" path="cursor" errors={errors} help="填写上一页结果提供的 nextCursor；留空读取第一页。"><input aria-label="分页游标" inputMode="numeric" value={draft.cursor} onChange={event => patch({ cursor: event.target.value })} /></Field></details>}
     {kind === 'peek' && <>
-      <div className="db-kafka-builder-grid"><Field label="分区" path="partition" errors={errors}><PartitionInput label="分区" value={draft.partition} onChange={partition => patch({ partition })} candidates={partitions.items} /></Field>
+      <div className="db-kafka-builder-grid"><Field label="分区" path="partition" errors={errors}><KafkaPartitionInput label="分区" value={draft.partition} onChange={partition => patch({ partition })} candidates={partitions.items} /></Field>
         <Field label="读取起点" path="from" errors={errors}><select aria-label="读取起点" value={draft.from} onChange={event => patch({ from: event.target.value as BuilderDraft['from'] })}><option value="latest">最近的消息</option><option value="beginning">当前最早位置</option><option value="offset">指定 Offset</option></select></Field>
         <Field label="最多读取条数" path="limit" errors={errors}><input aria-label="最多读取条数" inputMode="numeric" value={draft.limit} onChange={event => patch({ limit: event.target.value })} /></Field>
       </div>
@@ -119,7 +114,7 @@ function OperationForm({ kind, draft, onChange, errors, bridge, connection, name
         {draft.partitions.map((row, index) => {
           const edit = (next: Partial<typeof row>) => patch({ partitions: draft.partitions.map((item, at) => at === index ? { ...item, ...next } : item) })
           return <fieldset className="db-kafka-builder-card" key={index}><legend>分区设置 {index + 1}</legend><div className="db-kafka-builder-grid">
-            <Field label="分区" path={`partitions.${index}.partition`} errors={errors}><PartitionInput label={`分区 ${index + 1} 编号`} value={row.partition} onChange={partition => edit({ partition })} candidates={partitions.items} /></Field>
+            <Field label="分区" path={`partitions.${index}.partition`} errors={errors}><KafkaPartitionInput label={`分区 ${index + 1} 编号`} value={row.partition} onChange={partition => edit({ partition })} candidates={partitions.items} /></Field>
             {draft.targetMode === 'offset' && <Field label="目标 Offset" path={`partitions.${index}.offset`} errors={errors}><input aria-label={`分区 ${index + 1} 目标 Offset`} inputMode="numeric" value={row.offset} onChange={event => edit({ offset: event.target.value })} /></Field>}
             {kind === 'set-group-offsets' && <div><Toggle label="预期当前尚未提交" checked={row.uncommitted} onChange={uncommitted => edit({ uncommitted })} />{!row.uncommitted && <Field label="预期旧 Offset" path={`partitions.${index}.expected`} errors={errors}><input aria-label={`分区 ${index + 1} 预期旧 Offset`} inputMode="numeric" value={row.expected} onChange={event => edit({ expected: event.target.value })} /></Field>}</div>}
           </div><button type="button" disabled={draft.partitions.length === 1} onClick={() => patch({ partitions: draft.partitions.filter((_, at) => at !== index) })}>移除此分区</button></fieldset>

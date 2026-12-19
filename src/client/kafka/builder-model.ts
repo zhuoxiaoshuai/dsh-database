@@ -22,6 +22,14 @@ export const kafkaBuilderOperations = [
   { kind: 'set-group-offsets', label: '调整消费位点', command: 'SET_GROUP_OFFSETS', group: '消费组', write: true },
 ] as const
 export type BuilderKind = typeof kafkaBuilderOperations[number]['kind']
+const TOPICLESS_KINDS: readonly BuilderKind[] = ['topics', 'groups', 'group', 'group-topics']
+const GROUP_KINDS: readonly BuilderKind[] = ['group', 'group-topics', 'group-topic', 'set-group-offsets']
+export const needsTopic = (kind: BuilderKind) => !TOPICLESS_KINDS.includes(kind)
+export const needsGroup = (kind: BuilderKind) => GROUP_KINDS.includes(kind)
+export const needsPartitionCandidates = (kind: BuilderKind, draft: BuilderDraft) =>
+  ['peek', 'scan', 'set-group-offsets'].includes(kind)
+  || (kind === 'produce' || kind === 'tombstone') && draft.message.partitionEnabled
+  || kind === 'produce-batch' && draft.messages.some(item => item.partitionEnabled)
 export type ByteDraft = { encoding: 'utf8' | 'base64'; value: string }
 export type HeaderDraft = { name: string; bytes: ByteDraft }
 export type MessageDraft = {
@@ -95,8 +103,8 @@ export function generateKafkaCommand(kind: BuilderKind, draft: BuilderDraft): { 
     return result
   }
   const op: Record<string, any> = { kind }
-  if (!['topics', 'groups', 'group', 'group-topics'].includes(kind)) op.topic = name(draft.topic, 'topic')
-  if (['group', 'group-topics', 'group-topic', 'set-group-offsets'].includes(kind)) op.groupId = name(draft.groupId, 'groupId', true)
+  if (needsTopic(kind)) op.topic = name(draft.topic, 'topic')
+  if (needsGroup(kind)) op.groupId = name(draft.groupId, 'groupId', true)
   if (['topics', 'groups'].includes(kind) && draft.search !== '') {
     op.search = draft.search
     if (draft.search.length > 256 || /[\u0000-\u001f\u007f]/u.test(draft.search)) issue('search', '名称片段最多 256 字符，不能包含控制字符。')

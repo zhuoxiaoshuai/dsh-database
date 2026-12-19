@@ -3,7 +3,7 @@ import { Kafka, logLevel } from 'kafkajs'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { ConnectionService } from '../src/host/connection-service.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 
 if (!process.env.DSH_KAFKA_BROKERS) throw new Error('此验收仅允许 withKafkaFixture 提供的隔离 Broker。')
 const brokers = process.env.DSH_KAFKA_BROKERS.split(',')

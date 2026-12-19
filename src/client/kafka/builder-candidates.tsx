@@ -47,6 +47,11 @@ export function KafkaNameInput({ bridge, connection, category, value, onChange, 
     onOpen={() => setOpened(true)} onSearch={setSearch} loading={loading} hasMore={!!nextCursor} onMore={() => void load(true)} error={error} onRetry={() => void load(false, true)} />
 }
 
+/** 可输入的分区快捷选中：点击展开候选、输入做本地/服务端模糊过滤、选中直接填充，也允许继续手输。 */
+export function KafkaPartitionInput({ value, onChange, candidates, label, ...inputProps }: { value: string; onChange(value: string): void; candidates: readonly number[]; label: string } & SearchSelectFieldProps) {
+  return <SearchSelect {...inputProps} value={value} onPick={onChange} options={[...new Set(candidates.map(String))]} allowCustom placeholder="选择或输入分区编号" ariaLabel={label} />
+}
+
 export function useKafkaPartitions(bridge: WorkspaceBridge, connection: Connection, topic: string, enabled: boolean) {
   const identity = `${connection.id}\0${connection.generation || ''}`
   const [state, setState] = useState<{ owner: string; topic: string; items: number[]; loading: boolean; error: string }>({ owner: identity, topic: '', items: [], loading: false, error: '' })

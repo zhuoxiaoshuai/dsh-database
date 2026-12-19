@@ -21,6 +21,34 @@ async function readOptionalMetric(read, action) {
   }
 }
 
+function shortError(error) {
+  const text = error instanceof Error ? error.message : String(error || '')
+  return text.split(/\r?\n/, 1)[0].slice(0, 120)
+}
+
+/** 可降级指标：返回失败原因给调用方区分「提交不可读 / 末尾不可读」，连接类失败仍直接抛出。 */
+async function readOptionalReport(read, action) {
+  try { return { value: await read(action), error: '' } }
+  catch (error) {
+    if (interrupted(error) || kafkaFailureHealth(error)) throw error
+    return { value: null, error: shortError(error) }
+  }
+}
+
+// 同一 runtime 上短时复用 Topic 水位读：Topic 消费聚合与消费组汇总会在同一轮里反复读同一个 Topic。
+const topicRangeCache = new WeakMap()
+const TOPIC_RANGE_TTL_MS = 3000
+export async function fetchTopicRanges(runtime, topic) {
+  let cache = topicRangeCache.get(runtime)
+  if (!cache) { cache = new Map(); topicRangeCache.set(runtime, cache) }
+  const hit = cache.get(topic)
+  if (hit && Date.now() - hit.time < TOPIC_RANGE_TTL_MS) return structuredClone(hit.value)
+  const value = await runtime.admin.fetchTopicOffsets(topic)
+  cache.set(topic, { time: Date.now(), value: structuredClone(value) })
+  if (cache.size > 64) { const oldest = cache.keys().next().value; cache.delete(oldest) }
+  return value
+}
+
 export async function openKafka(config) {
   const kafka = new Kafka({ ...kafkaWorkerConfig(config), logLevel: logLevel.ERROR })
   const admin = kafka.admin()
@@ -539,10 +567,20 @@ export async function describeKafkaGroupTopic(runtime, groupId, topic, signal) {
   assertKafkaTopic(topic)
   return withKafkaReadScope(signal, async read => {
   const described = await readGroup(runtime, groupId, read)
-  const committed = await readOptionalMetric(read, () => runtime.admin.fetchOffsets({ groupId, topics: [topic] }))
-  const ranges = await readOptionalMetric(read, () => runtime.admin.fetchTopicOffsets(topic))
+  const committedResult = await readOptionalReport(read, () => runtime.admin.fetchOffsets({ groupId, topics: [topic] }))
+  const committed = committedResult.value
+  // 某些 Broker/ACL 只允许不带 topic 过滤查 OffsetFetch；定向读失败时退回一次全量提交读，避免已提交位点整列丢失。
+  const fallback = committed === null
+    ? await readOptionalReport(read, () => runtime.admin.fetchOffsets({ groupId, topics: [] }))
+    : null
+  const offsets = committed ?? fallback?.value ?? null
+  const committedError = committed !== null ? '' : (fallback?.error || committedResult.error)
+  const rangesResult = await readOptionalReport(read, () => fetchTopicRanges(runtime, topic))
+  const ranges = rangesResult.value
   const ends = ranges === null ? null : (ranges || []).map(range => ({ partition: range.partition, high: range.high, low: range.low }))
-  const topicOffsets = (committed || []).find(item => item.topic === topic)
+  const topicOffsets = (offsets || []).find(item => item.topic === topic)
+  const partitionParts = topicOffsets?.partitions || []
+  const partitionErrors = partitionParts.filter(item => item.errorCode)
   const assignment = []
   for (const member of described.members) {
     const label = member.clientId || member.memberId
@@ -550,17 +588,25 @@ export async function describeKafkaGroupTopic(runtime, groupId, topic, signal) {
       consumerId: member.memberId, clientId: member.clientId, host: member.clientHost })
   }
   const rows = groupTopicRows({
-    committed: (topicOffsets?.partitions || []).map(item => ({ partition: item.partition, offset: item.offset, unreadable: !!item.errorCode })),
-    assignment, ends, committedKnown: committed !== null,
+    committed: partitionParts.map(item => ({ partition: item.partition, offset: item.offset, unreadable: !!item.errorCode })),
+    assignment, ends, committedKnown: offsets !== null,
   })
+  const complete = described.complete && offsets !== null && ends !== null && rows.every(row => row.lag !== null)
+    && partitionErrors.length === 0
   return {
     kind: 'group-topic', groupId, topic, state: described.state,
     partitions: rows,
-    complete: described.complete && committed !== null && ends !== null && rows.every(row => row.lag !== null)
-      && !(topicOffsets?.partitions || []).some(item => item.errorCode),
+    committedReadable: offsets !== null,
+    endsReadable: ends !== null,
+    ...(committedError ? { committedError } : {}),
+    ...(rangesResult.error ? { endsError: rangesResult.error } : {}),
+    ...(partitionErrors.length ? { partitionErrors: partitionErrors.length } : {}),
+    complete,
     collectedAt: new Date().toISOString(), elapsedMs: 0,
-    ...((ends === null || committed === null || !described.complete) ? { warning: [described.warning, committed === null ? '提交位置不可读，仍展示可用的分配及末尾位置。' : '',
-      ends === null ? '无法读取分区末尾位置，末尾位置和积压量暂未知。' : ''].filter(Boolean).join(' ') } : {}),
+    ...(!complete ? { warning: [described.warning,
+      offsets === null ? `提交位置不可读${committedError ? `（${committedError}）` : ''}，仍展示可用的分配及末尾位置。` : '',
+      ends === null ? `无法读取分区末尾位置${rangesResult.error ? `（${rangesResult.error}）` : ''}，末尾位置和积压量暂未知。` : '',
+      partitionErrors.length ? `${partitionErrors.length} 个分区的提交位点不可读，积压量未知。` : ''].filter(Boolean).join(' ') } : {}),
   }
   })
 }

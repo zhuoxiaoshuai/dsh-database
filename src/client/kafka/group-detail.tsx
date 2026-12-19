@@ -32,6 +32,16 @@ export function KafkaPartitionList({ partitions }: { partitions: number[] }): Re
 }
 
 /** 成员行持有的分区总数：分配解析失败时按 0 计，卡片摘要与行内「分区数」共用同一口径。 */
+function partitionIssue(item: KafkaGroupTopicResult['partitions'][number]): string {
+  if (item.committedKnown === false) return '提交位点读取失败，无法计算积压。'
+  const reasons: string[] = []
+  if (item.status === 'uncommitted') reasons.push('尚未提交位点')
+  if (item.status === 'before-earliest') reasons.push('已提交位点早于 Earliest')
+  if (item.status === 'beyond-end') reasons.push('已提交位点超出末尾位点')
+  if (item.endKnown === false || item.end == null) reasons.push('末尾位点读取失败，积压未知')
+  return reasons.join('；')
+}
+
 function memberPartitionTotal(member: KafkaGroupResult['members'][number]): number {
   if (member.assignmentKnown === false) return 0
   return Object.values(member.assignment || {}).reduce((sum, parts) => sum + new Set(parts || []).size, 0)
@@ -338,15 +348,20 @@ export function KafkaGroupTopicDetail({ detail, heading = true, onUse, canWrite 
         </div> },
         { key: 'current', title: '已提交位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => {
           const abnormal = !!item.status && item.status !== 'normal'
-          if (onOpenDrawer) return <button type="button" className={`db-kfk-lagd-link${abnormal || item.current == null ? ' zero' : ''}`} title={abnormal ? `分区状态 ${item.status}，只读查看说明` : '查看已提交历史消息（只读）'} aria-label={`查看已提交历史 分区 ${item.partition}`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'history') }}>{abnormal ? '—' : kafkaNumber(item.current)}</button>
-          return abnormal ? <span className="db-muted">—</span> : kafkaNumber(item.current)
+          const showCurrent = item.current != null && item.committedKnown !== false
+          const issue = partitionIssue(item)
+          if (onOpenDrawer) return <button type="button" className={`db-kfk-lagd-link${showCurrent ? '' : ' zero'}`} title={showCurrent ? (abnormal ? `分区状态 ${item.status}${issue ? `：${issue}` : ''}，只读查看说明` : '查看已提交历史消息（只读）') : issue} aria-label={`查看已提交历史 分区 ${item.partition}`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'history') }}>{showCurrent ? kafkaNumber(item.current) : '—'}</button>
+          return showCurrent ? kafkaNumber(item.current) : <span className="db-muted" title={issue}>—</span>
         } },
-        { key: 'end', title: '末尾位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => kafkaNumber(item.end) },
+        { key: 'end', title: '末尾位点', width: 112, sortable: true, className: 'db-kfk-col-optional', compare: compareDbIntegers, render: item => item.end != null
+          ? kafkaNumber(item.end)
+          : <span className="db-muted" title={partitionIssue(item)}>—</span> },
         { key: 'lag', title: <span title="Offset 差值，不代表精确消息条数；Lag=0 也不等于下游已处理。">积压</span>, width: 96, sortable: true, compare: compareDbIntegers, render: item => {
           const abnormal = !!item.status && item.status !== 'normal'
-          if (abnormal) return onOpenDrawer ? <button type="button" className="db-kfk-lagd-link zero" title={`分区状态 ${item.status}，只读查看说明`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'lag') }}>—</button> : <span className="db-muted">—</span>
-          if (item.lag == null || item.lag === '') return <span className="db-muted">—</span>
-          if (onOpenDrawer) return <button type="button" className={`db-kfk-lagd-link${item.lag === '0' ? ' zero' : ''}`} title="查看积压消息（只读）" aria-label={`查看积压消息 分区 ${item.partition}`} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'lag') }}>{item.lag === '0' ? '0' : kafkaNumber(item.lag)}</button>
+          const issue = partitionIssue(item)
+          const showLag = item.lag != null && item.lag !== ''
+          if (onOpenDrawer) return <button type="button" className={`db-kfk-lagd-link${!showLag || item.lag === '0' ? ' zero' : ''}`} title={showLag ? (abnormal ? `分区状态 ${item.status}${issue ? `：${issue}` : ''}，只读查看说明` : '查看积压消息（只读）') : issue} onClick={event => { event.stopPropagation(); onOpenDrawer(item, 'lag') }}>{showLag ? (item.lag === '0' ? '0' : kafkaNumber(item.lag)) : '—'}</button>
+          if (!showLag) return <span className="db-muted" title={issue}>—</span>
           return item.lag === '0'
             ? <span className="db-kafka-lag-zero">0</span>
             : Number(item.lag) >= 5000

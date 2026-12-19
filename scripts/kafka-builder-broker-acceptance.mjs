@@ -5,7 +5,7 @@ import { Kafka, logLevel } from 'kafkajs'
 import { withKafkaFixture } from './kafka-fixture.mjs'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 import { generateKafkaCommand, newBuilderDraft } from '../src/client/kafka/builder-model.ts'
 import { createKafkaBatch, runKafkaBatch } from '../src/shared/kafka-batch.ts'
 

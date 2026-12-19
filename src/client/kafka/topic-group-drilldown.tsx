@@ -4,6 +4,7 @@ import type { KafkaGroupResult, KafkaGroupTopicResult } from '../../shared/kafka
 import { ResourceReadState } from '../workspace/parts/feedback/resource-read-state.tsx'
 import { KafkaGroupAssignmentOverview } from './group-detail.tsx'
 import { useKafkaInspection } from './use-kafka-inspection.ts'
+import { groupTopicRef } from '../../shared/kafka-refs.ts'
 
 type Props = {
   bridge: WorkspaceBridge
@@ -23,7 +24,7 @@ type Props = {
  */
 export function KafkaTopicGroupDrilldown({ bridge, connection, topic, groupId, refreshToken = 0, active = true, bare = false }: Props) {
   const groupState = useKafkaInspection<KafkaGroupResult>(bridge, connection, `group:${encodeURIComponent(groupId)}`, refreshToken, active)
-  const detailState = useKafkaInspection<KafkaGroupTopicResult>(bridge, connection, `gtopic:${encodeURIComponent(groupId)}:${encodeURIComponent(topic)}`, refreshToken, active)
+  const detailState = useKafkaInspection<KafkaGroupTopicResult>(bridge, connection, groupTopicRef(groupId, topic), refreshToken, active)
   const group = groupState.value
   const detail = detailState.value
   // 分区级积压按分区号索引，供消费方 IP 表按持有分区汇总

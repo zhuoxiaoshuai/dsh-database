@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Database, FileCode2, Lock, RotateCcw, Search, Terminal, X, Zap } from 'lucide-react'
-import type { Connection } from '../../shared/workbench.ts'
+import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
+import { KafkaNameInput, KafkaPartitionInput, useKafkaPartitions } from './builder-candidates.tsx'
+import { Button } from '../workspace/parts/controls/button.tsx'
+import type { CommandToolbarContext } from '../workspace/source/source-workspace.tsx'
 import {
-  ACL_OPERATIONS, byteDraft, generateKafkaCommand, kafkaBuilderOperations, messageDraft, newBuilderDraft, partitionDraft,
+  ACL_OPERATIONS, byteDraft, generateKafkaCommand, kafkaBuilderOperations, messageDraft, needsPartitionCandidates, newBuilderDraft, partitionDraft, needsGroup as kafkaNeedsGroup, needsTopic as kafkaNeedsTopic,
   type BuilderDraft, type BuilderKind, type ByteDraft, type MessageDraft,
 } from './builder-model.ts'
+import { trapDialogTabKey } from './dialog-focus.ts'
 
 const FAVORITES: { kind: BuilderKind; label: string }[] = [
   { kind: 'peek', label: '读取消息' }, { kind: 'describe', label: 'Topic 详情' },
@@ -25,14 +29,14 @@ function ByteField({ label, value, onChange, disabled }: { label: string; value:
   </div>
 }
 
-function MessageFields({ prefix, value, onChange, tombstone }: { prefix: string; value: MessageDraft; onChange(next: MessageDraft): void; tombstone?: boolean }) {
+function MessageFields({ prefix, value, onChange, tombstone, partitions = [] }: { prefix: string; value: MessageDraft; onChange(next: MessageDraft): void; tombstone?: boolean; partitions?: readonly number[] }) {
   const set = (patch: Partial<MessageDraft>) => onChange({ ...value, ...patch })
   return <>
     {!tombstone && <ByteField label={`${prefix} Value`} value={value.value} onChange={next => set({ value: next })}/>}
     <div className="db-kfk-qc-field"><label><span>Key</span><span><input type="checkbox" checked={tombstone ? true : value.keyEnabled} disabled={tombstone} onChange={event => set({ keyEnabled: event.target.checked })}/> {tombstone ? '必填' : '启用'}</span></label>
       {(tombstone || value.keyEnabled) && <input aria-label={`${prefix} Key 值`} value={value.key.value} onChange={event => set({ key: { ...value.key, value: event.target.value } })}/>}</div>
     <div className="db-kfk-qc-field"><label><span>分区</span><span><input type="checkbox" checked={value.partitionEnabled} onChange={event => set({ partitionEnabled: event.target.checked })}/> 指定</span></label>
-      {value.partitionEnabled && <input aria-label={`${prefix} 分区`} value={value.partition} onChange={event => set({ partition: event.target.value })}/>}</div>
+      {value.partitionEnabled && <KafkaPartitionInput value={value.partition} onChange={partition => set({ partition })} candidates={partitions} label={`${prefix} 分区`}/>}</div>
     <div className="db-kfk-qc-field"><label><span>Headers</span><span><input type="checkbox" checked={value.headersEnabled} onChange={event => set({ headersEnabled: event.target.checked })}/> 启用</span></label>
       {value.headersEnabled && <div className="db-kfk-qc-fields">
         {value.headers.map((header, index) => <div className="db-kfk-qc-row" key={index}>
@@ -45,7 +49,8 @@ function MessageFields({ prefix, value, onChange, tombstone }: { prefix: string;
   </>
 }
 
-export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute }: {
+export function QuickCreateDialog({ bridge, connection, open, onClose, onFill, onExecute }: {
+  bridge: WorkspaceBridge
   connection: Connection
   open: boolean
   onClose(): void
@@ -73,6 +78,9 @@ export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute
   const firstError = Object.values(generated.errors)[0]
   const err = (path: string) => touched ? generated.errors[path] : undefined
 
+  const partitionFields = needsPartitionCandidates(kind, draft)
+  const partitions = useKafkaPartitions(bridge, connection, draft.topic, open && partitionFields)
+
   useEffect(() => {
     if (!open) return
     previous.current = document.activeElement as HTMLElement | null
@@ -83,12 +91,7 @@ export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute
     panelRef.current?.focus()
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.stopPropagation(); closeRef.current(); return }
-      if (event.key !== 'Tab') return
-      const nodes = panelRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
-      if (!nodes?.length) return
-      const first = nodes[0], last = nodes[nodes.length - 1]
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+      trapDialogTabKey(event, panelRef.current)
     }
     document.addEventListener('keydown', onKey, true)
     return () => {
@@ -110,17 +113,22 @@ export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute
   const groups = ['view', 'read', 'change'] as const
   const groupOf = (item: typeof kafkaBuilderOperations[number]) => isWrite(item.kind) ? 'change' : READ_KINDS.includes(item.kind) ? 'read' : 'view'
 
+  const partitionNote = partitionFields && (partitions.loading || partitions.error)
+    ? <div className="db-kfk-qc-field"><span className="db-muted" role="status">{partitions.loading ? '正在读取分区候选…' : <>{partitions.error} <button type="button" className="db-kfk-btn sm" onClick={partitions.retry}>重试分区读取</button></>}</span></div>
+    : null
   const kindFields = () => {
-    const needsTopic = !['topics', 'groups', 'group', 'group-topics'].includes(kind)
-    const needsGroup = ['group', 'group-topics', 'group-topic', 'set-group-offsets'].includes(kind)
+    const needsTopic = kafkaNeedsTopic(kind)
+    const needsGroup = kafkaNeedsGroup(kind)
     return <>
-      {needsTopic && <div className="db-kfk-qc-field"><label>Topic</label><input aria-label="Topic" value={draft.topic} onChange={event => set({ topic: event.target.value })} placeholder="orders-events"/>{err('topic') && <span className="err">{err('topic')}</span>}</div>}
-      {needsGroup && <div className="db-kfk-qc-field"><label>消费组</label><input aria-label="消费组" value={draft.groupId} onChange={event => set({ groupId: event.target.value })}/>{err('groupId') && <span className="err">{err('groupId')}</span>}</div>}
+      {needsTopic && <div className="db-kfk-qc-field"><label>Topic</label>{kind === 'create-topic'
+        ? <input aria-label="Topic" value={draft.topic} onChange={event => set({ topic: event.target.value })} placeholder="orders-events"/>
+        : <KafkaNameInput bridge={bridge} connection={connection} category="topics" value={draft.topic} onChange={topic => set({ topic })} label="Topic"/>}{err('topic') && <span className="err">{err('topic')}</span>}</div>}
+      {needsGroup && <div className="db-kfk-qc-field"><label>消费组</label><KafkaNameInput bridge={bridge} connection={connection} category="groups" value={draft.groupId} onChange={groupId => set({ groupId })} label="消费组"/>{err('groupId') && <span className="err">{err('groupId')}</span>}</div>}
       {(kind === 'topics' || kind === 'groups') && <div className="db-kfk-qc-field"><label>名称筛选</label><input aria-label="名称筛选" value={draft.search} onChange={event => set({ search: event.target.value })}/>{err('search') && <span className="err">{err('search')}</span>}</div>}
       {['topics', 'groups', 'topic-groups', 'group-topics'].includes(kind) && <div className="db-kfk-qc-field"><label>分页游标</label><input aria-label="分页游标" value={draft.cursor} onChange={event => set({ cursor: event.target.value })}/>{err('cursor') && <span className="err">{err('cursor')}</span>}</div>}
       {kind === 'peek' && <>
         <div className="db-kfk-qc-row">
-          <div className="db-kfk-qc-field"><label>分区</label><input aria-label="分区" value={draft.partition} onChange={event => set({ partition: event.target.value })}/>{err('partition') && <span className="err">{err('partition')}</span>}</div>
+          <div className="db-kfk-qc-field"><label>分区</label><KafkaPartitionInput value={draft.partition} onChange={partition => set({ partition })} candidates={partitions.items} label="分区"/>{err('partition') && <span className="err">{err('partition')}</span>}</div>
           <div className="db-kfk-qc-field"><label>起点</label><select aria-label="起点" value={draft.from} onChange={event => set({ from: event.target.value as BuilderDraft['from'] })}><option value="latest">latest（末尾）</option><option value="beginning">beginning（最早）</option><option value="offset">指定 Offset</option></select></div>
         </div>
         {draft.from === 'offset' && <div className="db-kfk-qc-field"><label>起始 Offset</label><input aria-label="起始 Offset" value={draft.offset} onChange={event => set({ offset: event.target.value })}/>{err('offset') && <span className="err">{err('offset')}</span>}</div>}
@@ -130,19 +138,21 @@ export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute
             <div className="db-kfk-qc-chips">{[10, 20, 50, 100].map(value => <button type="button" key={value} className={`db-kfk-qc-chip${draft.limit === String(value) ? ' on' : ''}`} onClick={() => set({ limit: String(value) })}>{value}</button>)}</div>
           </div>{err('limit') && <span className="err">{err('limit')}</span>}
         </div>
+        {partitionNote}
       </>}
       {kind === 'time-offsets' && <div className="db-kfk-qc-field"><label>时间</label><input aria-label="时间" type="datetime-local" value={draft.time} onChange={event => set({ time: event.target.value })}/>{err('time') && <span className="err">{err('time')}</span>}</div>}
       {(kind === 'scan' || kind === 'set-group-offsets') && <>
         <div className="db-kfk-qc-field"><label>目标方式</label><select aria-label="目标方式" value={draft.targetMode} onChange={event => set({ targetMode: event.target.value as 'offset' | 'time' })}><option value="time">按时间</option><option value="offset">按 Offset</option></select></div>
         {draft.targetMode === 'time' && <div className="db-kfk-qc-field"><label>时间</label><input aria-label="时间" type="datetime-local" value={draft.time} onChange={event => set({ time: event.target.value })}/>{err('time') && <span className="err">{err('time')}</span>}</div>}
         {draft.partitions.map((row, index) => <div className="db-kfk-qc-row" key={index}>
-          <div className="db-kfk-qc-field"><label>分区 {index + 1}</label><input aria-label={`分区 ${index + 1}`} value={row.partition} onChange={event => { const partitions = [...draft.partitions]; partitions[index] = { ...row, partition: event.target.value }; set({ partitions }) }}/>{err(`partitions.${index}.partition`) && <span className="err">{err(`partitions.${index}.partition`)}</span>}</div>
+          <div className="db-kfk-qc-field"><label>分区 {index + 1}</label><KafkaPartitionInput value={row.partition} onChange={partition => { const partitions = [...draft.partitions]; partitions[index] = { ...row, partition }; set({ partitions }) }} candidates={partitions.items} label={`分区 ${index + 1}`}/>{err(`partitions.${index}.partition`) && <span className="err">{err(`partitions.${index}.partition`)}</span>}</div>
           {kind === 'set-group-offsets' && draft.targetMode === 'offset' && <div className="db-kfk-qc-field"><label>目标 Offset</label><input aria-label={`目标 Offset ${index + 1}`} value={row.offset} onChange={event => { const partitions = [...draft.partitions]; partitions[index] = { ...row, offset: event.target.value }; set({ partitions }) }}/>{err(`partitions.${index}.offset`) && <span className="err">{err(`partitions.${index}.offset`)}</span>}</div>}
           {kind === 'set-group-offsets' && <div className="db-kfk-qc-field"><label>期望当前位点</label><input aria-label={`期望当前位点 ${index + 1}`} value={row.expected} disabled={row.uncommitted} onChange={event => { const partitions = [...draft.partitions]; partitions[index] = { ...row, expected: event.target.value }; set({ partitions }) }}/></div>}
           <button type="button" className="db-kfk-btn sm" onClick={() => set({ partitions: draft.partitions.filter((_, i) => i !== index) })}>移除</button>
         </div>)}
         {err('partitions') && <span className="err">{err('partitions')}</span>}
         {draft.partitions.length < 8 && <button type="button" className="db-kfk-btn sm" onClick={() => set({ partitions: [...draft.partitions, partitionDraft()] })}>添加分区</button>}
+        {partitionNote}
         {kind === 'scan' && <div className="db-kfk-qc-row">
           <div className="db-kfk-qc-field"><label>Key 过滤 <input type="checkbox" checked={draft.keyEnabled} onChange={event => set({ keyEnabled: event.target.checked })}/></label>
             {draft.keyEnabled && <input aria-label="Key 过滤值" value={draft.key.value} onChange={event => set({ key: { ...draft.key, value: event.target.value } })}/>}</div>
@@ -150,11 +160,12 @@ export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute
             {draft.headerEnabled && <div className="db-kfk-qc-row"><input aria-label="Header 名称" placeholder="名称" value={draft.header.name} onChange={event => set({ header: { ...draft.header, name: event.target.value } })}/><input aria-label="Header 值" placeholder="值" value={draft.header.bytes.value} onChange={event => set({ header: { ...draft.header, bytes: { ...draft.header.bytes, value: event.target.value } } })}/></div>}</div>
         </div>}
       </>}
-      {(kind === 'produce' || kind === 'tombstone') && <MessageFields prefix="消息" value={draft.message} onChange={message => set({ message })} tombstone={kind === 'tombstone'}/>}
+      {(kind === 'produce' || kind === 'tombstone') && <>{partitionNote}<MessageFields prefix="消息" value={draft.message} onChange={message => set({ message })} tombstone={kind === 'tombstone'} partitions={partitions.items}/></>}
       {kind === 'produce-batch' && <>
+        {partitionNote}
         {draft.messages.map((message, index) => <div key={index} className="db-kfk-qc-field" style={{ border: '1px solid var(--kfk-grid)', borderRadius: 9, padding: 10 }}>
           <label>消息 {index + 1}<button type="button" className="db-kfk-btn sm" onClick={() => set({ messages: draft.messages.filter((_, i) => i !== index) })}>移除</button></label>
-          <MessageFields prefix={`消息 ${index + 1}`} value={message} onChange={next => { const messages = [...draft.messages]; messages[index] = next; set({ messages }) }}/>
+          <MessageFields prefix={`消息 ${index + 1}`} value={message} onChange={next => { const messages = [...draft.messages]; messages[index] = next; set({ messages }) }} partitions={partitions.items}/>
         </div>)}
         {draft.messages.length < 10 && <button type="button" className="db-kfk-btn sm" onClick={() => set({ messages: [...draft.messages, messageDraft()] })}>添加消息</button>}
         {err('messages') && <span className="err">{err('messages')}</span>}
@@ -252,5 +263,31 @@ export function QuickCreateDialog({ connection, open, onClose, onFill, onExecute
         </div>
       </div>
     </div>
+  </>
+}
+
+/** 标准命令页工具栏里的「快速创建指令」：复用同一个快速创建弹层，填入或直接执行当前命令页。 */
+export function KafkaCommandToolbar({ bridge, connection, setText, run, busy, live, active }: CommandToolbarContext): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!active) return
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
+      if (busy || !live) return
+      event.preventDefault()
+      setOpen(value => !value)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, busy, live])
+  useEffect(() => { if (!active) setOpen(false) }, [active])
+  const ensureNewline = (command: string) => command.endsWith('\n') ? command : `${command}\n`
+  return <>
+    <Button variant="text" className="db-kfk-quick-action" disabled={busy || !live} title="快速创建 Kafka 指令（Ctrl/⌘ K）" onClick={() => setOpen(true)}>
+      <Zap size={14} aria-hidden="true"/><span>快速创建指令</span>
+    </Button>
+    <QuickCreateDialog bridge={bridge} connection={connection} open={open} onClose={() => setOpen(false)}
+      onFill={command => setText(ensureNewline(command))}
+      onExecute={command => { const value = ensureNewline(command); setText(value); run(value, { source: 'quick-create' }) }} />
   </>
 }
