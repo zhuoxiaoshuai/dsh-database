@@ -27,6 +27,7 @@ ORDER BY c.column_id`
 const INDEXES_SQL = `SELECT i.name AS INDEX_NAME,
   CASE WHEN i.is_unique = 1 THEN '0' ELSE '1' END AS Non_unique,
   i.type_desc AS Index_type,
+  CASE WHEN i.has_filter = 1 THEN 1 ELSE 0 END AS partial,
   c.name AS Column_name,
   ic.key_ordinal AS Seq_in_index
 FROM sys.indexes i

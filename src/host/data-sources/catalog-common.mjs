@@ -56,6 +56,9 @@ export function normalizeIndexes(rows) {
   for (const row of rows || []) {
     const name = String(row.Key_name ?? row.INDEX_NAME ?? row.index_name ?? '')
     if (!name) continue
+    const partial = row.partial ?? row.PARTIAL ?? row.is_partial ?? row.has_filter ?? row.HAS_FILTER
+    const prefix = row.Sub_part ?? row.SUB_PART ?? row.sub_part
+    const expression = row.Expression ?? row.expression
     const item = grouped.get(name) || {
       name,
       unique: String(row.Non_unique ?? row.NON_UNIQUE ?? row.non_unique ?? '') === '0'
@@ -63,8 +66,13 @@ export function normalizeIndexes(rows) {
       type: String(row.Index_type ?? row.INDEX_TYPE ?? row.index_type ?? 'INDEX'),
       columns: [],
     }
+    // 过滤索引、前缀唯一索引和表达式索引都不能保证整列唯一：标 partial，定位器直接跳过。
+    if (partial === true || partial === 1 || partial === '1' || partial === 'true'
+      || (prefix != null && prefix !== '') || (expression != null && expression !== '')) item.partial = true
+    const column = String(row.Column_name ?? row.COLUMN_NAME ?? row.column_name ?? '')
+    if (!column) item.partial = true
     item.columns.push({
-      name: String(row.Column_name ?? row.COLUMN_NAME ?? row.column_name ?? ''),
+      name: column,
       position: Number(row.Seq_in_index ?? row.SEQ_IN_INDEX ?? row.seq_in_index ?? row.column_position ?? 0),
     })
     grouped.set(name, item)

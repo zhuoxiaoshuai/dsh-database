@@ -25,6 +25,7 @@ ORDER BY a.attnum`
 const INDEXES_SQL = `SELECT i.relname AS name,
   ix.indisunique AS "unique",
   ix.indisprimary AS "primary",
+  ix.indpred IS NOT NULL AS partial,
   a.attname AS "column",
   k.ord AS "position",
   pg_catalog.pg_get_indexdef(ix.indexrelid, 0, true) AS definition

@@ -135,8 +135,8 @@ export function readSqliteCatalog(connection, input, signal) {
     const table = String(input?.table || '')
     if (!table) throw new Error('缺少数据表名。')
     const indexes = connection.prepare(`PRAGMA index_list(${sqliteQuote(table)})`).all().map(row => {
-      const columns = connection.prepare(`PRAGMA index_info(${sqliteQuote(String(row.name))})`).all().map(item => String(item.name))
-      return { name: String(row.name), unique: Number(row.unique) === 1, type: Number(row.unique) === 1 ? 'UNIQUE' : 'INDEX', columns }
+      const columns = connection.prepare(`PRAGMA index_info(${sqliteQuote(String(row.name))})`).all().map(item => item.name == null ? '' : String(item.name))
+      return { name: String(row.name), unique: Number(row.unique) === 1, type: Number(row.unique) === 1 ? 'UNIQUE' : 'INDEX', columns, partial: Number(row.partial) === 1 }
     })
     return { indexes: { status: 'actual', values: indexes }, collectedAt: new Date().toISOString(), source: 'PRAGMA index_list' }
   }

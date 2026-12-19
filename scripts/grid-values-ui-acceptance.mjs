@@ -399,6 +399,30 @@ try {
     checks.push('review modal: viewport-fixed big dialog with result columns, struck old + new stacked diff, grid editor styles without row/col jitter, inline edit, filter, icon-only per-row/per-cell/bulk restore, Esc cancel, direct confirm while editing')
     checks.push('footer: unsaved-count pill removed; clicking save while a cell edit is still focused commits the pending draft immediately')
   } finally { await interaction.close() }
+  // 对象页同一套 DataGrid 脏态：批量键入即时点亮「保存」，且「撤销」同步取消编辑中的输入并清空改值。
+  const objectPage = await browser.newPage({ viewport: { width: 1200, height: 900 } })
+  objectPage.on('pageerror', error => errors.push(error.message))
+  try {
+    await objectPage.goto('http://127.0.0.1:' + server.address().port + '/?kind=object')
+    const cell = (row, col) => objectPage.locator(`td[data-row="${row}"][data-col="${col}"]`)
+    const saveButton = objectPage.locator('.db-object-save')
+    await cell(0, 1).waitFor()
+    assert.equal(await saveButton.isDisabled(), true)
+    const a = await cell(0, 1).boundingBox(), b = await cell(1, 1).boundingBox()
+    await objectPage.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+    await objectPage.mouse.down()
+    await objectPage.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 })
+    await objectPage.mouse.up()
+    await objectPage.keyboard.press('q')
+    await objectPage.getByLabel('批量填入', { exact: true }).waitFor()
+    assert.equal(await saveButton.isEnabled(), true)
+    await objectPage.getByRole('button', { name: '撤销', exact: true }).click()
+    await objectPage.waitForFunction(() => !document.querySelector('input.db-cell-editor'))
+    assert.equal(await cell(0, 1).innerText(), 'one')
+    assert.equal(await cell(1, 1).innerText(), 'two')
+    assert.equal(await saveButton.isDisabled(), true)
+    checks.push('object workspace: bulk typing enables save before blur; discard cancels pending input and clears changed cells')
+  } finally { await objectPage.close() }
   assert.deepEqual(errors, [])
   const report = { status: 'PASS', evidence: 'actual grid components, controlled bridge', checks, pageErrors: errors }
   await writeFile(resolve(outdir, 'report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report))

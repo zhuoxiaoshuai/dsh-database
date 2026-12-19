@@ -143,6 +143,7 @@ export function ObjectWorkspace({
     // 与 SQL 结果页一致：丢弃草稿时同步收掉正在输入的单格/批量编辑态。
     gridRef.current?.cancelPending()
     const uncertain = gridSave.discard()
+    setChanged({})
     setDraftRows([])
     setEditing(undefined)
     setEditingDirty(false)
