@@ -79,6 +79,7 @@ export function SqlRunWorkspace({
   headerTitle,
   entryActions,
   headerContext,
+  leading,
   keepResults,
   onToggleKeepResults,
   saveLabel,
@@ -128,6 +129,8 @@ export function SqlRunWorkspace({
   headerTitle?: React.ReactNode
   entryActions?: React.ReactNode
   headerContext?: React.ReactNode
+  /** 页签返回按钮等首行最左插槽（仅页签场景传入）。 */
+  leading?: React.ReactNode
   keepResults?: boolean
   onToggleKeepResults?(): void
   saveLabel?: string
@@ -200,6 +203,7 @@ export function SqlRunWorkspace({
   const toolbar = <div className={`db-catalog-tools db-sql-toolbar${headerCard ? ' is-card-header' : ''}`}>
     {/* V8 两段式：左组 = 标题 │ 运行 │ 解释·格式化·保存 │ 置顶·清空 │ 详情·相似；右组 = 版本/未保存 + 目标胶囊 + ⋯。 */}
     <div className="db-sql-toolbar-main">
+      {leading}
       {headerTitle && <>{headerTitle}<span className="db-cmd-sep db-cmd-title-sep" aria-hidden="true"><i /></span></>}
       {toolbarStart}
       <SqlCmdBar

@@ -1,13 +1,19 @@
 import React, { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { selectTabEvictions } from './source/navigation-policy.ts'
+import type { TabBackController } from './source/tab-history.ts'
 import type { NavigationItem, TabRuntime, WorkspaceNavigation } from './source/workspace-navigation.ts'
 
 /** 第 3.7 节保留预算：全工作台最多 20 个挂载页签、32MB 展示数据；active/warm 钉住不淘汰。 */
 export const TAB_MOUNT_LIMIT = 20
 export const TAB_RESULT_BYTES = 32 * 1024 * 1024
 
-type TabScope = { runtime: TabRuntime; visible: boolean; notifyBudget: () => void; tabId: string }
+type TabScope = { runtime: TabRuntime; visible: boolean; notifyBudget: () => void; tabId: string; back?: TabBackController }
 const TabContext = createContext<TabScope | undefined>(undefined)
+
+/** 页签返回组件读取的上下文：只暴露稳定控制器，不把整个 navigation 对象放进 memo 依赖。 */
+export function useTabBackScope(): TabScope | undefined {
+  return useContext(TabContext)
+}
 
 /** 页签级可见性：TabSlot 传入，隐藏页签的后台请求据此暂停。 */
 export function useTabVisible(): boolean {
@@ -74,15 +80,15 @@ class TabErrorBoundaryImpl {
 ;(TabErrorBoundaryImpl.prototype as unknown as { isReactComponent?: object }).isReactComponent = {}
 export const TabErrorBoundary = TabErrorBoundaryImpl as unknown as React.ComponentClass<{ children: React.ReactNode; resetKey?: string }, { error?: Error }>
 
-function TabSlotView({ tab, visible, runtime, notifyBudget, rendererRef }: { tab: NavigationItem; visible: boolean; runtime: TabRuntime; notifyBudget: () => void; revision?: unknown; rendererRef: React.MutableRefObject<(tab: NavigationItem, active: boolean) => React.ReactNode> }) {
-  const scope = useMemo(() => ({ runtime, visible, notifyBudget, tabId: tab.id }), [runtime, visible, notifyBudget, tab.id])
+function TabSlotView({ tab, visible, runtime, notifyBudget, back, rendererRef }: { tab: NavigationItem; visible: boolean; runtime: TabRuntime; notifyBudget: () => void; back?: TabBackController; revision?: unknown; rendererRef: React.MutableRefObject<(tab: NavigationItem, active: boolean) => React.ReactNode> }) {
+  const scope = useMemo(() => ({ runtime, visible, notifyBudget, tabId: tab.id, back }), [runtime, visible, notifyBudget, tab.id, back])
   return <TabContext.Provider value={scope}>
     <div hidden={!visible} className="db-tab-slot">
       <TabErrorBoundary resetKey={`${tab.id}:${tab.kind || ''}`}>{rendererRef.current(tab, visible)}</TabErrorBoundary>
     </div>
   </TabContext.Provider>
 }
-const TabSlot = memo(TabSlotView, (previous, next) => previous.tab === next.tab && previous.visible === next.visible && previous.runtime === next.runtime && previous.notifyBudget === next.notifyBudget && previous.revision === next.revision)
+const TabSlot = memo(TabSlotView, (previous, next) => previous.tab === next.tab && previous.visible === next.visible && previous.runtime === next.runtime && previous.notifyBudget === next.notifyBudget && previous.back === next.back && previous.revision === next.revision)
 
 /**
  * 页签唯一挂载入口：每个页签一个独立 TabSlot（不是连接 pane）。
@@ -172,9 +178,10 @@ export function TabHost({ tabs, active, navigation, revision, renderTab }: {
   const visibleIds = new Set(mounted)
   if (active) visibleIds.add(active)
   const notifyBudget = navigation.notifyBudget
+  const back = navigation.backController
   return <div className="db-tab-host">
     {tabs.filter(tab => visibleIds.has(tab.id)).map(tab => <TabSlot key={tab.id} tab={tab} visible={tab.id === active}
-      runtime={navigation.runtimeFor(tab.id)} notifyBudget={notifyBudget} rendererRef={rendererRef}
+      runtime={navigation.runtimeFor(tab.id)} notifyBudget={notifyBudget} back={back} rendererRef={rendererRef}
       revision={typeof revision === 'function' ? revision(tab) : revision}/>)}
   </div>
 }

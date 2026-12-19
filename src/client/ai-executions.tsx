@@ -20,6 +20,7 @@ import { useDrawerFocus } from './workspace/parts/overlay/use-drawer-focus.ts'
 import { ResourceError } from './workspace/parts/feedback/resource-error.tsx'
 import { Button } from './workspace/parts/controls/button.tsx'
 import { EmptyState } from './workspace/parts/feedback/empty-state.tsx'
+import { TabBackButton } from './workspace/tab-back.tsx'
 
 /** 历史列表只经由共享查询条件产出；subject 缺省时保留混合视图（如 Nacos 操作记录）。 */
 function visibleHistory(items: ExecutionRecord[], connection?: Connection, subject?: ExecutionInitiator): ExecutionRecord[] {
@@ -199,11 +200,16 @@ function AiExecutionChrome({
     : `${listCollapsed ? PANE_GUTTER : listWidth}px minmax(0, 1fr)`
 
   return <div ref={rootRef} className={`db-ai-executions${compact ? ' is-compact' : ''}${overlayDetail?' is-detail-overlay':''}`} hidden={hidden} aria-label={label} style={{ gridTemplateColumns: gridColumns }}>
-    {compact && <button ref={historyTrigger} type="button" className="db-text-button db-ai-history-trigger" aria-label="打开执行历史" aria-expanded={historyDrawerOpen} onClick={()=>setHistoryDrawerOpen(value=>!value)}>执行历史</button>}
+    {compact && <div className="db-ai-compact-head">
+      <TabBackButton />
+      <button ref={historyTrigger} type="button" className="db-text-button db-ai-history-trigger" aria-label="打开执行历史" aria-expanded={historyDrawerOpen} onClick={()=>setHistoryDrawerOpen(value=>!value)}>执行历史</button>
+    </div>}
     {compact && historyDrawerOpen && <DrawerBackdrop label="关闭执行历史" close={()=>setHistoryDrawerOpen(false)}/>}
     <div ref={historyRef} tabIndex={-1} className={`db-ai-list${visibleListCollapsed ? ' is-collapsed' : ''}${compact && historyDrawerOpen ? ' is-drawer' : ''}`}>
+      {visibleListCollapsed && <div className="db-ai-collapsed-back"><TabBackButton /></div>}
       {!visibleListCollapsed && <>
       <div className="db-ai-list-head">
+        <TabBackButton />
         <strong>执行历史</strong>
       </div>
       {compact && <DrawerClose label="关闭执行历史" close={()=>setHistoryDrawerOpen(false)}/>}
