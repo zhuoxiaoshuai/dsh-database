@@ -108,3 +108,12 @@
   - Esc：查找浮层内 Esc 只收浮层不收起详情；详情内其他控件/正文聚焦 Esc 仍按原逻辑。搜索词变化、切换格式/结构化、切换单元格都会清理命中位置/浮层状态。
 - `scripts/grid-replace-ui-acceptance.mjs`（+ `npm run test:grid-replace`）：真实 SQL 工作区/QueryResultGrid + CellDetailViewer 覆盖单次替换、Esc、撤销/重做、全部替换一次撤销、大小写符合、只读跳过与提示、替换行布局不越界、详情 Ctrl+F 归属、查找上下处、替换当前/全部、应用到单元格、Esc 只收浮层、只读详情替换禁用。
 - 验证（2026-12-20）：`npm run typecheck` PASS；`npm run style:build && npm run style:gate` PASS；`npm run test:unit` PASS（1680/1680，新增 2 个替换单测）；`npm run test:guards` PASS（85/85）；`npm run build` PASS；`npm run test:grid-replace` PASS；`grid-values-ui-acceptance` / `grid-copy-ui-acceptance` / `grid-column-pin-ui-acceptance` PASS。历史脚本 `grid-search-fields-ui-acceptance` 仍因旧入口 `.db-grid-find-entry`（受控查找不再渲染）失败、`style-gate-ui-acceptance` 仍有 `db-conn-tree` 容器参与度历史失败，均非本轮引入。
+
+## 7. 批量编辑脏态与对象页撤销收口（2026-12-20）
+
+问题：单格输入已能在不失焦时点亮「确认修改」，但多选直接键入走的批量填入路径没有上报编辑脏态，底栏「确认修改」/对象页「保存」仍要等失焦或 Enter 提交批量后才可点；对象页「撤销」也没有清空 `changed`，且丢弃草稿时不会收掉网格里未提交的编辑输入。
+
+- `src/client/data-grid.tsx`（SQL / 对象页共用）：`markDirty` 统一单格与批量编辑的脏态上报；`startBulk` 首次键入即上报 true，`changeBulk` 输入过程持续保持 true，`closeBulk`（Esc/取消/切换）上报 false；`flushPendingRef` 批量提交前先收口；新增 `DataGridHandle.cancelPending()` 丢弃未提交的单格或批量输入。
+- `src/client/sql-workspace-tab.tsx` / `src/client/object-workspace.tsx`：丢弃本页草稿前调用 `cancelPending()`；对象页 `discardEdits` 同时 `setChanged({})`、`setEditingDirty(false)`，与 SQL 页撤销口径一致。
+- `scripts/grid-values-ui-acceptance.mjs`：补充批量输入时不失焦保存按钮即启用、Esc 取消后脏态熄灭、单格输入即启用、对象页批量输入启用「保存」及「撤销」清空选中改值与输入框的断言。
+- 验证（2026-12-20）：`npm run typecheck` PASS；`node scripts/grid-values-ui-acceptance.mjs` PASS（pageErrors 0）；`npm run test:fast` PASS（1907/1907）；`npm run build` PASS。
