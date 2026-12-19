@@ -5,6 +5,7 @@ import type {MaintenanceCapability} from '../shared/maintenance-capability.ts'
 import {downloadBlob} from './workspace/parts/feedback/download.ts'
 import { base64FromBytes, bytesFromBase64 } from '../shared/base64-bytes.ts'
 import { sha256Hex } from '../shared/sha256.ts'
+import { assistNativeInputKeyDown } from './workspace/parts/controls/native-input-assist.ts'
 
 export type OracleValueContext={bridge:WorkspaceBridge;connection:Connection;schema?:string;table?:string;capability?:MaintenanceCapability;onApplied?():void}
 const hexBytes=(text:string)=>Uint8Array.from((text.replace(/^0x/,'').match(/../g)||[]).map(v=>parseInt(v,16)))
@@ -219,7 +220,7 @@ export function OracleValuePanel({context,result,row,column,value,meta,state,wri
   if(!canUpload&&!canEditRaw&&!canLoad&&!canEmpty&&!nested.length&&!message&&!review&&!busy&&!text)return null
   return <div className="db-oracle-value-panel" aria-label="Oracle 字段类型操作">
     {canUpload&&<label>上传替换<input type="file" disabled={busy||!!review} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void uploadFile(file)}}/></label>}
-    {canEditRaw&&<><textarea aria-label="Oracle 类型原值编辑" value={draft} onChange={event=>setDraft(event.target.value)} disabled={busy||!!review}/><button disabled={busy||!!review} onClick={()=>void task(()=>prepare(meta.kind==='binary'?{kind:'bytes',value:draft}:meta.type==='BFILE'?{kind:'bfile',directory:JSON.parse(draft).dirName,filename:JSON.parse(draft).fileName}:meta.kind==='object'?{kind:'object',value:JSON.parse(draft)}:{kind:'text',value:draft}))}>预览类型写入</button></>}
+    {canEditRaw&&<><textarea aria-label="Oracle 类型原值编辑" value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{assistNativeInputKeyDown(event,draft,setDraft)}} disabled={busy||!!review}/><button disabled={busy||!!review} onClick={()=>void task(()=>prepare(meta.kind==='binary'?{kind:'bytes',value:draft}:meta.type==='BFILE'?{kind:'bfile',directory:JSON.parse(draft).dirName,filename:JSON.parse(draft).fileName}:meta.kind==='object'?{kind:'object',value:JSON.parse(draft)}:{kind:'text',value:draft}))}>预览类型写入</button></>}
     {canLoad&&<button disabled={busy||!!review} onClick={()=>void task(async()=>{let offset=0,raw='';while(true){const part=await request({operation:'read',ref:state!.ref,offset});raw+=part.encoding==='base64'?Array.from(bytesFromBase64(part.data),byte=>byte.toString(16).padStart(2,'0')).join(''):part.data;if(raw.length>16384)throw new Error('文本编辑超过 16 KiB，请使用文件替换或显式 SQL。');offset=part.next;if(part.done)break}setDraft(meta.binary?'0x'+raw:raw)})}>载入编辑原值</button>}
     {canEmpty&&<button disabled={busy||!!review} onClick={()=>void task(()=>prepare({kind:'empty-lob'}))}>预览设置为空 LOB</button>}
     {nested.map(item=><div key={item.path}><span>{item.path} · {item.status} {item.reason}</span>{item.ref&&<button disabled={busy} onClick={()=>void task(async()=>{const part=await request({operation:'read',ref:item.ref,offset:0});setText(part.encoding==='base64'?'0x'+Array.from(bytesFromBase64(part.data),byte=>byte.toString(16).padStart(2,'0')).join(''):part.data);setMessage(part.done?'属性内容已完整读取':'当前为属性首块；完整下载需单独投影该属性。')})}>查看属性内容</button>}</div>)}

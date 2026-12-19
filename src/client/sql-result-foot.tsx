@@ -24,12 +24,13 @@ export function resultFoot({ result, pane, busy, steps, activeStep }: {
   const status = steps[activeStep]?.status === 'ok'
     ? <span className="db-query-result-status"><Check size={11} aria-hidden="true" />成功</span>
     : undefined
+  const elapsed = result && Number.isFinite(result.elapsedMs) ? `${Math.max(0, Math.round(result.elapsedMs))} ms` : ''
   const summary = result && pane === 'result'
-    ? <span>{result.columns.length
-        // 页脚只留「本次结果有几行」这一件事：页号交给分页器、耗时交给状态栏，避免同一屏重复三遍。
+    ? <span className="db-foot-summary">{result.columns.length
+        // v1.3 最小底栏：左侧只留行数、截断说明与耗时，其余操作收进右侧文本操作。
         ? result.paged
-          ? `本页 ${result.rows.length} 行`
-          : `共 ${result.rows.length} 行${result.truncated ? ' · 已截断' : ''}`
+          ? <><span>本页 <b>{result.rows.length}</b> 行</span>{elapsed && <><i>·</i><span>{elapsed}</span></>}</>
+          : <><span>共 <b>{result.rows.length}</b> 行{result.truncated && <span> · 已截断</span>}</span>{elapsed && <><i>·</i><span>{elapsed}</span></>}</>
         : (result.message || '')}</span>
     : busy
       ? <span className="db-muted" role="status">{formatSqlBatchStatus(steps, true) || '正在执行…'}</span>

@@ -25,6 +25,59 @@ export function gridDraftOperations(input: {
 
 export type CellPosition = { row: number; col: number }
 export type CellChanges = Record<string, Record<string, string | null>>
+export type GridDraftRow = { id: string; values: Record<string, string | null> }
+export type GridDraftState = { changed: CellChanges; draftRows: GridDraftRow[]; deletedRows: Record<string, number> }
+export type GridDraftHistory = { current: GridDraftState; past: GridDraftState[]; future: GridDraftState[] }
+export const GRID_DRAFT_HISTORY_LIMIT = 50
+
+export function emptyGridDraftState(): GridDraftState {
+  return { changed: {}, draftRows: [], deletedRows: {} }
+}
+
+export function createGridDraftHistory(current: GridDraftState = emptyGridDraftState()): GridDraftHistory {
+  return { current, past: [], future: [] }
+}
+
+export function sameGridDraftState(left: GridDraftState, right: GridDraftState): boolean {
+  if (left === right) return true
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+/** 每一笔用户操作记录一个前后快照；无实际变化不入栈，新操作截断重做栈。 */
+export function recordGridDraft(history: GridDraftHistory, next: GridDraftState): GridDraftHistory {
+  if (sameGridDraftState(history.current, next)) return history
+  return {
+    current: next,
+    past: [...history.past, history.current].slice(-GRID_DRAFT_HISTORY_LIMIT),
+    future: [],
+  }
+}
+
+/** 不产生撤销步骤的内部同步（保存中逐项落账、清空草稿），只替换当前态。 */
+export function replaceGridDraftCurrent(history: GridDraftHistory, next: GridDraftState): GridDraftHistory {
+  if (sameGridDraftState(history.current, next)) return history
+  return { ...history, current: next }
+}
+
+export function undoGridDraft(history: GridDraftHistory): GridDraftHistory {
+  if (!history.past.length) return history
+  const previous = history.past[history.past.length - 1]
+  return {
+    current: previous,
+    past: history.past.slice(0, -1),
+    future: [history.current, ...history.future].slice(0, GRID_DRAFT_HISTORY_LIMIT),
+  }
+}
+
+export function redoGridDraft(history: GridDraftHistory): GridDraftHistory {
+  if (!history.future.length) return history
+  const next = history.future[0]
+  return {
+    current: next,
+    past: [...history.past, history.current].slice(-GRID_DRAFT_HISTORY_LIMIT),
+    future: history.future.slice(1),
+  }
+}
 
 /**
  * 保存成功后把已提交的改动原地并回结果集：不重新查询，页面继续显示用户按保存前看到的数据。
@@ -56,7 +109,11 @@ export function rowObject(columns: string[], row: (string | null)[]): Record<str
 }
 
 export function rowKey(result: Result, keys: string[], row: (string | null)[], index: number): string {
-  if (keys.length) return JSON.stringify(keys.map(key => row[result.columns.indexOf(key)] ?? null))
+  // 唯一键可能为 NULL：多行 NULL 不能共用同一个 key，否则编辑/删除会串行；缺键值回退到稳定行号。
+  if (keys.length) {
+    const values = keys.map(key => row[result.columns.indexOf(key)])
+    if (values.every(value => value !== null && value !== undefined)) return JSON.stringify(values)
+  }
   return `#${index}`
 }
 

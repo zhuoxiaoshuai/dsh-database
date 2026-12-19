@@ -1,6 +1,7 @@
 import { unavailableMaintenanceCapability as unavailable } from '../shared/maintenance-capability.mjs'
 import { randomUUID } from 'node:crypto'
 import { resolvePrimaryKeys } from '../shared/primary-keys.mjs'
+import { resolveRowLocatorKeys } from '../shared/row-locator.mjs'
 import { getDataSource } from './data-sources/sql-registry.mjs'
 import { getSqlDialect } from './dialects/registry.mjs'
 import { isBinaryColumnType } from './cell-value.mjs'
@@ -8,7 +9,6 @@ import { isGeneratedColumn, isHiddenColumn, viewColumnAllows } from '../shared/c
 import { createFieldResolver } from '../shared/field-resolver.ts'
 import { skipRegion } from '../shared/sql-lex.ts'
 import { foldIdentifier, unquoteIdentifier as unquote } from '../shared/identifier-case.mjs'
-import { comparableColumn } from './dml-plan.mjs'
 
 const systemSchemas = new Set(['mysql', 'information_schema', 'performance_schema', 'sys', 'sysaux', 'system', 'xdb', 'outln'])
 
@@ -168,6 +168,7 @@ export function finalizeMaintenanceCapability({
   source, schema, table, dialect, metadata, shape, privileges = { insert: true, update: true, delete: true },
 }) {
   const primaryKeys = resolvePrimaryKeys(dialect, metadata || {})
+  const locatorKeys = resolveRowLocatorKeys(dialect, metadata || {})
   const rawColumns = metadata?.columns || []
   const identityColumns = rawColumns.filter(isGeneratedColumn).map(column => String(column.name))
   const fields = createFieldResolver(rawColumns, column => String(column.name), name => name.toLowerCase())
@@ -192,14 +193,18 @@ export function finalizeMaintenanceCapability({
     const match = fields.resolve(key)
     return match.status === 'matched' ? columns.find(column => column.sourceColumn === String(match.field.name))?.resultColumn : undefined
   }).filter(Boolean)
-  const completeKey = primaryKeys.length > 0 && resultPrimaryKeys.length === primaryKeys.length
-  const directInsert = source === 'table' || !shape?.hasExpression
-  const directColumns = columns.filter(column => column.sourceColumn)
-  // 有完整主键，或结果中至少有一个可参与等值比较的真实字段，即可定位记录。
-  const locatable = completeKey || directColumns.some(column => {
-    const rawColumn = fields.getExact(column.sourceColumn)
-    return !!rawColumn && comparableColumn(dialect, rawColumn)
+  const resultLocatorKeys = locatorKeys.flatMap(key => {
+    const resultColumns = key.columns.map(column => {
+      const match = fields.resolve(column)
+      return match.status === 'matched'
+        ? columns.find(item => item.sourceColumn === String(match.field.name))?.resultColumn
+        : undefined
+    })
+    return resultColumns.length && resultColumns.every(Boolean) ? [{ ...key, columns: resultColumns }] : []
   })
+  const directInsert = source === 'table' || !shape?.hasExpression
+  // 安全定位只认完整主键或完整唯一键；无键表不再用整行旧值猜测 UPDATE/DELETE。
+  const locatable = resultLocatorKeys.length > 0
   const canUpdate = privileges.update === true && locatable && columns.some(column => column.editable)
   // 新增与修改解耦：没有主键也能新增，但生成列、隐藏列和视图不可插入列仍然排除。
   const insertable = columns.filter(column => {
@@ -208,9 +213,9 @@ export function finalizeMaintenanceCapability({
   })
   const canInsert = privileges.insert === true && directInsert && insertable.length > 0
   const canDelete = privileges.delete === true && locatable
-  const keyReason = directColumns.length
-    ? '结果中没有可比较的原始字段，无法定位记录。'
-    : '结果中没有可定位真实记录的字段。'
+  const keyReason = !locatorKeys.length
+    ? '目标表缺少主键或唯一键，无法安全定位记录。'
+    : '结果中没有完整的主键或唯一键字段，无法安全定位记录。'
   const updateReason = canUpdate ? undefined
     : privileges.update === 'unknown' ? '无法确认账号是否具有目标表的 UPDATE 权限，暂不开放修改。'
       : privileges.update !== true ? '账号没有目标表的 UPDATE 权限。'
@@ -232,7 +237,7 @@ export function finalizeMaintenanceCapability({
     insertReason: canInsert ? undefined : privileges.insert === 'unknown' ? '无法确认账号是否具有目标表的 INSERT 权限，暂不开放新增。' : privileges.insert !== true ? '账号没有 INSERT 权限。' : shape?.hasExpression ? '包含计算列的查询结果不开放新增。' : '结果中没有可新增的真实字段（生成列、隐藏列或视图不可插入列已排除）。',
     updateReason,
     deleteReason,
-    primaryKeys, resultPrimaryKeys, identityColumns, columns,
+    primaryKeys, resultPrimaryKeys, locatorKeys, resultLocatorKeys, identityColumns, columns,
     insertColumns: insertable.map(column => column.sourceColumn),
     updateColumns: columns.filter(column => column.editable).map(column => column.sourceColumn),
   }

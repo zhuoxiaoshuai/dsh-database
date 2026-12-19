@@ -21,6 +21,9 @@ export function useFindShortcut({ root, searchInput, pendingSearchFocus, setSear
       if (active instanceof Element && active.closest('.cm-editor, .db-sql-editor')) return
       const frame = root.current?.closest('.db-query-result-frame') ?? root.current
       if (!(frame instanceof HTMLElement)) return
+      // 展开的字段详情有自己的查找替换（Ctrl+F 归详情），网格不抢。
+      if (active instanceof Element && active.closest('.db-cell-detail-viewer')) return
+      if (frame.querySelector('.db-cell-detail-viewer:hover')) return
       // 结果主体被「消息/摘要/图表」页签隐藏（keepBody 只隐藏不卸载）时不接管 Ctrl+F，避免吞掉宿主的查找。
       if (!root.current || root.current.offsetParent === null) return
       // 焦点在结果网格/结果头/页脚/查找条，或指针停在结果区，都算“在结果区查找”。

@@ -24,7 +24,7 @@ export function cellsInSelection(
 ): CopyGrid {
   const columns = result.columns
   const picked = mode === 'rows' ? columns.map((_, index) => index) : selectionColumns(selection, columns.length)
-  const indices = order && mode === 'range' ? [...picked].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
+  const indices = order && order.length === columns.length ? [...picked].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
   const pickedColumns = indices.map(index => ({ name: columns[index], index, type: columnTypes[index] || '' }))
   const rows = selectionRows(selection, drafts.length, result.rows.length)
     .filter(row => row < 0 ? drafts[-row - 1] : result.rows[row])

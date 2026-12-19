@@ -11,8 +11,8 @@ import { ResultRowDeleteContext } from './result-head-context.ts'
  * 必须在 QueryResultFrame 子树内渲染，才能拿到网格上报的选区状态。
  */
 export function ResultRowDeleteButton({ variant = 'icon', extraDisabled, hint }: {
-  /** icon：页脚四个维护动作之一（SQL 页签）；text：对象数据页的「删除」文字按钮。 */
-  variant?: 'icon' | 'text'
+  /** icon：旧版页脚图标按钮；text：对象数据页；status：v1.3 最小底栏的低调文本操作。 */
+  variant?: 'icon' | 'text' | 'status'
   /** 能力/权限/保存中等外部禁用条件；与选区可用性取或。 */
   extraDisabled?: boolean
   hint?: string
@@ -24,6 +24,11 @@ export function ResultRowDeleteButton({ variant = 'icon', extraDisabled, hint }:
   if (variant === 'text') {
     return <button type="button" className="db-maintenance-small" title={hint || label} disabled={disabled} onClick={() => api?.run()}>
       {count > 1 ? `删除 ${count} 行` : '删除'}
+    </button>
+  }
+  if (variant === 'status') {
+    return <button type="button" className="sact" data-db-action="row-delete" aria-label={label} title={disabled && hint ? hint : label} disabled={disabled} onClick={() => api?.run()}>
+      <Trash2 size={12} strokeWidth={1.7} aria-hidden="true" /><span>{count > 1 ? `删除 ${count} 行` : '删除'}</span>
     </button>
   }
   return <IconButton data-db-action="row-delete" label={label} title={disabled && hint ? hint : label} disabled={disabled} onClick={() => api?.run()}>

@@ -4,6 +4,8 @@
  * 结论规则与接口工作台一致：没有判据、判据无法评估（脱敏/省略/结构不可比较）返回 unknown；
  * 确实没有返回行、缺列、值不等返回 fail。判据随执行记录落盘，事后可按 taskId 回看。
  */
+import { isSensitiveColumnName } from './sensitive-column.ts'
+
 export type ExpectVerdict = 'pass' | 'fail' | 'unknown'
 
 export type ExpectCheck = {
@@ -17,9 +19,6 @@ export type ExpectCheck = {
 
 const MAX_CHECKS = 32
 const ACTUAL_LIMIT = 600
-// 与 ai-redaction.ts 的敏感列规则保持一致，避免 expected 绕过 actual 已有的脱敏。
-const SENSITIVE_COLUMN = /(?:^|[^a-z0-9])(?:password|passwd|pwd|token|secret|api[ _-]?key|credential|authorization|cookie|session[ _-]?key|private[ _-]?key)(?:$|[^a-z0-9])/i
-
 /** 执行前先校验形状：判据写错是参数问题，不能等 SQL 跑完才报。 */
 export function assertDataExpectShape(expect: unknown): void {
   if (expect === undefined || expect === null) return
@@ -207,6 +206,6 @@ function brief(value: unknown, field?: string): unknown {
 }
 
 function isSecretColumn(name: string): boolean {
-  // 与 ai-redaction.ts 一致：先拆驼峰，避免 userPassword 这类列名漏判。
-  return SENSITIVE_COLUMN.test(name.trim().replace(/([a-z0-9])([A-Z])/g, '$1 $2'))
+  // 与 ai-redaction 共用同一规则；此处先 trim，保持既有口径。
+  return isSensitiveColumnName(name.trim())
 }

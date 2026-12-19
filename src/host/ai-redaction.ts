@@ -1,4 +1,5 @@
 import type { RedactionAction, RedactionRule } from '../shared/redaction.ts'
+import { isSensitiveColumnName } from '../shared/sensitive-column.ts'
 // 类型定义已下沉到共享层，这里仅 re-export，保持既有引用可用。
 export type { RedactionAction, RedactionRule } from '../shared/redaction.ts'
 
@@ -285,7 +286,6 @@ export function maskCell(value: string | null): { masked: true; type: string; le
   return { masked: true, type: 'string', length: value.length, empty: value.length === 0 }
 }
 
-const SENSITIVE_COLUMN = /(?:^|[^a-z0-9])(?:password|passwd|pwd|token|secret|api[ _-]?key|credential|authorization|cookie|session[ _-]?key|private[ _-]?key)(?:$|[^a-z0-9])/i
 const SENSITIVE_VALUE = [
   /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i,
   /\b(?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|credential|authorization|session[_-]?id)\s*[:=]\s*\S+/i,
@@ -296,7 +296,7 @@ const SENSITIVE_VALUE = [
 ]
 
 function sensitiveColumn(column: string): boolean {
-  return SENSITIVE_COLUMN.test(column.replace(/([a-z0-9])([A-Z])/g, '$1 $2'))
+  return isSensitiveColumnName(column)
 }
 
 function sensitiveValue(value: string | null): boolean {

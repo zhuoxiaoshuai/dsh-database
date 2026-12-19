@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { resolvePrimaryKeys } from '../shared/primary-keys.mjs'
+import { resolveRowLocatorKeys } from '../shared/row-locator.mjs'
 import { quoteIdentifier } from './query-policy.mjs'
 import { getSqlDialect } from './dialects/registry.mjs'
 import { isBinaryColumnType } from './cell-value.mjs'
@@ -40,8 +40,8 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
     return sqlDialect.equality(quote(column.name), placeholder, column)
   }
   const target = `${quote(schema)}.${quote(table)}`
-  const primary = resolvePrimaryKeys(dialect, metadata)
-  if (primary.some(name => !names.has(name))) throw new Error('缺少可靠主键，暂不支持受控记录维护。')
+  const locatorKeys = resolveRowLocatorKeys(dialect, metadata)
+  if (locatorKeys.some(key => key.columns.some(name => !names.has(name)))) throw new Error('缺少可靠主键或唯一键，暂不支持受控记录维护。')
   if (!['insert', 'update', 'delete'].includes(operation?.kind)) throw new Error('记录操作无效。')
   const values = operation.values || {}
   if (!sqlDialect.columnCapabilities && Object.keys(values).some(name => isBinaryColumnType(byName.get(name)?.type))) throw new Error('二进制字段只支持查看，不支持文本写回。')
@@ -91,11 +91,11 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
     if (!original || typeof original !== 'object' || Array.isArray(original)) throw new Error('缺少可定位该行的原值，请刷新。')
     // 结果中携带了非 undefined 的原始值才算可用于定位。
     const carried = name => Object.hasOwn(original, name) && original[name] !== undefined
-    // 主键齐全且旧值非 NULL 时按主键定位，否则回退到整行旧值比较。
-    const completeKey = primary.length > 0 && primary.every(name => carried(name) && original[name] !== null)
-    const locator = completeKey
-      ? primary.map(name => byName.get(name))
-      : columns.filter(column => comparableColumn(dialect, column) && carried(column.name))
+    // 定位只认完整且非空的主键 → 唯一键：WHERE 仅使用键列，不再回退整行旧值猜测。
+    const keyed = locatorKeys.find(key => key.columns.every(name => carried(name) && original[name] !== null))
+    if (!keyed) throw new Error('缺少完整且非空的主键或唯一键，无法安全定位记录。')
+    const locatorNames = keyed.columns
+    const locator = locatorNames.map(name => byName.get(name))
     let set = ''
     const extra = []
     if (operation.kind === 'update') {
@@ -105,8 +105,8 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
         const column = byName.get(key)
         if (!column || !writable(column)) throw new Error('此表包含尚未验证的字段类型或生成列，暂不开放记录维护。')
         const comparableValue = sqlDialect.columnCapabilities && values[key]?.originalSha256 ? false : comparableColumn(dialect, column)
-        // 无完整主键时 WHERE 已包含全部可比原值，不必再收集乐观比较列。
-        if (comparableValue && completeKey && carried(key)) extra.push(column)
+        // 有键时再收集乐观比较列；键列本身已在 WHERE 中，不重复加入。
+        if (comparableValue && carried(key)) extra.push(column)
         if(sqlDialect.columnCapabilities && !comparableValue) {
           if(!Object.hasOwn(original,key))throw new Error('修改复杂字段需要完整的旧值或摘要。')
           const policy=sqlDialect.columnCapabilities(column), old=original[key]
@@ -126,16 +126,16 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
         }
       }
       set = keys.map(k => `${quote(k)}=${bind(values[k], byName.get(k))}`).join(', ')
-    } else if (completeKey) {
+    } else {
       for (const column of columns) {
         if (!comparableColumn(dialect, column)) continue
-        // Partial query projections may delete by a complete primary key. Preserve
+        // Partial query projections may delete by a complete key. Preserve
         // optimistic comparisons for every direct source column the result actually carried.
-        if (carried(column.name) && !primary.includes(column.name)) extra.push(column)
+        if (carried(column.name) && !locatorNames.includes(column.name)) extra.push(column)
       }
     }
-    const whereCols = completeKey ? [...locator, ...extra.filter(column => !primary.includes(column.name))] : locator
-    if (!whereCols.length) throw new Error('结果中没有可用于定位记录的字段，请刷新后重试。')
+    const whereCols = [...locator, ...extra.filter(column => !locatorNames.includes(column.name))]
+    if (!whereCols.length) throw new Error('缺少完整且非空的主键或唯一键，无法安全定位记录。')
     const where = whereCols.map(column => compare(column, original[column.name])).join(' AND ')
     sql = operation.kind === 'update' ? `UPDATE ${target} SET ${set} WHERE ${where}` : `DELETE FROM ${target} WHERE ${where}`
   }

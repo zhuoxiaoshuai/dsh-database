@@ -5,7 +5,9 @@ import type { SearchScope } from './match.ts'
 
 export function GridSearchBar({
   query, index, total, scope, highlightAll, progressive, matchCase, fields,
-  inputRef, onQuery, onPrev, onNext, onClose,
+  inputRef, replaceOpen, replaceWith, replaceInputRef, replaceAvailable,
+  onQuery, onPrev, onNext, onClose,
+  onReplaceOpenChange, onReplaceWithChange, onReplace, onReplaceAll,
   onScopeChange, onHighlightAllChange, onProgressiveChange, onMatchCaseChange,
 }: {
   query: string
@@ -18,17 +20,28 @@ export function GridSearchBar({
   /** 结果列名，供「查找字段」模式做输入即过滤的下拉候选。 */
   fields: readonly string[]
   inputRef: React.RefObject<HTMLInputElement>
+  replaceOpen: boolean
+  replaceWith: string
+  replaceInputRef: React.RefObject<HTMLInputElement>
+  /** 当前结果是否允许写回草稿（只读结果禁用替换入口）。 */
+  replaceAvailable: boolean
   onQuery(value: string): void
   onPrev(): void
   onNext(): void
   /** 清空、关条并回焦网格（Esc / 关闭钮语义）。 */
   onClose(): void
+  onReplaceOpenChange(open: boolean): void
+  onReplaceWithChange(value: string): void
+  onReplace(): void
+  onReplaceAll(): void
   onScopeChange(value: SearchScope): void
   onHighlightAllChange(value: boolean): void
   onProgressiveChange(value: boolean): void
   onMatchCaseChange(value: boolean): void
 }): React.ReactElement {
   const shown = query.trim() ? (total ? `${index + 1}/${total}` : '0/0') : ''
+  const replaceDisabled = !replaceAvailable || !query.trim() || total === 0
+  const replaceTitle = !query.trim() ? '请先输入查找内容' : total === 0 ? '没有匹配项' : !replaceAvailable ? '当前结果不可编辑' : '替换匹配格中的内容'
   const instanceId = React.useId()
   const scopeName = `db-grid-search-scope-${instanceId}`
   // 防御式兜底：未找到上游拦截退格的证据；只有上游真 preventDefault 时才由产品补删。
@@ -229,6 +242,16 @@ export function GridSearchBar({
     <button type="button" className="db-grid-search-btn" aria-label="下一条" title="下一条" disabled={!total} onClick={onNext}><ChevronDown size={12} aria-hidden="true" /></button>
     {/* 关闭移到条尾（浮层右上角语义）：清空查询、收起浮层并回焦网格。 */}
     <button type="button" className="db-grid-search-btn db-grid-search-close" aria-label="关闭查找" title="关闭查找" onClick={onClose}><X size={12} aria-hidden="true" /></button>
+    {scope === 'data' && <button
+      type="button"
+      className="db-grid-search-btn db-grid-search-replace-toggle"
+      aria-label={replaceOpen ? '收起替换' : '展开替换'}
+      aria-expanded={replaceOpen}
+      aria-pressed={replaceOpen}
+      title={replaceOpen ? '收起替换' : '替换'}
+      disabled={!replaceAvailable}
+      onClick={() => onReplaceOpenChange(!replaceOpen)}
+    ><ChevronDown size={12} aria-hidden="true" style={{ transform: replaceOpen ? 'rotate(180deg)' : undefined }} /></button>}
     {/* 查找条件：五项文案与 navicat 结果查找行「查找数据」下拉一致（main-v2 #L921-931 / #L1751）。 */}
     <span className="db-grid-search-scope" ref={scopeRef}>
       <button
@@ -268,6 +291,30 @@ export function GridSearchBar({
         </label>
       </div>}
     </span>
+    {replaceOpen && scope === 'data' && <div className="db-grid-search-replace-row">
+      <span className="db-grid-search-field db-grid-search-replace-field">
+        <input
+          ref={replaceInputRef}
+          className="db-grid-search-replace-input"
+          value={replaceWith}
+          aria-label="替换为"
+          placeholder="替换为"
+          onChange={event => onReplaceWithChange(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              event.stopPropagation()
+              onReplace()
+              return
+            }
+            // 输入框内退格/方向键不冒泡到全局网格快捷键。
+            if (['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) event.stopPropagation()
+          }}
+        />
+      </span>
+      <button type="button" className="db-grid-search-text-btn" disabled={replaceDisabled} title={replaceTitle} onClick={onReplace}>替换</button>
+      <button type="button" className="db-grid-search-text-btn" disabled={replaceDisabled} title={replaceTitle} onClick={onReplaceAll}>全部替换</button>
+    </div>}
     {/* 用户 2026-11-15：去掉「Esc 清除」提示文字，条尾不再保留关闭入口（关闭钮已前置）。 */}
   </div>
 }

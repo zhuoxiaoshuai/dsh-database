@@ -1,4 +1,4 @@
-import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { OracleValuePanel, useOracleValue, type OracleValueContext } from './oracle-value-panel.tsx'
 import { CellDetailViewer, type CellDetailViewerHandle } from './cell-detail-viewer.tsx'
 import { isBinaryCell } from '../shared/cell-value.ts'
@@ -36,6 +36,8 @@ export type QueryResultGridProps = Omit<DataGridProps, 'onDetailEdit'> & {
   columnTypes?: string[]
   extraMenu?: React.ReactNode | ((pos: CellPos) => React.ReactNode)
   onCopyError?(message: string): void
+  /** 「复制整行内容」成功后上报行数据，供底栏「粘贴已复制行」复用。 */
+  onRowsCopied?(rows: Record<string, string | null>[]): void
   /** 删除当前选区行：网格右键与底栏唯一按钮共用，rows 可含草稿行的负下标。 */
   onRowsDelete?(rows: number[]): void
   /** 是否具备行删除能力；只读、无权限、批量结果时传 false（入口仍可见但禁用）。 */
@@ -65,6 +67,7 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   columnTypes,
   extraMenu,
   onCopyError,
+  onRowsCopied,
   onRowsDelete,
   searchOpen: searchOpenProp,
   onSearchOpenChange,
@@ -104,6 +107,8 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
     return()=>{if(!context?.bridge.sourceRequest)return;const groups=new Set<string>();for(const parent of result.cellStates||[])for(const state of [parent,...(parent.nested||[])])if(state.ref&&state.group&&!groups.has(state.group)){groups.add(state.group);void context.bridge.sourceRequest(context.connection,'oracle-value',{operation:'release',ref:state.ref}).catch(()=>{})}}
   },[grid.result,valueContext?.connection.id,valueContext?.connection.generation,retainOracleRefs])
   const root = useRef<HTMLDivElement>(null)
+  const gridRef = useRef<DataGridHandle>(null)
+  useImperativeHandle(forwardedRef, () => gridRef.current as DataGridHandle)
   const detail = useRef<CellDetailViewerHandle>(null)
   const pinToMax = useRef(true)
   const dragOrigin = useRef(0)
@@ -114,8 +119,11 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   const [height, setHeight] = useState(DOCK_DEFAULT_HEIGHT)
   const [maxHeight, setMaxHeight] = useState(DOCK_MIN_HEIGHT)
   const searchInput = useRef<HTMLInputElement>(null)
+  const replaceInput = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [replaceWith, setReplaceWith] = useState('')
   // 查找条默认收起：版面让给数据，入口是页脚「查找」按钮与 Ctrl+F；Esc 关闭后仍可再次唤出。
   const [searchOpenLocal, setSearchOpenLocal] = useState(false)
   const searchOpen = searchOpenProp ?? searchOpenLocal
@@ -134,11 +142,17 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   const pendingSearchFocus = useRef(false)
   useEffect(() => {
     // 打开来源有两处（Ctrl+F / 页脚按钮）：都在展开后把焦点交给输入框，避免"条开了但要再点一下"。
-    if (!searchOpen) return
+    if (!searchOpen) { setReplaceOpen(false); return }
     pendingSearchFocus.current = false
     searchInput.current?.focus()
     searchInput.current?.select()
   }, [searchOpen])
+  useEffect(() => {
+    if (replaceOpen && searchOpen && scope === 'data') {
+      replaceInput.current?.focus()
+      replaceInput.current?.select()
+    }
+  }, [replaceOpen, searchOpen, scope])
   // 点面板外部收起：面板是浮层，不占版面，所以"点走"要显式处理；点查找按钮本身不关（由它自己切换）。
   useEffect(() => {
     if (!searchOpen) return
@@ -152,6 +166,29 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
     document.addEventListener('pointerdown', onDown)
     return () => document.removeEventListener('pointerdown', onDown)
   }, [searchOpen, setSearchOpen])
+  // 浮层里的按钮可能因结果变化变禁用而把焦点丢回 body（例如全部替换后 0 命中）；
+  // 此时 Esc 仍应收起查找浮层并回焦网格。焦点还在浮层内时交给条自己的 Esc 分层处理。
+  useEffect(() => {
+    if (!searchOpen) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const inside = event.composedPath().some(node => node instanceof Element && node.matches('.db-grid-search-popover'))
+      if (inside) return
+      const target = event.target instanceof Element ? event.target : null
+      // 其他浮层（右键菜单、弹窗）打开时 Esc 归它们自己，不能借查找浮层把 Esc 吞掉。
+      if (target?.closest('[role="menu"], .db-operation-menu, .db-context-menu, [data-db-dialog-id], [aria-modal="true"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setQuery('')
+      setIndex(0)
+      setReplaceOpen(false)
+      setReplaceWith('')
+      setSearchOpen(false)
+      root.current?.querySelector<HTMLElement>('.db-grid-scroll')?.focus({ preventScroll: true })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [searchOpen, setSearchOpen])
   const [resultSequence, setResultSequence] = useState(0)
   const seenResult = useRef(grid.result)
   if (seenResult.current !== grid.result) {
@@ -159,6 +196,8 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
     setResultSequence(value => value + 1)
     if (query) setQuery('')
     if (index) setIndex(0)
+    setReplaceWith('')
+    setReplaceOpen(false)
   }
   // 小写文本索引只在「查找条打开 + 查询非空 + 查找数据 + 大小写不敏感」时惰性构建，
   // 清空查询/关闭查找条/切大小写即随 useMemo 释放，不常驻在结果上（多页签、多窗口不放大内存）。
@@ -243,8 +282,35 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   }
   const closeSearch = () => {
     clearSearch()
+    setReplaceOpen(false)
+    setReplaceWith('')
     setSearchOpen(false)
     root.current?.querySelector<HTMLElement>('.db-grid-scroll')?.focus({ preventScroll: true })
+  }
+  const applyReplace = (all: boolean) => {
+    if (scope !== 'data' || !query.trim()) return
+    const handle = gridRef.current
+    if (!handle) return
+    const result = handle.replaceMatches({
+      hits,
+      needle: query,
+      replacement: replaceWith,
+      matchCase,
+      all,
+      current,
+    })
+    if (result.replacedCells) {
+      const parts = [`已替换 ${result.replacedCells} 格`]
+      if (result.replacedOccurrences > result.replacedCells) parts.push(`${result.replacedOccurrences} 处`)
+      if (result.skipped) parts.push(`跳过 ${result.skipped} 个不可编辑格`)
+      grid.onHint?.(parts.join(' · '))
+      if (all) setIndex(0)
+      setLocateTick(value => value + 1)
+    } else if (result.skipped) {
+      grid.onHint?.(all ? `没有可替换的匹配 · 跳过 ${result.skipped} 个不可编辑格` : '当前匹配不可编辑。')
+    } else {
+      grid.onHint?.('没有可替换的匹配。')
+    }
   }
 
   useEffect(() => {
@@ -265,7 +331,7 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
     return () => observer.disconnect()
   }, [])
 
-  // 展开走设计稿默认高 154（内容 150 + 分隔缝 4，D29）：拖动上限仍由 dockMaxHeight 动态兜底，不在这里铺满网格。
+  // 展开走 v1.3 默认高 178（预览条 28 + 分隔条 4 + 详情头 34 + 正文约 112）；拖动上限仍由 dockMaxHeight 动态兜底，不在这里铺满网格。
   const expandDock = () => {
     const ceiling = dockMaxHeight(root.current?.clientHeight || 0)
     if (ceiling < DOCK_MIN_HEIGHT) return false
@@ -316,9 +382,9 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
   const oracle = useOracleValue({ context: valueContext, result: grid.result, row: detailPos?.row ?? -1, column: detailPos?.col ?? -1, value: detailValue, meta: detailMeta, state: detailState })
 
   return <div className="db-query-result-grid" ref={root}>
-    {/* 左下角浮动入口（2026-12-13 裁决）：与编辑器左下角的查找入口同形，检索不占版面。
+    {/* 左下角浮动入口只在网格自管查找时保留（v1.3：SQL 结果的查找入口收进底栏「查找 Ctrl F」）。
         pointerdown 必须就地截住：网格的拖拽选区会 setPointerCapture，否则这次点击被捕获成选格、入口收不到 click。 */}
-    {!searchOpen && onSearchOpenChange && <button type="button" className="db-grid-find-entry" data-db-action="grid-search" aria-label="查找" title="在结果中查找（Ctrl+F）"
+    {!searchOpen && !onSearchOpenChange && <button type="button" className="db-grid-find-entry" data-db-action="grid-search" aria-label="查找" title="在结果中查找（Ctrl+F）"
       onPointerDown={event => event.stopPropagation()}
       onClick={() => setSearchOpen(true)}>
       <Search size={12} strokeWidth={1.7} aria-hidden="true" />
@@ -336,22 +402,32 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
       matchCase={matchCase}
       fields={grid.result.columns}
       inputRef={searchInput}
+      replaceOpen={replaceOpen}
+      replaceWith={replaceWith}
+      replaceInputRef={replaceInput}
+      replaceAvailable={!!grid.onApplyEdits && (!grid.readOnly || !!grid.allowInsert)}
       onQuery={value => { locateArmed.current = progressive; setQuery(value); setIndex(0) }}
       onPrev={() => step(-1)}
       onNext={() => step(1)}
       onClose={closeSearch}
-      onScopeChange={value => { locateArmed.current = progressive; setScope(value); setIndex(0) }}
+      onReplaceOpenChange={open => setReplaceOpen(open)}
+      onReplaceWithChange={setReplaceWith}
+      onReplace={() => applyReplace(false)}
+      onReplaceAll={() => applyReplace(true)}
+      onScopeChange={value => { locateArmed.current = progressive; setScope(value); setIndex(0); if (value !== 'data') setReplaceOpen(false) }}
       onHighlightAllChange={setHighlightAll}
       onProgressiveChange={setProgressive}
       onMatchCaseChange={value => { locateArmed.current = progressive; setMatchCase(value); setIndex(0) }}
     /></div>}
-    <GridCopyShell grid={grid} dialect={grid.result.sqlSource?.dialect || dialect} schema={schema || insert?.schema} table={table || insert?.table} columnTypes={copyTypes} insertColumns={table ? undefined : insert?.columns} insertUnavailable={insertUnavailable} extraMenu={extraMenu} onCopyError={onCopyError} onDeleteRows={onRowsDelete} canDeleteRows={canDeleteRows} deleteHint={deleteHint}
+    <GridCopyShell grid={grid} dialect={grid.result.sqlSource?.dialect || dialect} schema={schema || insert?.schema} table={table || insert?.table} columnTypes={copyTypes} insertColumns={table ? undefined : insert?.columns} insertUnavailable={insertUnavailable} extraMenu={extraMenu} onCopyError={onCopyError} onRowsCopied={onRowsCopied} onDeleteRows={onRowsDelete} canDeleteRows={canDeleteRows} deleteHint={deleteHint}
       columnOrder={columnOrder} pinnedColumns={pinnedColumns} onPinColumns={pinning ? changePinned : undefined} overlay={<GridScrollbars />}>
-      <DataGrid ref={forwardedRef} {...grid} columnComments={grid.columnComments || metadata?.comments} matches={query.trim() && scope === 'data' && highlightAll ? hits : undefined} currentMatch={current} headerMatchColumns={headerMatches} onDetailEdit={openDetail}
+      <DataGrid ref={gridRef} {...grid} columnComments={grid.columnComments || metadata?.comments} matches={query.trim() && scope === 'data' && highlightAll ? hits : undefined} currentMatch={current} headerMatchColumns={headerMatches} onDetailEdit={openDetail}
         columnOrder={columnOrder} pinnedColumns={pinnedColumns}
         onColumnUnpin={pinning ? col => { const name = grid.result.columns[col]; if (name) changePinned([name], false) } : undefined} />
     </GridCopyShell>
-    <CellDetailViewer
+    {/* 详情位常驻 28px 展开条高度：选中/取消选中不改变网格可视高度，底部行与双击目标不会跳动。 */}
+    <div className="db-cell-preview-slot">
+      {detailPos ? <CellDetailViewer
       ref={detail}
       column={detailColumn}
       resetKey={detailPos ? `${resultSequence}:${detailPos.row}:${detailPos.col}` : undefined}
@@ -371,6 +447,7 @@ export const QueryResultGrid = forwardRef<DataGridHandle, QueryResultGridProps>(
       onExpandedChange={onExpandedChange}
       onHeightChange={onHeightChange}
       onResizeStart={onResizeStart}
-    />
+    /> : <div className="db-cell-preview-bar db-cell-preview-placeholder" aria-hidden="true" />}
+    </div>
   </div>
 })

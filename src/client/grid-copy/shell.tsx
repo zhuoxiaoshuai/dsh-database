@@ -8,13 +8,13 @@ import { GridCopyMenu, type CopyAction } from './menu.tsx'
 import { ResultCopyContext, ResultRowDeleteContext } from '../result-head-context.ts'
 
 export function GridCopyShell({
-  children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, extraMenu, onCopyError, onDeleteRows, canDeleteRows, deleteHint,
+  children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, extraMenu, onCopyError, onRowsCopied, onDeleteRows, canDeleteRows, deleteHint,
   columnOrder, pinnedColumns, onPinColumns, overlay,
 }: {
   children: React.ReactElement
   /** 从 DataGrid 调用方传入的网格状态包；GridCopyShell 从此解构 result/draftRows/changed/primaryKeys/selected/editing，
    * 避免调用方在 GridCopyShell 和 DataGrid 两处重复挑选同一批字段。 */
-  grid: Pick<DataGridProps, 'result' | 'draftRows' | 'changed' | 'primaryKeys' | 'selected' | 'editing'>
+  grid: Pick<DataGridProps, 'result' | 'draftRows' | 'changed' | 'primaryKeys' | 'selected' | 'editing' | 'onSelect'>
   dialect?: Dialect
   schema?: string
   table?: string
@@ -23,6 +23,8 @@ export function GridCopyShell({
   columnTypes?: string[]
   extraMenu?: React.ReactNode | ((pos: CellPos) => React.ReactNode)
   onCopyError?(message: string): void
+  /** 「复制整行内容」成功写入剪贴板后上报行数据（按显示列序、含未保存改值），供底栏「粘贴已复制行」复用。 */
+  onRowsCopied?(rows: Record<string, string | null>[]): void
   /** 删除当前选区行（含草稿行负下标）：右键菜单与底栏唯一按钮共用。 */
   onDeleteRows?(rows: number[]): void
   /** 是否具备行删除能力（权限/维护态/批量结果）：只控制入口可用性，不改变选区。 */
@@ -38,13 +40,12 @@ export function GridCopyShell({
   /** 叠在网格之上、不占布局的附属层（滚动条 overlay 等），渲染在 .db-grid-copy 内、DataGrid 之后。 */
   overlay?: React.ReactNode
 }): React.ReactElement {
-  const { result, draftRows, changed, primaryKeys, selected, editing } = grid
+  const { result, draftRows, changed, primaryKeys, selected, editing, onSelect } = grid
   const root = useRef<HTMLDivElement>(null)
   const anchor = useRef<CellPos | null>(null)
   const columnAnchor = useRef<number | null>(null)
   const endDrag = useRef<(() => void) | undefined>(undefined)
   const suppressClick = useRef(false)
-  const suppressTimer = useRef<number | undefined>(undefined)
   const [dragging, setDragging] = useState(false)
   const [selection, setSelection] = useState<GridSelection | null>()
   const previous = useRef({ result, selected })
@@ -53,7 +54,6 @@ export function GridCopyShell({
     if (previous.current.result !== result) {
       setSelection(null); setMenu(undefined)
       anchor.current = null; columnAnchor.current = null; suppressClick.current = false
-      window.clearTimeout(suppressTimer.current)
       endDrag.current?.()
     } else if (previous.current.selected !== selected && selected) {
       // A new externally focused search hit can start a selection after a reset.
@@ -61,7 +61,7 @@ export function GridCopyShell({
     }
     previous.current = { result, selected }
   }, [result, selected])
-  useEffect(() => () => { endDrag.current?.(); window.clearTimeout(suppressTimer.current) }, [])
+  useEffect(() => () => { endDrag.current?.() }, [])
 
   const focusGrid = () => root.current?.querySelector<HTMLElement>('.db-grid-scroll')?.focus({ preventScroll: true })
   const span = (): GridSelection | undefined => selection === null ? undefined : selection ?? (selected ? cellSelection(selected) : undefined)
@@ -102,8 +102,11 @@ export function GridCopyShell({
     if (action === 'field' && !menu.header) { void copyText(result.columns[menu.col] || ''); return }
     const current = span() || cellSelection(menu)
     if (action === 'rows' || action === 'insert') {
-      const grid = cellsInSelection(result, draftRows, changed, primaryKeys, current, columnTypes, 'rows')
+      const grid = cellsInSelection(result, draftRows, changed, primaryKeys, current, columnTypes, 'rows', columnOrder)
       void copyText(action === 'rows' ? formatTsv(grid.columns, grid.rows, 'values') : formatInsert(dialect, table, insertColumns || grid.columns, grid.rows, grid.types, schema))
+      if (action === 'rows' && grid.rows.length) {
+        onRowsCopied?.(grid.rows.map(row => Object.fromEntries(grid.columns.map((column, index) => [column, row[index] ?? null]))))
+      }
       return
     }
     if (action === 'update') {
@@ -172,19 +175,23 @@ export function GridCopyShell({
   }
 
   const onPointerDown = (event: React.PointerEvent) => {
-    if (event.button !== 0 || editing) return
+    // 编辑态只让编辑输入框自己处理鼠标；按在别的格子上仍要能拖选（按下时原生 blur 会先提交当前编辑）。
+    if (event.button !== 0) return
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
-    if (event.target instanceof Element && event.target.closest('.db-grid-column-sort')) return
+    if (event.target instanceof Element && event.target.closest('select, [contenteditable="true"], .db-grid-column-sort, .db-grid-column-pin, .db-grid-column-resizer')) return
     const column = columnFrom(event.target, root.current, true)
     const cell = cellFrom(event.target, root.current)
     // 行号列（有 data-row 无 data-col）也能拖动连选整行；单元格与列头仍走各自原有路径。
     const rowMode = cell !== null && cell.col < 0
     if (column === null && !cell) return
     endDrag.current?.()
-    window.clearTimeout(suppressTimer.current)
+    // 拖选结束后的那次 click 只在这里按需吞掉：不用定时器清零，避免真实设备上 click 晚到把拖选重置回单格。
     suppressClick.current = false
     const last = Math.max(0, result.columns.length - 1)
-    const start = { x: event.clientX, y: event.clientY, row: cell?.row ?? 0, col: column ?? Math.max(0, cell!.col), header: column !== null, rowMode, moved: false }
+    const start = { x: event.clientX, y: event.clientY, row: cell?.row ?? 0, col: column ?? Math.max(0, cell!.col), header: column !== null, rowMode, moved: false, pointerId: event.pointerId }
+    // 拖拽命中改用网格内可见单元格的矩形缓存：不依赖 document.elementFromPoint，
+    // 真实宿主把工作台放在 Shadow DOM / 覆盖层里时，elementFromPoint 只会命中外层宿主。
+    const geometry = collectDragGeometry(root.current)
     // 指针事件按帧合流：一帧内多次 pointermove 只按最后一次坐标算选区并提交一次。
     let frame = 0
     let latest: { x: number; y: number } | null = null
@@ -202,55 +209,63 @@ export function GridCopyShell({
         anchor.current = { row: start.row, col: start.col }
         columnAnchor.current = null
       }
-      // 只清一次浏览器文本选区：每 move 都清会反复触发布局/选区树更新。
       window.getSelection()?.removeAllRanges()
       focusGrid()
+      // 指针捕获：拖出网格/窗口仍能持续收到 move/up，松手位置由缓存矩形命中。
+      try { root.current?.setPointerCapture(start.pointerId) } catch { /* 指针已结束或环境不支持捕获时退回 window 监听 */ }
+      // 旧焦点格必须立刻收进新选区，否则拖动期间会出现两个高亮格、粘贴锚点也指向旧格。
+      if (!start.header) onSelect?.({ row: start.row, col: Math.max(0, start.col) })
     }
     const flush = () => {
       frame = 0
       const point = latest
       latest = null
-      if (!point) return
-      const target = document.elementFromPoint(point.x, point.y)
+      if (!point || !geometry) return
       if (start.rowMode) {
-        const row = cellFrom(target, root.current)?.row
+        const row = hitDragRow(geometry, point.x, point.y)
         if (row === undefined || (!start.moved && row === start.row)) return
         if (!start.moved) beginDrag()
         const next: GridSelection = { kind: 'range', r1: start.row, c1: 0, r2: row, c2: last }
         setSelection(previous => sameSelection(previous, next) ? previous : next)
         return
       }
-      const next = start.header ? { row: 0, col: columnFrom(target, root.current) ?? -1 } : cellFrom(target, root.current)
-      if (!next || next.col < 0 || (!start.moved && next.row === start.row && next.col === start.col)) return
+      if (start.header) {
+        const col = hitDragColumn(geometry, point.x, point.y)
+        if (col === null || (!start.moved && col === start.col)) return
+        if (!start.moved) beginDrag()
+        const selection = selectColumn(undefined, col, start.col, true, false, columnOrder)
+        setSelection(previous => sameSelection(previous, selection) ? previous : selection)
+        return
+      }
+      const next = hitDragCell(geometry, point.x, point.y)
+      if (!next || (!start.moved && next.row === start.row && next.col === start.col)) return
       if (!start.moved) beginDrag()
       // 列重排后「视觉相邻 ≠ 原始下标相邻」：跨列拖选按显示位取列集，恒等排列仍走原区间。
       const span = columnsBetween(columnOrder, start.col, next.col)
-      const selection: GridSelection = start.header
-        ? selectColumn(undefined, next.col, start.col, true, false, columnOrder)
-        : { kind: 'range', r1: start.row, c1: Math.min(start.col, next.col), r2: next.row, c2: Math.max(start.col, next.col), ...(span ? { columns: span } : {}) }
+      const selection: GridSelection = { kind: 'range', r1: start.row, c1: Math.min(start.col, next.col), r2: next.row, c2: Math.max(start.col, next.col), ...(span ? { columns: span } : {}) }
       setSelection(previous => sameSelection(previous, selection) ? previous : selection)
     }
     const move = (ev: PointerEvent) => {
-      if (!start.moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) return
+      if (ev.pointerId !== start.pointerId) return
+      if (!start.moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 4) return
       // preventDefault 必须在事件派发期同步调用，挪进 rAF 就失效了。
       if (ev.cancelable) ev.preventDefault()
       latest = { x: ev.clientX, y: ev.clientY }
       if (!frame) frame = requestAnimationFrame(flush)
     }
     const up = (ev?: PointerEvent) => {
+      if (ev && ev.pointerId !== start.pointerId) return
       if (frame) {
         cancelAnimationFrame(frame)
         // 松手落在新格子上时用松手坐标补一次最终提交，避免最后一格丢失。
         if (ev?.type === 'pointerup') latest = { x: ev.clientX, y: ev.clientY }
         flush()
       }
+      try { if (root.current?.hasPointerCapture(start.pointerId)) root.current.releasePointerCapture(start.pointerId) } catch { /* ignore */ }
       if (start.moved) {
         setDragging(false)
-        if (ev?.type === 'pointerup' && ev.target instanceof Node && root.current?.contains(ev.target)) {
-          suppressClick.current = true
-          // The click generated by this release must not replace the drag selection.
-          suppressTimer.current = window.setTimeout(() => { suppressClick.current = false }, 0)
-        }
+        // 这次松手产生的 click 必须吞掉；不依赖 setTimeout(0)——真实窗口里 click 可能晚于下一轮任务到达。
+        suppressClick.current = true
       }
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
@@ -263,49 +278,49 @@ export function GridCopyShell({
     window.addEventListener('pointercancel', up)
   }
 
-  const onClick = (event: React.MouseEvent) => {
-    const cell = cellFrom(event.target)
-    if (!cell) return
+  // 鼠标选区状态机唯一入口：click 在捕获阶段处理，阻止 DataGrid 单元格自带的 onClick 再次改单选格。
+  const onClickCapture = (event: React.MouseEvent) => {
+    if (suppressClick.current) {
+      suppressClick.current = false
+      event.stopPropagation()
+      event.preventDefault()
+      return
+    }
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+    if (event.target instanceof Element && event.target.closest('button, a, select, [contenteditable="true"]')) {
+      // 列头按钮走自己的列选/排序/置顶/列宽逻辑；行号按钮由下面的单元格分支统一处理。
+      if (!event.target.closest('td.db-row-number')) return
+    }
+    const cell = cellFrom(event.target, root.current)
+    if (!cell) return
+    event.stopPropagation()
     focusGrid()
     columnAnchor.current = null
+    const last = Math.max(0, result.columns.length - 1)
     if (cell.col < 0) {
-      const last = Math.max(0, result.columns.length - 1)
-      // 行号区 Shift+点击：从锚点行扩展到当前行，整行整列（表格全宽）一起选中。
+      // 行号区：Shift+点击从锚点行扩展到当前行；普通点击整行选中并把焦点放在首列。
       if (event.shiftKey && anchor.current) {
-        window.getSelection()?.removeAllRanges()
-        setSelection({ kind: 'range', r1: anchor.current.row, c1: 0, r2: cell.row, c2: last })
-        return
+        const next: GridSelection = { kind: 'range', r1: anchor.current.row, c1: 0, r2: cell.row, c2: last }
+        setSelection(previous => sameSelection(previous, next) ? previous : next)
+      } else {
+        anchor.current = { row: cell.row, col: 0 }
+        const next: GridSelection = { kind: 'range', r1: cell.row, c1: 0, r2: cell.row, c2: last }
+        setSelection(previous => sameSelection(previous, next) ? previous : next)
       }
-      anchor.current = { row: cell.row, col: 0 }
-      setSelection({ kind: 'range', r1: cell.row, c1: 0, r2: cell.row, c2: last })
+      if (selected?.row !== cell.row || selected?.col !== 0) onSelect?.({ row: cell.row, col: 0 })
       return
     }
     if (event.shiftKey && anchor.current) {
-      window.getSelection()?.removeAllRanges()
       const span = columnsBetween(columnOrder, anchor.current.col, cell.col)
-      setSelection({ kind: 'range', r1: anchor.current.row, c1: Math.min(anchor.current.col, cell.col), r2: cell.row, c2: Math.max(anchor.current.col, cell.col), ...(span ? { columns: span } : {}) })
-      return
+      const next: GridSelection = { kind: 'range', r1: anchor.current.row, c1: Math.min(anchor.current.col, cell.col), r2: cell.row, c2: Math.max(anchor.current.col, cell.col), ...(span ? { columns: span } : {}) }
+      setSelection(previous => sameSelection(previous, next) ? previous : next)
+    } else {
+      anchor.current = cell
+      const next = cellSelection(cell)
+      setSelection(previous => sameSelection(previous, next) ? previous : next)
     }
-    anchor.current = cell
-    setSelection(cellSelection(cell))
+    if (selected?.row !== cell.row || selected?.col !== cell.col) onSelect?.(cell)
   }
-
-  const onDoubleClick = (event: React.MouseEvent) => {
-    const td = event.target instanceof Element ? event.target.closest('td[data-col]') : null
-    if (!td) return
-    window.setTimeout(() => {
-      if (!td.isConnected || td.querySelector('input, textarea')) return
-      const text = td.querySelector('.db-cell-text, .db-null')
-      const selection = window.getSelection()
-      if (!text || !selection) return
-      const next = document.createRange()
-      next.selectNodeContents(text)
-      selection.removeAllRanges()
-      selection.addRange(next)
-    }, 0)
-  }
-
   const openMenu = (event: React.MouseEvent, pos: CellPos) => {
     focusGrid()
     const last = Math.max(0, result.columns.length - 1)
@@ -371,7 +386,8 @@ export function GridCopyShell({
   }
 
   return <div className={`db-grid-copy${dragging ? ' is-drag-selecting' : ''}`} ref={root} onKeyDown={onKeyDown} onPointerDown={onPointerDown}
-    onClickCapture={event => { if (suppressClick.current) { suppressClick.current = false; event.stopPropagation() } }} onClick={onClick} onDoubleClick={onDoubleClick}>
+    onDragStart={event => event.preventDefault()}
+    onClickCapture={onClickCapture}>
     {cloneElement(children as React.ReactElement<Pick<DataGridProps, 'selection' | 'onContext' | 'onColumnSelect' | 'onColumnContext'>>, { selection: selection ?? undefined, onContext: openMenu, onColumnSelect, onColumnContext })}
     {overlay}
     {menu && (() => {
@@ -414,4 +430,91 @@ function textInsideCell(root: HTMLElement | null): string {
   const el = node instanceof Element ? node : node?.parentElement
   if (!el || !root.contains(el) || !el.closest('td[data-row]')) return ''
   return selection.toString()
+}
+
+type DragCellRect = { row: number; col: number; rect: DOMRect }
+type DragColumnRect = { col: number; rect: DOMRect }
+type DragRowRect = { row: number; rect: DOMRect }
+type DragGeometry = {
+  cells: DragCellRect[]
+  pinnedCells: DragCellRect[]
+  headers: DragColumnRect[]
+  pinnedHeaders: DragColumnRect[]
+  rows: DragRowRect[]
+}
+
+/** 拖拽开始时缓存可见单元格/列头/行号的视口矩形，拖拽中只做纯几何命中。 */
+function collectDragGeometry(root: HTMLElement | null): DragGeometry | null {
+  if (!root) return null
+  const geometry: DragGeometry = { cells: [], pinnedCells: [], headers: [], pinnedHeaders: [], rows: [] }
+  const rectOf = (node: Element): DOMRect | null => {
+    const rect = node.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0 ? rect : null
+  }
+  root.querySelectorAll<HTMLElement>('td[data-row][data-col]').forEach(node => {
+    const row = Number(node.dataset.row)
+    const col = Number(node.dataset.col)
+    if (!Number.isInteger(row) || !Number.isInteger(col)) return
+    const rect = rectOf(node)
+    if (!rect) return
+    const hit = { row, col, rect }
+    ;(node.classList.contains('is-column-pinned') ? geometry.pinnedCells : geometry.cells).push(hit)
+  })
+  root.querySelectorAll<HTMLElement>('th[data-col]').forEach(node => {
+    const col = Number(node.dataset.col)
+    if (!Number.isInteger(col)) return
+    const rect = rectOf(node)
+    if (!rect) return
+    const hit = { col, rect }
+    ;(node.classList.contains('is-column-pinned') ? geometry.pinnedHeaders : geometry.headers).push(hit)
+  })
+  root.querySelectorAll<HTMLElement>('td.db-row-number[data-row]').forEach(node => {
+    const row = Number(node.dataset.row)
+    if (!Number.isInteger(row)) return
+    const rect = rectOf(node)
+    if (rect) geometry.rows.push({ row, rect })
+  })
+  return geometry
+}
+
+function pointInRect(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+function nearestRect<T extends { rect: DOMRect }>(hits: readonly T[], x: number, y: number, axis: 'both' | 'x' | 'y'): T | undefined {
+  let best: T | undefined
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (const hit of hits) {
+    const { left, right, top, bottom } = hit.rect
+    const dx = axis === 'y' ? 0 : x < left ? left - x : x > right ? x - right : 0
+    const dy = axis === 'x' ? 0 : y < top ? top - y : y > bottom ? y - bottom : 0
+    const distance = dx * dx + dy * dy
+    if (distance < bestDistance) { best = hit; bestDistance = distance }
+  }
+  return best
+}
+
+function hitDragCell(geometry: DragGeometry, x: number, y: number): CellPos | null {
+  // 置顶列在视觉上压在滚动列之上，同时命中时必须先取置顶列。
+  const pinned = geometry.pinnedCells.find(cell => pointInRect(cell.rect, x, y))
+  if (pinned) return { row: pinned.row, col: pinned.col }
+  const cell = geometry.cells.find(candidate => pointInRect(candidate.rect, x, y))
+  if (cell) return { row: cell.row, col: cell.col }
+  // 拖出表格边界后吸附到最近的可见格，不会因为离开单元格而回退成单选。
+  const near = nearestRect([...geometry.pinnedCells, ...geometry.cells], x, y, 'both')
+  return near ? { row: near.row, col: near.col } : null
+}
+
+function hitDragColumn(geometry: DragGeometry, x: number, _y: number): number | null {
+  const inside = (hit: DragColumnRect) => x >= hit.rect.left && x <= hit.rect.right
+  const header = geometry.pinnedHeaders.find(inside) ?? geometry.headers.find(inside)
+  if (header) return header.col
+  const near = nearestRect([...geometry.pinnedHeaders, ...geometry.headers], x, 0, 'x')
+  return near ? near.col : null
+}
+
+function hitDragRow(geometry: DragGeometry, _x: number, y: number): number | undefined {
+  const inside = (hit: DragRowRect) => y >= hit.rect.top && y <= hit.rect.bottom
+  const row = geometry.rows.find(inside) ?? nearestRect(geometry.rows, 0, y, 'y')
+  return row?.row
 }

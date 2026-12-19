@@ -1,5 +1,6 @@
 import {ResourceReadState} from './workspace/parts/feedback/resource-read-state.tsx'
 import {ResourceHeading} from './workspace/parts/layout/resource-list.tsx'
+import {TabBackButton} from './workspace/tab-back.tsx'
 import {useTabMemory,useTabUsage,useTabVisible} from './workspace/tab-host.tsx'
 import {MenuSurface} from './workspace/parts/overlay/menu.tsx'
 import type {MenuAnchor} from './workspace/parts/overlay/floating-surface.tsx'
@@ -7,7 +8,7 @@ import {copyText} from './workspace/parts/feedback/clipboard.ts'
 import {Copy, Hash, KeyRound, RefreshCw, Table2} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ResourceError } from './workspace/parts/feedback/resource-error.tsx'
-import { isBinaryCell, type DataGridHandle } from './data-grid.tsx'
+import { isBinaryCell, type DataGridHandle, type GridBatchEdit } from './data-grid.tsx'
 import { UnknownGridNotice } from './sql/unknown-grid-notice.tsx'
 import { QueryResultFrame } from './workspace/parts/layout/query-result-frame.tsx'
 import { ObjectFilterBar, type ObjectFilterColumn } from './object-filter-bar.tsx'
@@ -85,8 +86,14 @@ export function ObjectWorkspace({
   const [structureOpen, setStructureOpen] = useState(false)
   const [csvOpen, setCsvOpen] = useState(false)
 
-  const [changed, setChanged] = useState<Record<string, Record<string, string | null>>>({})
-  const [draftRows, setDraftRows] = useState<{ id: string; values: Record<string, string | null> }[]>([])
+  const [changed, setChangedState] = useState<Record<string, Record<string, string | null>>>({})
+  const [draftRows, setDraftRowsState] = useState<{ id: string; values: Record<string, string | null> }[]>([])
+  // 页脚「保存」可能在单元格尚未失焦时点击：游标提交必须同步可读，不能等 React 下一次渲染。
+  const changedRef = useRef(changed), draftRowsRef = useRef(draftRows)
+  const setChanged = (next: Record<string, Record<string, string | null>>) => { changedRef.current = next; setChangedState(next) }
+  const updateChanged = (updater: (current: typeof changed) => typeof changed) => setChanged(updater(changedRef.current))
+  const setDraftRows = (next: typeof draftRows) => { draftRowsRef.current = next; setDraftRowsState(next) }
+  const updateDraftRows = (updater: (current: typeof draftRows) => typeof draftRows) => setDraftRows(updater(draftRowsRef.current))
   const [selected, setSelected] = useState<{ row: number; col: number }>()
   const [editing, setEditing] = useState<{ row: number; col: number }>()
   // 编辑框里已改但还没提交的值：让页脚保存/撤销在输入过程中就可用，不必先点出单元格。
@@ -133,10 +140,12 @@ export function ObjectWorkspace({
     return true
   }
   const discardEdits = () => {
+    // 与 SQL 结果页一致：丢弃草稿时同步收掉正在输入的单格/批量编辑态。
+    gridRef.current?.cancelPending()
     const uncertain = gridSave.discard()
-    setChanged({})
     setDraftRows([])
     setEditing(undefined)
+    setEditingDirty(false)
     setHint('已撤销本页未保存修改。')
     if (uncertain) { setResult(undefined); void loadData(applied, { verifyUnknown: true }) }
   }
@@ -347,7 +356,31 @@ export function ObjectWorkspace({
     if (!ownsResult()) return
     if (!result) return
     setEditing(undefined)
-    setChanged(old => commitCellChange(result, keys, old, pos, value))
+    updateChanged(old => commitCellChange(result, keys, old, pos, value))
+  }
+  /** 批量填入 / 粘贴 / 替换：一次性落入 changed / draftRows，与 SQL 结果网格共用同一份提交入口。 */
+  const applyBatchEdits = (edits: GridBatchEdit) => {
+    if (!ownsResult() || !result) return
+    let nextChanged = changedRef.current
+    let nextDrafts = draftRowsRef.current
+    const draftIndexes = new Set(edits.cells.filter(edit => edit.row < 0).map(edit => -edit.row - 1))
+    for (const edit of edits.cells) {
+      if (edit.row >= 0) nextChanged = commitCellChange(result, keys, nextChanged, { row: edit.row, col: edit.col }, edit.value)
+    }
+    if (draftIndexes.size) {
+      nextDrafts = nextDrafts.map((row, index) => {
+        if (!draftIndexes.has(index)) return row
+        const values = { ...row.values }
+        for (const edit of edits.cells) {
+          if (-edit.row - 1 === index) values[result.columns[edit.col]] = edit.value
+        }
+        return { ...row, values }
+      })
+    }
+    if (edits.newDrafts.length) nextDrafts = [...nextDrafts, ...edits.newDrafts.map(values => ({ id: crypto.randomUUID(), values: { ...values } }))]
+    if (nextChanged !== changedRef.current) setChanged(nextChanged)
+    if (nextDrafts !== draftRowsRef.current) setDraftRows(nextDrafts)
+    setEditing(undefined)
   }
   const save = async () => {
     if (!ownsResult()) { setHint('原结果和草稿已冻结，请撤销后重新查询。'); return }
@@ -356,9 +389,11 @@ export function ObjectWorkspace({
     if (!capability?.canUpdate && !capability?.canInsert) {
       setHint(capability?.updateReason || capability?.reason || '当前结果仅支持查看。'); return
     }
+    // 与 SQL 结果页一致：直接把正在输入的单格/草稿行提交进草稿，不要求先点出单元格。
+    gridRef.current?.commitPending()
     const gate = await ensureMaintenance()
     if (!gate.ok) { setHint(gate.reason); return }
-    const { operations: ops, error } = gridDraftOperations({ result, drafts: draftRows, changed, rowKey })
+    const { operations: ops, error } = gridDraftOperations({ result, drafts: draftRowsRef.current, changed: changedRef.current, rowKey })
     if (error) { setHint(error); return }
     const epoch = resultEpoch.current
     gridSave.prepare(ops, () => ownsResult(epoch))
@@ -370,8 +405,8 @@ export function ObjectWorkspace({
       current: () => ownsResult(epoch),
       execute: op => executeDmlOp(bridge, connection, schema, table, op, () => ownsResult(epoch)),
       committed: op => {
-        if (op.draftId) setDraftRows(rows => rows.filter(row => row.id !== op.draftId))
-        if (op.rowKey) setChanged(rows => { const next = { ...rows }; delete next[op.rowKey!]; return next })
+        if (op.draftId) updateDraftRows(rows => rows.filter(row => row.id !== op.draftId))
+        if (op.rowKey) updateChanged(rows => { const next = { ...rows }; delete next[op.rowKey!]; return next })
       },
       success: () => {
         setChanged({}); setDraftRows([])
@@ -390,7 +425,7 @@ export function ObjectWorkspace({
     // 与宿主单次 100 行的影响上限对齐：多选整页时先拦截，避免发到一半才失败。
     if (targets.length > 100) { setHint('一次最多删除 100 行，请分页选择。'); return }
     if (!targets.length) {
-      if (draftIndexes.length) setDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
+      if (draftIndexes.length) updateDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
       return
     }
     // 对象页保存后会整页重查：删除数据行若与其它未保存修改混在一起，那些修改会无声消失。
@@ -402,7 +437,7 @@ export function ObjectWorkspace({
     if (!gate.ok) { setHint(gate.reason); return }
     const epoch = resultEpoch.current
     const prepared = gridSave.prepare(targets.map(row => ({ kind: 'delete' as const, values: {}, original: rowObject(result.columns, result.rows[row]) })), () => ownsResult(epoch))
-    if (prepared && draftIndexes.length) setDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
+    if (prepared && draftIndexes.length) updateDraftRows(old => old.filter((_, index) => !draftIndexes.includes(index)))
   }
   const catalogIdentityColumns = (detail?.columns || []).filter(isGeneratedColumn).map(column => String(column.name))
   const identityColumns = capability?.identityColumns?.length ? capability.identityColumns : catalogIdentityColumns
@@ -463,7 +498,7 @@ export function ObjectWorkspace({
     if (!result || !capability?.canInsert) return
     const gate = await ensureMaintenance()
     if (!gate.ok) { setHint(gate.reason); return }
-    setDraftRows(old => [...old, { id: crypto.randomUUID(), values: {} }])
+    updateDraftRows(old => [...old, { id: crypto.randomUUID(), values: {} }])
   }
   const structureText = (detail?.columns || []).map(column => {
     const bits = [String(column.name), String(column.type || '')]
@@ -502,7 +537,7 @@ export function ObjectWorkspace({
     {confirmation}
     {fieldMenu&&<MenuSurface anchor={fieldMenu} close={()=>setFieldMenu(undefined)} label="字段操作"><button role="menuitem" onClick={()=>void copy(fieldMenu.name)}>复制字段名</button></MenuSurface>}
     {unknownWrite && <UnknownGridNotice snapshot={unknownWrite} connection={connection} onOpenTarget={() => onSub('data')} onRefresh={discardEdits} />}
-    <ResourceHeading title={table} summary={schema}/><div className="db-object-subnav">
+    <ResourceHeading title={table} summary={schema} leading={<TabBackButton/>}/><div className="db-object-subnav">
       <div className="db-result-tabs">
         <button className={sub === 'data' ? 'is-active' : ''} onClick={() => onSub('data')}>数据</button>
         <button className={sub === 'columns' ? 'is-active' : ''} onClick={() => onSub('columns')}>字段</button>
@@ -567,9 +602,11 @@ export function ObjectWorkspace({
           autoIncrement={identityColumns} editableColumns={editableColumns} insertableColumns={insertableColumns} selected={selected} editing={editing} sortField={applied.sortField} sortOrder={applied.sortOrder} onSort={sortBy} onSelect={setSelected}
           onEditStart={pos => { void ensureMaintenance().then(gate => { if (!gate.ok) { setHint(gate.reason); return } setEditing(pos); setSelected(pos) }) }}
           onEditBlocked={blockedEditHint}
+          onHint={setHint}
+          onApplyEdits={applyBatchEdits}
           onDetailEdit={setSelected}
           onEditCommit={commitCell} onEditCancel={() => setEditing(undefined)} onEditDirty={setEditingDirty} onRowSelect={row => setSelected({ row, col: 0 })}
-          onDraftChange={(id, column, value) => { setDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row)); setEditing(undefined) }}
+          onDraftChange={(id, column, value) => { updateDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row)); setEditing(undefined) }}
           dialect={connection.dialect}
           schema={schema}
           table={table}
@@ -586,9 +623,9 @@ export function ObjectWorkspace({
             const canWrite = ownsResult() && !uncertainSave.current && writable && (pos.row < 0 ? capability?.canInsert : capability?.canUpdate) && !isBinaryCell(result, pos.col, cellValue)
             return <>
               {!!keys.length && pos.row >= 0 && <button type="button" onClick={() => void copy(keys.map(key => String(result.rows[pos.row][result.columns.indexOf(key)])).join(','))}>复制主键值</button>}
-              {canWrite && pos.row < 0 && <button type="button" onClick={() => setDraftRows(old => old.map((row, i) => { if (-(i + 1) !== pos.row) return row; const values = { ...row.values }; delete values[result.columns[pos.col]]; return { ...row, values } }))}>使用默认值</button>}
-              {canWrite && <button type="button" onClick={() => pos.row < 0 ? setDraftRows(old => old.map((row, i) => -(i + 1) === pos.row ? { ...row, values: { ...row.values, [result.columns[pos.col]]: null } } : row)) : commitCell(pos, null)}>设置为 NULL</button>}
-              {canWrite && <button type="button" onClick={() => pos.row < 0 ? setDraftRows(old => old.map((row, i) => -(i + 1) === pos.row ? { ...row, values: { ...row.values, [result.columns[pos.col]]: '' } } : row)) : commitCell(pos, '')}>设置为空字符串</button>}
+              {canWrite && pos.row < 0 && <button type="button" onClick={() => updateDraftRows(old => old.map((row, i) => { if (-(i + 1) !== pos.row) return row; const values = { ...row.values }; delete values[result.columns[pos.col]]; return { ...row, values } }))}>使用默认值</button>}
+              {canWrite && <button type="button" onClick={() => pos.row < 0 ? updateDraftRows(old => old.map((row, i) => -(i + 1) === pos.row ? { ...row, values: { ...row.values, [result.columns[pos.col]]: null } } : row)) : commitCell(pos, null)}>设置为 NULL</button>}
+              {canWrite && <button type="button" onClick={() => pos.row < 0 ? updateDraftRows(old => old.map((row, i) => -(i + 1) === pos.row ? { ...row, values: { ...row.values, [result.columns[pos.col]]: '' } } : row)) : commitCell(pos, '')}>设置为空字符串</button>}
             </>
           }}
           detailColumn={selected !== undefined ? result.columns[selected.col] : undefined}
@@ -598,7 +635,7 @@ export function ObjectWorkspace({
             if (!selected) return
             if (selected.row < 0) {
               const id = draftRows[-selected.row - 1]?.id
-              if (id) setDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [result.columns[selected.col]]: text } } : row))
+              if (id) updateDraftRows(old => old.map(row => row.id === id ? { ...row, values: { ...row.values, [result.columns[selected.col]]: text } } : row))
               return
             }
             commitCell(selected, text)
