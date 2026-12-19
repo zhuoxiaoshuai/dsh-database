@@ -1,0 +1,1133 @@
+{
+  "toolCount": 24,
+  "duplicateNames": 0,
+  "tools": [
+    {
+      "name": "database_catalog",
+      "description": "表/列/库结构，MySQL Oracle。勿用 SHOW TABLES 或 information_schema。",
+      "descriptionBytes": 79,
+      "schemaBytes": 1174,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "sql",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 100
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 53
+        },
+        "kind": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "schemas",
+            "tables",
+            "table"
+          ],
+          "descriptionBytes": 93
+        },
+        "schema": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "table": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "search": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "offset": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "detailScope": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "full",
+            "keys",
+            "indexes",
+            "definition",
+            "storage",
+            "types"
+          ],
+          "descriptionBytes": 118
+        },
+        "brief": {
+          "type": "boolean",
+          "required": false,
+          "descriptionBytes": 180
+        }
+      }
+    },
+    {
+      "name": "database_execute_sql",
+      "description": "传入 sql 则执行，不要带 action。当前 SQL 用 action=read；scope=tabs 读页签。SIT 直接写不审批；UAT/PVT 只读。",
+      "descriptionBytes": 136,
+      "schemaBytes": 1523,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "sql",
+        "conditional": true
+      },
+      "requiresConnectionWhen": [
+        false,
+        false,
+        true
+      ],
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 153
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 53
+        },
+        "schema": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 145
+        },
+        "sql": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 70
+        },
+        "action": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "read"
+          ],
+          "descriptionBytes": 53
+        },
+        "scope": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "sql",
+            "tabs"
+          ],
+          "descriptionBytes": 90
+        },
+        "publish": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "workbench",
+            "model"
+          ],
+          "descriptionBytes": 100
+        },
+        "limit": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "taskId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 60
+        },
+        "expect": {
+          "type": "unknown",
+          "required": false,
+          "descriptionBytes": 88
+        }
+      }
+    },
+    {
+      "name": "database_history",
+      "description": "按 taskId 或 executionId 回看执行记录（含 verdict），不重跑。",
+      "descriptionBytes": 77,
+      "schemaBytes": 548,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "taskId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 36
+        },
+        "executionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 45
+        },
+        "limit": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 59
+        },
+        "includeResult": {
+          "type": "boolean",
+          "required": false,
+          "descriptionBytes": 52
+        }
+      }
+    },
+    {
+      "name": "database_import_connections",
+      "description": "按 dialect 枚举登记连接主机，不校验连通性、不登录、不收密码；Nacos 不在导入范围。",
+      "descriptionBytes": 114,
+      "schemaBytes": 1055,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connections": {
+          "type": "array",
+          "required": true,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "database_status",
+      "description": "可选：查看已登录连接与实时状态；查库用 database_*。执行、目录、经验库工具会按当前会话自动解析连接，只有需要连接清单、多连接选择或排障时再调。",
+      "descriptionBytes": 206,
+      "schemaBytes": 389,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "topic": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 51
+        }
+      }
+    },
+    {
+      "name": "database_templates",
+      "description": "经验库（只读）：libraries / search / get / cluster。",
+      "descriptionBytes": 61,
+      "schemaBytes": 407,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "libraries",
+            "search",
+            "get",
+            "cluster"
+          ],
+          "descriptionBytes": 0
+        },
+        "query": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 32
+        },
+        "dialect": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "id": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "kafka_create_topic",
+      "description": "仅 SIT 创建 dsh-test- 前缀测试 Topic。",
+      "descriptionBytes": 46,
+      "schemaBytes": 570,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "partitions": {
+          "type": "integer",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "replicationFactor": {
+          "type": "integer",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "cleanupPolicy": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "kafka_groups",
+      "description": "消费组只读操作。action=list 搜索分页；status 看单组状态、成员和分区分配；topics 分页列出组关联的 Topic；lag 看指定 Topic 各分区的提交位置、末尾位置和积压量。",
+      "descriptionBytes": 214,
+      "schemaBytes": 906,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "list",
+            "status",
+            "topics",
+            "lag"
+          ],
+          "descriptionBytes": 83
+        },
+        "groupId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 31
+        },
+        "topic": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 13
+        },
+        "search": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "cursor": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "kafka_peek",
+      "description": "只读、限量读取单个 Topic 的单个分区；不会提交业务消费位置。",
+      "descriptionBytes": 85,
+      "schemaBytes": 702,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "partition": {
+          "type": "integer",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "from": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "BEGINNING",
+            "LATEST",
+            "OFFSET"
+          ],
+          "descriptionBytes": 29
+        },
+        "offset": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 24
+        },
+        "limit": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "kafka_produce",
+      "description": "仅 SIT 发布单条消息；value 与 key 传文本或 {base64}。结果未知时先核对，不能直接重试。",
+      "descriptionBytes": 115,
+      "schemaBytes": 1075,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "value": {
+          "type": "oneOf",
+          "required": false,
+          "oneOf": [
+            "string",
+            "object"
+          ],
+          "descriptionBytes": 63
+        },
+        "key": {
+          "type": "oneOf",
+          "required": false,
+          "oneOf": [
+            "string",
+            "object"
+          ],
+          "descriptionBytes": 64
+        },
+        "headers": {
+          "type": "object",
+          "required": false,
+          "additionalProperties": true,
+          "descriptionBytes": 34
+        },
+        "partition": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "kafka_produce_batch",
+      "description": "仅 SIT 顺序发布最多 10 条；部分成功和未知结果逐条回执，不自动重试。messages 是消息数组。",
+      "descriptionBytes": 123,
+      "schemaBytes": 625,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "messages": {
+          "type": "array",
+          "required": true,
+          "descriptionBytes": 21
+        }
+      }
+    },
+    {
+      "name": "kafka_scan",
+      "description": "跨最多 8 个分区有界扫描，按 key/header 精确匹配；返回续读位置和完整性。",
+      "descriptionBytes": 99,
+      "schemaBytes": 1372,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "partitions": {
+          "type": "array",
+          "required": true,
+          "descriptionBytes": 26
+        },
+        "offsets": {
+          "type": "object",
+          "required": false,
+          "additionalProperties": true,
+          "descriptionBytes": 80
+        },
+        "timestamp": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 42
+        },
+        "key": {
+          "type": "oneOf",
+          "required": false,
+          "oneOf": [
+            "string",
+            "object"
+          ],
+          "descriptionBytes": 47
+        },
+        "header": {
+          "type": "object",
+          "required": false,
+          "additionalProperties": false,
+          "descriptionBytes": 35
+        }
+      }
+    },
+    {
+      "name": "kafka_set_group_offsets",
+      "description": "仅 SIT 调整无运行成员消费组的指定分区位点；会检查旧值和回读。",
+      "descriptionBytes": 89,
+      "schemaBytes": 997,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "groupId": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "expected": {
+          "type": "object",
+          "required": true,
+          "additionalProperties": true,
+          "descriptionBytes": 51
+        },
+        "offsets": {
+          "type": "object",
+          "required": false,
+          "additionalProperties": true,
+          "descriptionBytes": 54
+        },
+        "timestamp": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 48
+        },
+        "partitions": {
+          "type": "array",
+          "required": false,
+          "descriptionBytes": 62
+        }
+      }
+    },
+    {
+      "name": "kafka_status",
+      "description": "先调本工具取 connectionId。消息、队列、Topic 用 kafka_*。",
+      "descriptionBytes": 72,
+      "schemaBytes": 159,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {}
+    },
+    {
+      "name": "kafka_tombstone",
+      "description": "仅 SIT 向 compact Topic 发布非空 Key 的 null Value 墓碑；压缩异步发生。",
+      "descriptionBytes": 88,
+      "schemaBytes": 721,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "topic": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "key": {
+          "type": "oneOf",
+          "required": false,
+          "oneOf": [
+            "string",
+            "object"
+          ],
+          "descriptionBytes": 71
+        },
+        "partition": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "kafka_topics",
+      "description": "Topic 只读操作。action=list 搜索分页；describe 看分区、Leader、水位、副本；config 看保留、压缩及副本配置；time_offsets 按时间戳定位分区 offset；groups 反查当前分配及历史提交的消费组。",
+      "descriptionBytes": 241,
+      "schemaBytes": 1036,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "kafka",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "list",
+            "describe",
+            "config",
+            "time_offsets",
+            "groups"
+          ],
+          "descriptionBytes": 116
+        },
+        "topic": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 51
+        },
+        "search": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "cursor": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "timestamp": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 40
+        }
+      }
+    },
+    {
+      "name": "nacos_config",
+      "description": "配置只读操作。action=search 分页搜索；get 读配置及 MD5（正文脱敏）；history 查历史列表或详情；listeners 查监听者。",
+      "descriptionBytes": 151,
+      "schemaBytes": 1011,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "nacos",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "search",
+            "get",
+            "history",
+            "listeners"
+          ],
+          "descriptionBytes": 68
+        },
+        "namespaceId": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 58
+        },
+        "group": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "dataId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "historyId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 44
+        },
+        "pageNo": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "pageSize": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 23
+        }
+      }
+    },
+    {
+      "name": "nacos_config_write",
+      "description": "配置写操作（仅 SIT）。action=preview 生成脱敏差异并签发 previewToken；publish 执行已预览的新增/修改；delete 删除已预览配置。",
+      "descriptionBytes": 162,
+      "schemaBytes": 1678,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "nacos",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "preview",
+            "publish",
+            "delete"
+          ],
+          "descriptionBytes": 50
+        },
+        "namespaceId": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 58
+        },
+        "group": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "dataId": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        },
+        "kind": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "create",
+            "update",
+            "delete"
+          ],
+          "descriptionBytes": 49
+        },
+        "type": {
+          "type": "string",
+          "required": false,
+          "enum": [
+            "yaml",
+            "json",
+            "properties",
+            "xml",
+            "html",
+            "text"
+          ],
+          "descriptionBytes": 21
+        },
+        "content": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 72
+        },
+        "edits": {
+          "type": "array",
+          "required": false,
+          "descriptionBytes": 60
+        },
+        "expectedMd5": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 46
+        },
+        "previewToken": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 45
+        }
+      }
+    },
+    {
+      "name": "nacos_namespaces",
+      "description": "查询连接的 Namespace 列表。",
+      "descriptionBytes": 35,
+      "schemaBytes": 356,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "nacos",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        }
+      }
+    },
+    {
+      "name": "nacos_services",
+      "description": "服务只读操作。action=search 按 Namespace、Group、服务名分页搜索；detail 读服务详情及一个集群的实例分页。",
+      "descriptionBytes": 138,
+      "schemaBytes": 1041,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "nacos",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "search",
+            "detail"
+          ],
+          "descriptionBytes": 32
+        },
+        "namespaceId": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 58
+        },
+        "group": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 16
+        },
+        "serviceName": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 16
+        },
+        "clusterName": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "pageNo": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 0
+        },
+        "pageSize": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 23
+        }
+      }
+    },
+    {
+      "name": "nacos_status",
+      "description": "先调本工具取 connectionId。配置中心用 nacos_*。",
+      "descriptionBytes": 60,
+      "schemaBytes": 147,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {}
+    },
+    {
+      "name": "redis_execute",
+      "description": "仅 SIT 可执行任意单条命令，含 FLUSHALL/EVAL/CONFIG；只有管理员配置 DSH_REDIS_COMMAND_BLACKLIST 才会拦截，账号权限另由 Redis ACL 决定。",
+      "descriptionBytes": 168,
+      "schemaBytes": 537,
+      "outputType": "string",
+      "concurrencySafe": false,
+      "route": {
+        "kind": "connection",
+        "family": "redis",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "command": {
+          "type": "string",
+          "required": true,
+          "descriptionBytes": 0
+        }
+      }
+    },
+    {
+      "name": "redis_key",
+      "description": "键只读操作。action=scan 用 SCAN 游标分页列 Key（可能空页或重复）；action=read 读单个 Key 的类型、TTL 和分页值。",
+      "descriptionBytes": 145,
+      "schemaBytes": 891,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "connection",
+        "family": "redis",
+        "conditional": false
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {
+        "connectionId": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 67
+        },
+        "generation": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 66
+        },
+        "action": {
+          "type": "string",
+          "required": true,
+          "enum": [
+            "scan",
+            "read"
+          ],
+          "descriptionBytes": 40
+        },
+        "key": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 24
+        },
+        "cursor": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 35
+        },
+        "match": {
+          "type": "string",
+          "required": false,
+          "descriptionBytes": 41
+        },
+        "offset": {
+          "type": "integer",
+          "required": false,
+          "descriptionBytes": 30
+        }
+      }
+    },
+    {
+      "name": "redis_status",
+      "description": "先调本工具取 connectionId。缓存、键用 redis_*。",
+      "descriptionBytes": 60,
+      "schemaBytes": 147,
+      "outputType": "string",
+      "concurrencySafe": true,
+      "route": {
+        "kind": "local"
+      },
+      "requiresConnectionWhen": null,
+      "parameters": {}
+    }
+  ]
+}

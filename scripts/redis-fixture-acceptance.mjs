@@ -43,7 +43,15 @@ async function start(cert) {
 }
 try {
   run(openssl, ['version'])
-  docker(['pull', report.image])
+  // 镜像已在本机时允许离线：先尝试拉取，拉不到（内网/无外网）就校验本地镜像存在并用其摘要。
+  // 仍然断言摘要来自真实镜像仓库引用，不跳过 digest 校验。
+  try {
+    docker(['pull', report.image])
+    report.imageSource = 'registry'
+  } catch {
+    docker(['image', 'inspect', '--format', '{{.Id}}', report.image])
+    report.imageSource = 'local-same-digest'
+  }
   report.digest = JSON.parse(docker(['image', 'inspect', '--format', '{{json .RepoDigests}}', report.image]))[0]
   assert.match(report.digest, /^redis@sha256:[a-f0-9]{64}$/)
   run(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(root, 'ca.key'), '-out', join(root, 'ca.crt'), '-days', '2', '-subj', '/CN=DSH disposable CA', '-addext', 'basicConstraints=critical,CA:TRUE'])

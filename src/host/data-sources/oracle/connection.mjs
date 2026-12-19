@@ -13,13 +13,11 @@ export function oracleConnectionConfig(input) {
   }
 }
 
-export const config = oracleConnectionConfig
 export function validateTarget(database, oracleMode) {
   if (!['service', 'sid'].includes(String(oracleMode)) || !/^[a-zA-Z0-9._$#-]+$/.test(database)) {
     throw new Error('Oracle 需要有效的 Service Name 或 SID。')
   }
 }
-export const fingerprintSuffix = mode => [mode === 'sid' ? 'sid' : 'service']
 
 export async function readOracleIdentity(connection) {
   return (await connection.execute(ORACLE_IDENTITY_SQL)).rows[0]

@@ -1,7 +1,7 @@
 url: https://github.com/zhuoxiaoshuai/dsh-database
 name: zhuoxiaoshuai/dsh-database
 category: dev
-tarball: https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz
+tarball: https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-database.tgz
 description:
-  en: MySQL, Oracle, Redis and Kafka inside DeepSeek Harness. Written entirely with AI.
-  zh: DeepSeek Harness 插件，用来连接 MySQL、Oracle、Redis 和 Kafka。全程由 AI 编写。
+  en: MySQL, Oracle, Redis, Kafka, Nacos and OceanBase Oracle inside DeepSeek Harness. Shared AI query editor, workset targets and environment-graded writes. Written entirely with AI.
+  zh: DeepSeek Harness 插件，在会话右侧连接 MySQL、Oracle、Redis、Kafka、Nacos 和 OceanBase Oracle。AI 与人共用查询编辑器，支持工作集目标与环境分级写入。全程由 AI 编写。

@@ -1,7 +1,11 @@
 import type { Connection, Result } from '../shared/workbench.ts'
+import { executionTargetSchema } from '../shared/workbench.ts'
 import { transportRequestError } from '../shared/connection-errors.ts'
 import { validExecutionReply, validSteps } from './execution-reply.ts'
-import type { ExecutionRecord } from '../shared/execution.ts'
+import type { ExecutionReceipt } from '../shared/execution.ts'
+import { SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES } from '../shared/database-actions.ts'
+
+const RECEIPT_RECOVERY_MS = 10_000
 
 type Request = (body?: unknown, signal?: AbortSignal) => Promise<unknown>
 type Frame = { type: string; requestId?: string; executionId?: string; connectionId?: string; generation?: string; schema?: string;
@@ -11,9 +15,12 @@ export async function executeKnowledgeRequest(endpoint: string, request: Request
   options: { signal: AbortSignal; stopSignal: AbortSignal }): Promise<Result & { executionStatus?: string; executionId?: string }> {
   const { signal, stopSignal } = options
   const requestId = crypto.randomUUID()
-  const body = { action: 'sql-knowledge-run', id: connection.id, generation: connection.generation, requestId, input: { sql, schema: connection.database } }
+  // 执行目标只解析一次：下发、回执身份、恢复读三处必须用同一个值，否则身份校验必然自相矛盾。
+  const schema = executionTargetSchema(connection)
+  const body = { action: 'sql-knowledge-run', id: connection.id, generation: connection.generation, requestId, input: { sql, schema } }
   if (signal.aborted || stopSignal.aborted) throw Object.assign(new Error('未派发，已取消。'), { effect: 'none', phase: 'check', requestPhase: 'before-fetch', executionStatus: 'cancelled' })
-  if (new TextEncoder().encode(JSON.stringify(body)).byteLength > 524288) throw Object.assign(new Error('请求超过 512 KiB，未派发。'), { effect: 'none', phase: 'check' })
+  const json = JSON.stringify(body)
+  if (new TextEncoder().encode(json).byteLength > SQL_PAYLOAD_MAX_BYTES) throw Object.assign(new Error('请求超过 16 MiB，未派发。'), { effect: 'none', phase: 'check', requestPhase: 'before-fetch' })
   let executionId: string | undefined, cancelSent = '', cancelError = ''
   const cancel = () => {
     if (!executionId || cancelSent === executionId || signal.aborted) return
@@ -22,7 +29,7 @@ export async function executeKnowledgeRequest(endpoint: string, request: Request
   }
   stopSignal.addEventListener('abort', cancel)
   const identity = (value: Frame) => value.requestId === requestId && value.connectionId === connection.id
-    && value.generation === connection.generation && value.schema === connection.database
+    && value.generation === connection.generation && value.schema === schema
   const failure = (message: string) => transportRequestError(message, connection.id, 'response')
   const validBatch = (batch: unknown) => batch === undefined || Array.isArray(batch) && batch.every(item => !!item && typeof item === 'object' && validExecutionReply(item, 'manual-query'))
   const validTerminal = (frame: Frame) => frame.type === 'result' && !!frame.result && validExecutionReply(frame.result, 'manual-query') && validBatch(frame.result.batch)
@@ -44,24 +51,25 @@ export async function executeKnowledgeRequest(endpoint: string, request: Request
     throw failure('执行终态缺少可信回执，结果未知。')
   }
   const recover = async (): Promise<Frame> => {
-    const deadline = Date.now() + 10000
-    let last: (ExecutionRecord & { result?: Result; receiptPending?: boolean }) | undefined
+    const deadline = Date.now() + RECEIPT_RECOVERY_MS
+    let last: ExecutionReceipt | undefined
     let revision = 0
     const reads = new AbortController(), abortReads = () => reads.abort()
+  stopSignal.addEventListener('abort', cancel, { once: true })
     signal.addEventListener('abort', abortReads, { once: true })
-    const deadlineTimer = setTimeout(abortReads, 10000)
+    const deadlineTimer = setTimeout(abortReads, RECEIPT_RECOVERY_MS)
     try {
       while (!signal.aborted && !reads.signal.aborted && Date.now() < deadline) {
         try {
-          const record = await request({ action: 'execution-get', ...(executionId ? { executionId } : { requestId, id: connection.id, generation: connection.generation, schema: connection.database }) }, reads.signal) as NonNullable<typeof last>
+          const record = await request({ action: 'execution-get', ...(executionId ? { executionId } : { requestId, id: connection.id, generation: connection.generation, schema }) }, reads.signal) as NonNullable<typeof last>
           if (record.operation !== 'knowledge_sql_execute' || record.callId !== requestId || record.connectionId !== connection.id
-            || record.generation !== connection.generation || record.schema !== connection.database) throw failure('执行回执身份不匹配。')
+            || record.generation !== connection.generation || record.schema !== schema) throw failure('执行回执身份不匹配。')
           if (typeof record.executionId !== 'string') throw failure('执行回执缺少身份。')
           executionId = record.executionId; last = record
           if (stopSignal.aborted) cancel()
           if (record.receiptPending === false && ['succeeded', 'failed', 'cancelled', 'unknown'].includes(record.status)) {
-            if (record.status === 'succeeded' && record.result && !record.result.truncated) return { type: 'result', executionId, result: { ...record.result, executionId, executionStatus: 'succeeded' } }
-            return { type: 'error', executionId, status: record.status === 'succeeded' ? 'unknown' : record.status,
+            if (record.status === 'succeeded') return { type: 'result', executionId, result: { ...(record.result || { columns: [], rows: [], elapsedMs: 0, truncated: true, resultMissing: true, message: '执行成功，预览已释放。' }), executionId, executionStatus: 'succeeded' } }
+            return { type: 'error', executionId, status: record.status,
               effect: record.status === 'cancelled' || record.status === 'failed' && !record.events?.some((event: { kind?: string }) => event.kind === 'dispatched') ? 'none' : 'unknown', phase: 'receipt',
               error: `${record.message || '已恢复所属执行回执。'}${record.result?.truncated ? ' 恢复回执已截断，缺失步骤不能推断。' : ''}`,
               steps: record.result?.steps, batch: record.result?.batch }
@@ -81,19 +89,27 @@ export async function executeKnowledgeRequest(endpoint: string, request: Request
       }
       return { type: 'error', executionId, status: 'unknown', effect: 'unknown', phase: 'receipt',
         error: `回执未能完整恢复，执行结果未知，请核验，勿重复提交。${cancelError}`, steps: last?.result?.steps, batch: last?.result?.batch }
-    } finally { clearTimeout(deadlineTimer); signal.removeEventListener('abort', abortReads) }
+    } finally { clearTimeout(deadlineTimer); signal.removeEventListener('abort', abortReads); stopSignal.removeEventListener('abort', cancel) }
   }
   try {
     let terminal: Frame | undefined
+    const stream = new AbortController(), abortStream = () => { cancel(); stream.abort() }
+    signal.addEventListener('abort', abortStream, { once: true })
+    stopSignal.addEventListener('abort', abortStream, { once: true })
     try {
-      const response = await fetch(endpoint, { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const response = await fetch(endpoint, { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: stream.signal,
+        headers: { 'Content-Type': 'application/json', [SQL_PAYLOAD_HEADER]: '1' }, body: json })
       if (!response.ok || !response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) throw failure('未收到有效的执行受理响应。')
       const reader = response.body.getReader(), decoder = new TextDecoder()
       let buffer = ''
       try {
         while (true) {
-          const chunk = await reader.read()
+          const chunk = await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+            if (stream.signal.aborted) { reject(new DOMException('已停止。', 'AbortError')); return }
+            const onStop = () => reject(new DOMException('已停止。', 'AbortError'))
+            stream.signal.addEventListener('abort', onStop, { once: true })
+            void reader.read().then(value => { stream.signal.removeEventListener('abort', onStop); resolve(value) }, error => { stream.signal.removeEventListener('abort', onStop); reject(error) })
+          })
           buffer += decoder.decode(chunk.value, { stream: !chunk.done })
           let newline: number
           while ((newline = buffer.indexOf('\n')) >= 0) {
@@ -118,7 +134,7 @@ export async function executeKnowledgeRequest(endpoint: string, request: Request
     } catch (error) {
       if (signal.aborted) throw error
       terminal = await recover()
-    }
+    } finally { stopSignal.removeEventListener('abort', abortStream); signal.removeEventListener('abort', abortStream) }
     return decode(terminal!)
   } finally { stopSignal.removeEventListener('abort', cancel) }
 }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { inspectSyntax } from '../experiments/parse.mjs'
 const require = createRequire(import.meta.url)

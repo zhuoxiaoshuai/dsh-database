@@ -1,5 +1,5 @@
 import React from 'react'
-import { Cylinder } from 'lucide-react'
+import { SolidDatabase } from '../tree/solid-icons.tsx'
 import { TreeBranch } from '../tree/tree-branch.tsx'
 
 /** Source-owned catalog root, shown like a database: select it, do not nest its contents here. */
@@ -17,8 +17,8 @@ export function CatalogRootNode({ label, selected, onSelect }: {
     onToggle={() => onSelect()}
     onSelect={onSelect}
     row={<>
-      <Cylinder size={14} className={`db-tree-icon db-tree-icon-schema ${selected ? 'is-current' : ''}`} />
-      <span className="db-tree-label">{label}</span>
+      <span className="db-tree-mark"><SolidDatabase size={14} className={`db-tree-icon db-tree-icon-schema ${selected ? 'is-current' : ''}`} /></span>
+      <span className="db-tree-label" data-title={label}>{label}</span>
     </>}
   />
 }

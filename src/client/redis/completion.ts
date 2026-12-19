@@ -3,6 +3,43 @@ import { REDIS_HELP, REDIS_OPTION_HELP, REDIS_SUBCOMMAND_HELP } from './help.ts'
 import { displayBytes, isBytesString } from '../../shared/redis-bytes.ts'
 
 type CommandSpec = { usage: string; subcommands?: readonly string[]; optionsFrom?: number; options?: readonly string[] }
+export type RedisCommandArgument = { name?: string; type?: string; token?: string; display?: string; optional?: boolean; multiple?: boolean; arguments?: RedisCommandArgument[] }
+export type RedisCommandDoc = { name: string; summary?: string; since?: string; group?: string; complexity?: string; flags?: string[]; arity?: number; firstKey?: number; lastKey?: number; step?: number; arguments?: RedisCommandArgument[]; subcommands?: Record<string, RedisCommandDoc> }
+export type RedisCommandMetadata = { source: 'docs' | 'info'; commands: Record<string, RedisCommandDoc> }
+
+function docOf(metadata: RedisCommandMetadata | undefined, command: string): RedisCommandDoc | undefined {
+  return command ? metadata?.commands?.[command.toLowerCase()] : undefined
+}
+function argumentLabel(argument: RedisCommandArgument): string {
+  return argument.display || argument.token || argument.name || ''
+}
+function docUsage(name: string, doc: RedisCommandDoc): string {
+  const args = (doc.arguments || []).map(argument => {
+    const label = argumentLabel(argument)
+    if (!label) return ''
+    return argument.optional ? `[${label}]` : label
+  }).filter(Boolean)
+  return [name, ...args].join(' ')
+}
+function docParameters(doc: RedisCommandDoc): string {
+  const args = (doc.arguments || []).map(argument => {
+    const label = argumentLabel(argument)
+    return label ? `${label}${argument.optional ? '（可选）' : ''}` : ''
+  }).filter(Boolean)
+  return args.length ? args.join('、') : '请参照当前命令的参数位置。'
+}
+function dynamicSpec(name: string, doc: RedisCommandDoc): CommandSpec {
+  const usage = docUsage(name, doc)
+  const subcommands = Object.keys(doc.subcommands || {}).map(command => command.toUpperCase())
+  return { usage, ...(subcommands.length ? { subcommands } : {}) }
+}
+function dynamicKeyArgument(doc: RedisCommandDoc | undefined, index: number): boolean {
+  const argument = doc?.arguments?.[index]
+  if (!argument) return false
+  return argument.type?.toLowerCase() === 'key'
+    || argument.name?.toLowerCase() === 'key'
+    || argument.token?.toLowerCase() === 'key'
+}
 
 /** UI hints only. This is neither a Redis command allowlist nor an authorization rule. */
 export const COMMANDS: Record<string, CommandSpec> = {
@@ -27,6 +64,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
   HSET: { usage: 'HSET key field value [field value ...]' },
   INCR: { usage: 'INCR key' },
   INFO: { usage: 'INFO [section]', optionsFrom: 1, options: ['SERVER', 'CLIENTS', 'MEMORY', 'PERSISTENCE', 'STATS', 'REPLICATION', 'CPU', 'KEYSPACE'] },
+  KEYS: { usage: 'KEYS pattern' },
   LPOP: { usage: 'LPOP key [count]' },
   LPUSH: { usage: 'LPUSH key element [element ...]' },
   LRANGE: { usage: 'LRANGE key start stop' },
@@ -83,6 +121,9 @@ function tokensOf(text: string): Token[] | null {
     const char = text[i]
     if (start < 0 && !/\s/.test(char)) start = i
     if (escaped) { value += char; escaped = false; continue }
+    if (char === '\\' && /^\\[xX][0-9a-fA-F]{2}$/.test(text.slice(i, i + 4))) {
+      value += String.fromCharCode(Number.parseInt(text.slice(i + 2, i + 4), 16)); i += 3; continue
+    }
     if (char === '\\') { escaped = true; quoted = true; continue }
     if (quote) { if (char === quote) quote = ''; else value += char; continue }
     if (char === '"' || char === "'") { quote = char; quoted = true; continue }
@@ -95,8 +136,12 @@ function tokensOf(text: string): Token[] | null {
 
 function decodeRaw(raw: string): string {
   let value = '', quote = '', escaped = false
-  for (const char of raw) {
+  for (let i = 0; i < raw.length; i++) {
+    const char = raw[i]
     if (escaped) { value += char === 'n' ? '\n' : char === 'r' ? '\r' : char === 't' ? '\t' : char; escaped = false; continue }
+    if (char === '\\' && /^\\[xX][0-9a-fA-F]{2}$/.test(raw.slice(i, i + 4))) {
+      value += String.fromCharCode(Number.parseInt(raw.slice(i + 2, i + 4), 16)); i += 3; continue
+    }
     if (char === '\\') { escaped = true; continue }
     if (quote) { if (char === quote) quote = ''; else value += char; continue }
     if (char === '"' || char === "'") { quote = char; continue }
@@ -115,14 +160,26 @@ function slotAt(tokens: Token[], pos: number, text: string): { index: number; fr
 }
 
 const VALUE_OPTIONS = new Set(['MATCH', 'COUNT', 'TYPE', 'EX', 'PX', 'EXAT', 'PXAT', 'LIMIT'])
+/** Free-form glob arguments get examples instead of pretending to be a fixed option or a Key name. */
+const PATTERN_OPTIONS: Record<string, Completion[]> = {
+  KEYS: [
+    { label: '*', apply: '*', type: 'pattern', detail: '匹配当前 DB 所有 Key', info: 'KEYS * 会遍历整个 DB；Key 很多时可能阻塞 Redis，批量浏览优先使用 SCAN。' },
+    { label: 'user:*', apply: 'user:*', type: 'pattern', detail: '按 user: 前缀匹配', info: '例如匹配 user:1、user:2；这是 glob 模式，不是 Key 名。' },
+    { label: 'session:*', apply: 'session:*', type: 'pattern', detail: '按 session: 前缀匹配', info: '例如匹配 session:1；这是 glob 模式，不是 Key 名。' },
+  ],
+}
 
-export function redisKeySlot(text: string, pos: number): { prefix: string; from: number; to: number } | null {
+export function redisKeySlot(text: string, pos: number, metadata?: RedisCommandMetadata): { prefix: string; from: number; to: number } | null {
   const tokens = tokensOf(text)
   if (!tokens || pos < 0 || pos > text.length) return null
   const slot = slotAt(tokens, pos, text)
   const command = tokens[0]?.value.toUpperCase() || ''
   const rule = KEY_SLOTS[command]
-  if (!rule || slot.index < 1) return null
+  if (!rule) {
+    if (slot.index < 1) return null
+    return dynamicKeyArgument(docOf(metadata, command), slot.index - 1) ? { prefix: slot.typed, from: slot.from, to: slot.to } : null
+  }
+  if (slot.index < 1) return null
   if (command === 'MEMORY' && tokens[1]?.value.toUpperCase() !== 'USAGE') return null
   const isKey = rule === 'first' ? slot.index === 1 : rule === 'all' ? true : rule === 'pairs' ? slot.index % 2 === 1 : rule.includes(slot.index)
   return isKey ? { prefix: slot.typed, from: slot.from, to: slot.to } : null
@@ -144,11 +201,11 @@ function keyOptions(keys: readonly string[], prefix: string, cached: boolean): C
   })
 }
 
-export function redisCompletionAt(text: string, pos: number, explicit = false, keys: readonly string[] = []): CompletionResult | null {
+export function redisCompletionAt(text: string, pos: number, explicit = false, keys: readonly string[] = [], metadata?: RedisCommandMetadata): CompletionResult | null {
   const tokens = tokensOf(text)
   if (!tokens || pos < 0 || pos > text.length) return null
   const slot = slotAt(tokens, pos, text)
-  const keySlot = redisKeySlot(text, pos)
+  const keySlot = redisKeySlot(text, pos, metadata)
   if (keySlot) {
     if (!keySlot.prefix && !explicit) return null
     const options = keyOptions(keys, keySlot.prefix, true)
@@ -156,34 +213,66 @@ export function redisCompletionAt(text: string, pos: number, explicit = false, k
   }
   if (slot.quoted || (!slot.typed && !explicit)) return null
   const command = tokens[0]?.value.toUpperCase() || ''
-  const spec = COMMANDS[command]
+  if (command && slot.index === 1 && PATTERN_OPTIONS[command]) {
+    const patterns = PATTERN_OPTIONS[command].filter(item => !slot.typed || item.label.startsWith(slot.typed))
+    return patterns.length ? { from: slot.from, to: slot.to, options: patterns, filter: false } : null
+  }
+  const doc = docOf(metadata, command)
+  const staticSpec = COMMANDS[command]
+  const spec = staticSpec || (doc ? dynamicSpec(command, doc) : undefined)
+  const subcommands = [...new Set([
+    ...(staticSpec?.subcommands || []),
+    ...Object.keys(doc?.subcommands || {}).map(name => name.toUpperCase()),
+  ])]
   let candidates: readonly string[] = [], type = 'argument'
-  if (slot.index === 0) { candidates = Object.keys(COMMANDS); type = 'command' }
-  else if (slot.index === 1 && spec?.subcommands) candidates = spec.subcommands
-  else if (spec?.optionsFrom !== undefined && slot.index >= spec.optionsFrom && !VALUE_OPTIONS.has(tokens[slot.index - 1]?.value.toUpperCase() || '')) candidates = spec.options || []
+  if (slot.index === 0) {
+    candidates = [...new Set([...Object.keys(COMMANDS), ...Object.keys(metadata?.commands || {}).map(name => name.toUpperCase())])]
+    type = 'command'
+  } else if (slot.index === 1 && subcommands.length) candidates = subcommands
+  else if (staticSpec?.optionsFrom !== undefined && slot.index >= staticSpec.optionsFrom && !VALUE_OPTIONS.has(tokens[slot.index - 1]?.value.toUpperCase() || '')) candidates = staticSpec.options || []
   const typed = slot.typed.toUpperCase()
   const options: Completion[] = candidates.filter(value => value.startsWith(typed)).map(value => {
     const help = REDIS_HELP[value]
-    const description = type === 'command' ? help?.summary : slot.index === 1 && spec?.subcommands ? REDIS_SUBCOMMAND_HELP[command]?.[value] : REDIS_OPTION_HELP[command]?.[value]
+    const valueDoc = docOf(metadata, value)
+    const valueSpec = COMMANDS[value] || (valueDoc ? dynamicSpec(value, valueDoc) : undefined)
+    const summary = help?.summary || valueDoc?.summary
+    const usage = valueSpec?.usage
+    const parameters = help?.parameters || (valueDoc ? docParameters(valueDoc) : undefined)
+    const description = type === 'command' ? summary
+      : slot.index === 1 && subcommands.length ? (REDIS_SUBCOMMAND_HELP[command]?.[value] || doc?.subcommands?.[value]?.summary)
+        : REDIS_OPTION_HELP[command]?.[value]
     return {
       label: value, apply: value, type, detail: description || 'Redis 参数',
-      info: type === 'command' && help
-        ? `用途：${help.summary}\n用法：${COMMANDS[value].usage}\n参数：${help.parameters}\n返回：${help.result}\n示例：${help.example}`
-        : `用途：${description || 'Redis 参数。'}\n用法：${spec?.usage || command}\n参数：${REDIS_HELP[command]?.parameters || '请参照当前命令的参数位置。'}\n返回：${REDIS_HELP[command]?.result || '由命令决定。'}\n所属命令示例：${REDIS_HELP[command]?.example || command}`,
+      info: type === 'command'
+        ? `用途：${summary || 'Redis 命令。'}\n用法：${usage || value}\n参数：${parameters || '请参照当前命令的参数位置。'}\n返回：${help?.result || '由命令决定。'}\n示例：${help?.example || value}`
+        : `用途：${description || 'Redis 参数。'}\n用法：${spec?.usage || command}\n参数：${REDIS_HELP[command]?.parameters || (doc ? docParameters(doc) : '请参照当前命令的参数位置。')}\n返回：${REDIS_HELP[command]?.result || '由命令决定。'}\n所属命令示例：${REDIS_HELP[command]?.example || command}`,
     }
   })
   return options.length ? { from: slot.from, to: slot.to, options, filter: false } : null
 }
 
-export function redisParameterHint(text: string): string | undefined {
+/** Commands whose session state cannot survive the per-command connection model. */
+const SESSION_COMMANDS = new Set([
+  'MULTI', 'EXEC', 'DISCARD', 'WATCH', 'UNWATCH',
+  'SUBSCRIBE', 'PSUBSCRIBE', 'SSUBSCRIBE', 'UNSUBSCRIBE', 'PUNSUBSCRIBE', 'SUNSUBSCRIBE', 'MONITOR',
+])
+
+export function redisParameterHint(text: string, metadata?: RedisCommandMetadata): string | undefined {
   const tokens = tokensOf(text)
   if (!tokens?.length) return undefined
-  const help = REDIS_HELP[tokens[0].value.toUpperCase()]
-  return help ? `${help.summary} 参数：${help.parameters}` : undefined
+  const name = tokens[0].value.toUpperCase()
+  if (SESSION_COMMANDS.has(name)) return '命令台每条命令使用独立连接；事务、WATCH 和订阅类命令的会话状态不会跨命令保留。'
+  const help = REDIS_HELP[name]
+  const doc = docOf(metadata, name)
+  if (!help && !doc) return tokens.length > 1 || /\s$/.test(text) ? '未收录该命令的中文提示；仍可直接执行，参数以 Redis 官方文档为准。' : undefined
+  const usage = COMMANDS[name]?.usage || (doc ? docUsage(name, doc) : undefined)
+  const summary = help?.summary || doc?.summary || 'Redis 命令。'
+  const parameters = help?.parameters || (doc ? docParameters(doc) : '请参照当前命令的参数位置。')
+  return `${usage ? `用法：${usage} · ` : ''}${summary} 参数：${parameters}`
 }
 
-export function createRedisCompletionSource(getKeys: () => readonly string[] = () => []) {
-  return (context: CompletionContext): CompletionResult | null => redisCompletionAt(context.state.doc.toString(), context.pos, context.explicit, getKeys())
+export function createRedisCompletionSource(getKeys: () => readonly string[] = () => [], getMetadata: () => RedisCommandMetadata | undefined = () => undefined) {
+  return (context: CompletionContext): CompletionResult | null => redisCompletionAt(context.state.doc.toString(), context.pos, context.explicit, getKeys(), getMetadata())
 }
 
 export function redisRemoteKeyCompletion(text: string, pos: number, keys: readonly string[]): CompletionResult | null {

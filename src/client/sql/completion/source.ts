@@ -1,26 +1,32 @@
-import { completionStatus, currentCompletions, startCompletion, type CompletionContext } from '@codemirror/autocomplete'
+import { completionStatus, currentCompletions, startCompletion, type Completion, type CompletionContext, type CompletionSource } from '@codemirror/autocomplete'
 import { skipRegion } from '../../../shared/sql-lex.ts'
 import type { EditorView } from '@codemirror/view'
 import type { Connection, Dialect } from '../../../shared/workbench.ts'
 import type { SchemaCache } from '../../schema/schema-cache.ts'
-import { analyzeContext, buildCompletion, isInsideCommentOrLiteral, locateStatement, resolveScope, shouldOfferCompletions, suggestionMatches, suggestionScore, type QueryScope, type Suggestion } from './engine.ts'
+import { analyzeContext, buildCompletion, isInsideCommentOrLiteral, locateCompletionStatement, matchSuggestion, resolveCompletionScopes, resolveScope, shouldOfferCompletions, type QueryScope, type Suggestion } from './engine.ts'
 
 export { opensTableSlot } from './engine.ts'
 
 const IDENT_PREFIX = /[`"\p{L}\p{N}_$#]*$/u
 
-/** One range for filtering and replacing, including the part to the right of the caret. */
+/** 只覆盖光标左侧当前标识符；接受候选时不改动光标右侧内容。 */
 export function completionIdentifierRange(text: string, pos: number, dialect: Dialect) {
-  for (let index = 0; index < text.length;) {
+  for (let index = 0; index < pos;) {
     const region = skipRegion(text, index, dialect)
     if (region.kind === 'quotedIdent' && pos > index && pos <= region.index) {
-      return { from: index, to: region.index, typed: text.slice(index + 1, region.closed && pos === region.index ? pos - 1 : pos).replaceAll(text[index] + text[index], text[index]), quote: text[index] }
+      const open = text[index], close = open === '[' ? ']' : open
+      const afterClose = region.closed && pos === region.index
+      const end = afterClose ? pos - 1 : pos
+      const typed = text.slice(index + 1, end).replaceAll(close + close, close)
+      if (region.closed && pos < region.index) {
+        return { from: index + 1, to: pos, typed, quote: open, closeQuote: close, inside: true }
+      }
+      return { from: index, to: pos, typed, quote: open, closeQuote: close, inside: false }
     }
     index = region.kind ? Math.max(index + 1, region.index) : index + 1
   }
   const prefix = text.slice(0, pos).match(IDENT_PREFIX)?.[0] || ''
-  const suffix = text.slice(pos).match(/^[\p{L}\p{N}_$#]*/u)?.[0] || ''
-  return { from: pos - prefix.length, to: pos + suffix.length, typed: prefix, quote: '' }
+  return { from: pos - prefix.length, to: pos, typed: prefix, quote: '', closeQuote: '', inside: false }
 }
 
 export type CompletionLive = {
@@ -33,7 +39,7 @@ export type CompletionLive = {
 const EXPLICIT_WAIT_MS = 500
 const EXPLICIT_WAIT_TABLES = 4
 
-type CompletionOption = { label: string; apply: string; type?: string; detail?: string; boost: number }
+type CompletionOption = { label: string; apply: string; type?: string; detail?: string; info?: string; boost: number; match: number[] }
 
 const COMPLETION_ICON: Record<string, string> = { table: 'namespace', column: 'property', keyword: 'keyword' }
 
@@ -57,22 +63,36 @@ function ensureMetadata(live: CompletionLive, scope: QueryScope): void {
   for (const [schemaName, names] of grouped) live.cache.prefetchColumns(live.connection, schemaName, names)
 }
 
-export function ensureCompletionMetadata(live: CompletionLive, sql: string): void {
-  ensureMetadata(live, resolveScope(sql, live.dialect))
-}
 
 function statementAt(sql: string, pos: number, dialect: Dialect) {
-  const statement = locateStatement(sql, pos, dialect)
+  const statement = locateCompletionStatement(sql, pos, dialect)
   return { statement, offset: pos - statement.start }
 }
 
 function rankSuggestions(typed: string, suggestions: Suggestion[]): CompletionOption[] {
-  return suggestions
-    .filter(item => suggestionMatches(typed, item))
-    .sort((a, b) => suggestionScore(typed, b) - suggestionScore(typed, a) || b.boost - a.boost || a.label.localeCompare(b.label))
-    .map(item => ({
-      label: item.label, apply: item.insert, type: COMPLETION_ICON[item.kind] || item.kind, detail: item.detail, boost: item.boost,
-    }))
+  const ranked: { item: Suggestion; score: number; match: number[] }[] = []
+  for (const item of suggestions) {
+    const matched = matchSuggestion(typed, item)
+    if (matched.score > 0) ranked.push({ item, score: matched.score, match: matched.ranges })
+  }
+  ranked.sort((a, b) => b.score - a.score || b.item.boost - a.item.boost || a.item.label.localeCompare(b.item.label))
+  return ranked.map(({ item, match }) => {
+    // 列表项在窄面板里会被省略号截断，键盘上下选中时只看得到半截。
+    // 只有可能截断（名称/说明偏长）或注释与说明不同时，才补一份完整说明（Completion.info），
+    // 否则每个候选都挂一块说明面板，反而把列表挤得更窄。
+    const truncated = item.label.length > 24 || (item.detail?.length ?? 0) > 24
+    const lines = truncated || (item.comment && item.comment !== item.detail)
+      ? [
+        ...(truncated ? [`名称：${item.label}`] : []),
+        ...(item.detail ? [`详情：${item.detail}`] : []),
+        ...(item.comment && item.comment !== item.detail ? [`注释：${item.comment}`] : []),
+      ]
+      : []
+    return {
+      label: item.label, apply: item.insert, type: COMPLETION_ICON[item.kind] || item.kind, detail: item.detail, boost: item.boost, match,
+      ...(lines.length ? { info: lines.join('\n') } : {}),
+    }
+  })
 }
 
 function computeFromScope(live: CompletionLive, statementSql: string, offset: number, typed: string, explicit: boolean, scope: QueryScope): { options: CompletionOption[]; pending: string[] } | null {
@@ -91,27 +111,35 @@ function computeFromScope(live: CompletionLive, statementSql: string, offset: nu
       if (!live.connection || !live.cache) return undefined
       const schemaName = database || live.schema
       if (!schemaName) return undefined
-      const detail = live.cache.detailSnapshot(live.connection, schemaName, name)
+      const detail = live.cache.columnsSnapshot(live.connection, schemaName, name)
       return detail?.columns?.map(column => ({ name: String(column.name || ''), type: String(column.type || ''), comment: String(column.comment || '') }))
     },
   })
   return { options: rankSuggestions(typed, suggestions), pending }
 }
 
-export function computeCompletion(live: CompletionLive, sql: string, pos: number, typed: string, explicit: boolean): { options: CompletionOption[]; pending: string[] } | null {
-  const statement = locateStatement(sql, pos, live.dialect)
-  const offset = pos - statement.start
-  return computeFromScope(live, statement.sql, offset, typed, explicit, resolveScope(statement.sql, live.dialect, offset))
+function prepareCompletion(live: CompletionLive, sql: string, pos: number) {
+  const { statement, offset } = statementAt(sql, pos, live.dialect)
+  return {
+    statement,
+    offset,
+    word: completionIdentifierRange(statement.sql, offset, live.dialect),
+    scopes: resolveCompletionScopes(statement.sql, live.dialect, offset),
+  }
 }
 
-export function completionOptionsFromCache(live: CompletionLive, sql: string, pos: number, typed: string, explicit: boolean) {
-  const computed = computeCompletion(live, sql, pos, typed, explicit)
-  return computed && computed.options.length ? computed.options : null
+function computePrepared(live: CompletionLive, prepared: ReturnType<typeof prepareCompletion>, typed: string, explicit: boolean) {
+  return computeFromScope(live, prepared.statement.sql, prepared.offset, typed, explicit, prepared.scopes.at)
 }
+
+export function computeCompletion(live: CompletionLive, sql: string, pos: number, typed: string, explicit: boolean): { options: CompletionOption[]; pending: string[] } | null {
+  return computePrepared(live, prepareCompletion(live, sql, pos), typed, explicit)
+}
+
 
 function listedOptions(live: CompletionLive, sql: string, pos: number): CompletionOption[] {
-  const typed = completionIdentifierRange(sql, pos, live.dialect).typed
-  const computed = computeCompletion(live, sql, pos, typed, false)
+  const prepared = prepareCompletion(live, sql, pos)
+  const computed = computePrepared(live, prepared, prepared.word.typed, false)
   if (!computed) return []
   return computed.options
 }
@@ -124,9 +152,9 @@ export function completionOptionFingerprint(live: CompletionLive, sql: string, p
   return optionFingerprint(listedOptions(live, sql, pos))
 }
 
-export type CompletionRefreshSeen = { tables: number; intoColumns: string; fingerprint?: string }
+export type CompletionRefreshSeen = { tables: number; intoColumns: string; fingerprint?: string; pending?: boolean }
 
-/** 列表已开时指纹不变不重启；未开时只在表清单 0→N 或 INSERT 列第一次就绪时打开。 */
+/** 列表已开时指纹不变不重启；未开时只在表清单 0→N、INSERT 列首次就绪，或上次缺元数据的表达式候选指纹变化时打开。 */
 export function completionRefreshAction(input: {
   focused: boolean
   live: CompletionLive
@@ -135,13 +163,14 @@ export function completionRefreshAction(input: {
   status: 'active' | 'pending' | null
   openFingerprint: string
   seen: CompletionRefreshSeen
-}): { action: 'start' | 'skip'; seen: CompletionRefreshSeen } {
+}): { action: 'start' | 'skip'; seen: CompletionRefreshSeen; fingerprint?: string } {
   const { focused, live, sql, pos, status, openFingerprint, seen } = input
   if (!focused || !live.connection || !live.cache) return { action: 'skip', seen }
   if (isInsideCommentOrLiteral(sql, pos, live.dialect)) return { action: 'skip', seen }
+  if (status === 'pending' && !openFingerprint) return { action: 'skip', seen }
   if (status === 'active' || status === 'pending') {
     const next = completionOptionFingerprint(live, sql, pos)
-    return { action: next === openFingerprint ? 'skip' : 'start', seen }
+    return { action: next === openFingerprint ? 'skip' : 'start', seen, fingerprint: next }
   }
   const { statement, offset } = statementAt(sql, pos, live.dialect)
   const analyzed = analyzeContext(statement.sql, offset, live.dialect)
@@ -155,7 +184,7 @@ export function completionRefreshAction(input: {
   if (analyzed.type === 'column' && analyzed.lastKeyword === 'INTO') {
     const scope = resolveScope(statement.sql, live.dialect, offset)
     const ready = scope.tables
-      .filter(ref => live.cache?.detailSnapshot(live.connection!, ref.database || live.schema, ref.table)?.columns?.length)
+      .filter(ref => live.cache?.columnsSnapshot(live.connection!, ref.database || live.schema, ref.table)?.columns?.length)
       .map(ref => ref.table.toLowerCase())
       .sort()
       .join('\0')
@@ -163,11 +192,12 @@ export function completionRefreshAction(input: {
     next.intoColumns = ready
     return { action: !prev && ready ? 'start' : 'skip', seen: next }
   }
+  if (!seen.pending) return { action: 'skip', seen }
   const fingerprint = completionOptionFingerprint(live, sql, pos)
-  return { action: seen.fingerprint !== undefined && fingerprint && seen.fingerprint !== fingerprint ? 'start' : 'skip', seen: { ...seen, fingerprint } }
+  return { action: seen.fingerprint !== undefined && fingerprint && seen.fingerprint !== fingerprint ? 'start' : 'skip', seen: { ...seen, fingerprint }, fingerprint }
 }
 
-export function createEditorCompletionRefresh() {
+export function createEditorCompletionRefresh(start: (view: EditorView) => boolean = startCompletion) {
   let seen: CompletionRefreshSeen = { tables: -1, intoColumns: '' }
   let shown = '', dismissed = '', position = ''
   const refresh = (view: EditorView, live: CompletionLive) => {
@@ -192,14 +222,18 @@ export function createEditorCompletionRefresh() {
     seen = result.seen
     if (listed.length) shown = listedFingerprint
     if (result.action === 'start') {
-      shown = completionOptionFingerprint(live, sql, pos)
-      startCompletion(view)
+      shown = result.fingerprint ?? completionOptionFingerprint(live, sql, pos)
+      start(view)
     }
   }
   refresh.observe = (view: EditorView, live: CompletionLive) => {
     const sql = view.state.doc.toString(), pos = view.state.selection.main.head
     position = `${sql}\0${pos}`; dismissed = ''; shown = ''
-    seen = { tables: live.connection && live.cache ? live.cache.tablesSnapshot(live.connection, live.schema)?.length || 0 : -1, intoColumns: '', fingerprint: completionOptionFingerprint(live, sql, pos) }
+    seen = { tables: live.connection && live.cache ? live.cache.tablesSnapshot(live.connection, live.schema)?.length || 0 : -1, intoColumns: '' }
+  }
+  refresh.record = (sql: string, pos: number, signature: string, pending: boolean) => {
+    if (`${sql}\0${pos}` !== position) return
+    seen = { ...seen, fingerprint: signature, pending }
   }
   refresh.dismiss = (view: EditorView) => { dismissed = `${view.state.doc.toString()}\0${view.state.selection.main.head}` }
   return refresh
@@ -208,7 +242,7 @@ export function createEditorCompletionRefresh() {
 async function waitForColumns(live: CompletionLive, tables: string[]): Promise<void> {
   const cache = live.cache, connection = live.connection
   if (!cache || !connection || !live.schema) return
-  const loads = tables.slice(0, EXPLICIT_WAIT_TABLES).map(name => cache.loadTable(connection, live.schema, name, { batched: true }).then(() => {}).catch(() => {}))
+  const loads = tables.slice(0, EXPLICIT_WAIT_TABLES).map(name => cache.loadColumns(connection, live.schema, name, { batched: true }).then(() => {}).catch(() => {}))
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, EXPLICIT_WAIT_MS) })
   try {
@@ -218,33 +252,54 @@ async function waitForColumns(live: CompletionLive, tables: string[]): Promise<v
   }
 }
 
-export function createSqlCompletionSource(getLive: () => CompletionLive) {
-  return (context: CompletionContext) => {
-    const live = getLive(), text = context.state.doc.toString()
-    if (context.aborted || isInsideCommentOrLiteral(text, context.pos, live.dialect)) return null
-    const { statement, offset } = statementAt(text, context.pos, live.dialect)
-    ensureMetadata(live, resolveScope(statement.sql, live.dialect))
-    const scope = resolveScope(statement.sql, live.dialect, offset)
-    const word = completionIdentifierRange(text, context.pos, live.dialect)
-    const compute = () => {
-      if (context.aborted) return null
-      const computed = computeFromScope(live, statement.sql, offset, word.typed, context.explicit, scope)
-      if (!computed?.options.length) return null
-      const options = word.quote ? computed.options.map(item => ({ ...item, apply: item.type === 'keyword' ? item.apply : word.quote + item.apply.replaceAll(word.quote, word.quote + word.quote) + word.quote })) : computed.options
-      return { from: word.from, to: word.to, options, filter: false }
-    }
-    const computed = computeFromScope(live, statement.sql, offset, word.typed, context.explicit, scope)
-    // Warm metadata is synchronous, so an available list does not become pending again.
-    if (context.explicit && computed?.pending.length) return waitForColumns(live, computed.pending).then(compute)
-    return compute()
-  }
-}
+export type SqlCompletionSource = ((context: CompletionContext) => ReturnType<CompletionSource>) & { requery(view: EditorView): boolean }
 
-export function shouldRefreshEditorCompletions(live: CompletionLive, sql: string, pos: number, focused: boolean): boolean {
-  if (!focused || !live.connection || !live.cache) return false
-  if (isInsideCommentOrLiteral(sql, pos, live.dialect)) return false
-  const { statement, offset } = statementAt(sql, pos, live.dialect)
-  const analyzed = analyzeContext(statement.sql, offset, live.dialect)
-  const prefix = statement.sql.slice(0, offset).match(IDENT_PREFIX)?.[0] || ''
-  return shouldOfferCompletions(prefix, analyzed.type === 'table' || !!analyzed.qualifier || (analyzed.type === 'column' && analyzed.lastKeyword === 'INTO'), analyzed)
+export function createSqlCompletionSource(getLive: () => CompletionLive, session?: { record(sql: string, pos: number, signature: string, pending: boolean): void }): SqlCompletionSource {
+  let requeryState: EditorView['state'] | null = null
+  let previousOptions = new Map<string, Completion>()
+  const source = ((context: CompletionContext) => {
+    const live = getLive(), text = context.state.doc.toString()
+    const explicit = context.explicit && context.state !== requeryState
+    requeryState = null
+    if (context.aborted || isInsideCommentOrLiteral(text, context.pos, live.dialect)) return null
+    const prepared = prepareCompletion(live, text, context.pos)
+    ensureMetadata(live, prepared.scopes.all)
+    const word = prepared.word
+    const from = prepared.statement.start + word.from, to = prepared.statement.start + word.to
+    // 同一份候选只组装一次：等待列元数据后重算时才重新走 computeFromScope。
+    const finish = (computed: { options: CompletionOption[]; pending: string[] } | null) => {
+      if (context.aborted) return null
+      session?.record(text, context.pos, optionFingerprint(computed?.options || []), (computed?.pending.length || 0) > 0)
+      if (!computed?.options.length) return null
+      const matches = new Map<Completion, number[]>()
+      const nextOptions = new Map<string, Completion>()
+      const options = computed.options.map(item => {
+        const { match, ...option } = item
+        const apply = word.quote && item.type !== 'keyword'
+          ? word.inside
+            ? item.apply.replaceAll(word.closeQuote, word.closeQuote + word.closeQuote)
+            : word.quote + item.apply.replaceAll(word.closeQuote, word.closeQuote + word.closeQuote) + word.closeQuote
+          : item.apply
+        const candidate = apply === item.apply ? option : { ...option, apply }
+        const key = `${candidate.label}\0${candidate.apply}\0${candidate.type || ''}\0${candidate.detail || ''}\0${candidate.info || ''}\0${candidate.boost}`
+        const completion = previousOptions.get(key) ?? candidate
+        nextOptions.set(key, completion)
+        matches.set(completion, match)
+        return completion
+      })
+      previousOptions = nextOptions
+      return { from, to, options, filter: false, getMatch: (completion: Completion) => matches.get(completion) || [] }
+    }
+    const computed = computePrepared(live, prepared, word.typed, explicit)
+    // Warm metadata is synchronous, so an available list does not become pending again.
+    if (explicit && computed?.pending.length) return waitForColumns(live, computed.pending).then(() => finish(computePrepared(live, prepared, word.typed, explicit)))
+    return finish(computed)
+  }) as SqlCompletionSource
+  source.requery = (view: EditorView) => {
+    if (view.composing) return false
+    const started = startCompletion(view)
+    requeryState = started ? view.state : null
+    return started
+  }
+  return source
 }

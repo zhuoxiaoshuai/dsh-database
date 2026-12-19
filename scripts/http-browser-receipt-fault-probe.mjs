@@ -1,14 +1,14 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { connectionApi } from '../src/host/connection-api.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../src/password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 
 /** Only invoked by owned MySQL/Oracle fixtures. The database reply reaches Host, then HTTP is lost. */
 export async function checkBrowserReceiptFaults(input, schema, readValue) {
@@ -17,8 +17,8 @@ export async function checkBrowserReceiptFaults(input, schema, readValue) {
   const service = new ConnectionService(() => true, directory, undefined, memoryPasswordProtector, store)
   let browser, server, hostServer, requests = 0, committed = 0, mode = 'drop'
   try {
-    const connection = await service.open('http-probe', { ...input, environment: 'sit' }, false)
-    await service.catalog('http-probe', connection.id, connection.generation, { kind: 'schemas', search: schema })
+    const connection = await service.open({ ...input, environment: 'sit' }, false)
+    await service.catalog(connection.id, connection.generation, { kind: 'schemas', search: schema })
     await build({ stdin: { resolveDir: resolve('.'), loader: 'ts', contents: `
       import { connectionBridge } from './src/client/connection-bridge.ts'
       import { createSqlBatch, runSqlBatch } from './src/shared/sql-batch.ts'
@@ -69,7 +69,7 @@ export async function checkBrowserReceiptFaults(input, schema, readValue) {
       } catch (error) { response.writeHead(500); response.end(JSON.stringify({ error: error.message })) }
     })
     await new Promise(ok => server.listen(0, '127.0.0.1', ok))
-    browser = await chromium.launch({ channel: 'msedge', headless: true })
+    browser = await launchBrowser({ headless: true })
     const page = await browser.newPage()
     await page.goto(`http://127.0.0.1:${server.address().port}`)
     await page.waitForFunction(() => window.run)

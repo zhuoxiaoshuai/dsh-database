@@ -1,12 +1,17 @@
 import type { Result } from './workbench.ts'
+import type { ExecutionResultEnvelope } from './execution-result.ts'
 import type { DatabaseOperation } from './database-actions.ts'
 import type { ExecutionDocument } from './execution-document.ts'
 import type { DataSourceId } from './data-sources/types.ts'
-import { RESULT_PREVIEW_MAX_BYTES, RESULT_PREVIEW_MAX_COLUMNS, RESULT_PREVIEW_MAX_ROWS } from './limits.ts'
+import type { ExpectCheck, ExpectVerdict } from './expect.ts'
+import { AI_RESULT_MAX_BYTES, RESULT_PREVIEW_MAX_BYTES, RESULT_PREVIEW_MAX_COLUMNS, RESULT_PREVIEW_MAX_ROWS } from './limits.ts'
+import { CONNECTION_ERROR_CODES, errorCodeOf, inferConnectionErrorCode } from './connection-errors.ts'
+import { sqlReceiptSteps } from './sql-receipts.ts'
 
 /** Captured once before dispatch. Live replies must never reconstruct this from current state. */
 export interface DocumentExecutionIdentity {
-  conversationId: string
+  /** 只有 AI 执行记录保留会话归属；工作台人工执行不绑定会话。 */
+  conversationId?: string
   connectionId: string
   sourceId: DataSourceId
   generation: string
@@ -59,16 +64,30 @@ export function isHostQueryTimeout(message: string): boolean {
   return HOST_QUERY_TIMEOUT.test(message)
 }
 
-/** One stop outcome for SQL page and AI Query. Timeout is not cancel. */
-export function executionStop(input: { aborted: boolean; dispatched: boolean; message: string }): { status: 'cancelled' | 'unknown' | 'failed'; message: string } {
+/** One stop outcome for SQL page and AI Query. Timeout is not cancel. 优先读结构化 code，正则兜底历史消息。 */
+export function executionStop(input: { aborted: boolean; dispatched: boolean; message: string; code?: string }): { status: 'cancelled' | 'unknown' | 'failed'; message: string } {
   const message = input.message || '执行失败'
-  if (isHostQueryTimeout(message)) return { status: 'failed', message }
-  const aborted = input.aborted || /取消/.test(message)
+  if (input.code === CONNECTION_ERROR_CODES.timeout || isHostQueryTimeout(message)) return { status: 'failed', message }
+  const aborted = input.aborted || input.code === CONNECTION_ERROR_CODES.cancelled || /取消/.test(message)
   if (aborted) {
     return input.dispatched
       ? { status: 'unknown', message: '结果未知。' }
       : { status: 'cancelled', message: '已取消。' }
   }
+  return { status: 'failed', message }
+}
+
+export type ClassifiedFailure = { status: 'cancelled' | 'unknown' | 'failed'; message: string; event?: 'timeout' | 'disconnect' }
+
+/** Shared timeout/disconnect ladder for local tool failures. */
+export function classifyOperationFailure(error: unknown, lifecycle: { aborted: boolean; dispatched: boolean }): ClassifiedFailure {
+  const message = error instanceof Error ? error.message : '操作失败'
+  const code = errorCodeOf(error) ?? inferConnectionErrorCode(message)
+  const stop = executionStop({ ...lifecycle, message, code })
+  if (isHostQueryTimeout(message)) return { status: 'failed', message }
+  if (stop.status !== 'failed') return stop
+  if (code === CONNECTION_ERROR_CODES.timeout || /超时|timeout/i.test(message)) return { status: 'unknown', message, event: 'timeout' }
+  if (code === CONNECTION_ERROR_CODES.closed || code === CONNECTION_ERROR_CODES.offline || code === CONNECTION_ERROR_CODES.carrierDropped || code === CONNECTION_ERROR_CODES.stale || /连接已关闭|连接已变化/.test(message)) return { status: 'unknown', message, event: 'disconnect' }
   return { status: 'failed', message }
 }
 
@@ -90,11 +109,46 @@ export interface ExecutionEvent {
 export const EXECUTION_TYPES = ['query', 'verify', 'write', 'explain', 'catalog', 'tool'] as const
 export type ExecutionType = typeof EXECUTION_TYPES[number]
 
+/** 执行主体：AI 发起与人工发起是同一份执行记录的两种主体，读取端必须显式区分。 */
+export const EXECUTION_INITIATORS = ['ai', 'user'] as const
+export type ExecutionInitiator = typeof EXECUTION_INITIATORS[number]
+export const EXECUTION_INITIATOR_LABELS: Record<ExecutionInitiator, string> = { ai: 'AI', user: '用户' }
+
+/**
+ * 唯一的主体判定：以记录字段为准；历史记录缺字段时按操作语义回填。
+ * 人工共编执行固定走 workbench_shared_query，其余历史操作均为 AI 发起。
+ */
+export function executionInitiator(record: Pick<ExecutionRecord, 'initiator' | 'operation'>): ExecutionInitiator {
+  if (record.initiator === 'user' || record.initiator === 'ai') return record.initiator
+  return record.operation === 'workbench_shared_query' ? 'user' : 'ai'
+}
+
+const USER_VISIBLE_QUERY_TYPES: readonly string[] = ['query', 'write', 'explain']
+const INTERNAL_EXECUTION_TYPES: readonly string[] = ['verify', 'catalog', 'tool']
+
+/** Query, write and explain show a SQL result to the user. */
+export function isUserVisibleQueryType(type: string): boolean {
+  return USER_VISIBLE_QUERY_TYPES.includes(type)
+}
+
+/**
+ * Verify, catalog and tool are internal steps.
+ *
+ * The complement, not `!isUserVisibleQueryType`: legacy callers still treat a
+ * record whose persisted type is unknown as an active execution.
+ */
+export function isInternalExecutionType(type: string): boolean {
+  return INTERNAL_EXECUTION_TYPES.includes(type)
+}
+
 export interface ExecutionRecord {
   identity?: DocumentExecutionIdentity
   context?: Record<string, string>
   executionId: string
-  conversationId: string
+  /** 只有 AI 执行记录保留会话归属；工作台人工执行不绑定会话。 */
+  conversationId?: string
+  /** 同一次业务任务下的执行共用；旧记录没有这一项。 */
+  taskId?: string
   callId: string
   rootCallId: string
   connectionId?: string
@@ -117,7 +171,7 @@ export interface ExecutionRecord {
   events: ExecutionEvent[]
   draft?: Record<string, unknown>
   revision: number
-  initiator?: 'ai' | 'user'
+  initiator?: ExecutionInitiator
   resultPreview?: Result
   historyVisible?: boolean
   title?: string
@@ -127,6 +181,10 @@ export interface ExecutionRecord {
   queryRevision?: number
   executedSql?: string
   documentText?: string
+  /** 最小判据结论；没有判据为 unknown。旧记录没有这一项。 */
+  verdict?: ExpectVerdict
+  /** 每条判据的期望与实际；详细内容随执行记录落盘。 */
+  checks?: ExpectCheck[]
 }
 
 export const WORKBENCH_EVENT_TYPES = ['QUERY_CHANGED', 'CONTROL_CHANGED', 'EXECUTION_DOCUMENT_CHANGED', 'EXECUTION_STARTED', 'EXECUTION_FINISHED', 'EXECUTION_FAILED'] as const
@@ -179,28 +237,35 @@ export function isDisplayHistoryExecution(record: Pick<ExecutionRecord, 'type' |
   if (record.operation === 'knowledge_sql_execute') return false
   const type = record.type || inferExecutionType(record.operation)
   if (record.status === 'awaiting_confirmation') return true
-  return type === 'query' || type === 'write' || type === 'explain'
+  return isUserVisibleQueryType(type)
 }
 
-export function historyItemsForConnection(items: ExecutionRecord[], connectionId?: string, legacyVisible?: (record: ExecutionRecord) => boolean): ExecutionRecord[] {
+/** 执行历史的唯一查询条件：连接、执行主体、可见类型三者同源，列表、详情回退与天分组计数共用。 */
+export function historyItemsForConnection(items: ExecutionRecord[], connectionId?: string, legacyVisible?: (record: ExecutionRecord) => boolean, initiator?: ExecutionInitiator): ExecutionRecord[] {
   return items.filter(item => {
     if (connectionId && item.connectionId !== connectionId) return false
+    if (initiator && executionInitiator(item) !== initiator) return false
     return isDisplayHistoryExecution(item) || item.historyVisible === true || legacyVisible?.(item) === true
   })
 }
 
+/** 对外投影显式返回主体，调用方不再靠“缺字段即 AI”推断。 */
 export function publicExecution(record: ExecutionRecord, result?: Result): ExecutionRecord & { result?: Result; resultMissing?: boolean } {
   const { resultPreview: _preview, ...rest } = record
-  if (result) return { ...rest, result }
-  if (record.resultMeta && !record.resultPersisted) return { ...rest, resultMissing: true }
-  return rest
+  const subject = executionInitiator(record)
+  if (result) return { ...rest, initiator: subject, result }
+  if (record.resultMeta && !record.resultPersisted) return { ...rest, initiator: subject, resultMissing: true }
+  return { ...rest, initiator: subject }
 }
 
 export function clipSql(sql: unknown): string | undefined {
   if (typeof sql !== 'string' || !sql) return undefined
-  const bytes = new TextEncoder().encode(sql).length
-  if (bytes <= 16 * 1024) return sql
-  return sql.slice(0, 16 * 1024)
+  const encoded = new TextEncoder().encode(sql)
+  if (encoded.length <= 16 * 1024) return sql
+  // 按字节截断并回退到 UTF-8 字符边界，避免按字符 slice 导致中文 SQL 超预算或截出半个字符。
+  let cut = 16 * 1024
+  while (cut > 0 && (encoded[cut] & 0xC0) === 0x80) cut--
+  return new TextDecoder().decode(encoded.subarray(0, cut))
 }
 
 function clipOneResultPreview(result: Result): Result {
@@ -215,15 +280,89 @@ function clipOneResultPreview(result: Result): Result {
   }
   return {
     columns: (result.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+    ...(result.sqlSource ? { sqlSource: {
+      ...result.sqlSource,
+      columns: (result.sqlSource.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+      singleTable: (result.columns || []).length <= RESULT_PREVIEW_MAX_COLUMNS ? result.sqlSource.singleTable : undefined,
+    } } : {}),
     ...(Array.isArray(result.binaryColumns) ? { binaryColumns: result.binaryColumns.filter(index => Number.isInteger(index) && index >= 0 && index < Math.min((result.columns || []).length, RESULT_PREVIEW_MAX_COLUMNS)) } : {}),
+    ...(result.valueProtocol ? {valueProtocol:result.valueProtocol,columnMeta:result.columnMeta?.slice(0,RESULT_PREVIEW_MAX_COLUMNS),cellStates:result.cellStates?.filter(state=>state.row<kept.length&&state.column<RESULT_PREVIEW_MAX_COLUMNS).map(({ref,group,...state})=>({...state,nested:state.nested?.map(({ref,group,...nested})=>({...nested,...(ref?{status:'unavailable',reason:'历史仅保留预览。'}:{})})),...(ref?{status:'unavailable' as const,reason:'历史仅保留预览，请重新查询以读取完整值。'}:{})}))} : {}),
     rows: kept,
     truncated: result.truncated || kept.length < (result.rows || []).length,
     elapsedMs: result.elapsedMs,
+    ...(result.resultMissing ? { resultMissing: true } : {}),
     ...(result.sql ? { sql: result.sql } : {}),
     ...(result.stepIndex !== undefined ? { stepIndex: result.stepIndex } : {}),
     ...(result.message ? { message: result.message.slice(0, 500) } : {}),
     ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
   }
+}
+
+const textEncoder = new TextEncoder()
+const byteLength = (text: string) => textEncoder.encode(text).length
+
+/**
+ * AI 回执的唯一输出投影：结果只保留一份行数组，语句只保留元数据，并受总字节预算约束。
+ * UI/历史仍用完整 Result；模型只看这个投影。
+ */
+export function projectResultForAi(result: Result, executionId: string, controlLost: boolean, maxBytes = AI_RESULT_MAX_BYTES): Record<string, unknown> {
+  const sets = Array.isArray(result.batch) && result.batch.length > 1 ? result.batch : [result]
+  const receipts = result.steps?.length ? sqlReceiptSteps(result) : undefined
+  const columns = (result.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS)
+  const maxRows = Math.min((result.rows || []).length, RESULT_PREVIEW_MAX_ROWS)
+  const statements = receipts
+    ? receipts.map(step => ({
+      index: step.index,
+      sql: step.sql,
+      status: result.steps!.find(item => item.index === step.index)!.status,
+      truncated: step.result?.truncated ?? false,
+      elapsedMs: step.result?.elapsedMs ?? 0,
+      columns: (step.result?.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+      ...(step.result?.binaryColumns ? { binaryColumns: step.result.binaryColumns } : {}),
+      rowCount: step.result?.rows.length || 0,
+      ...(step.result?.affectedRows !== undefined ? { affectedRows: step.result.affectedRows } : {}),
+      ...(step.error ? { error: step.error } : {}),
+    }))
+    : sets.map(item => ({
+      ...(item.sql ? { sql: item.sql } : {}),
+      columns: (item.columns || []).slice(0, RESULT_PREVIEW_MAX_COLUMNS),
+      ...(item.binaryColumns ? { binaryColumns: item.binaryColumns } : {}),
+      rowCount: item.rows.length,
+      truncated: item.truncated,
+      elapsedMs: item.elapsedMs,
+      ...(item.affectedRows !== undefined ? { affectedRows: item.affectedRows } : {}),
+    }))
+  const steps = result.steps?.slice(0, 16).map(step => ({ index: step.index, sql: step.sql.slice(0, 2048), status: step.status,
+    ...(step.affectedRows !== undefined ? { affectedRows: step.affectedRows } : {}), ...(step.message ? { message: step.message.slice(0, 300) } : {}) }))
+  const message = sets.length > 1 ? `已执行 ${sets.length} 条` : result.message
+  const envelope: Record<string, unknown> = {
+    columns: columns.slice(),
+    ...(result.binaryColumns ? { binaryColumns: result.binaryColumns.filter(index => index < columns.length) } : {}),
+    rowCount: (result.rows || []).length,
+    elapsedMs: result.elapsedMs,
+    executionId,
+    ...(statements.length > 1 ? { statements } : {}),
+    ...(steps?.length ? { steps } : {}),
+    ...(message ? { message } : {}),
+    ...(result.affectedRows !== undefined ? { affectedRows: result.affectedRows } : {}),
+    ...(controlLost ? { controlLost: true } : {}),
+  }
+  // 先算不含行数组的信封大小，再决定能放多少行；保证最终 JSON 不超过总预算。
+  const rowBudget = Math.max(0, maxBytes - byteLength(JSON.stringify(envelope)) - 128)
+  const rows: NonNullable<Result['rows']> = []
+  let rowBytes = 2
+  let truncated = result.truncated === true
+  for (let index = 0; index < maxRows; index += 1) {
+    const row = result.rows[index]
+    const size = byteLength(JSON.stringify(row)) + (rows.length ? 1 : 0)
+    if (rowBytes + size > rowBudget) { truncated = true; break }
+    rows.push(row)
+    rowBytes += size
+  }
+  if (rows.length < (result.rows || []).length) truncated = true
+  const model: Record<string, unknown> = { ...envelope, truncated, rows }
+  model.resultBudget = { bytes: byteLength(JSON.stringify(model)), truncated }
+  return model
 }
 
 export function clipResultPreview(result?: Result): Result | undefined {
@@ -495,3 +634,6 @@ export function summarizeParams(params: unknown): unknown {
     return { type: 'omitted' }
   })
 }
+
+/** Execution certainty, collection lifetime and payload availability are independent. */
+export type ExecutionReceipt = ExecutionRecord & { result?: Result; resultEnvelope?: ExecutionResultEnvelope; resultMissing?: boolean; receiptPending: boolean }

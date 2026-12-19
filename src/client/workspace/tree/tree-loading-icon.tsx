@@ -24,6 +24,6 @@ export function TreeTwist({ onToggle, expanded, label }: { onToggle(): void; exp
   </button>
 }
 
-export function TreeRetryHint({ text, onRetry }: { text: string; onRetry(): void }): React.ReactElement {
-  return <p className="db-muted db-tree-hint" role="alert">{text} <button type="button" className="db-text-button" onClick={event => { event.preventDefault(); event.stopPropagation(); onRetry() }}>重试</button></p>
+export function TreeRetryHint({ text, onRetry, action = '重试' }: { text: string; onRetry(): void; action?: string }): React.ReactElement {
+  return <p className="db-muted db-tree-hint" role="alert">{text} <button type="button" className="db-text-button" onClick={event => { event.preventDefault(); event.stopPropagation(); onRetry() }}>{action}</button></p>
 }

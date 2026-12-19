@@ -90,7 +90,7 @@ try {
   report.checks.push(await checkConnectionFlow({ name: '', dialect: 'mysql', host: spec.host, port: spec.port, database: '', oracleMode: 'service', username: 'probe_reader', password: readerPassword, environment: 'dev' }))
   report.status = 'PASS'
 } catch (error) {
-  report.status = 'FAIL'; report.error = { name: error.name, code: error.code || 'ASSERTION_OR_SETUP_FAILED', stage: error.acceptanceStage, page: error.acceptancePage, message: error.name === 'AssertionError' ? error.message : 'Fixture setup or database probe failed; raw errors intentionally omitted.' }
+  report.status = 'FAIL'; report.error = { name: error.name, code: error.code || 'ASSERTION_OR_SETUP_FAILED', stage: error.acceptanceStage, page: error.acceptancePage, message: error.name === 'AssertionError' ? error.message : 'Fixture setup or database probe failed; raw errors intentionally omitted.', stack: (error.stack || '').split('\n').slice(0, 8) }
   process.exitCode = 1
 } finally {
   for (const connection of [reader, writer, admin]) connection?.destroy()

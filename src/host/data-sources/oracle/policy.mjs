@@ -1,3 +1,5 @@
+import { visibleOracleCtes } from './sql-shared.mjs'
+import { parseOracleScript } from './parse-script.mjs'
 import { splitStatements, unverifiedStatement } from '../sql-policy-common.mjs'
 
 export { splitStatements }
@@ -7,27 +9,10 @@ export function extractExplainSql(sql) {
   return match ? match[1].trim() : ''
 }
 
-export async function validateMaintenanceSelect(sql) {
-  const { CharStream, CommonTokenStream } = await import('antlr4')
-  const { PlSqlLexer, PlSqlParser } = await import('@griffithswaite/ts-plsql-parser')
-  const lexer = new PlSqlLexer(new CharStream(sql)), tokens = new CommonTokenStream(lexer), parser = new PlSqlParser(tokens)
-  let invalid = false
-  const listener = { syntaxError() { invalid = true }, reportAmbiguity() {}, reportAttemptingFullContext() {}, reportContextSensitivity() {} }
-  lexer.removeErrorListeners(); lexer.addErrorListener(listener); parser.removeErrorListeners(); parser.addErrorListener(listener)
-  const units = parser.sql_script().unit_statement_list()
-  return !invalid && units.length === 1
-}
-
 export async function authorize(sql, schema) {
   const tables = new Set(), ctes = new Set(), references = [], aliases = new Set()
-  const { CharStream, CommonTokenStream } = await import('antlr4')
-  const { PlSqlLexer, PlSqlParser } = await import('@griffithswaite/ts-plsql-parser')
-  const lexer = new PlSqlLexer(new CharStream(sql)), tokens = new CommonTokenStream(lexer), parser = new PlSqlParser(tokens)
+  const { root, units, invalid } = await parseOracleScript(sql)
   // Any parser diagnostic prevents a complete authorization decision.
-  let invalid = false
-  const listener = { syntaxError() { invalid = true }, reportAmbiguity() {}, reportAttemptingFullContext() {}, reportContextSensitivity() {} }
-  lexer.removeErrorListeners(); lexer.addErrorListener(listener); parser.removeErrorListeners(); parser.addErrorListener(listener)
-  const root = parser.sql_script(), units = root.unit_statement_list()
   if (invalid || units.length !== 1) return unverifiedStatement(sql)
   const statement = units[0]?.children?.[0]?.children?.[0]
   const kindName = statement?.constructor.name || ''
@@ -36,15 +21,17 @@ export async function authorize(sql, schema) {
   const identifier = s => s.startsWith('"') ? s.slice(1, -1).replaceAll('""', '"') : s.toUpperCase()
   if (!isRead) {
     const writeTargets = []
-    let foundTarget = false
+    // 不能只收第一个目标：UPDATE/DELETE 的子查询、FROM 里还可能有其他表，
+    // 表锁要看到全部表名，否则「读写混用」只锁到一半。
     const walkT = node => {
-      if (foundTarget || !node) return
+      if (!node) return
       if (node.constructor.name === 'Tableview_nameContext') {
         const names = (node.getText().match(/"(?:[^"]|"")*"|[^.]+/g) || []).map(identifier)
         const name = names.at(-1) || ''
-        tables.add(name)
-        writeTargets.push({ schema: names.length >= 2 ? names[0] : schema, name })
-        foundTarget = true
+        if (name && name !== 'DUAL') {
+          tables.add(name)
+          if (!writeTargets.length) writeTargets.push({ schema: names.length >= 2 ? names[0] : schema, name })
+        }
         return
       }
       for (const child of node.children || []) walkT(child)
@@ -59,12 +46,7 @@ export async function authorize(sql, schema) {
     if (kind === 'General_elementContext' && node.parentCtx?.constructor.name !== 'General_elementContext' && !node.getText().includes('(')) references.push((node.getText().match(/"(?:[^"]|"")*"|[^.]+/g) || []).map(identifier))
     if (kind === 'Tableview_nameContext') {
       const names = (node.getText().match(/"(?:[^"]|"")*"|[^.]+/g) || []).map(identifier)
-      const visibleCtes = new Set()
-      const collectNames = n => {
-        if (n.constructor.name === 'Subquery_factoring_clauseContext') { const name = n.children?.find(c => c.constructor.name === 'Query_nameContext'); if (name) visibleCtes.add(identifier(name.getText())); return }
-        for (const child of n.children || []) collectNames(child)
-      }
-      for (let ancestor = node.parentCtx; ancestor; ancestor = ancestor.parentCtx) for (const child of ancestor.children || []) if (child.constructor.name === 'With_clauseContext') collectNames(child)
+      const visibleCtes = visibleOracleCtes(node, identifier)
       const table = identifier(names.at(-1) || '')
       if (names.length === 2 || !visibleCtes.has(table)) tables.add(table)
     }

@@ -4,12 +4,12 @@ export function mysqlConnectionConfig(input, options = {}) {
     port: input.port,
     user: input.username,
     password: input.password,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 30_000,
     ...options,
-    multipleStatements: false,
+    multipleStatements: options.multipleStatements === true,
     jsonStrings: true,
   }
 }
 
-export const config = mysqlConnectionConfig
 export function validateTarget() {}
-export const fingerprintSuffix = () => []

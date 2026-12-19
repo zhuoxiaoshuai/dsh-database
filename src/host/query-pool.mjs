@@ -1,20 +1,11 @@
+import { RESOURCE_CLEANUP_GRACE_MS, bindSourceResource, trackSourceOperation } from './source-runtime.mjs'
+import { CONNECTION_ERROR_CODES } from '../shared/connection-errors.ts'
 export function cancelledError(message = '读取已取消。') {
-  return Object.assign(new Error(message), { cancelled: true })
+  // 挂结构化 code：下游分类优先读 code，正则只兜底无 code 的历史消息。
+  return Object.assign(new Error(message), { cancelled: true, code: CONNECTION_ERROR_CODES.cancelled })
 }
 
-export function isFatalSessionError(error, flags = {}) {
-  if (flags.aborted || flags.truncated || flags.cancelled || error?.cancelled) return true
-  const text = `${error?.code || ''} ${error?.message || error || ''}`
-  return /PROTOCOL|ECONNRESET|EPIPE|ECONNREFUSED|not connected|closed|Connection lost|NJS-|DPI-|实例或账号/i.test(text)
-}
-
-export function shouldRetryReadonlySelect(error, flags = {}) {
-  if (flags.aborted || flags.cancelled || error?.cancelled) return false
-  const text = `${error?.code || ''} ${error?.message || error || ''}`
-  if (/timeout|timed out|ETIMEDOUT|PROTOCOL_SEQUENCE_TIMEOUT/i.test(text)) return false
-  return isFatalSessionError(error, {})
-}
-
+let resourceSequence = 0
 export function createReadonlyQueryPool({
   size = 3,
   operationTimeoutMs = 10_000,
@@ -24,8 +15,9 @@ export function createReadonlyQueryPool({
   reset,
   destroy,
   watchConnection,
-  onStall,
-  isFatal = (error, flags) => isFatalSessionError(error, flags),
+  onUnsafe,
+  cancel,
+  onResource,
 } = {}) {
   const idle = []
   const waiters = []
@@ -37,7 +29,17 @@ export function createReadonlyQueryPool({
   const failWaiters = error => {
     while (waiters.length) waiters.shift().reject(error)
   }
-  const stalled = error => { closed = true; failWaiters(error); onStall?.(error) }
+  function settleResource(work, signal) {
+    const timer = setTimeout(() => onUnsafe?.(new Error('会话清理超时。'), signal, true), RESOURCE_CLEANUP_GRACE_MS)
+    timer.unref?.()
+    const completion = work.finally(() => clearTimeout(timer))
+    void trackSourceOperation(signal, completion, undefined, true).catch(error => {
+      closed = true
+      failWaiters(error)
+      onUnsafe?.(error, signal)
+    })
+    return completion
+  }
 
   function deadline(work, ms, signal) {
     return new Promise((resolve, reject) => {
@@ -67,15 +69,20 @@ export function createReadonlyQueryPool({
     if (!state) return
     tracked.delete(conn)
     state.detach?.()
-    const closing = Promise.resolve().then(() => destroy(conn))
-    const release = () => { live = Math.max(0, live - 1); pump() }
-    try { await deadline(closing, operationTimeoutMs) }
-    catch (error) { if (error?.code === 'ETIMEDOUT') stalled(error) }
-    finally { void closing.then(release, release) }
+    if (state.lost) onResource?.(state.id,'degraded',{category:'operation'},state.epoch)
+    else onResource?.(state.id,'retired',undefined,state.epoch)
+    const closing = Promise.resolve().then(() => destroy(conn)).then(() => {
+      if (state.lost) onResource?.(state.id,'retired',undefined,state.epoch)
+      live--
+      pump()
+    })
+    await settleResource(closing, state.signal).catch(() => {})
   }
 
   function give(conn) {
     if (closed || tracked.get(conn)?.lost) return void retire(conn)
+    const state = tracked.get(conn)
+    if (state) state.signal = undefined
     idle.push(conn)
     pump()
   }
@@ -86,6 +93,8 @@ export function createReadonlyQueryPool({
     if (idle.length) return idle.pop()
     if (live + creating < size) {
       creating += 1
+      const epoch = ++resourceSequence
+      const id = 'execution:' + epoch
       let opening
       try { opening = Promise.resolve(create()) }
       catch (error) { creating--; pump(); throw error }
@@ -98,8 +107,9 @@ export function createReadonlyQueryPool({
           throw closed ? new Error('连接池已关闭。') : cancelledError()
         }
         live += 1
-        const state = { lost: false, detach: undefined }
+        const state = { lost: false, detach: undefined, id, epoch }
         tracked.set(conn, state)
+        onResource?.(state.id,'ready',undefined,state.epoch)
         state.detach = watchConnection?.(conn, () => {
           state.lost = true
           const index = idle.indexOf(conn)
@@ -108,13 +118,13 @@ export function createReadonlyQueryPool({
         releaseOpening()
         return conn
       } catch (error) {
-        if (error?.code === 'ETIMEDOUT') stalled(error)
-        void opening.then(async conn => {
-          const closing = Promise.resolve().then(() => destroy(conn))
-          try { await deadline(closing, operationTimeoutMs) }
-          catch (error) { if (error?.code === 'ETIMEDOUT') stalled(error) }
-          finally { void closing.then(releaseOpening, releaseOpening) }
-        }, releaseOpening)
+        const timedOut = error?.code === 'ETIMEDOUT'
+        if (timedOut) onResource?.(id,'degraded',{category:'operation'},epoch)
+        const cleanup = opening.then(conn => destroy(conn), () => {}).then(() => {
+          if (timedOut) onResource?.(id,'retired',undefined,epoch)
+          releaseOpening()
+        })
+        void settleResource(cleanup, signal).catch(() => {})
         throw error
       }
     }
@@ -148,27 +158,42 @@ export function createReadonlyQueryPool({
     stats() {
       return { live, idle: idle.length, creating, waiting: waiters.length, closed }
     },
-    async acquire(schema, signal) {
+    async acquire(schema, signal, purpose = 'read') {
       let last
       for (let attempt = 0; attempt < 2; attempt++) {
         const conn = await take(signal)
         try {
           if (signal?.aborted) throw cancelledError()
           if (tracked.get(conn)?.lost) throw new Error('Connection lost before query preparation')
-          await deadline(prepare(conn, schema), operationTimeoutMs, signal)
+          await deadline(prepare(conn, schema, purpose), operationTimeoutMs, signal)
           if (tracked.get(conn)?.lost) throw new Error('Connection lost during query preparation')
-          let done = false
+          const resource=tracked.get(conn);resource.signal=signal
+          let done = false, owned = true, cancelling
+          const cancelLease = () => {
+            if (!owned) return cancelling
+            return cancelling ??= Promise.resolve().then(() => cancel?.(conn))
+          }
+          const abort = () => { void cancelLease()?.catch(() => {}) }
+          signal?.addEventListener('abort', abort, {once:true})
+          bindSourceResource(signal,resource.id,resource.epoch,cancelLease)
+          const detachRequest = () => {
+            owned = false
+            signal?.removeEventListener('abort', abort)
+          }
           const finish = async work => {
             if (done) return
             done = true
+            detachRequest()
+            try { await cancelling } catch { return retire(conn) }
             await work()
           }
           return {
-            connection: conn,
+            connection: conn, resourceId:resource.id, resourceEpoch:resource.epoch, detachRequest,
             async release() {
               await finish(async () => {
                 try {
-                  await deadline(reset(conn), operationTimeoutMs)
+                  if (cancelling) return await retire(conn)
+                  await deadline(reset(conn, purpose), operationTimeoutMs)
                   give(conn)
                 } catch {
                   await retire(conn)

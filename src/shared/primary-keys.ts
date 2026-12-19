@@ -1,1 +1,1 @@
-export { resolvePrimaryKeys } from '../host/primary-keys.mjs'
+export { resolvePrimaryKeys } from './primary-keys.mjs'

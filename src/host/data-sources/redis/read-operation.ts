@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { nativeErrorText } from '../../connect-error.mjs'
 import { redisExecution } from './execution.ts'
 import { parseBytes } from '../../../shared/redis-bytes.ts'
 import type { Connection } from '../../../shared/workbench.ts'
@@ -26,7 +25,7 @@ export function prepareRedisReadOperation(operation: RedisReadTool, input: Recor
     title: `Redis ${commandName}${target ? ` · Key ${target}` : ''}`,
     summarize: (result: Record<string, unknown>) => result.failed === true ? `${commandName} 返回 Redis 错误。` : `${commandName} 完成。`,
     classifyResult: (result: Record<string, unknown>): OperationStatus => result.failed === true ? 'failed' : 'succeeded',
-    summarizeFailure: (error: unknown, _lifecycle: unknown, status: OperationStatus) => status === 'cancelled'
-      ? `Redis ${commandName} 读取已取消。` : status === 'unknown' ? `Redis ${commandName} 读取结果未知。` : nativeErrorText(error, `Redis ${commandName} 读取失败。`),
+    summarizeFailure: (_error: unknown, _lifecycle: unknown, status: OperationStatus) => status === 'cancelled'
+      ? `Redis ${commandName} 读取已取消。` : status === 'unknown' ? `Redis ${commandName} 读取结果未知。` : `Redis ${commandName} 读取失败。`,
   }
 }

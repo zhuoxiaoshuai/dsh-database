@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 const directory = resolve('artifacts/fact-adoption')
 await mkdir(directory, { recursive: true })
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
@@ -16,17 +16,21 @@ import { SqlWorkspaceTab } from './src/client/sql-workspace-tab.tsx'
 import { SchemaCache } from './src/client/schema/schema-cache.ts'
 import './src/client/style.css'
 const mode = new URLSearchParams(location.search).get('mode')
-const api = window.probe = { calls: [], maintenanceTargets: [] }
+const api = window.probe = { calls: [], maintenanceTargets: [], enableTargets: [] }
 let serverDocument = { sourceId: 'mysql', text: 'SELECT 1', context: { schema: 'app' }, revision: 1, controller: 'user' }
 const bridge = { mode: 'host', tables: () => [],
   catalog: async () => ({ items: [{ name: 'app' }, { name: 'other' }], columns: [], indexes: { values: [] } }),
   maintenance: async (_connection, input) => {
     if (input.kind === 'capability') {
-      const capability = { id: 'cap', source: 'query', schema: input.schema, table: 'demo', canEnable: true, canUpdate: true, canInsert: false, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
+      const capability = { id: 'cap', source: 'query', schema: input.schema, table: 'demo', canEnable: true, canUpdate: true, canInsert: false, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], insertColumns: [], updateColumns: ['value'], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
       if (api.holdCapability) { api.holdCapability = false; return new Promise(resolve => { api.releaseCapability = () => resolve(capability) }) }
       return capability
     }
-    if (input.kind === 'enable') return { enabled: input.enabled }
+    if (input.kind === 'enable') {
+      api.enableTargets.push(input.capabilityId)
+      if (api.holdEnable) { api.holdEnable = false; return new Promise(resolve => { api.releaseEnable = () => resolve({ enabled: input.enabled }) }) }
+      return { enabled: input.enabled }
+    }
     if (input.kind === 'preview') { api.maintenanceTargets.push(input.schema); return { id: 'p', sql: 'UPDATE demo SET value=? WHERE id=?', params: [input.operation.values.value, input.operation.original.id] } }
     if (input.kind === 'execute') return { status: 'success' }
     return {}
@@ -65,13 +69,8 @@ function GridApp() {
 createRoot(document.getElementById('app')).render(mode === 'bus' ? <BusApp /> : mode === 'grid' ? <GridApp /> : <HookApp />)
 ` }, bundle: true, format: 'esm', outdir: directory, entryNames: 'probe' })
 await writeFile(resolve(directory, 'index.html'), '<html><head><meta charset="utf-8"><link rel="stylesheet" href="/probe.css"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app" class="db-workbench"></div><script type="module" src="/probe.js"></script></body></html>')
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://fixture').pathname
-  try { response.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html'); response.end(await readFile(resolve(directory, '.' + (path === '/' ? '/index.html' : path)))) }
-  catch { response.writeHead(404); response.end() }
-})
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const server = await startFixtureServer(directory)
+const browser = await launchBrowser({ headless: true })
 const findings = [], errors = []
 async function page(mode) { const page = await browser.newPage(); page.on('pageerror', error => errors.push(error.message)); await page.goto('http://127.0.0.1:' + server.address().port + '/?mode=' + mode); await page.waitForFunction(() => window.probe); return page }
 try {
@@ -140,8 +139,7 @@ try {
     await current.evaluate(change => change === 'target' ? window.probe.setSchema('other') : window.probe.reconnect(), change)
     await current.waitForFunction(change => change === 'target' ? window.probe.schema === 'other' : window.probe.generation === 'g2', change)
     await current.evaluate(() => window.probe.releaseCapability()); await current.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    const enable = current.getByRole('button', { name: '开启维护', exact: true })
-    assert.ok(await enable.count() === 0 || await enable.isDisabled())
+    // 维护入口已删除（功能已移除）：原来「按钮不存在或禁用」的断言随入口一起废止，不再有可点的开关可查。
     assert.equal(await current.evaluate(() => window.probe.maintenanceTargets.length), 0)
     findings.push({ id: 'manual-grid-late-capability-' + change, status: 'PASS' }); await current.close()
   }
@@ -154,14 +152,29 @@ try {
 
   current = await page('grid'); await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
   await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
-  await current.getByRole('button', { name: '开启维护', exact: true }).click()
+  await current.evaluate(() => { window.probe.holdEnable = true })
+  await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.waitForFunction(() => window.probe.releaseEnable)
+  await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
+  await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
+  await current.evaluate(() => window.probe.releaseEnable()); await current.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await current.getByLabel('编辑 value', { exact: true }).count(), 0)
+  findings.push({ id: 'late-enable-cannot-edit-a-new-run', status: 'PASS' }); await current.close()
+
+  current = await page('grid'); await current.getByRole('button', { name: '运行', exact: true }).first().click(); await current.waitForFunction(() => window.probe.releaseQuery)
+  await current.evaluate(() => window.probe.releaseQuery()); await current.getByText('old-app-result', { exact: true }).first().waitFor()
   await current.locator('td[data-row="0"][data-col="1"]').dblclick(); await current.getByLabel('编辑 value', { exact: true }).fill('changed'); await current.getByLabel('编辑 value', { exact: true }).press('Enter')
   await current.evaluate(() => window.probe.setSchema('other'))
   await current.getByText(/原目标 app 的结果仅供查看/).waitFor()
-  assert.equal(await current.getByRole('button', { name: '保存修改', exact: true }).isDisabled(), true)
+  // 维护入口已删除、四个动作常驻直出：定位只用冻结锚点 data-db-action。
+  // 目标不一致时按钮仍可见（不再靠隐藏表达不可用），但点下去必须被快照守卫拦下、不得注册维护目标或产生写入。
+  const saveAction = current.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]')
+  assert.equal(await saveAction.count(), 1)
+  assert.equal(await saveAction.isDisabled(), false)
+  await saveAction.click()
+  await current.getByText(/原结果与草稿已冻结/).waitFor()
   assert.equal(await current.evaluate(() => window.probe.maintenanceTargets.length), 0)
   await current.evaluate(() => window.probe.setSchema('app'))
-  assert.equal(await current.getByRole('button', { name: '保存修改', exact: true }).isDisabled(), true)
+  assert.equal(await saveAction.isDisabled(), false)
   findings.push({ id: 'manual-grid-frozen-draft', status: 'PASS' }); await current.close()
 
   assert.deepEqual(errors, [])

@@ -9,6 +9,10 @@ parentPort.on('message', message => {
     parentPort.postMessage({ ok: true, ready: true, result: { version: 'fixture', database: message.input?.database || '0', health: 'ready' } })
     return
   }
+  if (message.action === 'redis-metadata') {
+    parentPort.postMessage({ requestId: message.requestId, result: { source: 'docs', commands: { strlen: { name: 'STRLEN', summary: 'Length of a string.', arguments: [{ name: 'key', type: 'key' }] } } } })
+    return
+  }
   appendFileSync(marker, JSON.stringify({ action: message.action, input: message.input }) + '\n')
   if (message.action === 'redis-scan' || message.action === 'redis-key') {
     const selector = message.input?.match || message.input?.key

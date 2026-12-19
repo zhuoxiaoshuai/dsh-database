@@ -1,14 +1,15 @@
 import { mysqlSource } from './mysql.ts'
+import { oceanbaseMysqlSource } from './oceanbase-mysql.ts'
 import { oracleSource } from './oracle.ts'
+import { oceanbaseOracleSource } from './oceanbase-oracle.ts'
+import { sqliteSource } from './sqlite.ts'
+import { sqlserverSource } from './sqlserver.ts'
+import { postgresqlSource } from './postgresql.ts'
 import { redisSource } from './redis.ts'
 import { kafkaSource } from './kafka.ts'
 import { nacosSource } from './nacos.ts'
 import type { DataSourceId, SqlClientDescriptor, SqlDataSourceId, RedisClientDescriptor, KafkaClientDescriptor, NacosClientDescriptor } from './types.ts'
 
-const sources: ReadonlyMap<SqlDataSourceId, SqlClientDescriptor> = new Map([
-  [mysqlSource.id, mysqlSource],
-  [oracleSource.id, oracleSource],
-])
 export function createClientSourceRegistry<Id extends string, Source extends { id: Id; displayName: string; family: string; connection?: {
   validateConnectionTarget: Function; connectionExtras: Function; connectionFingerprintSuffix: Function
 } }>(entries: readonly Source[], expectedIds: readonly Id[]) {
@@ -32,12 +33,12 @@ export function createClientSourceRegistry<Id extends string, Source extends { i
 }
 
 const workspaceSources = createClientSourceRegistry<DataSourceId, SqlClientDescriptor | RedisClientDescriptor | KafkaClientDescriptor | NacosClientDescriptor>([
-  mysqlSource, oracleSource, redisSource, kafkaSource, nacosSource,
-], ['mysql', 'oracle', 'redis', 'kafka', 'nacos'])
+  mysqlSource, oceanbaseMysqlSource, oracleSource, oceanbaseOracleSource, sqliteSource, sqlserverSource, postgresqlSource, redisSource, kafkaSource, nacosSource,
+], ['mysql', 'oceanbase-mysql', 'oracle', 'oceanbase-oracle', 'sqlite', 'sqlserver', 'postgresql', 'redis', 'kafka', 'nacos'])
 
-export const supportedDataSources = Object.freeze([...sources.keys()])
 export const supportedAllDataSources = Object.freeze(workspaceSources.ids())
-export const clientRedisSource = (): RedisClientDescriptor => redisSource
+export const supportedSqlDataSources = Object.freeze(supportedAllDataSources.filter((id): id is SqlDataSourceId => workspaceSources.get(id).family === 'sql'))
+const sqlSourceIds = new Set<string>(supportedSqlDataSources)
 export function clientWorkspaceDescriptor(id: DataSourceId): SqlClientDescriptor | RedisClientDescriptor | KafkaClientDescriptor | NacosClientDescriptor {
   return workspaceSources.get(id)
 }
@@ -48,11 +49,10 @@ export function isDataSourceId(value: unknown): value is DataSourceId {
 }
 
 export function legacyDataSourceId(value: unknown): SqlDataSourceId {
-  return value === 'mysql' || value === 'oracle' ? value : legacyDefaultDataSource
+  return isSqlDataSourceId(value) ? value : legacyDefaultDataSource
 }
 
-export function clientDataSource(id: SqlDataSourceId): SqlClientDescriptor {
-  const source = sources.get(id)
-  if (!source) throw new Error(`不支持此数据源：${String(id || '')}`)
-  return source
+
+export function isSqlDataSourceId(value: unknown): value is SqlDataSourceId {
+  return typeof value === 'string' && sqlSourceIds.has(value)
 }

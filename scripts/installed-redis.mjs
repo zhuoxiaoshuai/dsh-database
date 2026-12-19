@@ -1,3 +1,4 @@
+import { installedApi } from './lib/installed-api.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -26,11 +27,7 @@ export async function installedRedis(page, sessionId) {
       port = Number((await docker(['port', id, '6379/tcp'])).match(/127\.0\.0\.1:(\d+)/)?.[1])
     }
     assert.ok(port)
-    const api = body => page.evaluate(async ({ sessionId, body }) => {
-      const response = await fetch('/plugins/database/connections?conversationId=' + encodeURIComponent(sessionId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      return { status: response.status, body: await response.json() }
-    }, { sessionId, body })
-    const input = { name: 'Redis Web acceptance', dialect: 'redis', host: '127.0.0.1', port, database: '0', oracleMode: 'service', username, password, environment: 'sit', tls: false }
+    const api = installedApi(page, sessionId)
     stage = 'new Redis connection form'
     await page.getByRole('button', { name: '添加连接', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建数据库连接' })
@@ -47,7 +44,8 @@ export async function installedRedis(page, sessionId) {
     const redis = page.locator('[aria-label="Redis 工作区"]')
     await redis.waitFor({ timeout: 15000 })
     stage = 'Redis command and Key browser'
-    await redis.getByRole('tab', { name: '命令台' }).click()
+    // 命令台页签不是常驻 tab，由页签条左侧的「＋」直接打开（单动作入口，不再弹菜单）。
+    await redis.getByRole('button', { name: '新建任务' }).click()
     const commandEditor = redis.getByLabel('Redis 命令')
     await commandEditor.fill('PI')
     await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'PING' }).first().waitFor()
@@ -71,7 +69,8 @@ export async function installedRedis(page, sessionId) {
     if (await keyDrawerButton.isVisible()) await keyDrawerButton.click()
     await redis.getByRole('textbox', { name: '搜索 Key' }).fill(`dsh:web:${marker}:*`)
     await redis.getByRole('button', { name: '重新扫描' }).click()
-    await redis.locator(`.db-search-tree-body button[title="${key}"]`).click()
+    // 完整 Key 由树行 data-title 承载（title 现在只在裁切时挂载）。
+    await redis.locator(`.db-search-tree-body button[data-title="${key}"]`).click()
     await redis.getByText('String', { exact: true }).waitFor()
     await redis.locator('.db-redis-key-toolbar').getByText(/^TTL /).waitFor()
     const listed = await api({ action: 'execution-list' })
@@ -92,12 +91,15 @@ export async function installedRedis(page, sessionId) {
     await redis.getByText('PONG', { exact: false }).first().waitFor()
     await redis.getByRole('button', { name: '归还 AI' }).click()
     stage = 'Redis shared knowledge'
-    await redis.getByRole('tab', { name: '经验库' }).click()
+    // 经验库已并入对象页签的「查询」分类，不再单独占页签。
+    await redis.locator('.db-query-tab[data-tab-kind="objects"] button[role=tab]').first().click()
+    await redis.getByRole('tab', { name: '查询', exact: true }).click()
     await redis.getByLabel('Redis 命令').fill(`GET ${key}`)
     await redis.getByLabel('标题').fill('Redis fixture GET')
     await redis.getByRole('button', { name: '保存', exact: true }).click()
     await redis.getByText('Redis fixture GET', { exact: true }).first().waitFor()
-    await redis.getByRole('tab', { name: '命令台' }).click()
+    // 命令台页签与 SQL 查询同壳：名字是「连接名 N」，按 kind 定位而不是按文案。
+    await redis.locator('.db-query-tab[data-tab-kind="query"] button[role=tab]').first().click()
     await commandEditor.fill(reuse ? `DEL ${key}` : 'FLUSHDB')
     await redis.getByRole('button', { name: '执行', exact: true }).click()
     return 'Redis installed Web UI: connection form, command, SCAN, Key details, AI document, knowledge, history and SQL/Redis isolation passed'

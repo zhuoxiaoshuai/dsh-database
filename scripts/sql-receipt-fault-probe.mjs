@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../src/password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 
 async function within(promise, timeout, message) {
   let timer
@@ -44,20 +44,20 @@ export async function checkCommittedReceiptFaults(input, schema, readValue) {
     })
     await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
     try {
-      const connection = await service.open('fault', { ...input, port: proxy.address().port, environment: 'sit' }, false)
-      await service.catalog('fault', connection.id, connection.generation, { kind: 'schemas', search: schema })
+      const connection = await service.open({ ...input, port: proxy.address().port, environment: 'sit' }, false)
+      await service.catalog(connection.id, connection.generation, { kind: 'schemas', search: schema })
       const before = Number(await readValue(2))
       const sql = `UPDATE row_limit SET value=value+1 WHERE id=2; UPDATE row_limit SET value=${marker} WHERE id=1; UPDATE row_limit SET value=999 WHERE id=1`
-      let document = service.getExecutionDocument('fault', connection.id)
-      document = service.updateExecutionDocument('fault', connection.id, sql, 'user', document.revision, connection.generation, { schema })
+      let document = service.getExecutionDocument(connection.id)
+      document = service.updateExecutionDocument(connection.id, sql, 'user', document.revision, connection.generation, { schema })
       // Pre-dispatch cancellation must not reach the proxy or mutate either row.
       const previousIds = new Set(executions.list('fault').map(row => row.executionId))
       const cancelled = new AbortController(); cancelled.abort()
-      await assert.rejects(service.runExecutionDocument('fault', connection.id, connection.generation, document.revision, cancelled.signal))
+      await assert.rejects(service.runExecutionDocument(connection.id, connection.generation, document.revision, cancelled.signal))
       assert.ok(executions.list('fault').filter(row => !previousIds.has(row.executionId)).every(row => !row.events.some(event => event.kind === 'dispatched')), 'pre-dispatch abort must not send a Worker request')
       assert.equal(Number(await readValue(2)), before)
       armed = true
-      const outcome = service.runExecutionDocument('fault', connection.id, connection.generation, document.revision).then(value => ({ value }), error => ({ error }))
+      const outcome = service.runExecutionDocument(connection.id, connection.generation, document.revision).then(value => ({ value }), error => ({ error }))
       await within(committed, 15000, 'independent commit observation timed out')
       assert.equal(Number(await readValue()), marker)
       if (mode === 'cut') for (const socket of sockets) socket.destroy()
@@ -68,9 +68,9 @@ export async function checkCommittedReceiptFaults(input, schema, readValue) {
       const settled = await within(outcome, 40000, 'unknown receipt did not settle')
       assert.ok(settled.error, 'lost commit receipt must not report success')
       assert.equal(settled.error.executionStatus, 'unknown')
-      const record = executions.get('fault', settled.error.executionId, true)
+      const record = executions.get(settled.error.executionId, true)
       assert.equal(record.status, 'unknown')
-      assert.deepEqual(record.result?.steps?.map(step => step.status), ['succeeded', 'unknown', 'not-run'])
+      assert.deepEqual(record.result?.steps?.map(step => step.status), ['unknown'], '未知回执不得推断逐条结果')
       await delay(250)
       assert.equal(Number(await readValue()), marker, 'the unexecuted third statement and automatic replay must remain absent')
       assert.equal(Number(await readValue(2)), before + 1, 'the committed first statement must execute exactly once')

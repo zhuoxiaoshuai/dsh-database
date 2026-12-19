@@ -1,8 +1,9 @@
-import { describeKafkaGroup, describeKafkaGroupTopic, listKafkaTopics, listKafkaGroups } from './driver.mjs'
-import { visibleGroupIds, unionTopicNames, summarizePartitions } from './group.mjs'
-import { assertKafkaTopic, assertKafkaGroupId } from './command.mjs'
+import { KAFKA_PAGE_CURSOR_MAX, assertKafkaTopic, assertKafkaGroupId } from './command.mjs'
+import { KAFKA_READ_DEADLINE_MS } from './read-policy.mjs'
+import { describeKafkaGroup, describeKafkaGroupTopic, listKafkaTopics, listKafkaGroups, fetchTopicRanges } from './driver.mjs'
+import { visibleGroupIds, unionTopicNames, summarizePartitions, groupTopicRows } from './group.mjs'
 import { withKafkaReadScope } from './operation-scope.mjs'
-import { kafkaFailureHealth, limitKafkaResult } from './result.mjs'
+import { kafkaFailureHealth, limitKafkaResult, interrupted } from './result.mjs'
 
 const caches = new WeakMap()
 export async function cachedKafkaInspection(runtime, key, refresh, signal, action) {
@@ -25,12 +26,30 @@ export async function cachedKafkaInspection(runtime, key, refresh, signal, actio
   return value
 }
 
-const interrupted = error => ['KafkaReadCancelled', 'KafkaReadDeadline'].includes(error?.name)
 const collected = () => new Date().toISOString()
+
+function topicPartsOf(offsets, topic) {
+  const entry = (offsets || []).find(item => item.topic === topic)
+  const parts = entry?.partitions || []
+  return { parts, committed: parts.map(item => ({ partition: item.partition, offset: item.offset, unreadable: !!item.errorCode })),
+    errorCount: parts.filter(item => item.errorCode).length }
+}
+
+function assignmentOfTopic(group, topic) {
+  const rows = [], hosts = new Set()
+  for (const member of group?.members || []) {
+    const label = member.clientId || member.memberId
+    if (member.clientHost) hosts.add(member.clientHost)
+    else if (member.clientId) hosts.add(member.clientId)
+    for (const partition of member.assignment?.[topic] || []) rows.push({ partition, consumer: label,
+      consumerId: member.memberId, clientId: member.clientId, host: member.clientHost })
+  }
+  return { rows, hosts: [...hosts] }
+}
 export async function describeKafkaCatalog(runtime, kind, input, signal) {
   return withKafkaReadScope(signal, async read => {
     const page = await read(() => kind === 'topics' ? listKafkaTopics(runtime, input, signal) : listKafkaGroups(runtime, input, signal))
-    const metadata = {}
+    const metadata = Object.create(null)
     if (!page[kind].length) return { ...page, metadata, collectedAt: collected() }
     try {
       if (kind === 'topics') {
@@ -54,10 +73,10 @@ export async function describeKafkaCatalog(runtime, kind, input, signal) {
     return { ...page, metadata, collectedAt: collected() }
   })
 }
-export async function describeKafkaTopicGroups(runtime, topic, input = {}, signal, deadlineMs = 30000) {
+export async function describeKafkaTopicGroups(runtime, topic, input = {}, signal, deadlineMs = KAFKA_READ_DEADLINE_MS) {
   assertKafkaTopic(topic)
   const raw = String(input.cursor ?? '0')
-  if (!/^(0|[1-9]\d*)$/.test(raw) || Number(raw) > 1000000) throw new Error('页游标无效。')
+  if (!/^(0|[1-9]\d*)$/.test(raw) || Number(raw) > KAFKA_PAGE_CURSOR_MAX) throw new Error('页游标无效。')
   const parentSignal = signal, controller = new AbortController(), cancel = () => controller.abort()
   parentSignal?.addEventListener('abort', cancel, { once: true })
   if (parentSignal?.aborted) cancel()
@@ -66,7 +85,15 @@ export async function describeKafkaTopicGroups(runtime, topic, input = {}, signa
     const response = await read(() => runtime.admin.listGroups())
     const ids = visibleGroupIds((response.groups || []).map(group => group.groupId))
     const start = Number(raw), candidates = ids.slice(start, start + 100)
+    // 水位只读一次：组扫描复用同一份末尾位置，避免每组再发 fetchTopicOffsets 放大请求。
+    let ranges = null, rangesError = ''
+    try { ranges = await read(() => fetchTopicRanges(runtime, topic)) }
+    catch (error) {
+      if (signal?.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error
+      rangesError = String(error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : error || '').slice(0, 120)
+    }
     const results = new Array(candidates.length)
+    const partitionAcc = new Map()
     let index = 0
     await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => {
       while (index < candidates.length) {
@@ -78,9 +105,25 @@ export async function describeKafkaTopicGroups(runtime, topic, input = {}, signa
           try { offsets = await read(() => runtime.admin.fetchOffsets({ groupId, topics: [] })) }
           catch (error) { if (signal?.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error }
           const assigned = group?.members.some(member => (member.assignment[topic] || []).length > 0) || false
-          const committed = (offsets || []).some(item => item.topic === topic && (item.partitions || []).some(part => part.offset != null && String(part.offset) !== '-1' && !part.errorCode))
-          const complete = group !== null && group.complete !== false && offsets !== null && !offsets.some(item => (item.partitions || []).some(part => part.errorCode))
-          results[slot] = { complete, association: assigned || committed ? { groupId, assigned, committed, complete } : null }
+          const { parts, committed, errorCount } = topicPartsOf(offsets, topic)
+          const committedAny = committed.some(item => !item.unreadable && item.offset != null && String(item.offset) !== '-1')
+          const { rows: assignment, hosts } = assignmentOfTopic(group, topic)
+          const complete = group !== null && group.complete !== false && offsets !== null
+            && !(offsets || []).some(item => (item.partitions || []).some(part => part.errorCode))
+            && ranges !== null
+          if (assigned || committedAny) {
+            const detailRows = groupTopicRows({ committed, assignment, ends: ranges, committedKnown: offsets !== null })
+            const consumptionComplete = group !== null && group.complete !== false && offsets !== null && ranges !== null && errorCount === 0
+            const consumption = { topic, assignedPartitions: new Set(assignment.map(row => row.partition)).size,
+              ...summarizePartitions(detailRows, consumptionComplete) }
+            for (const row of detailRows) {
+              let entry = partitionAcc.get(row.partition)
+              if (!entry) { entry = { lag: 0n, lagKnown: false, hosts: new Set() }; partitionAcc.set(row.partition, entry) }
+              if (row.lag != null) { try { entry.lag += BigInt(row.lag); entry.lagKnown = true } catch { /* 纯数字由 Host 计算 */ } }
+              if (row.host) entry.hosts.add(row.host)
+            }
+            results[slot] = { complete, association: { groupId, assigned, committed: committedAny, complete, hosts, consumption } }
+          } else results[slot] = { complete, association: null }
         } catch (error) {
           if (signal?.aborted || kafkaFailureHealth(error)) throw error
           if (interrupted(error)) break
@@ -92,15 +135,20 @@ export async function describeKafkaTopicGroups(runtime, topic, input = {}, signa
     while (prefix < candidates.length && results[prefix]) prefix++
     const next = start + prefix, scanned = results.filter(Boolean).length
     const failed = results.filter(item => item && !item.complete).length
-    const complete = next >= ids.length && failed === 0 && prefix === candidates.length
+    const complete = next >= ids.length && failed === 0 && prefix === candidates.length && ranges !== null
+    const partitionConsumption = Object.fromEntries([...partitionAcc.entries()].sort((left, right) => left[0] - right[0]).map(([partition, entry]) => [
+      String(partition), { lag: entry.lagKnown ? entry.lag.toString() : null, hosts: [...entry.hosts] },
+    ]))
     return { kind: 'topic-groups', topic, associations: results.filter(Boolean).flatMap(item => item.association ? [item.association] : []),
+      partitionConsumption,
       complete, scanned, failed, collectedAt: collected(),
       ...(next < ids.length ? { nextCursor: String(next) } : {}),
-      ...(!complete ? { warning: `关联查询尚不完整：本页检查 ${scanned} 个组，${failed} 个组信息不完整；列表变化可能造成重复或遗漏。` } : {}) }
+      ...(!complete ? { warning: [rangesError ? `无法读取该 Topic 末尾位置（${rangesError}），积压暂不可用。` : '',
+        `关联查询尚不完整：本页检查 ${scanned} 个组，${failed} 个组信息不完整；列表变化可能造成重复或遗漏。`].filter(Boolean).join(' ') } : {}) }
   }, deadlineMs) } finally { cancel(); parentSignal?.removeEventListener('abort', cancel) }
 }
 
-export async function describeKafkaGroupSummary(runtime, groupId, signal, deadlineMs = 30000) {
+export async function describeKafkaGroupSummary(runtime, groupId, signal, deadlineMs = KAFKA_READ_DEADLINE_MS) {
   assertKafkaGroupId(groupId)
   const controller = new AbortController()
   const cancel = () => controller.abort()
@@ -113,28 +161,35 @@ export async function describeKafkaGroupSummary(runtime, groupId, signal, deadli
       try { offsets = await read(() => runtime.admin.fetchOffsets({ groupId, topics: [] })) }
       catch (error) { if (controller.signal.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error }
       const names = unionTopicNames(group.members.flatMap(member => Object.keys(member.assignment)), (offsets || []).map(item => item.topic))
-      const topics = [], partitions = []
+      const topics = [], partitionLags = [], allRows = []
       let complete = group.complete !== false && offsets !== null, index = 0
       await Promise.all(Array.from({ length: Math.min(4, names.length) }, async () => {
         while (index < names.length) {
           const topic = names[index++]
-          const assigned = new Set(group.members.flatMap(member => member.assignment[topic] || [])).size
-          try {
-            const detail = await read(() => describeKafkaGroupTopic(runtime, groupId, topic, controller.signal))
-            const summary = summarizePartitions(detail.partitions, detail.complete !== false)
-            if (!summary.complete) complete = false
-            topics.push({ topic, assignedPartitions: assigned, ...summary }); partitions.push(...detail.partitions)
-          } catch (error) {
-            if (signal?.aborted || kafkaFailureHealth(error)) throw error
-            complete = false
-            topics.push({ topic, assignedPartitions: assigned, ...summarizePartitions([], false) })
-            if (interrupted(error)) break
+          const { rows: assignment } = assignmentOfTopic(group, topic)
+          const assigned = new Set(assignment.map(row => row.partition)).size
+          const { committed, errorCount } = topicPartsOf(offsets, topic)
+          let ranges = null
+          try { ranges = await read(() => fetchTopicRanges(runtime, topic)) }
+          catch (error) {
+            if (controller.signal.aborted || kafkaFailureHealth(error)) throw error
           }
+          const rows = groupTopicRows({ committed, assignment, ends: ranges, committedKnown: offsets !== null })
+          const topicComplete = group.complete !== false && offsets !== null && ranges !== null && errorCount === 0
+          const summary = summarizePartitions(rows, topicComplete)
+          if (!summary.complete) complete = false
+          topics.push({ topic, assignedPartitions: assigned, ...summary })
+          for (const row of rows) { partitionLags.push({ topic, partition: row.partition, lag: row.lag }); allRows.push(row) }
         }
       }))
       complete = complete && topics.length === names.length
+      // 活跃成员 = 在线且当前持有至少一个分区；分配信息解析失败的成员只计总数，不算活跃。
+      const memberCount = group.members.length
+      const activeMembers = group.members.filter(member => member.assignmentKnown !== false
+        && Object.values(member.assignment || {}).some(parts => parts?.length > 0)).length
       return { kind: 'group-summary', groupId, topics: topics.sort((a, b) => a.topic.localeCompare(b.topic)),
-        topicCount: names.length, ...summarizePartitions(partitions, complete), collectedAt: collected(),
+        partitionLags: partitionLags.sort((a, b) => a.topic.localeCompare(b.topic) || a.partition - b.partition),
+        topicCount: names.length, memberCount, activeMembers, ...summarizePartitions(allRows, complete), collectedAt: collected(),
         ...(!complete ? { warning: '消费汇总不完整；总 Lag 未知，已知小计不代表全部积压。' } : {}) }
     }, deadlineMs)
   } finally { cancel(); signal?.removeEventListener('abort', cancel) }

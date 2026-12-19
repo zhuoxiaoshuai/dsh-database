@@ -15,7 +15,7 @@ export function workerExchange<T>(worker:Worker, requestId:string|undefined, tim
     try { handlers.message(reply as WorkerReply<T>) } catch (error) { finish(error instanceof Error ? error : new Error('Worker 回执无法处理。')) }
   }
   const exit=()=>handlers.exit(), abort=()=>handlers.abort?handlers.abort():finish(new Error('请求已取消。')),onError=(error:Error)=>handlers.error?handlers.error(error):finish(error)
-  const timer=setTimeout(()=>handlers.timeout(),timeoutMs)
+  const timer=Number.isFinite(timeoutMs)?setTimeout(()=>handlers.timeout(),timeoutMs):undefined
   cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);worker.off('message',message);worker.off('exit',exit);worker.off('error',onError)}
   worker.on('message',message);worker.once('exit',exit);worker.once('error',onError);signal?.addEventListener('abort',abort,{once:true})
   if(signal?.aborted){abort();return}

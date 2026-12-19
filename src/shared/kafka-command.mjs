@@ -1,7 +1,12 @@
+import { KAFKA_READ_DEFAULT, SOURCE_READ_MAX } from './limits.mjs';
+
+export const KAFKA_PAGE_CURSOR_MAX = 1_000_000;
 /** Shared Kafka syntax and validation. No Node dependencies or execution side effects. */
 export const KAFKA_DOCUMENT_MAX_LENGTH = 512 * 1024;
 export const KAFKA_BATCH_MAX_COMMANDS = 50;
-export const isKafkaWrite = kind => ['produce', 'produce-batch', 'tombstone', 'create-topic', 'set-group-offsets'].includes(kind);
+export const isKafkaWrite = kind => ['produce', 'produce-batch', 'tombstone', 'create-topic', 'create-partitions', 'delete-topic', 'create-acls', 'set-group-offsets'].includes(kind);
+/** CREATE_ACLS 允许的操作；builder 与 Host 校验共用同一份清单。 */
+export const KAFKA_ACL_OPERATIONS = ['read', 'write', 'describe', 'alter', 'delete', 'all'];
 const MAX_TEXT_LENGTH = 4096;
 const MAX_WRITE_TEXT_LENGTH = 512 * 1024;
 const MAX_OFFSET = (1n << 63n) - 1n;
@@ -12,7 +17,7 @@ const LIST = new RegExp(`^(TOPICS|GROUPS)(?:\\s+SEARCH\\s+(${QUOTED}))?(?:\\s+CU
 const GROUP_TOPICS = new RegExp(`^GROUP\\s+(${QUOTED})\\s+TOPICS(?:\\s+CURSOR\\s+(\\d+))?$`, 'i');
 const PEEK = new RegExp(`^PEEK\\s+(${QUOTED})\\s+PARTITION\\s+(\\d+)\\s+FROM\\s+(BEGINNING|LATEST|OFFSET\\s+\\d+)(?:\\s+LIMIT\\s+(\\d+))?$`, 'i');
 const PRODUCE = /^PRODUCE\s+(\{[\s\S]*\})$/i;
-const JSON_COMMAND = /^(PRODUCE_BATCH|TOMBSTONE|CREATE_TOPIC|SET_GROUP_OFFSETS|TIME_OFFSETS|SCAN)\s+(\{[\s\S]*\})$/i;
+const JSON_COMMAND = /^(PRODUCE_BATCH|TOMBSTONE|CREATE_TOPIC|CREATE_PARTITIONS|DELETE_TOPIC|CREATE_ACLS|SET_GROUP_OFFSETS|TIME_OFFSETS|SCAN)\s+(\{[\s\S]*\})$/i;
 const TOPIC_CONFIG = new RegExp(`^TOPIC_CONFIG\\s+(${QUOTED})$`, 'i');
 const TOPIC_GROUPS = new RegExp(`^TOPIC_GROUPS\\s+(${QUOTED})(?:\\s+CURSOR\\s+(\\d+))?$`, 'i');
 
@@ -113,7 +118,7 @@ function decimal(value, label) {
 
 function pageCursor(value) {
   const cursor = decimal(String(value), 'CURSOR');
-  if (cursor > 1000000n) throw new Error('CURSOR 超出页游标范围');
+  if (cursor > BigInt(KAFKA_PAGE_CURSOR_MAX)) throw new Error('CURSOR 超出页游标范围');
   return cursor.toString();
 }
 
@@ -167,11 +172,33 @@ function jsonOperation(name, literal) {
   }
   if (name === 'CREATE_TOPIC') {
     onlyKeys(value, ['topic', 'partitions', 'replicationFactor', 'cleanupPolicy'], name); assertKafkaTopic(value.topic);
-    if (!value.topic.startsWith('dsh-test-')) throw new Error('仅允许创建 dsh-test- 前缀的 Topic。');
+    if (value.topic.startsWith('__')) throw new Error('不能创建 Kafka 内部 Topic。');
     if (!Number.isInteger(value.partitions) || value.partitions < 1 || value.partitions > 32) throw new Error('分区数必须在 1 到 32 之间。');
     if (!Number.isInteger(value.replicationFactor) || value.replicationFactor < 1 || value.replicationFactor > 3) throw new Error('复制因子必须在 1 到 3 之间。');
     if (!['delete', 'compact'].includes(value.cleanupPolicy)) throw new Error('清理策略只能是 delete 或 compact。');
     return { kind: 'create-topic', ...value };
+  }
+  if (name === 'CREATE_PARTITIONS') {
+    onlyKeys(value, ['topic', 'partitions'], name); assertKafkaTopic(value.topic)
+    if (value.topic.startsWith('__')) throw new Error('不能扩容 Kafka 内部 Topic。');;
+    if (!Number.isInteger(value.partitions) || value.partitions < 1 || value.partitions > 1024) throw new Error('目标分区总数必须在 1 到 1024 之间。');
+    return { kind: 'create-partitions', ...value };
+  }
+  if (name === 'DELETE_TOPIC') {
+    onlyKeys(value, ['topic'], name); assertKafkaTopic(value.topic);
+    if (value.topic.startsWith('__')) throw new Error('不能删除 Kafka 内部 Topic。');
+    return { kind: 'delete-topic', ...value };
+  }
+  if (name === 'CREATE_ACLS') {
+    onlyKeys(value, ['topic', 'principal', 'host', 'operations', 'permission'], name); assertKafkaTopic(value.topic);
+    if (value.topic.startsWith('__')) throw new Error('不能为 Kafka 内部 Topic 授权。');
+    if (typeof value.principal !== 'string' || !/^User:[^\s]{1,128}$/.test(value.principal)) throw new Error('principal 必须形如 User:name。');
+    if (value.host !== undefined && (typeof value.host !== 'string' || !value.host || value.host.length > 128)) throw new Error('host 无效。');
+    if (!Array.isArray(value.operations) || value.operations.length < 1 || value.operations.length > 6
+      || new Set(value.operations).size !== value.operations.length
+      || value.operations.some(item => typeof item !== 'string' || !KAFKA_ACL_OPERATIONS.includes(item.toLowerCase()))) throw new Error('operations 必须是 read/write/describe/alter/delete/all 中的 1 到 6 项。');
+    if (value.permission !== undefined && !['allow', 'deny'].includes(value.permission)) throw new Error('permission 只能是 allow 或 deny。');
+    return { kind: 'create-acls', ...value, operations: value.operations.map(item => item.toLowerCase()) };
   }
   if (name === 'SET_GROUP_OFFSETS') {
     onlyKeys(value, ['groupId', 'topic', 'expected', 'offsets', 'timestamp', 'partitions'], name);
@@ -238,8 +265,8 @@ export function parseKafkaCommand(text) {
   if (!peek) throw new Error('不支持此 Kafka 命令。');
   const partition = decimal(peek[2], 'Partition');
   if (partition > 2147483647n) throw new Error('Partition 超出范围');
-  const limit = peek[4] === undefined ? 20 : Number(decimal(peek[4], 'LIMIT'));
-  if (limit < 1 || limit > 200) throw new Error('LIMIT 必须在 1 到 200 之间');
+  const limit = peek[4] === undefined ? KAFKA_READ_DEFAULT : Number(decimal(peek[4], 'LIMIT'));
+  if (limit < 1 || limit > SOURCE_READ_MAX) throw new Error(`LIMIT 必须在 1 到 ${SOURCE_READ_MAX} 之间`);
   const fromText = peek[3].toUpperCase();
   const from = fromText.startsWith('OFFSET ') ? 'offset' : fromText.toLowerCase();
   const operation = { kind: 'peek', topic: parseTopic(peek[1]), partition: Number(partition), from, limit };
@@ -266,8 +293,9 @@ export function formatKafkaCommand(operation) {
       ...(payload.headers !== undefined ? { headers: payload.headers } : {}), ...(payload.replayFrom !== undefined ? { replayFrom: payload.replayFrom } : {}) })}`;
   }
   else if (operation.kind === 'topic-config') { assertKafkaTopic(operation.topic); command = `TOPIC_CONFIG ${JSON.stringify(operation.topic)}`; }
-  else if (['produce-batch', 'tombstone', 'create-topic', 'set-group-offsets', 'time-offsets', 'scan'].includes(operation.kind)) {
+  else if (['produce-batch', 'tombstone', 'create-topic', 'create-partitions', 'delete-topic', 'create-acls', 'set-group-offsets', 'time-offsets', 'scan'].includes(operation.kind)) {
     const label = { 'produce-batch': 'PRODUCE_BATCH', tombstone: 'TOMBSTONE', 'create-topic': 'CREATE_TOPIC',
+      'create-partitions': 'CREATE_PARTITIONS', 'delete-topic': 'DELETE_TOPIC', 'create-acls': 'CREATE_ACLS',
       'set-group-offsets': 'SET_GROUP_OFFSETS', 'time-offsets': 'TIME_OFFSETS', scan: 'SCAN' }[operation.kind];
     const { kind: _kind, ...args } = operation;
     command = `${label} ${JSON.stringify(args)}`;
@@ -285,7 +313,7 @@ export function formatKafkaCommand(operation) {
   } else if (operation.kind === 'peek') {
     assertKafkaTopic(operation.topic);
     const from = operation.from === 'offset' ? `OFFSET ${operation.offset}` : String(operation.from).toUpperCase();
-    command = `PEEK ${JSON.stringify(operation.topic)} PARTITION ${operation.partition} FROM ${from} LIMIT ${operation.limit ?? 20}`;
+    command = `PEEK ${JSON.stringify(operation.topic)} PARTITION ${operation.partition} FROM ${from} LIMIT ${operation.limit ?? KAFKA_READ_DEFAULT}`;
   } else throw new Error('未知 Kafka 操作');
   if (operation.kind === 'topics' || operation.kind === 'groups') {
     if (operation.search !== undefined) command += ` SEARCH ${JSON.stringify(operation.search)}`;

@@ -1,4 +1,3 @@
-import React from 'react'
 import {X} from 'lucide-react'
 import {IconButton} from '../controls/button.tsx'
 export function DrawerBackdrop({label,close,className='db-panel-backdrop'}:{label:string;close():void;className?:string}){

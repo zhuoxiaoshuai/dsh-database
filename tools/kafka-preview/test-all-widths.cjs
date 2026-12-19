@@ -1,0 +1,2 @@
+const { chromium } = require('playwright');
+(async()=>{const b=await chromium.launch({headless:true});for(const w of [1180,1024,900]){const p=await b.newPage({viewport:{width:w,height:900}});for(const v of ['catalog','topic','group','relation','query','query-build']){await p.goto(`http://127.0.0.1:8765/?view=${v}`,{waitUntil:'networkidle'});await p.waitForTimeout(250);const r=await p.evaluate(()=>({sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}));console.log(w,v,r.sw===r.cw?'ok':'OVERFLOW',r)}await p.close()}await b.close()})();

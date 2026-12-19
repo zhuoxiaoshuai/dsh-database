@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const outdir = resolve('artifacts/ui/workspace-races')
 await mkdir(outdir, { recursive: true })
@@ -71,7 +71,7 @@ const server = createServer(async (request, response) => {
   response.end(await readFile(resolve(outdir, path)))
 })
 await new Promise(ok => server.listen(0, '127.0.0.1', ok))
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage()
 page.setDefaultTimeout(6000)
 const errors = []
@@ -145,6 +145,8 @@ try {
   assert.equal((await state('#ai-state')).text, 'GET current', 'late load must not replace local edit')
   await page.evaluate(() => window.fixture.gates.delete('execution-document-get'))
   await page.evaluate(() => { while (window.fixture.waiting.some(x => x.action === 'execution-document-get')) window.fixture.release('execution-document-get') })
+  // Reconnect invalidates unsaved work; recovery is explicit, never an automatic replay.
+  await page.evaluate(() => window.fixture.doc.retrySave())
   await page.waitForFunction(() => !window.fixture.doc.error && window.fixture.doc.document.text === 'GET current')
   await page.evaluate(() => window.fixture.gates.add('execution-document-run'))
   console.log('race-stage: reconnect-run')

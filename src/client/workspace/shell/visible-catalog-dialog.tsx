@@ -1,12 +1,14 @@
-import React, { useMemo, useRef } from 'react'
+import { useMemo} from 'react'
 import { Search, X } from 'lucide-react'
 import { schemaNameListed, type CatalogChild } from '../../../shared/workbench.ts'
 import {DialogFrame} from '../parts/overlay/dialog-frame.tsx'
 import type { CatalogFilterCopy } from './catalog-filter-copy.ts'
 
 export function VisibleCatalogDialog({
-  open, items, draft, search, caseInsensitive, copy, onDraft, onSearch, onSave, onClose,
+  open, items, draft, search, caseInsensitive, copy, saving = false, error, onDraft, onSearch, onSave, onClose,
 }: {
+  saving?: boolean
+  error?: string
   open: boolean
   items: readonly CatalogChild[]
   draft: string[]
@@ -22,8 +24,9 @@ export function VisibleCatalogDialog({
   const needle = search.trim().toLocaleLowerCase()
   const filtered = needle ? names.filter(item => item.label.toLocaleLowerCase().includes(needle)) : names
   if (!open) return null
-  return <DialogFrame title={copy.title} ariaLabel={copy.ariaLabel} close={onClose} footer={names.length?<><button type="button" className="db-btn" onClick={()=>onDraft([])}>清空</button><button type="button" className="db-btn" onClick={onClose}>取消</button><button type="button" className="db-primary" onClick={onSave}>保存</button></>:<button type="button" className="db-primary" onClick={onClose}>关闭</button>}>
+  return <DialogFrame title={copy.title} ariaLabel={copy.ariaLabel} close={onClose} footer={names.length?<><button type="button" className="db-btn" onClick={()=>onDraft([])}>清空</button><button type="button" className="db-btn" onClick={onClose}>取消</button><button type="button" className="db-primary" disabled={saving} onClick={onSave}>保存</button></>:<button type="button" className="db-primary" onClick={onClose}>关闭</button>}>
       <p className="db-muted">{copy.hint}</p>
+      {error && <p role="alert">{error}</p>}
       {names.length ? <>
         <div className="db-catalog-search">
           <Search size={15} />
@@ -42,7 +45,7 @@ export function VisibleCatalogDialog({
                   onDraft(next ? (checked ? draft : [...draft, item.id]) : draft.filter(id => caseInsensitive ? id.toLowerCase() !== item.id.toLowerCase() : id !== item.id))
                 }}
               />
-              <span>{item.label}</span>
+              <span title={item.label}>{item.label}</span>
             </label>
           })}
           {!filtered.length && <p className="db-muted">{copy.emptyMatch}</p>}

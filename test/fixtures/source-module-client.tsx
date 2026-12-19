@@ -1,6 +1,8 @@
-import React from 'react'
+
+import { mockDescriptor } from './source-module-host.ts'
+
 export const mockClientModule = {
-  id: 'mock-source', descriptor: { id: 'mock-source', displayName: '模拟源', family: 'kafka', showsSchemaTree: false },
+  id: 'mock-source', descriptor: mockDescriptor,
   logo: { viewBox: '0 0 1 1', artwork: null },
   connection: { id: 'mock-source', createInput: () => ({}), showCredentials: () => false, fields: () => null },
   workspace: { mode: 'standard', useBindings({ host, connection }) {

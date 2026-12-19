@@ -1,6 +1,7 @@
 import type { Dialect } from '../../../shared/workbench.ts'
 import { dialectCapabilities } from '../../../shared/dialect-capabilities.ts'
-import { skipRegion } from '../../../shared/sql-lex.ts'
+import { locateStatement, skipRegion, type StatementRange } from '../../../shared/sql-lex.ts'
+import { lowerText, scoreTextMatch } from '../../../shared/search-match.mjs'
 
 export { enumerateStatements, isInsideCommentOrLiteral, locateStatement, type StatementRange } from '../../../shared/sql-lex.ts'
 
@@ -384,6 +385,101 @@ export function resolveScope(sql: string, dialect: Dialect = 'mysql', offset?: n
   return toScope(collected.tables.filter(item => inScopeAt(item, cursor)))
 }
 
+/** 一次分词同时给出整句作用域（预热）和光标作用域（生成候选）。 */
+export function resolveCompletionScopes(sql: string, dialect: Dialect = 'mysql', offset = 0): { all: QueryScope; at: QueryScope } {
+  const collected = collectTables(sql, dialect)
+  const cursor = scopeAt(collected.tokens, offset)
+  return {
+    all: toScope(collected.tables),
+    at: toScope(collected.tables.filter(item => inScopeAt(item, cursor))),
+  }
+}
+
+type SegmentKind = 'select' | 'with' | 'insert' | 'update' | 'delete' | 'set' | 'other'
+const STATEMENT_STARTERS = new Set(['SELECT', 'WITH', 'INSERT', 'REPLACE', 'UPDATE', 'DELETE'])
+const SET_OPERATOR_TAIL = new Set(['UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'ALL', 'DISTINCT'])
+
+function segmentKindOf(keyword: string): SegmentKind {
+  const value = keyword.toUpperCase()
+  if (value === 'SELECT') return 'select'
+  if (value === 'WITH') return 'with'
+  if (value === 'INSERT' || value === 'REPLACE') return 'insert'
+  if (value === 'UPDATE') return 'update'
+  if (value === 'DELETE') return 'delete'
+  if (value === 'SET') return 'set'
+  return 'other'
+}
+
+/** 顶层关键字能否开启新语句：当前语句已完整，且不在集合操作 / FOR UPDATE / ON DUPLICATE KEY 的续接位置。 */
+function startsNewStatement(keyword: string, complete: boolean, prev?: Token): boolean {
+  if (!STATEMENT_STARTERS.has(keyword) || !complete) return false
+  const previous = prev?.value.toUpperCase() || ''
+  if (keyword === 'SELECT') return !SET_OPERATOR_TAIL.has(previous)
+  if (keyword === 'UPDATE') return previous !== 'FOR' && previous !== 'KEY'
+  return true
+}
+
+/** 把分号段再按顶层语句起始关键字切分；括号内与字符串/注释不参与（tokenize 已跳过后者）。 */
+function splitSubStatements(sql: string, dialect: Dialect): { start: number; end: number }[] {
+  const cuts: number[] = []
+  let depth = 0
+  let kind: SegmentKind = 'other'
+  let complete = false
+  let prev: Token | undefined
+  let started = false
+  for (const token of tokenize(sql, dialect)) {
+    if (token.type === 'punct' && token.value === '(') { depth += 1; continue }
+    if (token.type === 'punct' && token.value === ')') { depth = Math.max(0, depth - 1); continue }
+    if (depth > 0) continue
+    if (!started) {
+      started = true
+      if (token.type === 'kw') {
+        kind = segmentKindOf(token.value)
+        complete = kind === 'set'
+      }
+      prev = token
+      continue
+    }
+    if (token.type === 'kw') {
+      const keyword = token.value.toUpperCase()
+      if (startsNewStatement(keyword, complete, prev)) {
+        cuts.push(token.from)
+        kind = segmentKindOf(keyword)
+        complete = kind === 'set'
+        prev = token
+        continue
+      }
+      if (keyword === 'FROM' && (kind === 'select' || kind === 'with' || kind === 'delete' || kind === 'insert')) complete = true
+      else if (keyword === 'SET' && kind === 'update') complete = true
+      else if (keyword === 'VALUES' && kind === 'insert') complete = true
+    }
+    prev = token
+  }
+  const segments: { start: number; end: number }[] = []
+  let start = 0
+  for (const cut of cuts) {
+    segments.push({ start, end: cut })
+    start = cut
+  }
+  segments.push({ start, end: sql.length })
+  return segments
+}
+
+/**
+ * 补全专用的语句定位：先按分号切段，再在段内按顶层语句起始关键字收缩到光标所在语句。
+ * 只影响补全作用域，不改 Host 的 `splitStatements` 执行切分。
+ */
+export function locateCompletionStatement(sql: string, offset: number, dialect: Dialect = 'mysql'): StatementRange {
+  const range = locateStatement(sql, offset, dialect)
+  // 单语句（含 INSERT...SELECT 这类双关键字但不会切分的语句）无需再 tokenize，避免补全高频路径重复解析。
+  if ((range.sql.match(/\b(?:SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE|SET)\b/gi)?.length || 0) < 2) return range
+  const local = Math.max(0, Math.min(offset, sql.length)) - range.start
+  const segments = splitSubStatements(range.sql, dialect)
+  if (segments.length < 2) return range
+  const hit = segments.find(item => local >= item.start && local < item.end) || segments[segments.length - 1]
+  return { start: range.start + hit.start, end: range.start + hit.end, sql: range.sql.slice(hit.start, hit.end) }
+}
+
 function lastKeyword(before: Token[]): Token | undefined {
   return [...before].reverse().find(token => token.type === 'kw')
 }
@@ -448,48 +544,41 @@ export function shouldOfferCompletions(query: string, explicit: boolean, context
   return !!context.qualifier && context.type === 'column'
 }
 
-function scoreText(query: string, text: string): number {
-  if (!query) return 1
-  if (text === query) return 20000
-  if (text.startsWith(query)) return 15000 - Math.min(text.length - query.length, 500)
-  const idx = text.indexOf(query)
-  if (idx >= 0) {
-    const boundary = /[._\s]/.test(text[idx - 1])
-    return (boundary ? 12000 : 8000) - idx - Math.min(text.length - query.length, 500)
-  }
-  if (query.length < 2) return 0
-  let from = 0, score = 3000, consecutive = 0
-  for (const ch of query) {
-    const found = text.indexOf(ch, from)
-    if (found === -1) return 0
-    if (found === from) consecutive += 1
-    else consecutive = 0
-    if (found === 0 || /[._\s]/.test(text[found - 1])) score += 80
-    score += consecutive * 12
-    score -= found - from
-    from = found + 1
-  }
-  return Math.max(1, score - Math.min(text.length - query.length, 400))
-}
+type TextMatch = { score: number; ranges: number[] }
 
-/** 关闭 CodeMirror 默认首字母过滤后，用前缀、连续子串、子序列打分；无输入时全部保留。 */
-export function suggestionScore(query: string, item: Suggestion): number {
+/** 单次匹配同时给出排序分和显示 label 上的命中区间（扁平 [start, end, ...]）。 */
+export function matchSuggestion(query: string, item: Suggestion): TextMatch {
   const q = query.replace(/^[`"]+|[`"]+$/g, '').toLocaleLowerCase()
-  if (!q) return 1
+  if (!q) return { score: 1, ranges: [] }
   if (item.kind === 'keyword' && q.length < 2) {
     const parts = item.label.toLocaleLowerCase().split(/[\s.]+/).filter(Boolean)
-    if (!parts.some(part => part.startsWith(q))) return 0
+    if (!parts.some(part => part.startsWith(q))) return { score: 0, ranges: [] }
   }
-  const label = item.label.toLocaleLowerCase()
-  const insert = item.insert.toLocaleLowerCase()
-  const column = insert.includes('.') ? insert.slice(insert.lastIndexOf('.') + 1) : label
-  let best = Math.max(scoreText(q, label), scoreText(q, insert), scoreText(q, column))
-  for (const part of label.split(/[\s.]+/)) best = Math.max(best, scoreText(q, part))
-  return Math.max(best, item.comment ? Math.min(2000, scoreText(q, item.comment.toLocaleLowerCase())) : 0)
-}
-
-export function suggestionMatches(query: string, item: Suggestion): boolean {
-  return suggestionScore(query, item) > 0
+  const labelLower = lowerText(item.label)
+  const label = scoreTextMatch(q, labelLower)
+  let best = label.score, ranges = label.ranges
+  for (const part of item.label.matchAll(/[^\s.]+/gu)) {
+    const matched = scoreTextMatch(q, lowerText(part[0]))
+    if (matched.score > best) {
+      const base = part.index ?? 0
+      best = matched.score
+      ranges = matched.ranges.map(value => value + base)
+    }
+  }
+  const insertLower = lowerText(item.insert)
+  const insert = scoreTextMatch(q, insertLower)
+  if (insert.score > best) { best = insert.score; ranges = item.insert === item.label ? insert.ranges : [] }
+  const columnName = item.insert.includes('.') ? item.insert.slice(item.insert.lastIndexOf('.') + 1) : item.label
+  if (columnName !== item.label) {
+    const column = scoreTextMatch(q, lowerText(columnName))
+    if (column.score > best) { best = column.score; ranges = [] }
+  }
+  if (item.comment) {
+    const comment = scoreTextMatch(q, lowerText(item.comment))
+    const score = Math.min(2000, comment.score)
+    if (score > best) { best = score; ranges = [] }
+  }
+  return { score: best, ranges: best > 0 ? ranges : [] }
 }
 
 function finish(suggestions: Suggestion[], pending: string[]): CompletionResult {
@@ -497,7 +586,9 @@ function finish(suggestions: Suggestion[], pending: string[]): CompletionResult 
 }
 
 function columnSuggestion(column: CatalogColumn, insert: string, detail: string | undefined, boost: number): Suggestion {
-  return { label: insert.includes('.') ? insert : column.name, insert, kind: 'column', detail: [detail, column.comment].filter(Boolean).join(' · ') || undefined, comment: column.comment, boost }
+  // 列表只显示列名本身：多表查询原先会把标签直接写成「别名.列名」，候选一长就被省略号截断，
+  // 同一屏里根本分不清选哪一个。前缀仍用于插入，来源表写在 detail 里（「别名 · 类型」）。
+  return { label: column.name, insert, kind: 'column', detail: [detail, column.comment].filter(Boolean).join(' · ') || undefined, comment: column.comment, boost }
 }
 
 function suggestTables(tables: CatalogTable[], allowViews: boolean): Suggestion[] {
@@ -602,9 +693,6 @@ export function buildCompletion(input: {
   return finish(keywordSuggestions(30, dialect), pending)
 }
 
-export function buildSuggestions(input: Parameters<typeof buildCompletion>[0]): Suggestion[] {
-  return buildCompletion(input).suggestions
-}
 
 function keywordSuggestions(boost: number, dialect: Dialect): Suggestion[] {
   const extra = dialectCapabilities(dialect).paginationKeywords

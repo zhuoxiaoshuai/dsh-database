@@ -1,22 +1,29 @@
-import React, { useEffect, useState } from 'react'
-import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
+import React, { useEffect } from 'react'
+import type { Connection } from '../../shared/workbench.ts'
+import type { ConnectionWorkspaceBridge } from '../workspace/connection-workspace-bridge.ts'
 import { redisKeySlot, redisParameterHint } from './completion.ts'
+import type { RedisCommandMetadata } from './completion.ts'
 import { RedisCommandEditor } from './command-editor.tsx'
 import { RedisOverview } from './overview.tsx'
 import { RedisResultView } from './result.tsx'
 import type { RedisKeySuggestResult } from '../../shared/redis-result.ts'
-import { mergeCachedKeys, removeCachedKey } from './key-cache.ts'
 import { redisCommandDatabase, redisSelectedDatabase } from '../../shared/data-sources/redis.ts'
-import type { StandardSourceBindings } from '../data-sources/types.ts'
+import { useRedisConnectionResource } from '../workspace/connection-resources.ts'
+import { CommandAiTab, CommandObjectListTab, CommandQueryTab, createCommandQueryTab, type CommandEditorProps, type CommandResultProps, type CommandSourceConfig } from '../workspace/source/source-workspace.tsx'
+import type { NavigationItem, WorkspaceNavigation } from '../workspace/source/workspace-navigation.ts'
+import { readHomeList } from '../workspace/source/object-list.ts'
+import { redisDangerPrompt } from '../../shared/redis-danger.ts'
+import { redisResourceIdentity } from './resource-identity.ts'
 
 type Suggestion = 'loading' | 'partial' | 'complete' | 'failed'
-type EditorContext = { bridge: WorkspaceBridge; connection: Connection; database: string; keys: readonly string[]; onSuggestion(status: Suggestion): void }
+type EditorContext = { bridge: ConnectionWorkspaceBridge; connection: Connection; database: string; keys: readonly string[]; metadata?: RedisCommandMetadata; ensureMetadata?(): Promise<RedisCommandMetadata>; onSuggestion(status: Suggestion): void }
 
-export function RedisQueryEditor({ value, onChange, onRun, editorContext, disabled }: { value: string; onChange(value: string): void; onRun(value: string): void; editorContext?: unknown; disabled?: boolean }): React.ReactElement {
+export function RedisQueryEditor({ value, onChange, onRun, editorContext, disabled }: CommandEditorProps): React.ReactElement {
   const ctx = editorContext as EditorContext | undefined
   if (!ctx) throw new Error('Redis 命令编辑器缺少工作区上下文。')
-  return <RedisCommandEditor disabled={disabled} value={value} onChange={onChange} onRun={onRun} onCursorChange={() => {}} keys={ctx.keys}
-    identity={`${ctx.connection.id}:${ctx.connection.generation ?? ''}:${ctx.database}`}
+  useEffect(() => { void ctx.ensureMetadata?.().catch(() => {}) }, [ctx.ensureMetadata])
+  return <RedisCommandEditor disabled={disabled} value={value} onChange={onChange} onRun={onRun} onCursorChange={() => {}} keys={ctx.keys} metadata={ctx.metadata}
+    identity={redisResourceIdentity(ctx.connection, ctx.database)}
     onKeySuggestionStatus={ctx.onSuggestion}
     suggestKeys={async (prefix, signal) => {
       if (!ctx.bridge.redis || !ctx.connection.live) throw new Error('请先连接 Redis。')
@@ -24,10 +31,10 @@ export function RedisQueryEditor({ value, onChange, onRun, editorContext, disabl
     }} />
 }
 
-function hintFor(text: string, status: Suggestion): string | undefined {
-  const base = redisParameterHint(text)
+function hintFor(text: string, status: Suggestion, metadata?: RedisCommandMetadata): string | undefined {
+  const base = redisParameterHint(text, metadata)
   if (!base) return undefined
-  if (!redisKeySlot(text, text.length)) return base
+  if (!redisKeySlot(text, text.length, metadata)) return base
   const note = status === 'loading' ? '正在限量查找 Key，候选可能不完整'
     : status === 'failed' ? '查找失败，仍可手工输入 Key'
     : status === 'complete' ? '本轮 Key 扫描已完成'
@@ -35,41 +42,92 @@ function hintFor(text: string, status: Suggestion): string | undefined {
   return `${base} · ${note}`
 }
 
-function redisStatus(connection: Connection): string {
+export function redisStatus(connection: Connection): string {
   const settings = connection.settings && 'redisMode' in connection.settings ? connection.settings : undefined
   if (settings?.redisMode === 'cluster') return '集群'
   if (settings?.redisMode === 'sentinel') return `哨兵 · ${settings.sentinelMaster || ''}`
   return '单机'
 }
 
-export function useRedisBindings(bridge: WorkspaceBridge, connection: Connection, refreshToken = 0, catalogRoot = ''): StandardSourceBindings {
-  const selectedDatabase = redisSelectedDatabase(connection, catalogRoot)
-  const commandDatabase = redisCommandDatabase(connection, catalogRoot)
-  const [history, setHistory] = useState<string[]>([])
-  const [suggestion, setSuggestion] = useState<Suggestion>('partial')
-  const [keys, setKeys] = useState<string[]>([])
-  const identity = `${connection.id}\0${connection.generation || ''}\0${selectedDatabase}`
+/** Redis 命令源配置：所有页签共享连接缓存桶（Keys 按 database 分桶，元数据/历史/补全共享）。 */
+function useRedisCommandConfig(connection: Connection, host: ConnectionWorkspaceBridge): { config: CommandSourceConfig; resource: ReturnType<typeof useRedisConnectionResource> } {
+  const database = redisCommandDatabase(connection, '')
+  const resource = useRedisConnectionResource(host, connection, database)
+  const identity = redisResourceIdentity(connection, database)
   const identityRef = React.useRef(identity)
   identityRef.current = identity
-  useEffect(() => { setHistory([]); setSuggestion('partial'); setKeys([]) }, [connection.id, connection.generation])
-  useEffect(() => { setKeys([]); setSuggestion('partial') }, [selectedDatabase])
-  const onKeys = (found: readonly string[]) => { if (identityRef.current === identity) setKeys(previous => mergeCachedKeys(previous, found)) }
-  const onKeyChange = (change: { operation: 'add' | 'remove' | 'rename'; name: string; next?: string }) => {
-    if (identityRef.current !== identity) return
-    setKeys(previous => change.operation === 'add' ? mergeCachedKeys(previous, [change.name])
-      : change.operation === 'rename' ? mergeCachedKeys(removeCachedKey(previous, change.name), change.next ? [change.next] : [])
-        : removeCachedKey(previous, change.name))
-  }
-  return { sourceName: 'Redis', queryTabLabel: '命令台', initialQuery: 'PING', status: redisStatus(connection),
-    executionContext: { database: commandDatabase }, executionContextKey: commandDatabase, executionContextLabel: `Redis · DB ${commandDatabase}`,
-    editorContext: { bridge, connection, database: commandDatabase, keys, onSuggestion: (value: Suggestion) => { if (identityRef.current === identity) setSuggestion(value) } },
-    overview: () => <RedisOverview bridge={bridge} connection={connection} refreshToken={refreshToken} database={selectedDatabase} onKeys={onKeys} onKeyChange={onKeyChange} />,
-    Editor: RedisQueryEditor, Result: RedisResultView, hint: text => hintFor(text, suggestion),
-    queryFooter: setText => history.length > 0 ? <details className="db-redis-command-history"><summary>本页命令历史</summary>{history.map((item, index) => <button key={`${item}:${index}`} type="button" className="db-text-button" title={'原样回填；带 \\xNN 的参数按字节执行'} onClick={() => setText(item)}>{item.slice(0, 100)}</button>)}</details> : null,
+  const config: CommandSourceConfig = {
+    sourceName: 'Redis',
+    queryTabLabel: '命令台',
+    initialQuery: 'PING',
+    executionContext: { database },
+    executionContextKey: database,
+    executionContextLabel: `Redis · DB ${database}`,
+    editorContext: { bridge: host, connection, database, keys: resource.keys, metadata: resource.metadata, ensureMetadata: resource.ensureMetadata, onSuggestion: resource.onSuggestion },
+    Editor: RedisQueryEditor,
+    Result: RedisResultView as React.ComponentType<CommandResultProps>,
+    hint: text => hintFor(text, resource.suggestion, resource.metadata),
+    queryFooter: setText => resource.history.length > 0 ? <details className="db-redis-command-history" onKeyDown={event => {
+      const panel = event.currentTarget as HTMLDetailsElement
+      if (event.key !== 'Escape' || !panel.open) return
+      if ((event.target as HTMLElement | null)?.closest('input,textarea,select,[contenteditable="true"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      panel.open = false
+    }}><summary>本页命令历史</summary>{resource.history.map((item, index) => <button key={`${item}:${index}`} type="button" className="db-text-button" title={'原样回填；带 \\xNN 的参数按字节执行'} onClick={() => setText(item)}>{item.slice(0, 100)}</button>)}</details> : null,
     runText: async (text, signal) => {
-        if (!bridge.executeText || !connection.live) throw new Error('请先连接 Redis。')
-        const result = await bridge.executeText(connection, text, { database: commandDatabase }, signal)
-        if (identityRef.current === identity && !signal?.aborted) setHistory(previous => [text, ...previous.filter(item => item !== text)].slice(0, 30))
-        return result
-      } }
+      if (!host.executeText || !connection.live) throw new Error('请先连接 Redis。')
+      const result = await host.executeText(connection, text, { database }, signal)
+      if (identityRef.current === identity && !signal?.aborted) resource.addHistory(text)
+      return result
+    },
+    confirmRun: text => redisDangerPrompt(text, { connectionName: connection.name, database }),
+  }
+  return { config, resource }
+}
+
+export function RedisCommandTab({ tab, connection, host, navigation, openCommandQuery, active }: {
+  tab: NavigationItem
+  connection: Connection
+  host: ConnectionWorkspaceBridge
+  navigation: WorkspaceNavigation
+  openCommandQuery(connectionId: string, text?: string): void
+  active: boolean
+}) {
+  const { config } = useRedisCommandConfig(connection, host)
+  return <CommandQueryTab tab={tab} connection={connection} host={host} config={config} navigation={navigation} openCommandQuery={openCommandQuery} active={active} />
+}
+
+export function RedisAiTab({ connection, host, createCommandQuery }: {
+  connection: Connection
+  host: ConnectionWorkspaceBridge
+  createCommandQuery(connectionId: string, text?: string): void
+}) {
+  const { config } = useRedisCommandConfig(connection, host)
+  return <CommandAiTab connection={connection} host={host} config={config} createCommandQuery={createCommandQuery} />
+}
+
+export function RedisObjectListTab({ connection, host, refreshToken, active, navigation, root, openCommandQuery, onOpenConnection }: {
+  connection: Connection
+  host: ConnectionWorkspaceBridge
+  refreshToken: number
+  active: boolean
+  navigation: WorkspaceNavigation
+  root?: string
+  openCommandQuery?(connectionId: string, text?: string): void
+  onOpenConnection?(): void
+}) {
+  const { config } = useRedisCommandConfig(connection, host)
+  const homeList = readHomeList(navigation.tabs, connection.id)
+  const catalogRoot = root || homeList?.schema || connection.workbench?.schema || ''
+  const selectedDatabase = redisSelectedDatabase(connection, catalogRoot)
+  const database = selectedDatabase || connection.database || '0'
+  const resource = useRedisConnectionResource(host, connection, database)
+  const createQuery = openCommandQuery ?? ((_connectionId: string, text?: string) => { createCommandQueryTab(navigation, connection, text || '') })
+  return <CommandObjectListTab connection={connection} host={host} config={config} active={active}
+    showQueries={false} onOpenConnection={onOpenConnection}
+    openCommandQuery={createQuery}
+    overview={() => <RedisOverview bridge={host} connection={connection} refreshToken={refreshToken} database={database}
+      onKeys={found => { resource.onKeys(found) }}
+      onKeyChange={change => { resource.onKeyChange(change) }} />} />
 }

@@ -1,11 +1,14 @@
-import { assertKafkaGroupId, assertKafkaTopic, formatKafkaCommand, kafkaBytes } from '../../shared/kafka-command.mjs'
+import { KAFKA_ACL_OPERATIONS, KAFKA_PAGE_CURSOR_MAX, assertKafkaGroupId, assertKafkaTopic, formatKafkaCommand, kafkaBytes } from '../../shared/kafka-command.mjs'
 
 export const kafkaBuilderOperations = [
   { kind: 'topics', label: '列出 Topic', command: 'TOPICS', group: 'Topic' },
   { kind: 'describe', label: '查看 Topic', command: 'DESCRIBE', group: 'Topic' },
   { kind: 'topic-config', label: '查看 Topic 配置', command: 'TOPIC_CONFIG', group: 'Topic' },
   { kind: 'topic-groups', label: '查看关联消费组', command: 'TOPIC_GROUPS', group: 'Topic' },
-  { kind: 'create-topic', label: '创建测试 Topic', command: 'CREATE_TOPIC', group: 'Topic', write: true },
+  { kind: 'create-topic', label: '创建 Topic', command: 'CREATE_TOPIC', group: 'Topic', write: true },
+  { kind: 'create-partitions', label: '扩容分区', command: 'CREATE_PARTITIONS', group: 'Topic', write: true },
+  { kind: 'create-acls', label: '创建 ACL', command: 'CREATE_ACLS', group: 'Topic', write: true },
+  { kind: 'delete-topic', label: '删除 Topic', command: 'DELETE_TOPIC', group: 'Topic', write: true },
   { kind: 'peek', label: '读取消息', command: 'PEEK', group: '消息' },
   { kind: 'time-offsets', label: '按时间定位', command: 'TIME_OFFSETS', group: '消息' },
   { kind: 'scan', label: '扫描消息', command: 'SCAN', group: '消息' },
@@ -19,6 +22,14 @@ export const kafkaBuilderOperations = [
   { kind: 'set-group-offsets', label: '调整消费位点', command: 'SET_GROUP_OFFSETS', group: '消费组', write: true },
 ] as const
 export type BuilderKind = typeof kafkaBuilderOperations[number]['kind']
+const TOPICLESS_KINDS: readonly BuilderKind[] = ['topics', 'groups', 'group', 'group-topics']
+const GROUP_KINDS: readonly BuilderKind[] = ['group', 'group-topics', 'group-topic', 'set-group-offsets']
+export const needsTopic = (kind: BuilderKind) => !TOPICLESS_KINDS.includes(kind)
+export const needsGroup = (kind: BuilderKind) => GROUP_KINDS.includes(kind)
+export const needsPartitionCandidates = (kind: BuilderKind, draft: BuilderDraft) =>
+  ['peek', 'scan', 'set-group-offsets'].includes(kind)
+  || (kind === 'produce' || kind === 'tombstone') && draft.message.partitionEnabled
+  || kind === 'produce-batch' && draft.messages.some(item => item.partitionEnabled)
 export type ByteDraft = { encoding: 'utf8' | 'base64'; value: string }
 export type HeaderDraft = { name: string; bytes: ByteDraft }
 export type MessageDraft = {
@@ -30,13 +41,16 @@ export type BuilderDraft = {
   topic: string; groupId: string; search: string; cursor: string; partition: string; from: 'latest' | 'beginning' | 'offset'; offset: string; limit: string
   time: string; targetMode: 'offset' | 'time'; partitions: PartitionDraft[]; keyEnabled: boolean; key: ByteDraft; headerEnabled: boolean; header: HeaderDraft
   message: MessageDraft; messages: MessageDraft[]; partitionCount: string; replicationFactor: string; cleanupPolicy: 'delete' | 'compact'
+  principal: string; aclHost: string; aclOperations: string[]; aclPermission: 'allow' | 'deny'
 }
+export const ACL_OPERATIONS: readonly string[] = KAFKA_ACL_OPERATIONS
 export const byteDraft = (): ByteDraft => ({ encoding: 'utf8', value: '' })
 export const messageDraft = (): MessageDraft => ({ value: byteDraft(), keyEnabled: false, key: byteDraft(), partitionEnabled: false, partition: '0', headersEnabled: false, headers: [], replayEnabled: false, replayTopic: '', replayPartition: '0', replayOffset: '' })
 export const partitionDraft = (): PartitionDraft => ({ partition: '0', offset: '', expected: '', uncommitted: false })
-export function newBuilderDraft(kind: BuilderKind): BuilderDraft {
-  return { topic: kind === 'create-topic' ? 'dsh-test-' : '', groupId: '', search: '', cursor: '', partition: '0', from: 'latest', offset: '', limit: '20', time: '', targetMode: 'time', partitions: [partitionDraft()],
-    keyEnabled: false, key: byteDraft(), headerEnabled: false, header: { name: '', bytes: byteDraft() }, message: messageDraft(), messages: [messageDraft()], partitionCount: '1', replicationFactor: '1', cleanupPolicy: 'delete' }
+export function newBuilderDraft(_kind: BuilderKind): BuilderDraft {
+  return { topic: '', groupId: '', search: '', cursor: '', partition: '0', from: 'latest', offset: '', limit: '20', time: '', targetMode: 'time', partitions: [partitionDraft()],
+    keyEnabled: false, key: byteDraft(), headerEnabled: false, header: { name: '', bytes: byteDraft() }, message: messageDraft(), messages: [messageDraft()], partitionCount: '1', replicationFactor: '1', cleanupPolicy: 'delete',
+    principal: 'User:', aclHost: '*', aclOperations: ['read'], aclPermission: 'allow' }
 }
 export type BuilderErrors = Record<string, string>
 
@@ -89,14 +103,14 @@ export function generateKafkaCommand(kind: BuilderKind, draft: BuilderDraft): { 
     return result
   }
   const op: Record<string, any> = { kind }
-  if (!['topics', 'groups', 'group', 'group-topics'].includes(kind)) op.topic = name(draft.topic, 'topic')
-  if (['group', 'group-topics', 'group-topic', 'set-group-offsets'].includes(kind)) op.groupId = name(draft.groupId, 'groupId', true)
+  if (needsTopic(kind)) op.topic = name(draft.topic, 'topic')
+  if (needsGroup(kind)) op.groupId = name(draft.groupId, 'groupId', true)
   if (['topics', 'groups'].includes(kind) && draft.search !== '') {
     op.search = draft.search
     if (draft.search.length > 256 || /[\u0000-\u001f\u007f]/u.test(draft.search)) issue('search', '名称片段最多 256 字符，不能包含控制字符。')
   }
   if (['topics', 'groups', 'topic-groups', 'group-topics'].includes(kind) && draft.cursor !== '') {
-    integer(draft.cursor, 'cursor', 1000000); op.cursor = draft.cursor
+    integer(draft.cursor, 'cursor', KAFKA_PAGE_CURSOR_MAX); op.cursor = draft.cursor
   }
   if (kind === 'peek') {
     op.partition = integer(draft.partition, 'partition', 2147483647); op.from = draft.from; op.limit = integer(draft.limit, 'limit', 200, 1)
@@ -123,10 +137,21 @@ export function generateKafkaCommand(kind: BuilderKind, draft: BuilderDraft): { 
     op.messages = draft.messages.map((item, index) => message(item, `messages.${index}`))
   }
   if (kind === 'create-topic') {
-    if (!draft.topic.startsWith('dsh-test-')) issue('topic', '仅允许 dsh-test- 前缀。')
+    if (draft.topic.startsWith('__')) issue('topic', '不能创建 Kafka 内部 Topic。')
     op.partitions = integer(draft.partitionCount, 'partitionCount', 32, 1)
     op.replicationFactor = integer(draft.replicationFactor, 'replicationFactor', 3, 1)
     op.cleanupPolicy = draft.cleanupPolicy
+  }
+  if (kind === 'create-partitions') op.partitions = integer(draft.partitionCount, 'partitionCount', 1024, 1)
+  if (kind === 'delete-topic' && draft.topic.startsWith('__')) issue('topic', '不能删除 Kafka 内部 Topic。')
+  if (kind === 'create-acls') {
+    if (draft.topic.startsWith('__')) issue('topic', '不能为 Kafka 内部 Topic 授权。')
+    if (!/^User:[^\s]{1,128}$/.test(draft.principal)) issue('principal', 'principal 必须形如 User:name。')
+    if (!draft.aclOperations.length) issue('aclOperations', '至少选择一个操作。')
+    op.principal = draft.principal
+    op.host = draft.aclHost || '*'
+    op.operations = draft.aclOperations
+    op.permission = draft.aclPermission
   }
   if (Object.keys(errors).length) return { command: '', errors }
   try { return { command: formatKafkaCommand(op), errors } }

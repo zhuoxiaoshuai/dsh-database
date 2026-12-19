@@ -1,7 +1,5 @@
-import React from 'react'
 import { mysqlSource } from '../../shared/data-sources/mysql.ts'
 import { mysqlConnectionForm } from '../workspace/connection/connection-form-mysql.tsx'
-import { useSqlWorkspaceBindings } from '../sql/workspace-bindings.tsx'
 import type { ClientSourceModule } from './types.ts'
 import { sqlHistory } from './sql-history.tsx'
 
@@ -11,5 +9,4 @@ const logo = { viewBox: '0 0 128 128', artwork: (
 
 export const mysqlModule: ClientSourceModule = {
   id: 'mysql', descriptor: mysqlSource, connection: mysqlConnectionForm, history: sqlHistory('mysql'), logo,
-  workspace: { mode: 'standard', useBindings: useSqlWorkspaceBindings },
 }

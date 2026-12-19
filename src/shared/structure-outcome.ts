@@ -1,4 +1,4 @@
-import type { MaintenanceResult } from './workbench.ts'
+import type { MaintenanceExecuteReceipt, MaintenanceStep } from './maintenance-contract.ts'
 
 export const structureStatusLabels: Record<string, string> = {
   success: '成功',
@@ -7,7 +7,7 @@ export const structureStatusLabels: Record<string, string> = {
   unknown: '结果未知',
 }
 
-export function structureExecuteOutcome(result: MaintenanceResult | undefined, fallbackSteps?: MaintenanceResult['steps']): MaintenanceResult {
+export function structureExecuteOutcome(result: MaintenanceExecuteReceipt | undefined, fallbackSteps?: MaintenanceStep[]): MaintenanceExecuteReceipt {
   if (result && (result.status === 'success' || result.status === 'partial' || result.status === 'failed' || result.status === 'unknown')) {
     return { ...result, steps: result.steps || fallbackSteps }
   }

@@ -32,14 +32,14 @@ SQL 目录生命周期可参考 `sql-catalog-operation.ts` 与 `ConnectionServic
 | 4 | `src/host/<source>-worker.mjs`、源目录 `runtime.mjs` | Worker 握手、受限 actions、请求/取消/超时/资源释放；驱动只在 Worker 路径加载 |
 | 5 | 可选源目录 `execution.ts` | 仅有文本执行时声明 normalizeContext、prepareText、authorize；其他结构化服务复用 runOperation |
 | 6 | 按需声明 `explorer.ts`、`ai-tools.ts`、`knowledge.ts` | 仅实现真实支持能力；资源页可通过专属服务读取，不提供空执行/经验接口 |
-| 7 | `src/client/data-sources/<source>.tsx` 及源目录组件 | 表单、总览、编辑器、补全、结果、历史详情；返回 standard bindings |
+| 7 | `src/client/data-sources/<source>.tsx` 及源目录组件 | 表单、总览、编辑器、补全、结果、历史详情；按新契约声明连接能力与页签渲染组件 |
 | 8 | 下表静态绑定及构建 | 两端声明一致、导入闭包、Worker 完整、测试源不进发布包 |
 
 连接接口以 `src/host/data-sources/module-types.ts` 的 HostSourceModule 为准。保存服务继续负责 ID、保护字段和落盘；源模块规范化普通配置。沿用现有密码／CA 保护流程与快照投影，测试新候选成功后才替换旧连接。若新源有当前保护流程未涵盖的敏感字段，先分析并扩展明确接口，禁止放入普通设置或借用无关字段。导入、复制、编辑和恢复必须走同一适配。
 
-客户端接口以 `src/client/data-sources/types.ts` 的 ClientSourceModule 为准；StandardSourceBindings 从真实 SourceWorkspaceProps 分布式省略宿主属性，不另建易漂移的接口。StandardSourceMount 先创建公共导航，再将 navigation 传给 useBindings。命令型模块提供 overview、Editor、Result、runText 等属性；多页签模块提供 SourcePages 的初始化、描述和逐页内容。公共层创建页签、页面容器和状态栏，模块不返回完整工作台或 wrap。EditorContext 不透明；executionContext/key/label 分别用于 Host 目标、客户端比较和用户目标提示。
+客户端接口以 `src/client/data-sources/types.ts` 的 `ClientSourceModule` 为准：模块只需声明 `id/descriptor/connection` 与可选的 `tree/history/logo` 等连接能力，不再提供连接级工作区绑定或页签集合；校验器只验证 `id/descriptor`、`connection` 与 `tree/history` 基本契约（`tree.render` 与 `history` 同时存在或省略）。工作台页签由 `WorkbenchShell` 的统一页签结构 store 管理，`TabHost` 按 `tab.id` 渲染独立 `TabSlot`，并按 `kind + family` 分派到共享页签组件（SQL 的 `SqlQueryTab`/`SqlObjectTab`/`SqlAiTab`，命令型 `CommandQueryTab`/`CommandAiTab`/`CommandObjectListTab`，Nacos 资源页签等）。命令型模块提供 Editor、Result、runText、confirmDocumentRun 等 `CommandSourceConfig` 配置；对象列表通过 overview 渲染回调提供。EditorContext 不透明；executionContext/key/label 分别用于 Host 目标、客户端比较和用户目标提示。
 
-多页签参考 `src/client/sql/workspace-bindings.tsx`。每个页面必须有稳定 ID；describe 只投影标题和关闭属性，content 只返回单页内容，keepMounted 显式声明是否保留隐藏内容。源自行保存不透明载荷，navigation 只处理 ID。SQL 保留旧 home/sql:*/object:*/ai/templates 标识及保存格式；新源不能依赖这些 SQL 标识。
+多页签参考 `src/client/sql/workspace-bindings.tsx`（SQL）与 `src/client/workspace/source/source-workspace.tsx`（命令型）。页签结构只存稳定 id、kind、目标 `connectionId` 与业务参数（`NavigationItem`），草稿、保存句柄、结果内存与用量放页签 runtime；页签不保存连接对象或 bridge 快照。新增页签类型时在 `WorkbenchShell` 的 `renderTab` 增加对应 `kind + family` 分派，默认页签由 `ensureConnectionTabs` 纯选择器补齐，关闭统一走 `requestCloseTab(tabId)`。SQL 保留 `sql:*`、对象 `object:*`、AI `ai:*` 与全局 `object-list` 标识及保存格式；新源不能依赖这些 SQL 私有标识。
 
 AI 使用公共 AiQueryFrame。四源共编使用同一个 ExecutionDocument hook，SharedQuery 仅为兼容投影；工作台、历史和文档共享执行订阅。经验使用 KnowledgeLibrary 的展示行、元信息、analysis 和 execution 内容；保留 SQL 分析策略可参考 useSqlKnowledge，不复制列表和整页布局。
 
@@ -57,7 +57,7 @@ SQL 来源复用 SqlReceipts；回执的成功序号对应 batch 预览，不能
 
 快照及 execution-wait 可携带 storage.executionHistory{degraded,retrying}、storage.workspace{degraded}。新增 action execution-persistence-retry 只接受 action 字段，无执行内容或路径；成功返回 saved=true，实际落盘失败返回 saved=false/503。客户端复用原执行订阅，不能新增状态轮询；缺失状态不等于正常。历史重试不补写失败文档，不访问数据库。
 
-Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂属于 test/helpers/source-registries.ts，不能引入生产模块。SQL 关闭页签缓存保留在 SQL 绑定内，不向公共上下文新增状态扩展框架。
+Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂属于 test/helpers/source-registries.ts，不能引入生产模块。关闭的 SQL 页签不保留恢复副本，仍打开的持久化 SQL 页签由工作台布局恢复；不向公共上下文新增状态扩展框架。
 
 ## 3. 必须核对的静态绑定及打包
 
@@ -65,19 +65,21 @@ Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂�
 |---|---|
 | `src/shared/data-sources/registry.ts` | 纯描述导入、描述数组、支持 ID |
 | `src/client/data-sources/registry.ts` | 客户端模块导入及绑定数组 |
-| `src/host/data-sources/modules.ts` | Host 模块导入及绑定数组 |
-| `src/host/data-sources/runtime-registry.mjs` | runtime 导入及绑定数组 |
+| `src/host/data-sources/modules.ts` | Host 模块导入及绑定数组；runtime 注册由 hostModules 派生（`getSourceRuntime`／`registeredSourceRuntimes`） |
+| `src/host/data-sources/ai-modules.ts` | SQL 方言由 Shared 已注册方言自动加入现有 SQL 工具组；有专用工具的来源登记自身工具组 |
 | `src/host/knowledge-policy-registry.ts` | 非 SQL 经验分析策略及支持 ID；SQL 专属分析仍走原适配 |
 | `scripts/build.mjs` | 新 Worker 复制；源目录 mjs 已递归复制，检查所有外部相对导入 |
 | `package.json` 与锁文件 | 精确驱动版本、Worker 文件清单、专属验收命令；不要静默改变旧命令含义 |
 
-另核对 `src/host/data-sources/registry.mjs` 的底层 Provider 语义：它承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
+另核对 `src/host/data-sources/provider-registry.mjs`（Provider 工厂与形状校验）及其两张注册表 `sql-registry.mjs`／`redis-registry.mjs` 的底层 Provider 语义：它们承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
+
+`test/source-registry-consistency.test.mjs` 以 Shared 的 ID 和家族核对各注册图。Client 和 Host 分别绑定同一个 Shared 描述和同一个 Worker runtime 声明。驱动与底层 Provider 注册仅由 Worker 装配。SQL 工具组按 Shared 方言顺序派生，Host 每组登记一次。
 
 不保证“只改两个文件”。允许修改共享类型和根部静态绑定；不允许新增源时在公共查询、AI、经验或工作台流程加入产品 ID 特判。
 
 ## 4. 执行、AI 和经验调用链
 
-人工：SourceWorkspace → 专属 runText → connectionBridge.executeText → 认证 source-execute → 实际连接模块 → normalizeContext → 等待 prepareText／authorize → 按模块记录策略协调生命周期 → 配额等待及派发前复核 → Worker action 白名单 → 专属结果投影 → 公共结果外框。Redis／Kafka owned 创建单一记录；SQL none 返回原 Result、零记录。旧 SQL query/manual-query 也经实际模块，保留原 action 和默认值。
+人工：命令台页签（`CommandQueryTab`）→ 专属 runText → connectionBridge.executeText → 认证 source-execute → 实际连接模块 → normalizeContext → 等待 prepareText／authorize → 按模块记录策略协调生命周期 → 配额等待及派发前复核 → Worker action 白名单 → 专属结果投影 → 公共结果外框。Redis／Kafka owned 创建单一记录；SQL none 返回原 Result、零记录。旧 SQL query/manual-query 也经实际模块，保留原 action 和默认值。
 
 上下文必须由实际连接模块验证。actor、环境、generation 来自 Host，浏览器不能提供可信 AI 身份、授权标记或只读证明。prepared.input 是源模块生成的请求，不直接透传浏览器对象。摘要不得保存凭据或完整业务载荷；持久历史与本次有限结果分开。
 
@@ -87,7 +89,7 @@ AI：真实工具身份／callId → 源参数转换为实际文本 → 发布�
 
 参考 `src/host/data-sources/kafka/` 和 `src/client/data-sources/kafka.tsx`。Kafka 仅有现有读取能力，PLAIN 可不启用 TLS，启用 TLS 必须验证证书。Redis 保持命令 ACL、默认空黑名单和环境权限；SQL 保持批量、维护确认、网格、事务及恢复。
 
-Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI 参数格式化和经验校验；`result.mjs` 限制最终结果与列表分页；`completion.ts`/`name-cache.ts` 只提供中文输入辅助和当前连接已读名称。AI 工具经标准执行链和模块 `projectLiveResult` 发布一次结果，不能再手工发布第二个完成事件。只读元数据操作使用 Kafka 专属 scope，不关闭共享 Admin；PEEK 独立 Consumer 不提交 offset。新源可参考这些边界，不应复制整套页面。
+Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI 参数格式化和经验校验；`result.mjs` 限制最终结果与列表分页；`completion.ts`/`name-cache.ts`（均位于 `src/client/kafka/`）只提供中文输入辅助和当前连接已读名称。AI 工具经标准执行链和模块 `projectLiveResult` 发布一次结果，不能再手工发布第二个完成事件。只读元数据操作使用 Kafka 专属 scope，不关闭共享 Admin；PEEK 独立 Consumer 不提交 offset。新源可参考这些边界，不应复制整套页面。
 
 ## 5. 可运行的接入验收
 
@@ -98,7 +100,8 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 | 认证／目标校验 | 未认证 401，非法上下文拒绝 |
 | 公共查询 | 真实标准挂载、ConnectionService 和 Worker，单次只产生一条记录 |
 | AI | 发布／执行，输入接管拒绝 AI，交还后执行及 execution ID |
-| 经验 | 正式存储保存不执行，试运行正常执行且单一记录 |
+| 结构化 Explorer | 使用模拟源的 native 端口，经认证入口读对象并完成 Worker 请求 |
+| 经验 | 从查询页保存，正式存储保存不执行。重新打开保存的命令并运行后产生一条记录 |
 | 页面 | 420／768／1200 宽度，浏览器无 pageerror |
 
 `test/source-module-contract.test.mjs` 只证明注册契约、缺项／重复／未知 ID 拒绝；不能代替上述闭环。新源另补自身协议、ACL、取消、超时、断线、二进制、分页及结果上限实连测试。
@@ -113,7 +116,7 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 
 ## Redis 命令作为标准执行参考（2026-10-01）
 
-Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/execution.ts`；SCAN、Key 补全／浏览／编辑及读取工具继续保留专属结构化入口，不能将它们描述为已统一。
+Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/execution.ts`。SCAN、Key 补全／浏览／编辑和命令元数据走 `HostSourceModule.native`。四个结构化 HTTP 动作绑定 Redis 目标与人工身份。Explorer 可以登记 `nativeActions`，由公共传输层路由到源端口。
 
 `PreparedTextOperation` 可以提供 `classifyInterruption(error, { aborted, dispatched })` 和 `completedResultIsDefinitive`。生命周期由 Host 提供；不能从浏览器上传可信派发状态。`runOperation` 回调的 `markDispatched()` 必须在 Worker 的 postMessage 成功后调用。未提供中断分类的模块沿用已有分类。结果事件使用实际记录终态，释放取消监听器及控制器；每次调用只有一条主记录。
 
@@ -147,7 +150,7 @@ SQL source-execute 支持 `{ text, context?: { schema?: string } }`，返回原 
 
 ## 结构化 AI 读取复用生命周期的参考
 
-Redis `read-operation.ts` 和 `ConnectionService.executeRedisReadTool()` 展示了不转换为命令文本的结构化读取适配。只允许确定的工具操作及只读 Worker 请求；参数、对象读取和分页归源实现，记录／取消／派发／终态清理由 `runOperation()` 提供。不要给同一工具再创建另一条记录或叠加配额队列。
+Redis `native.ts` 和 `read-operation.ts` 展示了结构化读取适配。现有 `ConnectionService.executeRedisReadTool()` 把实际工具身份转交 Redis 端口。源端口只接受已登记的 AI 读取操作，将控制权及版本复核交给派发前钩子，使用 AI 配额和 `runOperation()` 的单条记录。浏览器读取及 Key 修改使用人工配额。Worker 继续区分共享读取与写入中断，保留各自的取消、清理与回执规则。
 
 公共外围可选 `summarizeFailure(error, lifecycle, status)` 仅提供安全持久摘要，未提供时保留默认行为。Redis 读取固定摘要不保存原始 Key／match／结果，保留当前 SHA-256 Key 目标摘要；工具输出不增加内部终态字段。读取不发布虚构文本或编辑器结果事件。
 
@@ -155,14 +158,39 @@ Key 补全不写记录，总览刷新不增加历史噪声。`test/redis-target.
 
 ## 公共框架与资源型来源（2026-10-10）
 
-Host 模块只要求 id、runtime 和 connection；execution、explorer、knowledge、ai 按需声明。客户端只要求 id/descriptor、connection 和 workspace，tree/history 按需声明。注册器验证已声明能力，入口在缺少能力时明确拒绝。runtime.documentKind 只由有执行文档的来源声明。Nacos 是资源型 pages 的参考，不为其添加 command 文档、SQL 方言或数据库池。
+Host 模块只要求 id、runtime 和 connection；execution、explorer、knowledge、ai 按需声明。客户端只要求 id/descriptor、connection 与可选 tree/history，页签渲染由 `TabHost` 按类型与 family 分派。注册器验证已声明能力，入口在缺少能力时明确拒绝。runtime.documentKind 只由有执行文档的来源声明。Nacos 是资源型页签的参考，不为其添加 command 文档、SQL 方言或数据库池。
 
 连接行由公共 ConnectionTreeBranch 管理。tree.render 提供来源资源子树并通过 onSelect 绑定导航；SQL 的子树与 schema/navigation/cache 控制分别位于 client/sql/connection-tree.tsx 和 catalog-controller.ts。导航状态按连接隔离，重连时在新资源请求启动前失效旧缓存。SQL TreePaneActions 仍是 SQL 内部协议，不能扩展为全局事件总线。
 
 请求使用 createRequestScope.latest(key)：同 key 替换，其他 key 可并发；invalidate 清理整个连接范围。usePagedList 显式传资源 identity，保留来源游标解释。资源页的页码接口可以直接复用 request scope，不强制转换为追加列表。ResourceList 只负责搜索/刷新/状态/分页外壳；源提供控件与数据。SearchTree 被迁移到该外壳，Redis/Kafka 与 Nacos 都实际使用它。
 
-DialogFrame 处理可访问性、关闭与遮罩；ConfirmWriteDialog/连接确认和 Nacos 预览复用它。navigation.beforeClose 覆盖按钮及程序关闭；useNavigationGuard 在连接/会话等动作边界保护脏草稿并提供 beforeunload。只注册真实未保存资源，不给已自动保存的 SQL 文本虚构 dirty 状态。编辑器复用 useEditorHost 与 textEditorExtensions，限制由调用方声明，SQL 补全仍独立。
+DialogFrame 处理可访问性、关闭与遮罩；ConfirmWriteDialog/连接确认和 Nacos 预览复用它。页签关闭确认统一由 `WorkbenchShell.requestCloseTab` 按页签类型处理（SQL 绑定页签、Nacos 脏配置、脏对象页签）；`useNavigationGuard` 在连接/会话等动作边界保护脏草稿并提供 beforeunload。只注册真实未保存资源，不给已自动保存的 SQL 文本虚构 dirty 状态。编辑器复用 useEditorHost 与 textEditorExtensions，限制由调用方声明，SQL 补全仍独立。
 
 workerExchange 负责 requestId 匹配、超时、监听清理与单次结束；ConnectionService 保留来源派发、缓存、进度、事务、取消/回执策略。生产 SQL/Redis family registry 分层保留，旧合并 registry 已移除；测试聚合真实 registry。可信 AI owner 统一由 ai-tool-context 获取，Redis/Kafka 知识操作复用 knowledge-dispatch，不创建新工具编排。
 
 Nacos UI/AI → Host NacosService → 既有 Worker 通信 → ConfigurationService/NamingService → NacosHttpClient。写入预览签名无状态；写回执使用现有 operation-runtime/ExecutionStore。完整边界见 [Nacos 指南](datasource/nacos.md)。
+
+## SQL 方言扩展点（2026-12-11 起）
+
+新增一个 SQL 方言时，以下能力已经声明化；不允许为新 id 在公共流程加分支。
+
+| 扩展点 | 位置 | 约定 |
+| --- | --- | --- |
+| `identifierQuote` | `shared/data-sources/types.ts` | 取值 `` '`' \| '"' \| '[]' ``；`quoteWith` 对 `[]` 只把 `]` 加倍为 `]]` |
+| `formatterLanguage` | 同上 + `shared/sql-format.ts` | 六档 `mysql/plsql/postgresql/transactsql/mariadb/snowflake`；`FORMATTERS` 映射未登记语言直接抛错 |
+| `pageClauseNeedsOrder` | `shared/workbench.ts` | 为真时 `composeTableSelect`/`draftSelects`/`selectTable` 在无 `ORDER BY` 时补 `ORDER BY (SELECT NULL)` |
+| `ownerFromSchema` | 同上 | 为真时对象选择语句用 schema 作 owner，否则沿用 `connection.database` |
+| `alterColumn` | `host/data-sources/<id>/…` | `structureMaintenance !== false` 时必填；`ddl-plan.mjs` 不再写死 `MODIFY` |
+| `commentColumn` | 同上 | 同上；不支持独立语句的方言在 hook 内抛出明确错误 |
+| `supportsDollarQuote` | `shared/sql-lex.ts` | 为真才识别 `$$…$$` / `$tag$…$tag$`，`$1` 绑定不受影响 |
+| 目录展示语句 | `host/sql-catalog-operation.ts` | 必须在该文件登记；**不得**改走 `getSqlDataSource`，否则 `driver.mjs` 会进入 Host 主包并触发边界校验 |
+
+新增方言的检查点：
+
+1. `test/sql-provider-contract.test.mjs` 会在注册期校验 hook 齐备、`sql-rules` 覆盖、目录语句登记。
+2. `test/sql-statement-split.test.mjs` 用合成 `LexProfile` 覆盖 `[]` 与 dollar-quote；真实方言行为由既有用例锁定。
+3. 客户端仍只需一个 descriptor + 共享 SQL 页签组件（`SqlQueryTab`/`SqlObjectTab`/`SqlAiTab`）与 `SqlConnectionTree`/`resolveTabSchema` 的方言元数据，不新增页面。
+
+新 family（MongoDB / HBase）目前只有调研结论，`DataSourceId` 联合仍为 7 个；实现时需同时补 Host 模块、客户端模块与 worker，不允许先加 id 再补空实现。
+
+
