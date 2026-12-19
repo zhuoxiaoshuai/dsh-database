@@ -3,6 +3,7 @@ import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/liv
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import {ResourceFilter,ResourceFilters} from '../workspace/parts/layout/resource-filters.tsx'
 import {useTabMemory,useTabUsage,useTabVisible} from '../workspace/tab-host.tsx'
+import { TabBackButton, useTabBackLocation } from '../workspace/tab-back.tsx'
 import {Pagination} from '../workspace/parts/layout/pagination.tsx'
 import {useWorkbenchConfirm} from '../workspace/parts/overlay/confirm.tsx'
 import { RefreshCw, Search, WandSparkles } from 'lucide-react'
@@ -14,12 +15,12 @@ import {formatNacosConfigText} from '../../shared/nacos-config-text.mjs'
 import {NACOS_CONFIG_TYPES,resolveNacosConfigType,isSupportedNacosConfigType,nacosConfigValidationNote} from '../../shared/nacos-config-types.mjs'
 import {SearchTreeNode} from '../workspace/tree/search-tree.tsx'
 import {DbTable} from '../workspace/parts/layout/db-table.tsx'
-import { useCallback, useEffect, useRef, useState} from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type {Connection} from '../../shared/workbench.ts'
 import type {ConnectionWorkspaceBridge} from '../workspace/connection-workspace-bridge.ts'
 import type {NavigationItem, WorkspaceNavigation} from '../workspace/source/workspace-navigation.ts'
-import {createRequestScope} from '../workspace/parts/request-scope.ts'
-import {ResourceError, ResourceList, ResourceHeading, ResourceMetadata} from '../workspace/parts/layout/resource-list.tsx'
+import {createRequestScope, type RequestTicket} from '../workspace/parts/request-scope.ts'
+import {ResourceError, ResourceList, ResourceHeading} from '../workspace/parts/layout/resource-list.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
 import {useNavigationGuard} from '../workspace/parts/navigation-guard.ts'
 import {ConfigEditor, ConfigDiff, type ConfigEditorHandle} from './config-editor.tsx'
@@ -95,6 +96,10 @@ const instanceCountText=(value:unknown)=>{
   if(typeof value==='string'&&/^\d+$/.test(value))return value
   return '—'
 }
+/** 标题行内联元信息：Namespace/Group（只读详情加格式/MD5）紧跟标题，不再单独占一行小字。 */
+function InlineMeta({items}:{items:{label:string;value:ReactNode}[]}) {
+  return <span className="db-nacos-inline-meta">{items.map(item=><span key={item.label}><span className="db-nacos-inline-label">{item.label}</span><b>{item.value}</b></span>)}</span>
+}
 
 export function NacosTree({bridge,connection,onSelect,selectedId,refreshToken=0}: {bridge:ConnectionWorkspaceBridge;connection:Connection;onSelect(id:string):void;selectedId?:string;refreshToken?:number}) {
   const read = useRead(bridge,connection,'nacos-namespaces',{refreshToken})
@@ -140,6 +145,17 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Conn
     if(next===feature)return
     setFeature(next);setPage(1);setSearch('');setQuery(current=>current.search?{...current,search:''}:current)
   }
+  useTabBackLocation('nacos-overview:feature', {
+    key: feature,
+    data: { namespaceId, feature },
+    label: feature === 'config' ? '配置管理' : '服务发现',
+  }, data => {
+    const next = data as { namespaceId?: unknown; feature?: unknown } | undefined
+    if (next?.namespaceId !== namespaceId) return false
+    if (next.feature !== 'config' && next.feature !== 'naming') return false
+    switchFeature(next.feature)
+    return true
+  })
   const select = (row:any,kind:Page['kind']) => {
     const group=row.group || row.groupName || 'DEFAULT_GROUP'
     const target={namespaceId,group,dataId:row.dataId,serviceName:row.name || row.serviceName}
@@ -164,7 +180,7 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Conn
       {key:'actions',title:'操作',render:(row:any)=><button className="db-text-button" disabled={staleRows} onClick={()=>select(row,'service')}>详情</button>},
     ]
   return <ResourceList className="db-resource-list db-nacos-overview" title={`${namespaceLabel} · ${sectionLabel}`} bodyClassName="db-resource-body" loading={read.busy} loadingContent={null} error={read.error || namespaces.error}
-    header={<><ResourceHeading title={namespaceLabel} summary="命名空间" actionItems={actionItems}/><div className="db-nacos-feature-tabs" role="tablist" aria-label="命名空间视图">{featureTab('config','配置管理')}{featureTab('naming','服务发现')}</div><ResourceFilters onSubmit={e=>{e.preventDefault();setQuery({group,search});setPage(1);read.reload()}}><ResourceFilter label={feature==='config'?'Data ID':'服务名'}><input aria-label="资源名称" placeholder={feature==='config'?'Data ID':'服务名'} value={search} onChange={e=>setSearch(e.target.value)}/></ResourceFilter><ResourceFilter label="Group"><input aria-label="Group" placeholder="Group" value={group} onChange={e=>setGroup(e.target.value)}/></ResourceFilter>
+    header={<><ResourceHeading title={namespaceLabel} leading={<TabBackButton />} actionItems={actionItems}/><div className="db-nacos-feature-tabs" role="tablist" aria-label="命名空间视图">{featureTab('config','配置管理')}{featureTab('naming','服务发现')}</div><ResourceFilters onSubmit={e=>{e.preventDefault();setQuery({group,search});setPage(1);read.reload()}}><ResourceFilter label={feature==='config'?'Data ID':'服务名'}><input aria-label="资源名称" placeholder={feature==='config'?'Data ID':'服务名'} value={search} onChange={e=>setSearch(e.target.value)}/></ResourceFilter><ResourceFilter label="Group"><input aria-label="Group" placeholder="Group" value={group} onChange={e=>setGroup(e.target.value)}/></ResourceFilter>
       <button className="db-btn" type="submit">搜索</button></ResourceFilters></>}
     paging={<Pagination pageSize={50} page={page} total={total} onPage={setPage}/>}>
     <DbTable rows={rows} rowKey={(row:any,i)=>JSON.stringify([row.group,row.dataId,row.name,i])} loading={read.busy&&!rows.length} onRowDoubleClick={(row:any)=>{if(staleRows)return;select(row,feature==='config'?'detail':'service')}} columns={columns}/>
@@ -175,6 +191,7 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Conn
 /** 编辑与详情共用同一份页面：readOnly 只是收掉发布类操作并把正文锁住，读取、草稿和布局都走同一条路径。 */
 function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;readOnly?:boolean;onDirty(dirty:boolean):void;onDeleted():void}) {
   const [baseline,setBaseline]=useState<any>(),[text,setText]=useState(''),[type,setType]=useState('yaml'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[preview,setPreview]=useState<any>(),[unknown,setUnknown]=useState(false),[creating,setCreating]=useState(!!page.create),[deleted,setDeleted]=useState(false)
+  const [rechecking,setRechecking]=useState(false)
   // 草稿是否偏离远端与「当前视图是否算脏」分开：详情只读时正文锁定，但仍要知道草稿存在，避免刷新覆盖它。
   const draftDirty=creating ? !!text : !!baseline && (text!==baseline.content || type!==(baseline.type || 'text'))
   const dirty=!readOnly && draftDirty
@@ -183,6 +200,10 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
   useTabUsage([baseline,preview],busy,dirty)
   const [focusEditor,setFocusEditor]=useState(0)
   const editorRef=useRef<ConfigEditorHandle>(null)
+  // 比对弹窗右侧编辑后的防抖复核：改内容立即清掉旧 previewToken，复核请求回来前禁止确认发布。
+  const recheckRef=useRef<{timer?:ReturnType<typeof setTimeout>;ticket?:RequestTicket}>({})
+  const stopRecheck=()=>{const pending=recheckRef.current;if(pending.timer)clearTimeout(pending.timer);if(pending.ticket)requestScope.current.cancel(pending.ticket);recheckRef.current={}}
+  const cancelRecheck=()=>{stopRecheck();setRechecking(false)}
   const [formatNotice,setFormatNotice]=useState<{ok:boolean;text:string}|null>(null)
   const [showDetails,setShowDetails]=useState(false)
   const formatSelect=useRef<HTMLSelectElement>(null)
@@ -194,7 +215,7 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
     editorRef.current?.applyFormat(result.text)
     setFormatNotice({ok:true,text:'已重排空白；Ctrl+Z 可撤销。'})
   }
-  const closePreview=()=>{setPreview(undefined);setFocusEditor(value=>value+1)}
+  const closePreview=()=>{cancelRecheck();setPreview(undefined);setFocusEditor(value=>value+1)}
   const current=useRef({dirty:draftDirty,text,creating});current.current={dirty:draftDirty,text,creating}
   const scopeIdentity=JSON.stringify([connection.id,connection.generation,connection.live])
   const activeScope=useRef(scopeIdentity);activeScope.current=scopeIdentity
@@ -204,7 +225,9 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
   const confirmLeave=useCallback(()=>confirm({title:'放弃配置修改',body:'配置有未保存更改，确定离开？',confirmLabel:'放弃修改'}),[confirm])
   useNavigationGuard(JSON.stringify([connection.id,page.id]),draftDirty,confirmLeave,connection.id)
   useEffect(()=>{onDirty(dirty)},[dirty,onDirty])
+  useEffect(()=>()=>{stopRecheck()},[])
   const load=async (discard = false) => {
+    cancelRecheck()
     const ticket=requestScope.current.latest('config');setBusy(true);setError('')
     try {const value=await api(bridge,connection,'nacos-config',page,ticket.signal);if (!isCurrent(ticket)) return
       const configType=resolveNacosConfigType(value.type,page.dataId)
@@ -214,8 +237,9 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
       else {setBaseline({...value,type:configType});setText(value.content);setType(configType);setUnknown(false);setDeleted(false);setCreating(false)}
     } catch(e) {if(isCurrent(ticket)) setError((e as Error).message)} finally {if(isCurrent(ticket))setBusy(false);requestScope.current.finish(ticket)}
   }
-  useEffect(()=>{requestScope.current.invalidate(scopeIdentity);setPreview(undefined);setBusy(false);if(connection.live&&!current.current.creating)void load();return()=>requestScope.current.invalidate('closed')},[connection.id,connection.generation,connection.live])
+  useEffect(()=>{requestScope.current.invalidate(scopeIdentity);cancelRecheck();setPreview(undefined);setBusy(false);if(connection.live&&!current.current.creating)void load();return()=>requestScope.current.invalidate('closed')},[connection.id,connection.generation,connection.live])
   const prepare=async(kind:string)=>{
+    cancelRecheck()
     const ticket=requestScope.current.latest('change');setBusy(true);setError('')
     try {
       const change={...page,kind,content:text,type,expectedMd5:baseline?.md5}
@@ -226,6 +250,38 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
     }
     catch(e){if(isCurrent(ticket))setError((e as Error).message)}
     finally{if(isCurrent(ticket))setBusy(false);requestScope.current.finish(ticket)}
+  }
+  // 比对弹窗右侧直接编辑：同步草稿，先本地校验格式；格式通过后防抖重新向服务端申请预览令牌。
+  const onPreviewEdit=(next:string)=>{
+    if(!preview||preview.conflict||preview.kind==='delete'||readOnly)return
+    const previewType=preview.type||type
+    const nextChange={...preview.change,content:next,type:previewType}
+    const issues=diagnoseNacosConfigFormat(next,previewType)
+    setError('')
+    setText(next)
+    setPreview((current:any)=>current&&!current.conflict&&current.kind!=='delete'?{...current,after:next,type:previewType,issues,change:nextChange,previewToken:undefined}:current)
+    stopRecheck()
+    if(issues.length){setRechecking(false);return}
+    const ticket=requestScope.current.latest('change')
+    setRechecking(true)
+    const timer=setTimeout(()=>{
+      recheckRef.current.timer=undefined
+      api(bridge,connection,'nacos-preview',nextChange,ticket.signal).then((value:any)=>{
+        if(recheckRef.current.ticket!==ticket)return
+        recheckRef.current={}
+        if(!isCurrent(ticket)){setRechecking(false);return}
+        requestScope.current.finish(ticket)
+        setPreview((current:any)=>current&&!current.conflict&&current.kind!=='delete'?{...value,type:previewType,issues,change:nextChange,scopeIdentity:current.scopeIdentity}:current)
+        setRechecking(false)
+      }).catch((e:any)=>{
+        if(recheckRef.current.ticket!==ticket)return
+        recheckRef.current={}
+        requestScope.current.finish(ticket)
+        setRechecking(false)
+        setError(e instanceof Error?e.message:'核对远端版本失败。')
+      })
+    },300)
+    recheckRef.current={timer,ticket}
   }
   const submit=async()=>{
     if(!preview?.previewToken||preview.issues?.length||!connection.live||preview.scopeIdentity!==scopeIdentity)return
@@ -241,29 +297,36 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
     }catch(e){if(isCurrent(ticket)){if((e as any).executionStatus==='unknown'||(e as any).effect==='unknown')setUnknown(true);setError((e as Error).message)}}
     finally{if(isCurrent(ticket))setBusy(false);requestScope.current.finish(ticket)}
   }
+  const configMeta=[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group},...(readOnly?[{label:'格式',value:type},{label:'MD5',value:baseline?.md5 || '—'}]:[])]
+  const validationNote=!readOnly?nacosConfigValidationNote(type):''
+  const editor=<ConfigEditor ref={editorRef} value={shown} type={type} onChange={value=>{if(!readOnly)setText(value)}} focusRequest={focusEditor} readOnly={readOnly||busy||unknown||deleted}/>
   return <section className="db-nacos-config">
     {confirmation}
-    <ResourceHeading actionLabel="更多配置操作" title={page.dataId} summary={<ResourceStatus tone={readOnly?'idle':unknown||dirty?'warn':'idle'}>{readOnly?'只读详情':deleted?'已删除':unknown?'待核对':dirty?'未保存':creating?'新草稿':'已同步'}</ResourceStatus>}
+    <ResourceHeading actionLabel="更多配置操作" title={page.dataId} summary={<><ResourceStatus tone={readOnly?'idle':unknown||dirty?'warn':'idle'}>{readOnly?'只读详情':deleted?'已删除':unknown?'待核对':dirty?'未保存':creating?'新草稿':'已同步'}</ResourceStatus><InlineMeta items={configMeta}/></>}
       actionItems={readOnly
         ? [{id:'search',label:'查找',icon:<Search size={14}/>,onClick:()=>editorRef.current?.openSearch()},
            {id:'refresh',label:'刷新',disabled:busy||!connection.live,onClick:()=>void load()}]
         : [{id:'publish',label:'预览发布',priority:'primary',busy,disabled:unknown||deleted||!connection.live||(!creating&&!baseline),onClick:()=>void prepare(creating?'create':'update')},
            {id:'refresh',label:'刷新核对',disabled:busy||!connection.live,onClick:()=>void load()},
            {id:'delete',label:'预览删除',danger:true,visible:!!baseline,disabled:busy||unknown||deleted||!connection.live,onClick:()=>void prepare('delete')}]}/>
-    <ResourceMetadata items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group},...(readOnly?[{label:'格式',value:type},{label:'MD5',value:baseline?.md5 || '—'}]:[])]}/>
-    {!readOnly&&<ResourceFilters label="配置格式与详情"><label className="db-resource-inline-field" onClick={event=>{if(event.target===formatSelect.current)return;event.preventDefault();formatSelect.current?.showPicker?.()}}>格式<select ref={formatSelect} aria-label="配置格式" style={{width:160,flex:'0 0 160px'}} value={type} disabled={busy} onChange={e=>{setType(e.target.value);setFormatNotice(null)}}>{!isSupportedNacosConfigType(type)&&<option value={type}>{type}（未校验）</option>}{NACOS_CONFIG_TYPES.map(item=><option key={item.type} value={item.type}>{item.label}</option>)}</select></label>
-      <button type="button" className="db-text-button" aria-expanded={showDetails} onClick={()=>setShowDetails(value=>!value)}>详情</button>
-      <IconButton label="查找替换" disabled={busy||deleted||!connection.live} onClick={()=>editorRef.current?.openSearch(true)}><Search size={15}/></IconButton>
-      <IconButton label="格式化全文" disabled={busy||unknown||deleted||!connection.live} onClick={format}><WandSparkles size={15}/></IconButton>
-    </ResourceFilters>}
-    {!readOnly&&showDetails&&<p className="db-info-note db-mono">MD5：{baseline?.md5 || '尚未发布'}</p>}
-    {!readOnly&&formatNotice&&<p className={formatNotice.ok?'db-info-note':'db-warning-note'} role={formatNotice.ok?undefined:'alert'}>{formatNotice.text}</p>}
-    {!readOnly&&nacosConfigValidationNote(type)&&<p className="db-info-note">{nacosConfigValidationNote(type)}</p>}
-
     {error&&<ResourceError message={error}/>} {!readOnly&&unknown&&<p className="db-warning-note">结果需核对，已禁止重新提交。确认远端内容后可丢弃草稿并重新读取。</p>}
     {!readOnly&&unknown&&<button className="db-text-button" onClick={()=>{void load(true)}}>丢弃草稿并读取</button>}
-    <ConfigEditor ref={editorRef} value={shown} type={type} onChange={value=>{if(!readOnly)setText(value)}} focusRequest={focusEditor} readOnly={readOnly||busy||unknown||deleted}/>
-    {!readOnly&&preview&&<DialogFrame title={preview.conflict?'远端与草稿差异':'确认配置变更'} busy={busy} size="wide" close={closePreview} footer={<><button className="db-text-button" disabled={busy} onClick={closePreview}>{preview.issues?.length?'返回修改':'取消'}</button>{preview.conflict&&<button className="db-text-button" disabled={busy} onClick={()=>{closePreview();void load(true)}}>丢弃草稿并读取</button>}{!preview.conflict&&<button className="db-primary" disabled={busy||unknown||!connection.live||preview.scopeIdentity!==scopeIdentity||!!preview.issues?.length||!preview.previewToken} onClick={()=>void submit()}>确认{preview.kind==='delete'?'删除':'发布'}</button>}</>}><p className="db-config-preview-target">{page.namespaceId || 'public'} / {page.group} / {page.dataId}</p>{!!preview.issues?.length&&<p className="db-info-note">草稿格式检查；尚未核对远端版本。</p>}{preview.concurrencyProtection === 'cas' ? <p className="db-info-note">更新使用 CAS 核对审批版本。</p> : preview.concurrencyProtection === 'best-effort' && preview.warning ? <p className="db-warning-note">{preview.warning}</p> : null}<ConfigDiff before={preview.before} after={preview.after} type={preview.kind==='delete'?'text':preview.type||type} issues={preview.issues} autoFocus/></DialogFrame>}
+    {!readOnly
+      ? <div className="db-nacos-editor-card">
+        <ResourceFilters label="配置格式与详情"><label className="db-resource-inline-field" onClick={event=>{if(event.target===formatSelect.current)return;event.preventDefault();formatSelect.current?.showPicker?.()}}>格式<select ref={formatSelect} aria-label="配置格式" style={{width:160,flex:'0 0 160px'}} value={type} disabled={busy} onChange={e=>{setType(e.target.value);setFormatNotice(null)}}>{!isSupportedNacosConfigType(type)&&<option value={type}>{type}（未校验）</option>}{NACOS_CONFIG_TYPES.map(item=><option key={item.type} value={item.type}>{item.label}</option>)}</select></label>
+          <button type="button" className="db-text-button" aria-expanded={showDetails} onClick={()=>setShowDetails(value=>!value)}>详情</button>
+          <IconButton label="查找替换" disabled={busy||deleted||!connection.live} onClick={()=>editorRef.current?.openSearch(true)}><Search size={15}/></IconButton>
+          <IconButton label="格式化全文" disabled={busy||unknown||deleted||!connection.live} onClick={format}><WandSparkles size={15}/></IconButton>
+        </ResourceFilters>
+        {(showDetails||formatNotice||validationNote)&&<div className="db-nacos-editor-notes">
+          {showDetails&&<p className="db-info-note db-mono">MD5：{baseline?.md5 || '尚未发布'}</p>}
+          {formatNotice&&<p className={formatNotice.ok?'db-info-note':'db-warning-note'} role={formatNotice.ok?undefined:'alert'}>{formatNotice.text}</p>}
+          {validationNote&&<p className="db-info-note">{validationNote}</p>}
+        </div>}
+        {editor}
+      </div>
+      : editor}
+    {!readOnly&&preview&&<DialogFrame title={preview.conflict?'远端与草稿差异':'确认配置变更'} busy={busy} size="wide" close={closePreview} footer={<><button className="db-text-button" disabled={busy} onClick={closePreview}>{preview.issues?.length?'返回修改':'取消'}</button>{preview.conflict&&<button className="db-text-button" disabled={busy} onClick={()=>{closePreview();void load(true)}}>丢弃草稿并读取</button>}{!preview.conflict&&<button className="db-primary" disabled={busy||rechecking||unknown||!connection.live||preview.scopeIdentity!==scopeIdentity||!!preview.issues?.length||!preview.previewToken} onClick={()=>void submit()}>确认{preview.kind==='delete'?'删除':'发布'}</button>}</>}><p className="db-config-preview-target">{page.namespaceId || 'public'} / {page.group} / {page.dataId}</p>{error&&<ResourceError message={error}/>}{!!preview.issues?.length&&<p className="db-info-note">草稿格式检查；尚未核对远端版本。</p>}{preview.concurrencyProtection === 'cas' ? <p className="db-info-note">更新使用 CAS 核对审批版本。</p> : preview.concurrencyProtection === 'best-effort' && preview.warning ? <p className="db-warning-note">{preview.warning}</p> : null}{rechecking&&<p className="db-info-note">正在核对修改后的内容…</p>}<ConfigDiff before={preview.before} after={preview.after} type={preview.kind==='delete'?'text':preview.type||type} issues={preview.issues} autoFocus editable={!preview.conflict&&preview.kind!=='delete'} onChange={onPreviewEdit}/></DialogFrame>}
   </section>
 }
 // 历史列表接口不返回 md5（实测 Nacos 2.5.1 列表为 null，只有版本详情带 md5），
@@ -324,8 +387,20 @@ function wait(ms:number, signal:AbortSignal) {
     timer=setTimeout(()=>{signal.removeEventListener('abort',onAbort);resolve()},ms)
   })
 }
-function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page}) {
+function DetailPage({bridge,connection,page,showBack=false}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;showBack?:boolean}) {
   const [pageNo,setPage]=useState(1),[historyId,setHistory]=useState(''),[cluster,setCluster]=useState('DEFAULT'),[showDiff,setDiff]=useState(false)
+  useTabBackLocation('nacos-history:row', page.kind === 'history' ? {
+    key: JSON.stringify([historyId, showDiff]),
+    data: { historyId, diff: showDiff },
+    label: historyId ? (showDiff ? `版本 ${historyId} · 比对` : `版本 ${historyId}`) : '历史列表',
+  } : undefined, data => {
+    if (page.kind !== 'history') return false
+    const next = data as { historyId?: unknown; diff?: unknown } | undefined
+    if (typeof next?.historyId !== 'string' || typeof next.diff !== 'boolean') return false
+    setHistory(next.historyId)
+    setDiff(next.diff)
+    return true
+  })
   const operation=page.kind==='history'?'nacos-history':page.kind==='listeners'?'nacos-listeners':'nacos-service'
   const read=useRead(bridge,connection,operation,{...page,pageNo,pageSize:50,...(historyId?{historyId}:{})})
   useEffect(()=>{if(page.kind==='service'&&read.value?.clusters?.length&&!read.value.clusters.some((c:any)=>c.name===cluster)){setCluster(read.value.clusters[0].name);setPage(1)}},[read.value,cluster,page.kind])
@@ -416,8 +491,6 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
   // 读取完成前也不再用 “未知” 占位，避免把加载中间态当成真实状态留在页面上。
   const collectStatus=value?.listeners?.collectStatus
   const collectText=collectStatus==null?'—':String(collectStatus)==='200'?'正常':`异常（${collectStatus}）`
-  // 历史/监听者已由上方页签标明当前视图，标题行不再重复同一个词；服务详情没有页签独立承载，仍保留。
-  const viewLabel=page.kind==='service'?pageLabels[page.kind]:undefined
   const refresh=()=>{
     if(page.kind==='service'){
       // 手动刷新以服务端为准：中止进行中的对账并清掉本地覆盖和超时提示。
@@ -436,7 +509,7 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
   const compareHistory=(id:any)=>{setHistory(String(id));setDiff(true)}
   // 列表壳的加载文案会挤占表头之上的空间（切换时表体下移约 40px）。这里只用 aria-busy 告知读屏，
   // 表头始终保留、行区加载期间为空，DOM 里不再出现可见的 “正在加载” 文案与 spinner。
-  return <ResourceList title={`${page.group}/${page.dataId||page.serviceName} · ${pageLabels[page.kind]}`} bodyClassName="db-resource-body" header={<><ResourceHeading title={page.dataId||page.serviceName} summary={viewLabel} actionItems={[{id:'refresh',label:'刷新',onClick:refresh}]}/><ResourceMetadata items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group}]}/></>} loading={read.busy} loadingContent={null} error={read.error || (page.kind==='service'?instances.error:'')} paging={page.kind==='history'&&!historyId?<Pagination pageSize={50} page={pageNo} total={value?.total} onPage={setPage}/>:undefined}>
+  return <ResourceList title={`${page.group}/${page.dataId||page.serviceName} · ${pageLabels[page.kind]}`} bodyClassName="db-resource-body" header={<><ResourceHeading title={page.dataId||page.serviceName} leading={showBack?<TabBackButton/>:undefined} summary={<InlineMeta items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group}]}/>} actionItems={[{id:'refresh',label:'刷新',onClick:refresh}]}/></>} loading={read.busy} loadingContent={null} error={read.error || (page.kind==='service'?instances.error:'')} paging={page.kind==='history'&&!historyId?<Pagination pageSize={50} page={pageNo} total={value?.total} onPage={setPage}/>:undefined}>
     {page.kind==='history'&&<>
       {!!historyId&&<div className="db-resource-actions"><button type="button" className="db-text-button" onClick={()=>{setHistory('');setDiff(false)}}>返回历史列表</button><button type="button" className="db-text-button" aria-pressed={showDiff} onClick={()=>setDiff(v=>!v)}>{showDiff?'查看内容':'与当前配置比对'}</button></div>}
       {historyId
@@ -456,13 +529,26 @@ function DetailPage({bridge,connection,page}: {bridge:ConnectionWorkspaceBridge;
 }
 function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;onDirty(dirty:boolean):void;onDeleted():void;onKind(kind:ConfigView):void}) {
   const [editorMounted,setEditorMounted]=useState(false)
+  useTabBackLocation('nacos-config:view', {
+    key: page.kind,
+    data: { kind: page.kind },
+    label: page.kind === 'config' ? '编辑' : page.kind === 'history' ? '历史' : page.kind === 'listeners' ? '监听者' : '详情',
+  }, data => {
+    const next = (data as { kind?: unknown } | undefined)?.kind
+    if (next !== 'detail' && next !== 'config' && next !== 'history' && next !== 'listeners') return false
+    onKind(next)
+    return true
+  })
   // 详情与编辑共用同一个 ConfigPage 实例，只切换 readOnly；切走不卸载，草稿和已读内容都保留。
   const configView=page.kind==='config'||page.kind==='detail'
   const showEditor=editorMounted || configView
   if (showEditor && !editorMounted) setEditorMounted(true)
   const view=(kind:ConfigView,label:string)=><button type="button" className={page.kind===kind?'is-active':''} aria-pressed={page.kind===kind} onClick={()=>onKind(kind)}>{label}</button>
   return <div className="db-nacos-config-resource">
-    <div className="db-result-tabs" aria-label="配置视图">{view('detail','详情')}{view('config','编辑')}{view('history','历史')}{view('listeners','监听者')}</div>
+    <div className="db-nacos-config-head">
+      <TabBackButton />
+      <div className="db-result-tabs" aria-label="配置视图">{view('detail','详情')}{view('config','编辑')}{view('history','历史')}{view('listeners','监听者')}</div>
+    </div>
     {showEditor && <div hidden={!configView}><ConfigPage bridge={bridge} connection={connection} page={page} readOnly={page.kind==='detail'} onDirty={onDirty} onDeleted={onDeleted}/></div>}
     {page.kind==='history' && <DetailPage bridge={bridge} connection={connection} page={{...page,kind:'history'}}/>}
     {page.kind==='listeners' && <DetailPage bridge={bridge} connection={connection} page={{...page,kind:'listeners'}}/>}
@@ -470,16 +556,18 @@ function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {
 }
 export function NacosObjectListTab({connection,host,root,navigation}:{connection:Connection;host:ConnectionWorkspaceBridge;root:string;active:boolean;navigation:WorkspaceNavigation}){
   const openConfig=(page:Page)=>{
+    const fromTabId=navigation.currentActive()
     const id=configTabId(connection.id,page.namespaceId,page.group,page.dataId)
     navigation.setTabs(previous=>previous.some(tab=>tab.id===id)
       ? previous.map(tab=>tab.id===id?{...tab,...page,id,ownerConnectionId:connection.id}:tab)
       : [...previous,{...page,id,ownerConnectionId:connection.id}])
-    navigation.setActive(id)
+    navigation.activateFromPage(id,fromTabId)
   }
   const open=(page:Page)=>{
+    const fromTabId=navigation.currentActive()
     const existing=navigation.currentTabs().some(tab=>tab.id===page.id)
-    if(existing){navigation.setTabs(previous=>previous.map(tab=>tab.id===page.id?{...tab,...page,ownerConnectionId:connection.id}:tab));navigation.setActive(page.id);return}
-    navigation.open({...page,ownerConnectionId:connection.id})
+    if(existing){navigation.setTabs(previous=>previous.map(tab=>tab.id===page.id?{...tab,...page,ownerConnectionId:connection.id}:tab));navigation.activateFromPage(page.id,fromTabId);return}
+    navigation.open({...page,ownerConnectionId:connection.id},{fromTabId})
   }
   return <Overview bridge={host} connection={connection} root={root} open={open} openConfig={openConfig}/>
 }
@@ -495,7 +583,7 @@ export function NacosPageTab({tab,connection,host,navigation}:{tab:NavigationIte
     create:tab.create,
     dirty:tab.dirty,
   }
-  if(page.kind==='service')return <DetailPage bridge={host} connection={connection} page={page}/>
+  if(page.kind==='service')return <DetailPage bridge={host} connection={connection} page={page} showBack/>
   return <ConfigResourcePage bridge={host} connection={connection} page={page}
     onDirty={value=>navigation.patchTab(tab.id,tab=>!!tab.dirty===value?tab:{...tab,dirty:value} as NavigationItem)}
     onDeleted={()=>{navigation.patchTab(tab.id,{dirty:false});navigation.close(tab.id)}}

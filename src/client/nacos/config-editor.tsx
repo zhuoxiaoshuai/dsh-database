@@ -53,6 +53,6 @@ export const ConfigEditor = forwardRef<ConfigEditorHandle, {value: string; type:
 })
 type FormatIssue = TextDiffIssue & { code: string }
 const noIssues: FormatIssue[] = []
-export function ConfigDiff({ before, after, type = 'text', issues = noIssues, autoFocus = false }: { before: string; after: string; type?: string; issues?: FormatIssue[]; autoFocus?: boolean }) {
-  return <TextDiff before={before} after={after} extensions={[configLanguage(type)]} extensionKey={type} issues={issues} note={nacosConfigValidationNote(type) || undefined} beforeLabel="变更前 / 历史版本" afterLabel="变更后 / 当前版本" autoFocus={autoFocus} label="配置差异" />
+export function ConfigDiff({ before, after, type = 'text', issues = noIssues, autoFocus = false, editable = false, onChange }: { before: string; after: string; type?: string; issues?: FormatIssue[]; autoFocus?: boolean; editable?: boolean; onChange?: (value: string) => void }) {
+  return <TextDiff before={before} after={after} extensions={[configLanguage(type)]} extensionKey={type} issues={issues} note={nacosConfigValidationNote(type) || undefined} beforeLabel="变更前 / 历史版本" afterLabel="变更后 / 当前版本" autoFocus={autoFocus} editable={editable} onAfterChange={editable ? onChange : undefined} label="配置差异" />
 }
