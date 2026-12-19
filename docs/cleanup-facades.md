@@ -21,6 +21,9 @@ D0–D3 的冗余清理删除了根/中间层 re-export 别名、重复注册表
 | `src/host/query-policy.mjs` 与 `src/shared/workbench.ts` 的 `quoteIdentifier` | 前者做 Host 参数校验并走数据源 driver 引用标识符；后者只按方言能力加引号。职责不同。 |
 | `ai-query-bus.ts` 的“执行中”判定 与 `ai-executions.tsx` 的 `isTerminalStatus` 判定 | 前者把 `awaiting_confirmation` 视为未完成，后者相反。是有意的产品差异。 |
 | `src/host/data-sources/modules.ts` 的 `hostModules`／`getSourceRuntime` 与 `sql-registry.mjs`／`redis-registry.mjs`（`provider-registry.mjs`） | 构建边界造成的有意分离，不是漏删；见下方小节「两套数据源注册层：构建边界造成的有意分离」。 |
+| `src/host/data-sources/mysql/index.mjs` 与 `postgresql/index.mjs` 的 `isFatalQuery`／`isFatalCatalog` | 只有 `isLost` 错误码判定不同；两个数据源保持独立实现，不为去重引入跨数据源抽象（评审章程 §2.1.3）。 |
+| `src/client/charts/chart-svg.tsx` 与 `report-html.ts` 的 `seriesOpacity`／`seriesDash`／`pieOpacity` 等短助手 | DOM 版 `seriesDash` 对空串回落 `undefined`，字符串版原样返回；语义不完全相同，保留各自实现；两文件只共享 `linePath`。 |
+| `errText`（`sql/queries-page.tsx` 与 `workspace/knowledge/command-queries-page.tsx`）、`numberOf`（`client/ai-result-parse.ts` 与 `host/ai-presentation.ts`）、`unrefTimer`（`schema-cache-support.ts` 与 `catalog-persist.ts`） | 3 行级局部助手或跨 Client/Host 边界，合并收益低于边界成本，保留。 |
 
 ### 两套数据源注册层：构建边界造成的有意分离
 
@@ -75,6 +78,16 @@ D0–D3 的冗余清理删除了根/中间层 re-export 别名、重复注册表
 - `lastRun` 视图缺口修复（**有意的行为变更，已批准**）：匹配与摘要逻辑抽成 `src/host/connection-service.ts` 的 `lastRunFromExecutions()` 纯函数，`getSharedQuery()` 与 `snapshot()` 共用同一实现、同一份执行记录；`publicConnection()` 增加可选 `lastRun` 入参，只在 SQL 文档重建 `sharedQuery` 投影时补入，无记录时字段不存在；`workbench-editors.ts` 经 `saved-connections.ts` 的 `projectedLastRun()` 读取（公共投影仍是 `sharedQuery` 的唯一读者）。`getSharedQuery()` 返回值不变，不落盘、不新造来源；`database_read_collab` 随之可达。测试：`test/shared-query-document-source.test.mjs`（同源整对象/逐字段、可见性规则、无记录不出现空对象）。
 - 结果采纳两套契约统一：`ResultOwner.context` 改为必填，`matchesResultOwner()` 只比较完整 `context`（删除 schema-only 分支），`use-execution-document.ts` 的 `resultOwner()` 对 mysql/oracle 也返回完整 `context`，`text-operation-runner.ts` 不再在回执顶层附 `schema` 快照（`sqlDisplay()` 仍由 `identity.context.schema` 派生显示用 schema）。可达性依据：SQL 源的 `normalizeContext()` 只产出 `{ schema }` 单键 context，因此旧的 schema-only 分支在真实输入上与完整 context 比较等价；新增用例钉住“只带 schema 的 owner 不再判定归属”。`test/execution-state-matrix.test.mjs`、`test/fact-adoption.test.mjs`、`test/sql-receipts.test.mjs` 覆盖。
 - `sanitizeSharedQuery` 与 `sanitizeExecutionDocument` 的规则差异核实为不可达（见上文「已核实为不可达的历史差异」），不改行为；`test/database-workbench.test.mjs` 新增刻画用例钉住落盘产物不变量。
+
+## 2026-12-18 收敛同步
+
+- 敏感列判定收敛到 `src/shared/sensitive-column.ts` 的 `isSensitiveColumnName`（`ai-redaction.ts` 直接调用；`expect.ts` 在调用前 `trim`，保持既有口径），删除两份重复正则。
+- Kafka 组-主题引用键收敛到 `src/shared/kafka-refs.ts` 的 `groupTopicRef`，客户端 7 处与 `src/host/data-sources/kafka/explorer.ts` 共用；解析逻辑仍在 explorer。
+- 图表折线串 `linePath` 移入 `src/client/charts/chart-geometry.ts`，`chart-svg.tsx` 与 `report-html.ts` 共用（其余 series 短助手不合并，见上表）。
+- 审批审计写入复用 `src/host/audit-log.ts` 的 `appendAudit`，删除 `write-approval.ts` 私有副本。
+- Kafka 弹层 Tab 焦点循环收敛到 `src/client/kafka/dialog-focus.ts` 的 `trapDialogTabKey`（Escape／滚动锁／焦点恢复仍由各自组件保留）。
+- Redis 资源身份键收敛到 `src/client/redis/resource-identity.ts` 的 `redisResourceIdentity`，overview／workspace 的 7 处拼接统一为同一口径。
+- 删除死模块 `src/shared/connection-login.ts`（生产已使用 `sameLogin` 与 connection-service 的 CA 复用分支）。
 
 ## 新增门面的规则
 

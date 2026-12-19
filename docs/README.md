@@ -50,6 +50,14 @@ OceanBase Oracle 直连候选版本的 Java 配置、功能边界与分层验收
 
 定义代码评审的背景、问题分类、证据标准、界限底线和评审后实施流程。任何代码评审、冗余审计、架构审查及评审后的修复均先读此文。
 
+### testing-strategy.md
+
+强制级测试规范：五层模型（unit / contract / guards / integration / L5 真实环境）、目录与命名、标题规范、用例设计、禁止事项、`test/support` 共享基础设施、架构守卫清单、分层入口与 CI、覆盖台账与评审清单。新增/修改测试前必读；可执行门禁为 `test/guards/test-organization.test.mjs`。
+
+### test-coverage-map.md
+
+`src/` 模块 → owner 测试 / 层 / 状态 / 备注的覆盖台账（含显式未覆盖项）。新增 `src/` 模块必须登记。
+
 ### development-guidelines.md
 
 定义代码质量和长期维护规则。
