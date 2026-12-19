@@ -4,7 +4,7 @@ import { SqlWorkspaceTab } from '../sql-workspace-tab.tsx'
 import { AiActivityBanner, AiExecutions } from '../ai-executions.tsx'
 import { QueriesPage, type QuerySummary } from './queries-page.tsx'
 import { KnowledgeArchiveDialog, KnowledgeMergeDialog, SimilarPanel, type SimilarHit, type TemplateEntry } from './knowledge-dialogs.tsx'
-import { bumpKnowledge } from './knowledge-revision.ts'
+import { bumpKnowledge } from '../workspace/knowledge/knowledge-revision.ts'
 import { ObjectHome } from '../object-home.tsx'
 import { StructureForm } from '../structure-form.tsx'
 import { useExecutionDocument } from '../workspace/source/use-execution-document.ts'
@@ -19,6 +19,7 @@ import { isAbortError } from '../../shared/connection-errors.ts'
 import type { ConnectionWorkspaceBridge } from '../workspace/connection-workspace-bridge.ts'
 import type { SchemaCache } from '../schema/schema-cache.ts'
 import type { WorkspaceNavigation, NavigationItem } from '../workspace/source/workspace-navigation.ts'
+import { useTabBackLocation, TabBackButton } from '../workspace/tab-back.tsx'
 import { selectSqlInsertTarget } from '../workspace/source/navigation-policy.ts'
 import type { SqlCatalogControllerHandle } from './catalog-controller.ts'
 import { getSqlCatalogController } from './catalog-controller.ts'
@@ -133,7 +134,7 @@ export function useSqlWorkbenchTools(options: {
   hostFor(connectionId: string): ConnectionWorkspaceBridge | undefined
   cache: SchemaCache
   navigation: WorkspaceNavigation
-  createSqlTab(connectionId: string, input: { schema?: string; sql?: string; title?: string; binding?: NavigationItem['binding'] }): void
+  createSqlTab(connectionId: string, input: { schema?: string; sql?: string; title?: string; binding?: NavigationItem['binding']; fromTabId?: string }): void
   openObjectTab(connectionId: string, schema: string, name: string, objectKind: ObjectKind, sub?: ObjectSub): void
   showHint(text: string, tone?: 'info' | 'error'): void
 }) {
@@ -152,9 +153,10 @@ export function useSqlWorkbenchTools(options: {
   }, [])
 
   const openKnowledgeTab = useCallback(async (connectionId: string, entryId: string, schema = '') => {
+    const fromTabId = navigation.currentActive()
     const current = navigation.currentTabs()
     const hit = current.find(tab => tab.kind === 'sql' && tab.binding?.entryId === entryId)
-    if (hit) { navigation.setActive(hit.id); return }
+    if (hit) { navigation.activateFromPage(hit.id, fromTabId); return }
     if (openingEntries.current.has(entryId)) return
     const host = hostFor(connectionId)
     if (!host?.templates) return
@@ -163,7 +165,7 @@ export function useSqlWorkbenchTools(options: {
       const raw = await host.templates('knowledge-template-get', { id: entryId, connectionId })
       const item = raw as TemplateEntry
       if (!item || !item.id) throw new Error('条目不存在')
-      createSqlTab(connectionId, { schema, title: item.title, sql: item.originalSql || '', binding: { entryId: item.id, version: item.version, title: item.title } })
+      createSqlTab(connectionId, { schema, title: item.title, sql: item.originalSql || '', binding: { entryId: item.id, version: item.version, title: item.title }, fromTabId })
     } catch (error) {
       showHint(error instanceof Error ? error.message : '无法打开条目')
     } finally {
@@ -173,13 +175,14 @@ export function useSqlWorkbenchTools(options: {
 
   /** 「插入到 SQL」（P2）：只选同连接的 active SQL，其次该连接最后一个 SQL；否则在目标连接新开，绝不改其它连接。 */
   const insertIntoSql = useCallback((connectionId: string, schema: string, text: string) => {
+    const fromTabId = navigation.currentActive()
     const current = navigation.currentTabs()
-    const target = selectSqlInsertTarget(current, connectionId, navigation.currentActive())
-    if (!target) { createSqlTab(connectionId, { schema, sql: text }); return }
+    const target = selectSqlInsertTarget(current, connectionId, fromTabId)
+    if (!target) { createSqlTab(connectionId, { schema, sql: text, fromTabId }); return }
     const merged = appendSqlText(navigation.readDraft(target.id), text)
     navigation.writeDraft(target.id, merged)
     navigation.patchTab(target.id, tab => ({ ...tab, savedExperience: false, contentEpoch: (tab.contentEpoch || 0) + 1 }))
-    navigation.setActive(target.id)
+    navigation.activateFromPage(target.id, fromTabId)
   }, [createSqlTab, navigation])
 
   const insertKnowledge = useCallback(async (connectionId: string, schema: string, entryId: string) => {
@@ -277,6 +280,14 @@ export function useSqlWorkbenchTools(options: {
     }).catch(error => showHint(error instanceof Error ? error.message : '无法读取条目'))
   }, [hostFor, insertKnowledge, openKnowledgeTab, openSimilarForEntry, requestArchive, showHint])
 
+  const renameKnowledge = useCallback(async (connectionId: string, id: string, title: string) => {
+    const connection = optionsRef.current.connections.find(item => item.id === connectionId)
+    const host = hostFor(connectionId)
+    if (!connection || !host?.templates) throw new Error('当前工作台不支持查询操作。')
+    await host.templates('knowledge-template-rename', { id, connectionId, dialect: connection.dialect, title })
+    refreshAfterWrite(connectionId)
+  }, [hostFor, refreshAfterWrite])
+
   const openStructure = useCallback((connectionId: string, schema: string, table?: string, intent?: StructureDraft['intent']) => {
     setStructureDraft({ connectionId, schema, table, intent })
   }, [])
@@ -308,7 +319,7 @@ export function useSqlWorkbenchTools(options: {
 
   return {
     templateEpoch, overlays, refreshAfterWrite, openKnowledgeTab, insertIntoSql, insertKnowledge, openSimilarHits, openMergeDialog,
-    openSimilarForEntry, requestArchive, handleTreeKnowledge, openStructure, rebindMerged,
+    openSimilarForEntry, requestArchive, handleTreeKnowledge, renameKnowledge, openStructure, rebindMerged,
   }
 }
 
@@ -342,7 +353,7 @@ export function SqlObjectListTab({ connection, host, cache, catalogs, catalog, n
   const { objects, displayedTables, tableSnapshot } = catalogs
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
     {category === 'queries'
-      ? <QueriesPage bridge={host} connection={connection} active={active} schema={schema} onOpen={id => void tools.openKnowledgeTab(connection.id, id, schema)} onNew={() => createSqlTab(connection.id, { schema })} onSimilar={row => void tools.openSimilarForEntry(connection.id, row.id, schema)} onArchive={row => tools.requestArchive(row, { connectionId: connection.id, schema })} onInsert={row => void tools.insertKnowledge(connection.id, schema, row.id)} />
+      ? <QueriesPage bridge={host} connection={connection} active={active} schema={schema} onOpen={id => void tools.openKnowledgeTab(connection.id, id, schema)} onNew={() => createSqlTab(connection.id, { schema })} onRename={(row, title) => tools.renameKnowledge(connection.id, row.id, title)} onSimilar={row => void tools.openSimilarForEntry(connection.id, row.id, schema)} onArchive={row => tools.requestArchive(row, { connectionId: connection.id, schema })} onInsert={row => void tools.insertKnowledge(connection.id, schema, row.id)} />
       : <ObjectHome schema={schema} folder={category === 'views' ? 'view' : 'table'} objects={objects as never} historical={!tableSnapshot && !!displayedTables} busy={treeBusy} highlight={highlight} connection={connection} bridge={host} cache={cache} treeFocus={treeFocus} onHighlight={pickHighlight} onCreateTable={canStructure ? () => tools.openStructure(connection.id, schema) : undefined} onOpen={(name, kind) => { if (connection.live && tableSnapshot) openObjectTab(connection.id, schema, name, kind) }} />}
   </div>
 }
@@ -356,7 +367,20 @@ export function SqlObjectTab({ tab, connection, host, cache, navigation, active,
   active: boolean
   setStatus(id: string, next: ResultStatus): void
 }) {
-  return <ObjectWorkspace key={tab.id} bridge={host} connection={connection} schema={tab.schema || ''} table={tab.name || ''} isView={tab.objectKind === 'view'} sub={String(tab.sub) === 'structure' ? 'columns' : (tab.sub as ObjectSub) || 'data'} cache={cache} active={active}
+  const sub: ObjectSub = String(tab.sub) === 'structure' ? 'columns' : (tab.sub as ObjectSub) || 'data'
+  const backSnapshot = useMemo(() => ({
+    key: sub,
+    data: { sub },
+    label: sub === 'columns' ? '字段' : sub === 'indexes' ? '索引' : '数据',
+  }), [sub])
+  useTabBackLocation('sql-object:sub', backSnapshot, data => {
+    const next = (data as { sub?: ObjectSub } | undefined)?.sub
+    if (next !== 'data' && next !== 'columns' && next !== 'indexes') return false
+    if (tab.objectKind === 'view' && next === 'indexes') return false
+    navigation.patchTab(tab.id, current => (current.sub || 'data') === next ? current : { ...current, sub: next })
+    return true
+  })
+  return <ObjectWorkspace key={tab.id} bridge={host} connection={connection} schema={tab.schema || ''} table={tab.name || ''} isView={tab.objectKind === 'view'} sub={sub} cache={cache} active={active}
     onSub={sub => navigation.patchTab(tab.id, tab => tab.sub === sub ? tab : { ...tab, sub })}
     onStatus={next => setStatus(tab.id, next)}
     onDirty={value => navigation.patchTab(tab.id, tab => !!tab.dirty === value ? tab : { ...tab, dirty: value } as NavigationItem)}
@@ -378,11 +402,19 @@ export function SqlQueryTab({ tab, connection, host, cache, schema, schemas, nav
   onConnect?(): void
 }) {
   const initialSql = navigation.readDraft(tab.id)
+  const backSnapshot = useMemo(() => schema ? { key: schema, data: { schema }, label: schema } : undefined, [schema])
+  useTabBackLocation('sql-query:schema', backSnapshot, data => {
+    const next = (data as { schema?: unknown } | undefined)?.schema
+    if (typeof next !== 'string' || !next) return false
+    navigation.patchTab(tab.id, current => current.target?.schema === next ? current : { ...current, target: { connectionId: current.target?.connectionId || connection.id, schema: next } })
+    return true
+  })
   return <SqlWorkspaceTab key={tab.id} bridge={host} connection={connection} schema={schema} schemas={schemas} cache={cache} initialSql={initialSql} tabId={tab.id} tabName={tab.name} savedExperience={tab.savedExperience} binding={tab.binding} contentEpoch={tab.contentEpoch} templateReloadKey={tools.templateEpoch} active={active}
+    leading={<TabBackButton />}
     onStatus={next => setStatus(tab.id, next)}
     onSql={sql => navigation.writeDraft(tab.id, sql)}
     onSavedExperience={() => { tools.refreshAfterWrite(connection.id); navigation.patchTab(tab.id, tab => ({ ...tab, savedExperience: true })) }}
-    onBound={receipt => { tools.refreshAfterWrite(connection.id); navigation.patchTab(tab.id, tab => ({ ...tab, savedExperience: true, binding: { entryId: receipt.entryId, version: receipt.version, title: receipt.title }, bindingConnectionId: connection.id })) }}
+    onBound={receipt => { tools.refreshAfterWrite(connection.id); navigation.patchTab(tab.id, tab => ({ ...tab, name: receipt.title, savedExperience: true, binding: { entryId: receipt.entryId, version: receipt.version, title: receipt.title }, bindingConnectionId: connection.id })) }}
     onTitle={title => navigation.patchTab(tab.id, tab => tab.name === title ? tab : { ...tab, name: title })}
     onDirty={value => navigation.patchTab(tab.id, tab => !!tab.dirty === value ? tab : { ...tab, dirty: value } as NavigationItem)}
     onSaveHandle={handler => navigation.registerSaveHandle(tab.id, handler)}

@@ -167,6 +167,7 @@ export function completionRefreshAction(input: {
   const { focused, live, sql, pos, status, openFingerprint, seen } = input
   if (!focused || !live.connection || !live.cache) return { action: 'skip', seen }
   if (isInsideCommentOrLiteral(sql, pos, live.dialect)) return { action: 'skip', seen }
+  if (status === 'pending' && !openFingerprint) return { action: 'skip', seen }
   if (status === 'active' || status === 'pending') {
     const next = completionOptionFingerprint(live, sql, pos)
     return { action: next === openFingerprint ? 'skip' : 'start', seen, fingerprint: next }
@@ -196,7 +197,7 @@ export function completionRefreshAction(input: {
   return { action: seen.fingerprint !== undefined && fingerprint && seen.fingerprint !== fingerprint ? 'start' : 'skip', seen: { ...seen, fingerprint }, fingerprint }
 }
 
-export function createEditorCompletionRefresh() {
+export function createEditorCompletionRefresh(start: (view: EditorView) => boolean = startCompletion) {
   let seen: CompletionRefreshSeen = { tables: -1, intoColumns: '' }
   let shown = '', dismissed = '', position = ''
   const refresh = (view: EditorView, live: CompletionLive) => {
@@ -222,7 +223,7 @@ export function createEditorCompletionRefresh() {
     if (listed.length) shown = listedFingerprint
     if (result.action === 'start') {
       shown = result.fingerprint ?? completionOptionFingerprint(live, sql, pos)
-      startCompletion(view)
+      start(view)
     }
   }
   refresh.observe = (view: EditorView, live: CompletionLive) => {
@@ -255,6 +256,7 @@ export type SqlCompletionSource = ((context: CompletionContext) => ReturnType<Co
 
 export function createSqlCompletionSource(getLive: () => CompletionLive, session?: { record(sql: string, pos: number, signature: string, pending: boolean): void }): SqlCompletionSource {
   let requeryState: EditorView['state'] | null = null
+  let previousOptions = new Map<string, Completion>()
   const source = ((context: CompletionContext) => {
     const live = getLive(), text = context.state.doc.toString()
     const explicit = context.explicit && context.state !== requeryState
@@ -270,6 +272,7 @@ export function createSqlCompletionSource(getLive: () => CompletionLive, session
       session?.record(text, context.pos, optionFingerprint(computed?.options || []), (computed?.pending.length || 0) > 0)
       if (!computed?.options.length) return null
       const matches = new Map<Completion, number[]>()
+      const nextOptions = new Map<string, Completion>()
       const options = computed.options.map(item => {
         const { match, ...option } = item
         const apply = word.quote && item.type !== 'keyword'
@@ -277,10 +280,14 @@ export function createSqlCompletionSource(getLive: () => CompletionLive, session
             ? item.apply.replaceAll(word.closeQuote, word.closeQuote + word.closeQuote)
             : word.quote + item.apply.replaceAll(word.closeQuote, word.closeQuote + word.closeQuote) + word.closeQuote
           : item.apply
-        const completion = apply === item.apply ? option : { ...option, apply }
+        const candidate = apply === item.apply ? option : { ...option, apply }
+        const key = `${candidate.label}\0${candidate.apply}\0${candidate.type || ''}\0${candidate.detail || ''}\0${candidate.info || ''}\0${candidate.boost}`
+        const completion = previousOptions.get(key) ?? candidate
+        nextOptions.set(key, completion)
         matches.set(completion, match)
         return completion
       })
+      previousOptions = nextOptions
       return { from, to, options, filter: false, getMatch: (completion: Completion) => matches.get(completion) || [] }
     }
     const computed = computePrepared(live, prepared, word.typed, explicit)

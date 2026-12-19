@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Copy, GitCompare, MoreHorizontal, PenLine, Plus, RefreshCw, Search, Terminal, Trash2, X } from 'lucide-react'
+import { Copy, GitCompare, MoreHorizontal, PenLine, Pencil, Plus, RefreshCw, Search, Terminal, Trash2, X } from 'lucide-react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { IconButton } from '../workspace/parts/controls/button.tsx'
 import { SearchField } from '../workspace/parts/controls/search-field.tsx'
@@ -16,8 +16,9 @@ import { connectionTypeTag } from '../workspace/shell/connection-meta.ts'
 import { TreeMenu } from '../workspace/tree/tree-menu.tsx'
 import type { MenuAnchor } from '../workspace/parts/overlay/floating-surface.tsx'
 import type { TemplateEntry } from './knowledge-dialogs.tsx'
-import { bumpKnowledge, useKnowledgeRevision } from './knowledge-revision.ts'
+import { bumpKnowledge, useKnowledgeRevision } from '../workspace/knowledge/knowledge-revision.ts'
 import { queryContextText, queryStatusChip, queryTablesText, sqlPreviewLines } from './query-list-view.ts'
+import { InlineRenameInput } from '../workspace/parts/controls/inline-rename.tsx'
 
 /** 列表行所需的最小摘要；字段与宿主回执一致，不在前端拼装额外语义。 */
 export type QuerySummary = {
@@ -51,7 +52,7 @@ function statusClass(tone: 'normal' | 'merged' | 'warn', label: string): string 
  * 打开后仍是普通 SQL 页签；搜索/排序/刷新都在本页完成。
  * 版式（2026-12-17 设计稿）：统一两行页头 + 列头表格 + 340px 详情栏（窄屏抽屉）。
  */
-export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew, onSimilar, onArchive, onInsert }: {
+export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew, onRename, onSimilar, onArchive, onInsert }: {
   bridge: WorkspaceBridge
   connection: Connection
   active: boolean
@@ -59,6 +60,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   schema: string
   onOpen(id: string): void
   onNew(): void
+  onRename(row: QuerySummary, title: string): Promise<void>
   onSimilar(row: QuerySummary): void
   onArchive(row: QuerySummary): void
   onInsert(row: QuerySummary): void
@@ -70,6 +72,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [selectedId, setSelectedId] = useState<string>()
+  const [editingId, setEditingId] = useState<string>()
   const [menu, setMenu] = useState<(MenuAnchor & { row: QuerySummary })>()
   const [showUnassigned, setShowUnassigned] = useState(false)
   const [tick, setTick] = useState(0)
@@ -172,6 +175,23 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
   const copyTitle = async (row: QuerySummary) => {
     setNotice(await copyText(row.title) ? '已复制标题' : '复制失败，请选中文字复制')
   }
+  const startRename = (row: QuerySummary) => {
+    setMenu(undefined)
+    setSelectedId(row.id)
+    setNotice('')
+    setEditingId(row.id)
+  }
+  const commitRename = async (row: QuerySummary, title: string): Promise<boolean> => {
+    setNotice('')
+    try {
+      await onRename(row, title)
+      setEditingId(undefined)
+      return true
+    } catch (caught) {
+      setNotice(errText(caught))
+      return false
+    }
+  }
 
   const detailChip = (row: QuerySummary) => {
     const chip = queryStatusChip(row)
@@ -268,7 +288,11 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
                             onDoubleClick={() => onOpen(row.id)}
                             onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); onOpen(row.id) } }}
                             onContextMenu={event => { event.preventDefault(); setMenu({ element: event.currentTarget, x: event.clientX, y: event.clientY, row }) }}>
-                            <td><span className="db-queries-title-cell" title={row.title}>{row.title || '未命名查询'}</span></td>
+                            <td>{editingId === row.id
+                              ? <InlineRenameInput initialValue={row.title || '未命名查询'} ariaLabel="重命名查询" maxLength={40}
+                                onCommit={title => commitRename(row, title)} onCancel={() => setEditingId(undefined)} />
+                              : <span className="db-queries-title-cell" title={row.title}
+                                onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); startRename(row) }}>{row.title || '未命名查询'}</span>}</td>
                             <td><span className="db-queries-version">v{row.version}</span></td>
                             <td><span className="db-queries-table-cell" title={tablesText || undefined}>{tablesText || '—'}</span></td>
                             <td>{tagCell(row)}</td>
@@ -341,6 +365,7 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
       </KnowledgeListShell>
       {menu && <TreeMenu anchor={menu} label={`${menu.row.title || '未命名查询'} 操作`} close={() => setMenu(undefined)}>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onOpen(menu.row.id) }}><PenLine size={14} />打开查询</button>
+        <button type="button" role="menuitem" onClick={() => startRename(menu.row)}><Pencil size={14} />重命名</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onInsert(menu.row) }}><Terminal size={14} />插入到当前 SQL 页签</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onSimilar(menu.row) }}><GitCompare size={14} />查看相似…</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); void copyTitle(menu.row) }}><Copy size={14} />复制标题</button>

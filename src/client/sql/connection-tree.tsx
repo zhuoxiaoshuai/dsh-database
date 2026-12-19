@@ -1,5 +1,5 @@
 import React, {useEffect,useRef,useState} from 'react'
-import {GitCompare, PenLine, Plus, RefreshCw, Trash2} from 'lucide-react'
+import {GitCompare, PenLine, Pencil, Plus, RefreshCw, Trash2} from 'lucide-react'
 import {SolidQuery, SolidQueryGroup} from '../workspace/tree/solid-icons.tsx'
 import {SchemaTreeNode} from '../schema-tree-node.tsx'
 import {TreeRetryHint} from '../workspace/tree/tree-loading-icon.tsx'
@@ -16,7 +16,8 @@ import type {TreeFocus} from '../tree-focus.ts'
 import {OBJECT_TREE_CAPABILITIES, TreeCapabilitiesProvider, useTreeCapabilities} from '../workspace/tree/tree-capabilities.tsx'
 import type {ConnectionSearchHit} from '../workspace/shell/connection-search.tsx'
 import type {KnowledgeTreeAction, QueriesScope} from '../workspace/workspace-action.ts'
-import {useKnowledgeRevision} from './knowledge-revision.ts'
+import {useKnowledgeRevision} from '../workspace/knowledge/knowledge-revision.ts'
+import {InlineRenameInput} from '../workspace/parts/controls/inline-rename.tsx'
 
 type Kind='table'|'view'
 
@@ -50,7 +51,7 @@ function queryMatches(row: QueryRow, needle: string): boolean {
  * 左树「查询」分组：只挂在所属库节点下；连接级不再有查询节点（含历史兜底）。
  * 点分组切到对象页签的查询分类；子项单点选中、双击打开。
  */
-function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRetry,onQueries,onNewQuery,onKnowledge}:{
+function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRetry,onQueries,onNewQuery,onKnowledge,onRename}:{
   label:string
   schema?:string
   /** 历史未记录库归属的条数；只在列表页以「未归属」筛选暴露，树里不认领。 */
@@ -62,9 +63,12 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
   onQueries():void
   onNewQuery():void
   onKnowledge(id:string,action:KnowledgeTreeAction):void
+  onRename?(id:string,title:string):Promise<void>
 }) {
   const [open,setOpen] = useState(false)
   const [selectedId,setSelectedId] = useState<string>()
+  const [editingId,setEditingId] = useState<string>()
+  const [renameError,setRenameError] = useState('')
   const [menu,setMenu] = useState<(MenuAnchor & {entry?:QueryRow})>()
   const capabilities = useTreeCapabilities()
   const needle = search.trim().toLocaleLowerCase()
@@ -79,19 +83,38 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
     event.preventDefault()
     setMenu({element:event.currentTarget as HTMLElement,x:event.clientX,y:event.clientY,entry})
   }
+  const startRename = (entry:QueryRow) => {
+    if (!onRename) return
+    setMenu(undefined)
+    setSelectedId(entry.id)
+    setRenameError('')
+    setEditingId(entry.id)
+  }
+  const commitRename = async (id:string,title:string):Promise<boolean> => {
+    if (!onRename) return false
+    setRenameError('')
+    try {
+      await onRename(id,title)
+      setEditingId(undefined)
+      return true
+    } catch (error) {
+      setRenameError(errText(error))
+      return false
+    }
+  }
 
   return <><TreeBranch
     className="db-queries-node"
     expanded={expanded}
     twistLabel={expanded ? `折叠${label}` : `展开${label}`}
     onToggle={() => setOpen(value => !value)}
-    onSelect={() => { setSelectedId(undefined); onQueries() }}
+    onSelect={() => { setSelectedId(undefined); setEditingId(undefined); setRenameError(''); onQueries() }}
     onContextMenu={event => openMenu(event)}
     row={<>
       <span className="db-tree-mark"><SolidQueryGroup size={14} className="db-tree-icon db-tree-icon-query"/></span>
       <span className="db-tree-label">{label}</span>
-      {status === 'ready' && scoped.length > 0 && <span className="db-tree-note" title={`${scoped.length} 条查询`}>{scoped.length}</span>}
-      {!!unassignedCount && <span className="db-tree-note" title="历史查询保存时未记录所属库；在列表里勾选「未归属」查看，再次保存会归入当前库">未归属 {unassignedCount}</span>}
+      {!expanded && !needle && !!unassignedCount && <span className="db-tree-warn-note" title="历史查询保存时未记录所属库；在列表里勾选「未归属」查看，再次保存会归入当前库">未归属 {unassignedCount}</span>}
+      {!expanded && !needle && status === 'ready' && <span className="db-tree-meta db-tree-meta-group" title={`${scoped.length} 条查询（折叠计数）`}>{scoped.length}</span>}
     </>}
   >
     {matched.map(row => <TreeBranch
@@ -107,10 +130,16 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
       onContextMenu={event => openMenu(event,row)}
       row={<>
         <span className="db-tree-mark"><SolidQuery size={13} className="db-tree-icon db-tree-icon-query"/></span>
-        <span className="db-tree-label" title={row.title}><HighlightText text={row.title || '未命名查询'} query={search}/></span>
-        <span className="db-tree-note">v{row.version}</span>
+        {editingId === row.id && onRename
+          ? <span className="db-tree-label db-tree-label-edit">
+            <InlineRenameInput initialValue={row.title || '未命名查询'} ariaLabel="重命名查询" maxLength={40}
+              onCommit={title => commitRename(row.id,title)} onCancel={() => { setEditingId(undefined); setRenameError('') }} />
+          </span>
+          : <span className="db-tree-label" title={row.title} onDoubleClick={onRename ? event => { event.preventDefault(); event.stopPropagation(); startRename(row) } : undefined}><HighlightText text={row.title || '未命名查询'} query={search}/></span>}
+        <span className="db-tree-ver" title={`版本 v${row.version}`}>v{row.version}</span>
       </>}
     />)}
+    {renameError && <p className="db-error db-tree-hint" role="alert">{renameError}</p>}
     {status === 'loading' && !matched.length && <p className="db-muted db-tree-hint">正在读取查询…</p>}
     {status === 'ready' && !matched.length && <p className="db-muted db-tree-hint">{needle ? '没有匹配的查询' : '还没有查询'}</p>}
   </TreeBranch>
@@ -118,6 +147,7 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
     {menu.entry
       ? <>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'open') }}><PenLine size={14}/>打开查询</button>
+        {onRename && <button type="button" role="menuitem" onClick={() => startRename(menu.entry!)}><Pencil size={14}/>重命名</button>}
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'insert') }}>插入到当前 SQL 页签</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'similar') }}><GitCompare size={14}/>查看相似…</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'archive') }}><Trash2 size={14}/>删除…</button>
@@ -131,14 +161,15 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
   </TreeMenu>}
   </>}
 
-export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,treeFocus,bridge,onPick,onFocus,onOpen,onMenu,onQueries,onNewQuery,onKnowledge}: {
+export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,treeFocus,bridge,onPick,onFocus,onOpen,onMenu,onQueries,onNewQuery,onKnowledge,onRenameKnowledge}: {
  item:Connection;cache:SchemaCache;selected:boolean;schema:string;search:string;searchHit?:ConnectionSearchHit;treeFocus?:TreeFocus;bridge:WorkspaceBridge;onPick():void;
  onFocus(focus:TreeFocus):void;
  onOpen(schema:string,name:string,kind:Kind):void;
  onMenu(event:React.MouseEvent,schema:string,name:string,kind:Kind):void;
  onQueries(scope:QueriesScope):void;
  onNewQuery():void;
- onKnowledge(id:string,action:KnowledgeTreeAction):void
+ onKnowledge(id:string,action:KnowledgeTreeAction):void;
+ onRenameKnowledge?(id:string,title:string):Promise<void>
 }) {
  const current = cache.schemasSnapshot(item)
  const last = useRef(current)
@@ -224,6 +255,7 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
             onQueries={() => onQueries({schema:name})}
             onNewQuery={onNewQuery}
             onKnowledge={onKnowledge}
+            onRename={onRenameKnowledge}
           />}
           onFocus={onFocus}
           onOpen={onOpen}

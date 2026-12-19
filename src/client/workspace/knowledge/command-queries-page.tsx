@@ -11,6 +11,8 @@ import { DialogFrame } from '../parts/overlay/dialog-frame.tsx'
 import { KnowledgeListShell } from './knowledge-list-shell.tsx'
 import { KnowledgeTidyReview } from './knowledge-tidy.tsx'
 import { useKnowledgeTidy } from './use-knowledge-tidy.ts'
+import { bumpKnowledge, useKnowledgeRevision } from './knowledge-revision.ts'
+import { InlineRenameInput } from '../parts/controls/inline-rename.tsx'
 import { useWorkbenchConfirm } from '../parts/overlay/confirm.tsx'
 import { absoluteTime, relativeTime } from './knowledge-time.ts'
 import { KNOWLEDGE_SORT_KEYS, KNOWLEDGE_SORT_LABEL, type KnowledgeSortKey } from './knowledge-sort.ts'
@@ -27,7 +29,7 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
   connection: Connection
   active: boolean
   sourceName: string
-  onOpen(text: string): void
+  onOpen(text: string, item?: KnowledgeItem): void
   onNew(): void
 }): React.ReactElement {
   const [query, setQuery] = useState('')
@@ -37,7 +39,9 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [selectedId, setSelectedId] = useState<string>()
+  const [editingId, setEditingId] = useState<string>()
   const [tick, setTick] = useState(0)
+  const revision = useKnowledgeRevision(connection.id)
   const archiveRunning = useRef(false)
   const seq = useRef(0)
   const { confirm, confirmation } = useWorkbenchConfirm()
@@ -68,7 +72,7 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
       })
     }, query ? 300 : 0)
     return () => { window.clearTimeout(timer); seq.current++ }
-  }, [active, bridge, connection.id, connection.generation, query, tick])
+  }, [active, bridge, connection.id, connection.generation, query, tick, revision])
 
   const shown = [...rows].sort((left, right) => {
     if (sort === 'title') return left.title.localeCompare(right.title)
@@ -78,6 +82,28 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
 
   const copy = async (text: string, label: string) => {
     setNotice(await copyText(text) ? `已复制${label}` : '复制失败，请选中文字复制')
+  }
+  const startRename = (item: KnowledgeItem) => {
+    setSelectedId(item.id)
+    setNotice('')
+    setEditingId(item.id)
+  }
+  const commitRename = async (item: KnowledgeItem, title: string): Promise<boolean> => {
+    const templates = bridge.templates
+    if (!templates) return false
+    setNotice('')
+    try {
+      const updated = await templates('knowledge-rename', {
+        connectionId: connection.id, generation: connection.generation, id: item.id, title,
+      }) as KnowledgeItem
+      setRows(previous => previous.map(row => row.id === item.id ? { ...row, ...updated } : row))
+      setEditingId(undefined)
+      bumpKnowledge(connection.id)
+      return true
+    } catch (caught) {
+      setNotice(errText(caught))
+      return false
+    }
   }
   const requestArchive = async (item: KnowledgeItem) => {
     if (archiveRunning.current) return
@@ -90,6 +116,7 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
         connectionId: connection.id, generation: connection.generation, id: item.id, archiveGuard: item.archiveGuard,
       })
       reload()
+      bumpKnowledge(connection.id)
     } catch (caught) {
       setNotice(errText(caught))
     } finally {
@@ -97,7 +124,8 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
     }
   }
   const rowActions = (item: KnowledgeItem): ResourceAction[] => [
-    { id: 'open', label: '打开查询', priority: 'overflow', onClick: () => onOpen(item.text) },
+    { id: 'open', label: '打开查询', priority: 'overflow', onClick: () => onOpen(item.text, item) },
+    { id: 'rename', label: '重命名', priority: 'overflow', onClick: () => startRename(item) },
     { id: 'copy-command', label: '复制命令', priority: 'overflow', onClick: () => void copy(item.text, '命令') },
     { id: 'copy-title', label: '复制标题', priority: 'overflow', onClick: () => void copy(item.title, '标题') },
     { id: 'archive', label: '删除…', priority: 'overflow', danger: true, onClick: () => void requestArchive(item) },
@@ -108,7 +136,10 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
     {
       key: 'title', title: '标题', width: '30%',
       render: item => <span className="db-queries-title" title={item.title}>
-        <span>{item.title || '未命名查询'}</span>
+        {editingId === item.id
+          ? <InlineRenameInput initialValue={item.title || '未命名查询'} ariaLabel="重命名查询" maxLength={240}
+            onCommit={title => commitRename(item, title)} onCancel={() => setEditingId(undefined)} />
+          : <span onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); startRename(item) }}>{item.title || '未命名查询'}</span>}
         <span className="db-queries-version">v{item.version}</span>
       </span>,
     },
@@ -130,7 +161,7 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
     {
       key: 'actions', title: '操作', width: 132, align: 'right',
       render: item => <div className="db-queries-actions">
-        <button type="button" className="db-text-button" onClick={event => { event.stopPropagation(); onOpen(item.text) }}>打开</button>
+        <button type="button" className="db-text-button" onClick={event => { event.stopPropagation(); onOpen(item.text, item) }}>打开</button>
         <ResourceActions items={rowActions(item)} label={`${item.title || '未命名查询'} 更多操作`} />
       </div>,
     },
@@ -141,6 +172,7 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
       title="查询"
       summary={`${sourceName} · ${connection.name}`}
       count={shown.length}
+      showBack={false}
       tools={<div className="db-queries-head db-queries-head-tools">
         <SearchField label="搜索查询" value={query} onChange={setQuery} placeholder="搜索标题、命令或标签" clearLabel="清空搜索" />
         <select className="db-queries-sort" aria-label="排序查询" value={sort} onChange={event => setSort(event.target.value as KnowledgeSortKey)}>
@@ -160,7 +192,7 @@ export function CommandQueriesPage({ bridge, connection, active, sourceName, onO
           activeKey={selectedId}
           empty={query ? '没有匹配的查询。' : '这个连接还没有查询。'}
           onRowClick={item => setSelectedId(item.id)}
-          onRowDoubleClick={item => onOpen(item.text)}
+          onRowDoubleClick={item => onOpen(item.text, item)}
         />
       </KnowledgeListShell>
     </ObjectListShell>

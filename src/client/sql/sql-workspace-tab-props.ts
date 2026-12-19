@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Connection, KnowledgeTabBinding, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { SchemaCache } from '../schema/schema-cache.ts'
 import type { SimilarHit } from './knowledge-dialogs.tsx'
@@ -18,6 +19,8 @@ export type SqlWorkspaceTabProps = {
   contentEpoch?: number
   templateReloadKey?: number
   active?: boolean
+  /** 页签顶栏首行最左插槽（页签返回按钮）。 */
+  leading?: ReactNode
   onStatus(status: { rows?: number; elapsedMs?: number; failed?: boolean; message?: string }): void
   onSql(sql: string): void
   onSavedExperience(): void

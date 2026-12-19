@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatSqlParseIssue, type SqlParseIssue } from '../../shared/sql-parse-issue.ts'
 import type { Connection, KnowledgeTabBinding, WorkspaceBridge } from '../../shared/workbench.ts'
 import type { SimilarHit } from './knowledge-dialogs.tsx'
+import { useKnowledgeRevision } from '../workspace/knowledge/knowledge-revision.ts'
 
 type KnowledgeState = {
   bridge: WorkspaceBridge
@@ -28,6 +29,7 @@ type KnowledgeState = {
 /** 绑定页签的镜像、远端版本检查与保存动作；正文仍归页签组件所有。 */
 export function useSqlTabKnowledge(state: KnowledgeState) {
   const { bridge, connection, schema, binding, tabName, active, templateReloadKey, contentEpoch, initialSql, savedExperience, viewIdentity, sql, setSql, onStatus, onTitle, onBound, onDirty, onSaveHandle } = state
+  const revision = useKnowledgeRevision(connection.id)
   const [saveOpen, setSaveOpen] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saveBusy, setSaveBusy] = useState(false)
@@ -54,6 +56,8 @@ export function useSqlTabKnowledge(state: KnowledgeState) {
     || meta.summary !== savedMeta.summary || meta.tags !== savedMeta.tags)
   const contentRef = useRef({ sql, title, meta })
   contentRef.current = { sql, title, meta }
+  const savedTitleRef = useRef(savedTitle)
+  savedTitleRef.current = savedTitle
   const saveOwner = useRef('')
   saveOwner.current = JSON.stringify([viewIdentity, binding?.entryId, binding?.version, contentEpoch])
 
@@ -106,6 +110,13 @@ export function useSqlTabKnowledge(state: KnowledgeState) {
       if (item.version !== binding.version) {
         if (dirtyRef.current) setRemote({ title: item.title, version: item.version, item })
         else applyRemote(item)
+      } else if (item.title !== savedTitleRef.current) {
+        // SQL 改名原地落盘，版本号不变；靠知识域 revision 唤起重查并仅同步标题。
+        const localTitleUntouched = contentRef.current.title === savedTitleRef.current
+        if (localTitleUntouched || !dirtyRef.current) setTitle(item.title)
+        setSavedTitle(item.title)
+        if (localTitleUntouched) onTitle?.(item.title)
+        onBound?.({ entryId: binding.entryId, version: binding.version, title: item.title })
       }
       setUnavailable(false)
     } catch (error) {
@@ -129,7 +140,7 @@ export function useSqlTabKnowledge(state: KnowledgeState) {
   useEffect(() => {
     if (!active || !binding) return
     void checkRemote()
-  }, [active, binding?.entryId, binding?.version, templateReloadKey])
+  }, [active, binding?.entryId, binding?.version, templateReloadKey, revision])
   useEffect(() => {
     if (!active || !binding || !bridge.templates || unavailable) { setSimilarHits([]); return }
     const controller = new AbortController()
@@ -253,7 +264,7 @@ export function useSqlTabKnowledge(state: KnowledgeState) {
   }, [active, sql, saveBusy, binding, unavailable])
 
   return {
-    title, setTitle, meta, setMeta, savedTitle, savedMeta, remote, unavailable, similarHits, dirty, setDirty,
+    title, setTitle, meta, setMeta, savedTitle, setSavedTitle, savedMeta, remote, unavailable, similarHits, dirty, setDirty,
     saveOpen, setSaveOpen, saveError, setSaveError, saveBusy, setSaveBusy, saveSuccess, setSaveSuccess, saveDefaultName, saveNameHint, saveParseHint, saveNameLoading, saveSimilar,
     checkRemote, applyRemote, saveBound, saveAsNew, lastSavedSql,
   }

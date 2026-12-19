@@ -403,6 +403,19 @@ export class SqlTemplateStore {
     return withArchiveGuard(item)
   }
 
+  renameKnowledge(sourceId: DataSourceId, id: string, connectionId: string, title: string): KnowledgeItem {
+    const requested = title.replace(/\s+/g, ' ').trim()
+    if (!requested) throw new Error('请提供标题。')
+    const file = structuredClone(this.ensure())
+    const item = file.commands.find(row => row.sourceId === sourceId && row.id === id && row.connectionId === connectionId && !row.archived)
+    if (!item) throw new Error('知识条目不存在。')
+    const nextTitle = uniqueTitle(clipText(requested, item.analysis.operation + ' 操作'), visibleCommandTitles(file, new Set([item.id])), KNOWLEDGE_TEXT_MAX_LENGTH)
+    if (nextTitle === item.title) return withArchiveGuard(item)
+    Object.assign(item, { title: nextTitle, version: item.version + 1, updatedAt: new Date().toISOString() })
+    this.#commit(file)
+    return withArchiveGuard(item)
+  }
+
   archiveKnowledge(sourceId: DataSourceId, id: string, connectionId: string, guard?: unknown): { ok: true } {
     const file = structuredClone(this.ensure())
     const item = file.commands.find(row => row.sourceId === sourceId && row.id === id && row.connectionId === connectionId && !row.archived)
@@ -556,6 +569,22 @@ export class SqlTemplateStore {
       targetId: input.id,
       expectedVersion: input.expectedVersion,
     })
+  }
+
+  /** 原地改名：不新增版本、不改正文；版本号保持用于 CAS，标题变化通过知识域 revision 同步打开页签。 */
+  renameTemplate(input: { id: string; connectionId: string; dialect: DialectKind; title: string }): SqlTemplate {
+    const connectionId = requireConnectionId(input.connectionId)
+    const requested = input.title.replace(/\s+/g, ' ').trim()
+    if (!requested) throw new Error('请提供标题。')
+    const file = structuredClone(this.ensure())
+    const current = this.#need(input.id, file)
+    this.#assertTarget(current, { connectionId, dialect: input.dialect })
+    if (!isWritableLineageHead(file.templates, current)) throw new Error('模板不存在或已归档。')
+    const title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([current.id])))
+    if (title === current.title) return withArchiveGuard(current)
+    Object.assign(current, { title, titleSource: 'user', updatedAt: new Date().toISOString() })
+    this.#commit(file)
+    return withArchiveGuard(current)
   }
 
   libraryCount(connectionId: string, sourceId: DataSourceId): number {

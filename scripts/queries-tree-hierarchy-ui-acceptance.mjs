@@ -40,7 +40,8 @@ const bridge = {
 const connection = { id: 'c1', name: 'mysql@local', dialect: 'mysql', environment: 'sit', live: true, generation: 'g1' }
 function App() {
   return <div className="db-workbench" style={{ height: '100%' }}>
-    <div id="tree" style={{ width: 360, height: '30%', overflow: 'auto' }}>
+    <div className="db-object-sidebar">
+      <div id="tree" className="db-object-tree db-conn-tree" style={{ width: 360, height: '30%', overflow: 'auto' }}>
       <SqlConnectionTree
         item={connection}
         cache={cache}
@@ -56,11 +57,14 @@ function App() {
         onQueries={scope => { window.lastQueries = scope }}
         onNewQuery={() => { window.lastNewQuery = true }}
         onKnowledge={(id, action) => { window.lastKnowledge = { id, action } }}
+        onRenameKnowledge={async (id, title) => { window.lastTreeRename = { id, title } }}
       />
+    </div>
     </div>
     <div id="list" style={{ height: '70%', overflow: 'auto' }}>
       <QueriesPage bridge={bridge} connection={connection} active schema="app"
         onOpen={() => undefined} onNew={() => undefined} onSimilar={() => undefined}
+        onRename={async (row, title) => { window.lastListRename = { id: row.id, title } }}
         onArchive={row => { window.lastArchive = row.id }} onInsert={() => undefined} />
     </div>
   </div>
@@ -68,11 +72,13 @@ function App() {
 createRoot(document.getElementById('app')).render(<App/>)
 `
 
-await writeFile(resolve(outdir, 'fixture.js'), (await build({
+const built = await build({
   stdin: { resolveDir: resolve('.'), sourcefile: 'queries-tree-fixture.tsx', loader: 'tsx', contents: fixture },
   bundle: true, format: 'esm', outfile: resolve(outdir, 'fixture.js'), write: false,
-})).outputFiles[0].text)
-await writeFile(resolve(outdir, 'index.html'), '<!doctype html><meta charset="utf-8"><div id="app"></div><script type="module" src="/fixture.js"></script>')
+})
+await writeFile(resolve(outdir, 'fixture.js'), built.outputFiles.find(file => file.path.endsWith('.js')).text)
+await writeFile(resolve(outdir, 'fixture.css'), built.outputFiles.find(file => file.path.endsWith('.css')).text)
+await writeFile(resolve(outdir, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="app"></div><script type="module" src="/fixture.js"></script>')
 
 const server = await startFixtureServer(outdir)
 const port = server.address().port
@@ -103,8 +109,52 @@ try {
   // 点分组切对象页签的查询分类；双击条目打开查询。
   await page.locator('.db-schema-node').first().locator(':scope > .db-tree-kids > .db-queries-node > .db-tree-row .db-tree-label', { hasText: '查询' }).click()
   assert.deepEqual(await page.evaluate(() => window.lastQueries), { schema: 'app' }, '点查询分组应带上所属库作用域')
-  await page.locator('.db-query-node .db-tree-row').first().dblclick()
-  assert.deepEqual(await page.evaluate(() => window.lastKnowledge), { id: 'q-app', action: 'open' }, '双击查询条目应打开查询')
+  const schemaCounts = await page.evaluate(() => [...document.querySelectorAll('.db-schema-node')].map(node => node.querySelectorAll(':scope > .db-tree-row > .db-tree-meta-schema').length))
+  assert.ok(schemaCounts.every(count => count === 0), `库行不应再渲染常显表/视图计数：${JSON.stringify(schemaCounts)}`)
+  const treeBadge = await page.locator('.db-query-node .db-tree-ver').first().evaluate(node => {
+    const style = getComputedStyle(node)
+    const label = getComputedStyle(node.closest('.db-tree-row')?.querySelector('.db-tree-label') || node)
+    return {
+      text: node.textContent?.trim(),
+      fontSize: parseFloat(style.fontSize),
+      height: parseFloat(style.height),
+      marginLeft: parseFloat(style.marginLeft),
+      surface: style.boxShadow,
+      opacity: style.opacity,
+      labelFontSize: parseFloat(label.fontSize),
+    }
+  })
+  assert.equal(treeBadge.text, 'v2', '左树查询版本号单独显示')
+  assert.ok(treeBadge.fontSize >= 12 && treeBadge.fontSize <= treeBadge.labelFontSize && treeBadge.height <= 16.5 && treeBadge.marginLeft >= 4 && treeBadge.surface !== 'none',
+    `左树查询版本号应为 12px 独立角标，不能与名称连成一片：${JSON.stringify(treeBadge)}`)
+  assert.equal(treeBadge.opacity, '0', '查询版本默认收起')
+  const queryRowForVersion = page.locator('.db-query-node > .db-tree-row').first()
+  await queryRowForVersion.hover()
+  await page.waitForTimeout(80)
+  assert.equal(await queryRowForVersion.locator(':scope > .db-tree-ver').evaluate(node => getComputedStyle(node).opacity), '1', '悬停查询行显示版本')
+  await page.mouse.move(4, 4)
+  await page.waitForTimeout(80)
+  assert.equal(await queryRowForVersion.locator(':scope > .db-tree-ver').evaluate(node => getComputedStyle(node).opacity), '0', '移出查询行后版本恢复收起')
+  const groupCount = await page.locator('.db-schema-node').nth(1).locator(':scope > .db-tree-kids > .db-queries-node > .db-tree-row .db-tree-meta').first().evaluate(node => {
+    const style = getComputedStyle(node)
+    return { text: node.textContent?.trim(), marginLeft: parseFloat(style.marginLeft), fontSize: parseFloat(style.fontSize), height: parseFloat(style.height) }
+  })
+  assert.ok(groupCount.text === '1' && groupCount.marginLeft >= 4 && groupCount.fontSize >= 12 && groupCount.height <= 16.5, `查询分组折叠计数应为 12px 独立次信息角标，不与分组名粘连：${JSON.stringify(groupCount)}`)
+  await page.locator('.db-query-node .db-tree-ver').first().dblclick()
+  assert.deepEqual(await page.evaluate(() => window.lastKnowledge), { id: 'q-app', action: 'open' }, '双击查询条目（非名称区）应打开查询')
+
+  // 名称处双击进入内联重命名，回车提交；右键菜单也提供重命名入口。
+  await page.locator('.db-query-node .db-tree-label').first().dblclick()
+  const treeRename = page.getByRole('textbox', { name: '重命名查询' })
+  await treeRename.waitFor()
+  assert.equal(await treeRename.inputValue(), 'app 订单', '双击名称应带出当前标题')
+  await treeRename.fill('重命名订单')
+  await treeRename.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.lastTreeRename), { id: 'q-app', title: '重命名订单' }, '左树回车提交重命名')
+  await page.locator('.db-query-node .db-tree-row').first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '重命名', exact: true }).click()
+  await page.getByRole('textbox', { name: '重命名查询' }).press('Escape')
+  assert.equal(await page.getByRole('textbox', { name: '重命名查询' }).count(), 0, 'Esc 取消内联重命名')
 
   const state = await page.evaluate(() => ({
     schemas: [...document.querySelectorAll('.db-schema-node')].map(node => node.querySelector(':scope > .db-tree-row .db-tree-label')?.textContent?.trim()),
@@ -125,8 +175,15 @@ try {
   assert.ok(listAfter.titles.includes('旧查询'), '开启筛选后能看到历史条目，不静默丢失')
   assert.ok(listAfter.statuses.includes('未归属'), '历史条目明确标注未归属，不伪造库名')
 
-  // 已保存查询仍可在列表行右键删除。
+  // 查询列表同样支持双击标题与右键菜单重命名。
+  await page.locator('#list .db-queries-title-cell').first().dblclick()
+  const listRename = page.getByRole('textbox', { name: '重命名查询' })
+  await listRename.waitFor()
+  await listRename.fill('列表新名称')
+  await listRename.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.lastListRename), { id: 'q-app', title: '列表新名称' }, '列表双击标题提交重命名')
   await page.locator('#list .db-queries-table tbody tr').first().click({ button: 'right' })
+  assert.equal(await page.getByRole('menuitem', { name: '重命名', exact: true }).count(), 1, '列表行右键菜单提供重命名入口')
   await page.getByRole('menuitem', { name: '删除…', exact: true }).click()
   assert.equal(await page.evaluate(() => window.lastArchive), 'q-app', '列表行右键「删除…」应触发删除动作')
 

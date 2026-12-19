@@ -5,6 +5,7 @@ import { mergeTemplates, previewTemplateMerge, unmergeTemplates, type TemplateMe
 import { diffSegments, type MergeLayout } from './merge-diff.ts'
 import { DialogFrame } from '../parts/overlay/dialog-frame.tsx'
 import { useDragResize } from '../parts/hooks/use-drag-resize.ts'
+import { assistNativeInputKeyDown } from '../parts/controls/native-input-assist.ts'
 
 type MergeTarget = {
   id: string
@@ -494,7 +495,9 @@ export function TemplateMergePanel({ bridge, connectionId, dialect, schema, targ
                 return <label key={index} className={`db-merge-seg${resolution?.manual !== undefined ? ' is-manual' : ''}`} data-merge-block={segment.block}>
                   <span className="db-merge-block-tag">冲突 {segment.block + 1} · {resolution?.manual !== undefined ? '手改' : `左${part('left')} · 右${part('right')}`}</span>
                   <textarea aria-label={`冲突 ${segment.block + 1} 结果`} value={lines.join('\n')}
-                    onChange={event => editBlock(segment.block, event.target.value)} spellCheck={false} />
+                    onChange={event => editBlock(segment.block, event.target.value)}
+                    onKeyDown={event => { assistNativeInputKeyDown(event, lines.join('\n'), value => editBlock(segment.block, value)) }}
+                    spellCheck={false} />
                 </label>
               })())}
           </section>

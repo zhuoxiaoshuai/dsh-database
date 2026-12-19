@@ -14,7 +14,7 @@ export function sqlKnowledgeProvider(id: SqlDataSourceId): KnowledgeProvider<Sql
         if (!item || item.connectionId !== connectionId) throw new Error('模板不属于此连接。')
         if (item.dialect !== id) throw new Error('数据源与目标模板不匹配。')
       }
-      if (body.action === 'template-get' || body.action === 'template-archive' || body.action === 'template-annotate') {
+      if (body.action === 'template-get' || body.action === 'template-archive' || body.action === 'template-annotate' || body.action === 'template-rename') {
         const item = store.get(String(body.id || ''))
         if (!item || item.connectionId !== connectionId) throw new Error('模板不属于此连接。')
       }
@@ -108,6 +108,12 @@ export function sqlKnowledgeProvider(id: SqlDataSourceId): KnowledgeProvider<Sql
           tags: Array.isArray(body.tags) ? body.tags as string[] : undefined,
           expectedVersion: typeof body.expectedVersion === 'number' ? body.expectedVersion : undefined,
         })
+      }
+      if (action === 'template-rename') {
+        if (!connectionId) throw new Error('请提供 connectionId。')
+        if (typeof body.id !== 'string' || !body.id.trim()) throw new Error('请提供 id。')
+        if (typeof body.title !== 'string' || !body.title.trim()) throw new Error('请提供标题。')
+        return store.renameTemplate({ id: body.id, connectionId, dialect, title: body.title })
       }
       if (action === 'template-archive-duplicates') {
         if (!connectionId) throw new Error('请提供 connectionId。')

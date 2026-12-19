@@ -37,7 +37,7 @@ await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   import { createRoot } from 'react-dom/client'
   import { EditorView } from '@codemirror/view'
   import { EditorState, EditorSelection, StateEffect } from '@codemirror/state'
-  import { StandardSourceMount } from './src/client/workspace-sources.tsx'
+  import { StandardSourceMount } from './test/fixtures/workspace-sources.tsx'
   import { connectionBridge } from './src/client/connection-bridge.ts'
   import { clientModules } from './src/client/data-sources/registry.ts'
   import {useSqlCatalogController} from './src/client/sql/catalog-controller.ts'
@@ -225,7 +225,7 @@ try {
     page.on('pageerror', error => { errors.push(error.message); console.error(`[pageerror:${source}]`, error.message) })
     try {
       await page.goto(`http://127.0.0.1:${server.address().port}/?source=${source}${focus ? '&focus=' + focus : ''}`)
-      await page.getByRole('tab', { name: '原查询', exact: true }).waitFor()
+      await page.getByRole('tab', { name: /原查询/ }).waitFor()
       const editor = () => page.locator('.db-tab-body:not([hidden]) .cm-content:visible').first()
       const fillEditor = async text => { await editor().click(); await page.keyboard.press('Control+A'); await page.keyboard.insertText(text) }
       const checkStructureClose = async () => {
@@ -472,7 +472,7 @@ try {
       await openTask('新建查询')
       await page.getByRole('tab', { name: newQuery, exact: true }).waitFor()
       assert.equal(await editor().innerText(), 'SELECT 1; SELECT FAIL; SELECT 3;')
-      await page.getByRole('tab', { name: '原查询', exact: true }).click()
+      await page.getByRole('tab', { name: /原查询/ }).click()
       assert.equal(await editor().innerText(), 'SELECT 100')
       await fillEditor('SELECT 100 /* SLOW */')
       await page.locator('.db-tab-body:not([hidden])').getByRole('button', { name: '运行', exact: true }).first().click()
@@ -971,7 +971,7 @@ try {
       for (const dark of [false, true]) for (const width of [420, 768, 1200]) {
         await page.setViewportSize({ width, height: 800 })
         await page.evaluate(dark => document.querySelector('.db-workbench').classList.toggle('db-dark', dark), dark)
-        await page.getByRole('tab', { name: '原查询', exact: true }).click()
+        await page.getByRole('tab', { name: /原查询/ }).click()
         // 页签必须限定在当前可见 tab body 内：全局 getByRole 可能点到别的面板里的同名「编辑」，
         // 切走后再点编辑器就会命中已卸载的节点。
         const editTab = page.locator('.db-tab-body:not([hidden])').getByRole('tab', { name: '编辑', exact: true })
@@ -1027,7 +1027,7 @@ try {
       }
       await page.waitForFunction(() => window.fixture.patches.some(patch => patch.queryTabs?.some(tab => tab.sql === 'SELECT 100')))
       await page.evaluate(() => window.fixture.remount())
-      await page.getByRole('tab', { name: '原查询', exact: true }).click()
+      await page.getByRole('tab', { name: /原查询/ }).click()
       assert.equal(await editor().innerText(), 'SELECT 100')
       if (source === 'mysql') {
         // 单表 select * 被 Host 自动分页时，页脚必须给出可用的翻页入口：不能只显示第 1 页 500 行。

@@ -41,6 +41,8 @@ export type ClientSourceModule = {
       onSelect(id: string): void
       onSelectObject?(root: string, selection: CatalogObjectSelection): void
       onOpenObject?(root: string, selection: CatalogObjectSelection): void
+      onOpenQuery?(item: import('../../shared/knowledge.ts').KnowledgeItem): void
+      selectedQueryId?: string
       selectedId?: string
       selection?: CatalogObjectSelection & { root?: string; sequence?: number }
       refreshToken?: number

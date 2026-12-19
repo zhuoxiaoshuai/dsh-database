@@ -14,15 +14,44 @@ const CLOSED: SaveState = { open: false, text: '', busy: false, error: '', succe
  */
 export function useCommandQuerySave(bridge: WorkspaceBridge, connection: Connection, onSaved?: (item: KnowledgeItem) => void) {
   const [state, setState] = useState<SaveState>(CLOSED)
+  const [bound, setBound] = useState<{ busy: boolean; error: string }>({ busy: false, error: '' })
   const identity = `${connection.id}\0${connection.generation || ''}`
   const identityRef = useRef(identity)
   identityRef.current = identity
   const busyRef = useRef(false)
   const templatesRef = useRef(bridge.templates)
   templatesRef.current = bridge.templates
+  useEffect(() => { setBound({ busy: false, error: '' }) }, [identity])
 
   const open = (text: string) => setState({ ...CLOSED, open: true, text })
   const close = () => setState(current => current.success ? { ...current, open: false } : CLOSED)
+  /** 已绑定查询的保存：按条目 id 原地更新并提交旧版本号，冲突时由宿主拒绝。 */
+  const updateBound = async (input: { text: string; entryId: string; version: number; title?: string }): Promise<KnowledgeItem> => {
+    const text = input.text.trim()
+    if (!text) throw new Error('命令为空，无法保存。')
+    const templates = templatesRef.current
+    if (!templates) throw new Error('当前工作台不支持保存查询。')
+    if (busyRef.current) throw new Error('正在保存中，请稍候。')
+    const owner = identityRef.current
+    busyRef.current = true
+    setBound({ busy: true, error: '' })
+    try {
+      const item = await templates('knowledge-publish', {
+        connectionId: connection.id, generation: connection.generation, text,
+        id: input.entryId, expectedVersion: input.version,
+        ...(input.title?.trim() ? { title: input.title.trim() } : {}),
+      }) as KnowledgeItem
+      if (identityRef.current !== owner) throw new Error('连接已切换，未写回当前页签。')
+      return item
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : '保存失败。'
+      if (identityRef.current === owner) setBound({ busy: false, error: message })
+      throw caught instanceof Error ? caught : new Error(message)
+    } finally {
+      busyRef.current = false
+      if (identityRef.current === owner) setBound(previous => previous.busy ? { ...previous, busy: false } : previous)
+    }
+  }
   const confirm = async (title: string) => {
     if (busyRef.current) return
     const text = state.text.trim()
@@ -50,8 +79,10 @@ export function useCommandQuerySave(bridge: WorkspaceBridge, connection: Connect
   }
 
   return {
-    open, close, confirm,
+    open, close, confirm, updateBound,
+    clearBoundError: () => setBound(previous => previous.error ? { ...previous, error: '' } : previous),
     busy: state.busy, error: state.error, success: state.success,
+    boundBusy: bound.busy, boundError: bound.error,
     dialog: <CommandSaveDialog open={state.open} busy={state.busy} error={state.error} success={state.success} onCancel={close} onConfirm={title => void confirm(title)} />,
   }
 }
