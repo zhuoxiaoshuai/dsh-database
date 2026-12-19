@@ -4,6 +4,8 @@
 
 **任何代码评审、冗余审计、架构审查及评审后的修复，先读 [docs/code-review-charter.md](docs/code-review-charter.md)。** 评审默认只读，报告不自动授权重构、删除或提交；不得混淆缺陷修复、行为保持重构、冗余清理和架构改造。
 
+**新增/修改测试或新增功能落地测试前，先读 [docs/testing-strategy.md](docs/testing-strategy.md)。** 五层目录、命名、禁止事项（源码文本断言 / 私有运行时 / 直接改 env）、共享辅助 `test/support/*` 与 `test-organization` 守卫都是强制项，违反视为该次改动未完成。
+
 ## 0. 连接弹窗硬规范（必读，改 UI 前先读）
 
 「新建/编辑连接」弹窗 = `src/client/workspace/connection/*` + `src/client/kafka/connection-fields.tsx` + `src/client/data-sources/oceanbase-*.tsx`。完整口径见 **[docs/connection-form-spec.md](docs/connection-form-spec.md)**，以下六条是用户裁决、不可回退：

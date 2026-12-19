@@ -99,7 +99,7 @@ parentPort.on('message', message => {
   }
   if (message.requestId) {
     if (message.action === 'query' || message.action === 'manual-query') {
-      // A3 测试钩子：按魔法 SQL 上报请求级/连接级资源降级，驱动 host 侧 #applyResource。
+      // 测试钩子：按魔法 SQL 上报请求级/连接级资源降级，驱动 host 侧 #applyResource。
       const degradeProbe = String(message.input?.sql || '').match(/DEGRADE_(REQUEST|CONNECTION)_RESOURCE/)
       if (degradeProbe) {
         const resourceId = degradeProbe[1] === 'REQUEST' ? `query:${message.requestId}` : 'catalog'

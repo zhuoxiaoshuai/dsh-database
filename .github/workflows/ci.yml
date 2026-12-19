@@ -3,7 +3,7 @@ name: check
 on:
   pull_request:
   push:
-    branches: [main, codex/nacos-p0-shared-framework]
+    branches: [main]
 
 env:
   # changed-files compares the real PR/push range plus any working-tree changes.
@@ -36,6 +36,20 @@ jobs:
       - run: npm run anchors:check:ratchet
       - run: npm pack --dry-run
       - run: npm run test:package-closure
+
+  # 快车道（PR 每轮）：unit + contract + guards，见 docs/testing-strategy.md §9。
+  fast:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: npm run test:fast
 
   # The acceptance scripts bundle from src/ and drive Chromium against controlled fixtures.
   ui:

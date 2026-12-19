@@ -1,0 +1,77 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fixture } from '../../../test/support/ob-workflow-fixture.mjs'
+import { ExecutionStore } from '../../../src/host/execution-store.ts'
+
+test('real Host/Worker/Java workflow browses, queries, explains and performs controlled grid writes', async t => {
+  const f = await fixture(t)
+  assert.equal(f.c.dialect, 'oceanbase-oracle')
+  const schemas = await f.request('catalog', { kind: 'schemas' })
+  assert.equal(schemas.items[0].name, 'APP')
+  const metadata = await f.request('catalog', { kind: 'table', schema: 'APP', table: 'OB_FIXTURE' })
+  assert.deepEqual(metadata.primaryKeys, ['ID'])
+  assert.equal(metadata.columns[0].extra, '')
+  const result = await f.service.executeText({ owner: 'owner', connectionId: f.c.id, generation: f.c.generation, text: 'SELECT * FROM OB_FIXTURE', initiator: 'user', context: { schema: 'APP' } })
+  assert.equal(result.rows[0][1], '中文')
+  const plan = await f.request('manual-query', { sql: 'EXPLAIN SELECT * FROM OB_FIXTURE', schema: 'APP' })
+  assert.equal(plan.rows[0][0], 'TABLE SCAN')
+  const cap = await f.request('maintenance', { kind: 'capability', schema: 'APP', table: 'OB_FIXTURE', source: 'table' })
+  assert.equal(cap.canEnable, true)
+  await f.request('maintenance', { kind: 'enable', enabled: true, capabilityId: cap.id })
+  const preview = await f.request('maintenance', { kind: 'preview', schema: 'APP', table: 'OB_FIXTURE', operation: { kind: 'update', values: { NAME: 'changed' }, original: { ID: '9007199254740993123', NAME: '中文' } } })
+  assert.ok(preview.id); assert.ok(preview.sql.includes('?'))
+  const written = await f.request('maintenance', { kind: 'execute', id: preview.id, confirmed: true })
+  assert.equal(written.status, 'success'); assert.equal(written.affectedRows, 1)
+  await assert.rejects(f.request('maintenance', { kind: 'ddl-preview', schema: 'APP', table: 'OB_FIXTURE', operations: [{ kind: 'dropTable' }] }), /结构维护/)
+  // host 不再拆分多语句：批次由客户端 sql-batch 负责（见 test/sql-batch.test.mjs），这里逐条执行。
+  await f.request('manual-query', { schema: 'APP', sql: "UPDATE OB_FIXTURE SET NAME='x' WHERE ID=1" })
+  const second = await f.request('manual-query', { schema: 'APP', sql: "UPDATE OB_FIXTURE SET NAME='y' WHERE ID=1" })
+  assert.equal(second.affectedRows, 1)
+})
+
+test('ordinary write, forbidden batches and concurrent read cancellation follow real worker boundaries', async t => {
+  const f = await fixture(t)
+  // 人工 SQL 直通：插件不再按语句类型拦截混合批次，交给数据库自己判断。这里只断言没有插件级拒绝。
+  const mixed = await f.service.executeText({ owner: 'owner', connectionId: f.c.id, generation: f.c.generation, text: 'SELECT 1 FROM DUAL; DROP TABLE X', initiator: 'user', context: { schema: 'APP' } }).then(value => ({ value }), error => ({ error }))
+  if (mixed.error) assert.doesNotMatch(String(mixed.error.message ?? mixed.error), /仅支持/)
+  const abort = new AbortController()
+  const blocked = f.request('manual-query', { sql: 'SELECT FIXTURE_BLOCK FROM DUAL', schema: 'APP' }, abort.signal).catch(e => e)
+  await new Promise(r => setTimeout(r, 200))
+  const other = await f.request('manual-query', { sql: 'SELECT * FROM OB_FIXTURE', schema: 'APP' })
+  assert.equal(other.rows.length, 1); abort.abort()
+  assert.ok(await blocked instanceof Error)
+  const after = await f.request('manual-query', { sql: 'SELECT * FROM OB_FIXTURE', schema: 'APP' })
+  assert.equal(after.rows.length, 1)
+})
+
+test('AI ownership, source-specific history and knowledge survive real OB execution', async t => {
+  const f = await fixture(t)
+  let doc = f.service.getExecutionDocument(f.c.id, f.c.generation)
+  if (doc.controller !== 'ai') doc = f.service.controlExecutionDocument(f.c.id, 'ai', 'test', f.c.generation, doc.revision)
+  const run = () => f.service.runSharedQuery({ connectionId: f.c.id, generation: f.c.generation, schema: 'APP', sql: 'SELECT * FROM OB_FIXTURE', revision: doc.revision, initiator: 'ai', callId: 'ob-ai-1' })
+  await run()
+  assert.equal(f.executions.list('owner').filter(r => r.callId === 'ob-ai-1').length, 1)
+  const record = f.executions.list('owner').find(r => r.callId === 'ob-ai-1')
+  assert.equal(record.dialect, 'oceanbase-oracle'); assert.equal(record.identity.sourceId, 'oceanbase-oracle')
+  doc = f.service.getExecutionDocument(f.c.id, f.c.generation)
+  f.service.controlExecutionDocument(f.c.id, 'user', 'test', f.c.generation, doc.revision)
+  await assert.rejects(run(), /接管|变化/)
+  const saved = await f.service.templates.publishFromSql({ sql: 'SELECT * FROM OB_FIXTURE', dialect: 'oceanbase-oracle', connectionId: f.c.id, title: 'OB query' })
+  assert.equal(f.service.templates.get(saved.id).dialect, 'oceanbase-oracle')
+  await f.service.templates.whenIdle()
+  await f.service.dispose(); await f.executions.dispose()
+  const restored = new ExecutionStore(f.dir)
+  t.after(() => restored.dispose())
+  assert.equal(restored.list('owner').find(r => r.callId === 'ob-ai-1').dialect, 'oceanbase-oracle')
+})
+
+test('grid commit receipt loss remains unknown and approval cannot be replayed', async t => {
+  const f = await fixture(t)
+  const request = body => f.request('maintenance', body)
+  const cap = await request({ kind: 'capability', schema: 'APP', table: 'OB_FIXTURE', source: 'table' })
+  await request({ kind: 'enable', enabled: true, capabilityId: cap.id })
+  const preview = await request({ kind: 'preview', schema: 'APP', table: 'OB_FIXTURE', operation: { kind: 'update', values: { NAME: 'COMMIT_LOST' }, original: { ID: '9007199254740993123', NAME: '中文' } } })
+  const outcome = await request({ kind: 'execute', id: preview.id, confirmed: true })
+  assert.equal(outcome.status, 'unknown')
+  await assert.rejects(request({ kind: 'execute', id: preview.id, confirmed: true }), /审批|失效/)
+})
