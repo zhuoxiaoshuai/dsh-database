@@ -2,6 +2,7 @@ import {ResourceToolbar} from '../workspace/parts/layout/resource-toolbar.tsx'
 import React from 'react'
 import type { StringEncoding } from './key-model.ts'
 import { presentEncoding } from './key-model.ts'
+import { assistNativeInputKeyDown } from '../workspace/parts/controls/native-input-assist.ts'
 
 const ENCODINGS: { id: StringEncoding; label: string }[] = [
   { id: 'text', label: 'Text' },
@@ -42,7 +43,7 @@ export function RedisKeyString({
       {truncated && encoding === 'text' && <p className="db-redis-key-hint">值超过 1 MiB，仅加载前 1 MiB；为避免覆盖完整数据，编辑已禁用。</p>}
       {binary && encoding === 'text' && <p className="db-redis-key-hint">非 UTF-8 字节按 \xNN 转义显示；复制得到转义文本，原始字节请用 Hex / Binary 查看。</p>}
       {editable
-        ? <textarea aria-label="String 值" value={shown} onChange={event => onChange(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 's') { event.preventDefault(); onSave() } }} />
+        ? <textarea aria-label="String 值" value={shown} onChange={event => onChange(event.target.value)} onKeyDown={event => { if (assistNativeInputKeyDown(event, shown, onChange)) return; if ((event.ctrlKey || event.metaKey) && event.key === 's') { event.preventDefault(); onSave() } }} />
         : <pre className="db-redis-key-pre">{shown || '—'}</pre>}
     </div>
     {editable && <div className="db-redis-savebar"><button className="db-redis-btn db-primary" type="button" disabled={busy} onClick={onSave}>保存</button></div>}

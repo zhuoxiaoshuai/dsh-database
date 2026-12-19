@@ -13,6 +13,7 @@ import { CommandAiTab, CommandObjectListTab, CommandQueryTab, createCommandQuery
 import type { NavigationItem, WorkspaceNavigation } from '../workspace/source/workspace-navigation.ts'
 import { readHomeList } from '../workspace/source/object-list.ts'
 import { redisDangerPrompt } from '../../shared/redis-danger.ts'
+import { redisResourceIdentity } from './resource-identity.ts'
 
 type Suggestion = 'loading' | 'partial' | 'complete' | 'failed'
 type EditorContext = { bridge: ConnectionWorkspaceBridge; connection: Connection; database: string; keys: readonly string[]; metadata?: RedisCommandMetadata; ensureMetadata?(): Promise<RedisCommandMetadata>; onSuggestion(status: Suggestion): void }
@@ -22,7 +23,7 @@ export function RedisQueryEditor({ value, onChange, onRun, editorContext, disabl
   if (!ctx) throw new Error('Redis 命令编辑器缺少工作区上下文。')
   useEffect(() => { void ctx.ensureMetadata?.().catch(() => {}) }, [ctx.ensureMetadata])
   return <RedisCommandEditor disabled={disabled} value={value} onChange={onChange} onRun={onRun} onCursorChange={() => {}} keys={ctx.keys} metadata={ctx.metadata}
-    identity={`${ctx.connection.id}:${ctx.connection.generation ?? ''}:${ctx.database}`}
+    identity={redisResourceIdentity(ctx.connection, ctx.database)}
     onKeySuggestionStatus={ctx.onSuggestion}
     suggestKeys={async (prefix, signal) => {
       if (!ctx.bridge.redis || !ctx.connection.live) throw new Error('请先连接 Redis。')
@@ -52,7 +53,7 @@ export function redisStatus(connection: Connection): string {
 function useRedisCommandConfig(connection: Connection, host: ConnectionWorkspaceBridge): { config: CommandSourceConfig; resource: ReturnType<typeof useRedisConnectionResource> } {
   const database = redisCommandDatabase(connection, '')
   const resource = useRedisConnectionResource(host, connection, database)
-  const identity = `${connection.id}\0${connection.generation || ''}\0${database}`
+  const identity = redisResourceIdentity(connection, database)
   const identityRef = React.useRef(identity)
   identityRef.current = identity
   const config: CommandSourceConfig = {
@@ -106,7 +107,7 @@ export function RedisAiTab({ connection, host, createCommandQuery }: {
   return <CommandAiTab connection={connection} host={host} config={config} createCommandQuery={createCommandQuery} />
 }
 
-export function RedisObjectListTab({ connection, host, refreshToken, active, navigation, root, openCommandQuery }: {
+export function RedisObjectListTab({ connection, host, refreshToken, active, navigation, root, openCommandQuery, onOpenConnection }: {
   connection: Connection
   host: ConnectionWorkspaceBridge
   refreshToken: number
@@ -114,6 +115,7 @@ export function RedisObjectListTab({ connection, host, refreshToken, active, nav
   navigation: WorkspaceNavigation
   root?: string
   openCommandQuery?(connectionId: string, text?: string): void
+  onOpenConnection?(): void
 }) {
   const { config } = useRedisCommandConfig(connection, host)
   const homeList = readHomeList(navigation.tabs, connection.id)
@@ -123,6 +125,7 @@ export function RedisObjectListTab({ connection, host, refreshToken, active, nav
   const resource = useRedisConnectionResource(host, connection, database)
   const createQuery = openCommandQuery ?? ((_connectionId: string, text?: string) => { createCommandQueryTab(navigation, connection, text || '') })
   return <CommandObjectListTab connection={connection} host={host} config={config} active={active}
+    showQueries={false} onOpenConnection={onOpenConnection}
     openCommandQuery={createQuery}
     overview={() => <RedisOverview bridge={host} connection={connection} refreshToken={refreshToken} database={database}
       onKeys={found => { resource.onKeys(found) }}

@@ -80,6 +80,8 @@ export function RedisKeyTable({
   }
   const aligned = createFields.every(field => columns.some(column => column.key === field.key))
   const formColumns = aligned ? columns : createFields
+  const editingRow = rows.find(row => row.id === editing)
+  const editingHashTtl = kind === 'hash' && !!editingRow && Number(editingRow.cells.ttl) > 0
   const total = `共 ${rows.length} 行${more ? ' · 未完' : ''}`
   return <>
     <ResourceToolbar>
@@ -95,6 +97,7 @@ export function RedisKeyTable({
       <label className="db-redis-key-search"><input aria-label="Keyword Search" placeholder="Keyword Search" value={keyword} onChange={event => setKeyword(event.target.value)} /></label>
     </ResourceToolbar>
     {formError && <p className="db-redis-key-hint">{formError}</p>}
+    {editingHashTtl && <p className="db-redis-key-hint" role="note">该字段当前有 TTL：留空或 -1 表示设为永久（需 Redis 7.4+），正整数表示新的秒数。</p>}
     <div className="db-redis-key-scroll">
       <table className="db-redis-key-grid">
         <thead><tr>
@@ -124,7 +127,7 @@ export function RedisKeyTable({
               const editingRow = editing === row.id && field
               return <td key={column.key} className={[wrapColumn === column.key ? 'db-redis-key-wrap' : '', editingRow ? 'is-editing' : ''].filter(Boolean).join(' ') || undefined} title={displayCell(row.cells[column.key])} onClick={event => { if (onCell) { event.stopPropagation(); onCell(column.key, row) } }}>
                 <span className="db-redis-key-cell">{displayCell(row.cells[column.key], { keepNewlines: column.key === wrapColumn })}</span>
-                {editingRow && <input className="db-redis-key-editor" aria-label={field.label} placeholder={field.label} value={editValues[field.key] ?? ''} onClick={event => event.stopPropagation()} onChange={event => setEditValues(current => ({ ...current, [field.key]: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitEdit(row) } if (event.key === 'Escape') setEditing(undefined) }} />}
+                {editingRow && <input className="db-redis-key-editor" aria-label={field.label} placeholder={field.key === 'ttl' ? '秒 / 留空永久' : field.label} value={editValues[field.key] ?? ''} onClick={event => event.stopPropagation()} onChange={event => setEditValues(current => ({ ...current, [field.key]: event.target.value }))} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitEdit(row) } if (event.key === 'Escape') setEditing(undefined) }} />}
               </td>
             })}
             <td className="db-redis-key-actions" onClick={event => event.stopPropagation()}>

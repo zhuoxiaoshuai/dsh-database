@@ -1,7 +1,8 @@
 import type { RedisValue } from '../../shared/redis-result.ts'
 import { formatValue } from '../workspace/parts/formatted-cell-value.ts'
-import { displayBytes, isBytesString, toBytesString } from '../../shared/redis-bytes.ts'
+import { displayBytes, encodeTextBytes, isBytesString, toBytesString } from '../../shared/redis-bytes.ts'
 import { base64FromBytes, bytesFromBase64 } from '../../shared/base64-bytes.ts'
+import { redisTypeFamily } from './type-model.ts'
 
 export type ViewKind = 'string' | 'table' | 'stream' | 'bitmap' | 'card' | 'raw'
 export type StringEncoding = 'text' | 'json' | 'hex' | 'binary'
@@ -210,6 +211,30 @@ function base64Text(value: string): string {
 }
 function formatHex(bytes: Uint8Array): string {
   return [...bytes].map(byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ')
+}
+
+/** 只基于当前已加载（且经搜索过滤）的 Key 统计，不发起新请求、不代表全库。 */
+export function redisLoadedStats(names: readonly string[], keyTypes: Readonly<Record<string, string>>): {
+  total: number
+  byType: { label: string; count: number }[]
+  prefixes: { prefix: string; count: number }[]
+} {
+  const typeCounts = new Map<string, number>()
+  const prefixCounts = new Map<string, number>()
+  for (const name of names) {
+    const family = redisTypeFamily(keyTypes[name])
+    const label = family ? typeLabel(family) : '其他'
+    typeCounts.set(label, (typeCounts.get(label) ?? 0) + 1)
+    const raw = isBytesString(name) ? name : encodeTextBytes(name)
+    const colon = raw.indexOf(':')
+    const prefix = colon > 0 ? displayBytes(raw.slice(0, colon)) : '（无前缀）'
+    prefixCounts.set(prefix, (prefixCounts.get(prefix) ?? 0) + 1)
+  }
+  const byType = [...typeCounts.entries()].map(([label, count]) => ({ label, count }))
+    .sort((left, right) => right.count - left.count || left.label.localeCompare(right.label))
+  const prefixes = [...prefixCounts.entries()].map(([prefix, count]) => ({ prefix, count }))
+    .sort((left, right) => right.count - left.count || left.prefix.localeCompare(right.prefix)).slice(0, 5)
+  return { total: names.length, byType, prefixes }
 }
 
 export interface RedisKeyMeta { memoryBytes?: number; encoding?: string; idleSeconds?: number }
