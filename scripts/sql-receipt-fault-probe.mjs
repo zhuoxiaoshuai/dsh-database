@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 
 async function within(promise, timeout, message) {
   let timer

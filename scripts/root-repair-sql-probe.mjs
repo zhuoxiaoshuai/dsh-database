@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 
 /** Called only with the disposable acceptance container's credentials and row_limit table. */
 export async function checkRootRepairSql(input, schema, readValue) {

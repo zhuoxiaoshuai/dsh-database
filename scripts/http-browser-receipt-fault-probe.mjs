@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { connectionApi } from '../src/host/connection-api.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 
 /** Only invoked by owned MySQL/Oracle fixtures. The database reply reaches Host, then HTTP is lost. */
 export async function checkBrowserReceiptFaults(input, schema, readValue) {

@@ -41,7 +41,7 @@ assert.equal(pkg.dsh.manifestVersion, 1)
 assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
 assert.deepEqual([...files].filter(path => /^cordis(?:\.[^/]+)?\.yml$/.test(path)), ['cordis.patch.yml'])
 // devDependencies 里的宿主包必须整组同版本：升宿主时一次换齐，避免类型与运行时混搭。
-const devVersions = new Set<string>()
+const devVersions = new Set()
 for (const [name, version] of Object.entries(pkg.devDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) devVersions.add(version)
 }

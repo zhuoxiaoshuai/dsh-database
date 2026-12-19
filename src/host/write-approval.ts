@@ -8,7 +8,7 @@
  * 这里只负责「发审批 + 严格失败关闭 + 统一的拒绝形状」，避免四套判定漂移。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { AuditEvent, AuditKind, AuditOutcome, AuditSink, AuditSource } from './audit-log.ts'
+import { appendAudit, type AuditEvent, type AuditKind, type AuditOutcome, type AuditSink, type AuditSource } from './audit-log.ts'
 
 export interface ApprovalLike {
   request(req: { agent?: unknown; toolName: string; reason: string; signal?: AbortSignal }): Promise<string>
@@ -187,16 +187,6 @@ function writeAuditEvent(
   if (fallback.sessionId) event.sessionId = fallback.sessionId
   if (verdict.reason) event.reason = verdict.reason
   return event
-}
-
-/** 审计写入失败绝不能影响审批语义：同步异常与异步拒绝都吞掉。 */
-function appendAudit(sink: AuditSink | undefined, event: AuditEvent): void {
-  if (!sink) return
-  try {
-    void sink.append(event).catch(() => undefined)
-  } catch {
-    // 审计实现同步抛错时同样忽略，审批结果只由 verdict 决定。
-  }
 }
 
 /** 逐行组装审批文案：发起来源、连接/环境、目标、危险原因、完整 SQL、绑定参数。 */
