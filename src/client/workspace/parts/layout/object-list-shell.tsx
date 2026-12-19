@@ -3,6 +3,7 @@ import { ResourceHeading } from './resource-list.tsx'
 import { ResourceToolbar } from './resource-toolbar.tsx'
 import { ResourceActions, type ResourceAction } from '../controls/resource-actions.tsx'
 import { ResourceError } from '../feedback/resource-error.tsx'
+import { TabBackButton } from '../../tab-back.tsx'
 
 export type ObjectListShellTab = { id: string; label: string; count?: number | string }
 
@@ -14,7 +15,7 @@ export type ObjectListShellTab = { id: string; label: string; count?: number | s
 export function ObjectListShell({
   title, summary, count, trailing, tabs, activeTab, onTab,
   filters, tools, actions, actionsLabel, warning, error, children, paging, className = '',
-  twoRow = false, primaryAction, headerActions,
+  twoRow = false, primaryAction, headerActions, showBack = true,
 }: {
   title: React.ReactNode
   summary?: React.ReactNode
@@ -33,6 +34,8 @@ export function ObjectListShell({
   twoRow?: boolean
   primaryAction?: ResourceAction
   headerActions?: React.ReactNode
+  /** 外层页签已承载返回按钮时关闭内部按钮，避免一页出现两个返回入口。 */
+  showBack?: boolean
   warning?: string
   error?: string
   children: React.ReactNode
@@ -57,6 +60,7 @@ export function ObjectListShell({
     {twoRow
       ? <div className="db-object-list-head is-two-row">
           <div className="db-object-list-head-row is-primary">
+            {showBack && <TabBackButton />}
             <ResourceHeading title={title} summary={summary}
               trailing={count != null ? <span className="db-object-list-count">{count}</span> : undefined}/>
             {primaryAction && <ResourceActions items={[primaryAction]} label={actionsLabel || '主操作'}/>}
@@ -70,6 +74,7 @@ export function ObjectListShell({
           </div>
         </div>
       : <div className="db-object-list-head">
+          {showBack && <TabBackButton />}
           <ResourceHeading title={title} summary={summary}
             trailing={count != null || trailing
               ? <>{count != null && <span className="db-object-list-count">{count}</span>}{trailing}</>

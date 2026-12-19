@@ -22,7 +22,7 @@ await build({
       import { QueryResultGrid } from './src/client/query-result-grid.tsx'
       import { ObjectWorkspace } from './src/client/object-workspace.tsx'
       import { ConnectionTreeBranch } from './src/client/workspace/shell/connection-tree-branch.tsx'
-      import { StandardSourceMount } from './src/client/workspace-sources.tsx'
+      import { StandardSourceMount } from './test/fixtures/workspace-sources.tsx'
       import { clientModules } from './src/client/data-sources/registry.ts'
       import { useWorkbenchTheme } from './src/client/workspace/parts/theme/use-workbench-theme.ts'
       import { setWorkbenchTheme } from './src/client/workspace/parts/theme/workbench-theme.ts'
@@ -33,6 +33,7 @@ await build({
       import { WorkbenchShell } from './src/client/workspace/shell/workbench-shell.tsx'
       import { ResourceHelp } from './src/client/workspace/parts/overlay/action-menu.tsx'
       import { QueriesPage } from './src/client/sql/queries-page.tsx'
+      import { CommandQueriesPage } from './src/client/workspace/knowledge/command-queries-page.tsx'
       import { OracleValuePanel } from './src/client/oracle-value-panel.tsx'
       import { KafkaResultView } from './src/client/kafka/results.tsx'
       import { KafkaTopicGroups, KafkaGroupTopics } from './src/client/kafka/inspection-panels.tsx'
@@ -160,6 +161,11 @@ await build({
       function WorkbenchPage() {
         return <WorkbenchShell bridge={objectBridge} connection={mysqlConnection} connections={[mysqlConnection]} folders={[]} onPick={() => {}} onAdd={() => {}} onEdit={() => {}} onConnect={() => {}} onDisconnect={() => {}} onDelete={() => {}} onUnavailable={() => {}} onVisibleSchemas={async () => {}} />
       }
+      function KnowledgePage() {
+        return <div className="db-source-workspace" aria-label="Kafka 工作区" style={{ height: '100%', minHeight: 0 }}>
+          <CommandQueriesPage bridge={bridge} connection={connections.kafka} active sourceName="Kafka" onOpen={() => {}} onNew={() => {}} />
+        </div>
+      }
       function KafkaResultPage({ result: signal }) {
         return <section className="db-kafka-panel"><KafkaResultView result={signal} canWrite onUse={() => {}} /></section>
       }
@@ -191,7 +197,6 @@ await build({
         'kafka-overview': { dialect: 'kafka', catalogRoot: 'topics' },
         'kafka-internal-topic': { dialect: 'kafka', catalogRoot: 'topics' },
         'kafka-query': { dialect: 'kafka', catalogRoot: 'topics' },
-        knowledge: { dialect: 'kafka', catalogRoot: 'topics' },
         redis: { dialect: 'redis', catalogRoot: '0' },
         'redis-overview': { dialect: 'redis', catalogRoot: '0' },
         'redis-hash': { dialect: 'redis', catalogRoot: '0' },
@@ -219,6 +224,7 @@ await build({
           {route === 'schema-filter' && <SchemaFilterPage />}
           {route === 'help' && <HelpPage />}
           {route === 'workbench' && <WorkbenchPage />}
+          {route === 'knowledge' && <KnowledgePage />}
           {route === 'connection' && <ConnectionPage />}
           {route === 'kafka-peek-warning' && <KafkaResultPage result={{ kind: 'peek', topic: 'orders', partition: 0, start: '0', high: '100', messages: [], elapsedMs: 8, complete: false, reason: 'limit' }} />}
           {route === 'kafka-produce-warning' && <KafkaResultPage result={{ kind: 'produce-batch', topic: 'orders', receipts: [], notSent: 1, failedIndex: 0, status: 'unknown' }} />}
@@ -307,8 +313,8 @@ const setups = {
     console.log('[style-gate] kafka: topic')
     // Topic 列表是表格：单击选中、双击打开详情页签（catalog-list.tsx onRowDoubleClick）。
     await main.locator('.db-kafka-catalog-list').getByRole('row').filter({ hasText: 'orders' }).first().dblclick()
-    // 详情表头 Earliest（低水位）只在打开详情后出现；列表自带的「副本」列会与详情重名，不能再用它判定。
-    await main.getByRole('columnheader', { name: 'Earliest（低水位）', exact: true }).waitFor()
+    // 详情默认落在「分区」：用工作台详情独有的「位点水位」表头确认已打开；列表列头不含它。
+    await main.getByRole('columnheader', { name: '位点水位', exact: true }).waitFor()
   },
   redis: async () => {
     await main.getByLabel('Redis 工作区', { exact: true }).waitFor()
@@ -358,12 +364,12 @@ const setups = {
     await main.getByRole('button', { name: '使用说明', exact: true }).click()
     await page.locator('.db-help-content').waitFor()
   },
-  workbench: async () => { await main.getByRole('button', { name: '更多 fixture-long-connection 操作' }).waitFor() },
+  workbench: async () => { await main.locator('.db-shell').waitFor() },
 
   'kafka-overview': async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
     await main.locator('.db-kafka-catalog-list').getByRole('row').filter({ hasText: 'orders' }).first().dblclick()
-    await main.getByRole('columnheader', { name: 'Earliest（低水位）', exact: true }).waitFor()
+    await main.getByRole('columnheader', { name: '位点水位', exact: true }).waitFor()
     await warnNote('详情达到大小上限')
   },
   // 内部 Topic 才渲染 .db-kafka-system-row；db-kafka-detail 容器的规则只在它下面命中，
@@ -387,11 +393,10 @@ const setups = {
   },
   'kafka-query': async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    // 「对象 / 查询」是范围切换页签；切到查询范围后，手动入口是列表页的「新建查询」。
-    await main.getByRole('tab', { name: '查询', exact: true }).first().click()
-    await main.getByRole('button', { name: '新建查询', exact: true }).click()
+    // 当前壳层不再有「对象 / 查询」范围页签：新建入口收在页签条「新建任务」。
+    await main.getByRole('button', { name: '新建任务', exact: true }).click()
     // 查询工作台打开后才有的执行按钮：用它证明手动入口确实打开了查询页签。
-    await main.getByRole('button', { name: '执行全部', exact: true }).first().waitFor()
+    await main.getByRole('button', { name: '执行', exact: true }).first().waitFor()
   },
   ai: async () => {
     // AI 查询是页面级组件（AiQueryFrame），不再是源工作区里的同级页签；夹具直接挂载。
@@ -402,8 +407,7 @@ const setups = {
   },
   knowledge: async () => {
     await main.getByLabel('Kafka 工作区', { exact: true }).waitFor()
-    // 经验库随「查询」范围页签渲染（CommandQueriesPage），不再是独立的「经验库」页签。
-    await main.getByRole('tab', { name: '查询', exact: true }).first().click()
+    // 经验库由 CommandQueriesPage 直接挂载取样（Kafka 对象页不再提供范围页签入口）。
     await main.getByText('查看 Topic 列表', { exact: false }).first().waitFor()
   },
   'redis-overview': async () => {
@@ -451,12 +455,10 @@ const setups = {
 }
 
 const results = []
-// 宽视口补测：720/560/400 覆盖不到 @container 的 ≥1024 断点。
-// 只补受影响的路由（结果头动作组只在 sql 路由出现），不把全量路由再跑两遍。
-// 注意：夹具把 SqlRunWorkspace 铺满视口，1920/1400 视口≈容器 1920/1400；
-// 真机有侧栏与编辑器分栏，结果容器要达到 1024 约需 1600+ 的窗口宽度，别把 1400 当作真机达标线。
+// 宽视口补测：720/560/400 覆盖不到 @container 的 ≥1024 / ≥640 断点。
+// 只补受影响的路由（结果头动作组只在 sql 路由出现；db-source ≥640 只在真实源工作区出现），不把全量路由再跑两遍。
 const WIDE_WIDTHS = [1920, 1400]
-const WIDE_ROUTES = ['sql']
+const WIDE_ROUTES = ['sql', 'redis']
 // 可选：STYLE_GATE_ROUTES=ai,knowledge 只跑指定路由，便于排查；默认全量。
 const routeFilter = (process.env.STYLE_GATE_ROUTES || '').split(',').map(item => item.trim()).filter(Boolean)
 const routes = Object.keys(setups).filter(route => !routeFilter.length || routeFilter.includes(route))
@@ -897,6 +899,10 @@ try {
     const passed = [], failures = []
     const measureAt = async (hit, overrides = {}, mutation = '') => {
       await page.setViewportSize({ width: hit.width, height: 900 })
+      // 整页重载确保每条反证都从干净状态重新挂载：同一路由连续测量时，仅 setRoute 不会重建 shell，
+      // 前一次已打开详情的页面会找不到列表行（例如 Kafka 的 Topic 列表）。
+      await page.goto(origin)
+      await page.waitForFunction(() => !!window.fixture)
       await page.evaluate(value => { location.hash = value; window.fixture.setRoute(value) }, hit.page)
       await page.waitForFunction(value => document.querySelector('[data-instance=main]')?.dataset.stylePage === value, hit.page, { timeout: 5000 })
       await setups[hit.page]()

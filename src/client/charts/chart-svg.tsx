@@ -1,6 +1,7 @@
 import React from 'react'
 import {
   arcPath,
+  linePath,
   CHART_PIE_OPACITY,
   CHART_SERIES_DASH,
   CHART_SERIES_OPACITY,
@@ -34,10 +35,6 @@ function seriesDash(index: number): string | undefined {
 
 function pieOpacity(index: number): number {
   return PIE_OPACITY[index % PIE_OPACITY.length]
-}
-
-function linePath(points: ChartPoint[]): string {
-  return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
 }
 
 function pointTitle(point: ChartPoint): string {

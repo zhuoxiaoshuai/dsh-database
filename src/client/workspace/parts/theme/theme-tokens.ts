@@ -14,9 +14,9 @@ export const workbenchThemes: Record<string, WorkbenchTheme> = {
     },
     light: {
       '--db-bg': '#F5F7FA', '--db-panel': '#FFFFFF', '--db-editor': '#FFFFFF', '--db-overlay-panel': '#FFFFFF', '--db-surface': '#FBFCFE',
-      '--db-nav': '#EEF2F7', '--db-hover': '#F1F5FA', '--db-tree-sel': '#E1EBFB', '--db-row-sel': '#E1EBFB', '--db-selection': '#B6D2FF',
+      '--db-nav': '#EEF2F7', '--db-hover': '#F1F5FA', '--db-tree-sel': '#E1EBFB', '--db-row-sel': '#E1EBFB', '--db-selection': '#B6D2FF', '--db-current-row': '#EEF1F5',
       '--db-text': '#1B242E', '--db-muted': '#55616E', '--db-muted-strong': '#48535F', '--db-placeholder': '#66727F',
-      '--db-line': '#E2E8EF', '--db-line-strong': '#C9D4DF', '--db-grid-line': '#E7EDF3', '--db-control-line': '#7C8B9D', '--db-accent': '#2563EB', '--db-on-accent': '#FFFFFF',
+      '--db-line': '#E2E8EF', '--db-line-strong': '#C9D4DF', '--db-tree-guide': '#E2E8EF', '--db-tree-rail': '#86909B', '--db-tree-folder': '#2F8F88', '--db-grid-line': '#E7EDF3', '--db-control-line': '#7C8B9D', '--db-accent': '#2563EB', '--db-on-accent': '#FFFFFF',
       '--db-accent-hover': '#1D4ED8', '--db-accent-active': '#1E40AF', '--db-tint': '#E7EFFC',
       '--db-ok': '#1F7A45', '--db-warn': '#9A4A08', '--db-error': '#B42318', '--db-danger': '#B42318', '--db-info': '#1A5FA8',
       '--db-ok-tint': '#E6F2EA', '--db-warn-tint': '#F7EDE1', '--db-error-tint': '#FBE9E7', '--db-info-tint': '#E7F0FA',
@@ -31,9 +31,9 @@ export const workbenchThemes: Record<string, WorkbenchTheme> = {
     dark: {
       // 2026-12-11 视觉改版：底色压深、面板抬亮一档，层次靠明度差而不是描边。
       '--db-bg': '#14181E', '--db-panel': '#1D222A', '--db-editor': '#1B2028', '--db-overlay-panel': '#1D222A', '--db-surface': '#232A33',
-      '--db-nav': '#222831', '--db-hover': '#2A313B', '--db-tree-sel': '#2F4160', '--db-row-sel': '#2F4160', '--db-selection': '#3A5C91',
+      '--db-nav': '#222831', '--db-hover': '#2A313B', '--db-tree-sel': '#2F4160', '--db-row-sel': '#2F4160', '--db-selection': '#3A5C91', '--db-current-row': '#242B35',
       '--db-text': '#F3F6FA', '--db-muted': '#B7C1CD', '--db-muted-strong': '#DCE3EA', '--db-placeholder': '#8A96A3',
-      '--db-line': '#333B45', '--db-line-strong': '#4A5460', '--db-grid-line': '#2C333C', '--db-control-line': '#A6B1BE', '--db-accent': '#6BAAFF', '--db-on-accent': '#131820',
+      '--db-line': '#333B45', '--db-line-strong': '#4A5460', '--db-tree-guide': '#333B45', '--db-tree-rail': '#6A737E', '--db-tree-folder': '#76C7BF', '--db-grid-line': '#2C333C', '--db-control-line': '#A6B1BE', '--db-accent': '#6BAAFF', '--db-on-accent': '#131820',
       '--db-accent-hover': '#8CBEFF', '--db-accent-active': '#A9D0FF', '--db-tint': '#25344A',
       '--db-ok': '#7BDD8A', '--db-warn': '#F0B75E', '--db-error': '#FFB4A9', '--db-danger': '#FFB4A9', '--db-info': '#79BCF2',
       '--db-ok-tint': '#1F3A28', '--db-warn-tint': '#453821', '--db-error-tint': '#452828', '--db-info-tint': '#20344A',
@@ -65,9 +65,12 @@ const hostTokenAliases: Record<`--db-${string}`, string> = {
   '--db-placeholder': '--dsw-alias-label-tertiary',
   '--db-line': '--dsw-alias-border-l2',
   '--db-line-strong': '--dsw-alias-border-l3',
+  '--db-tree-guide': '--dsw-alias-border-l2',
+  '--db-tree-rail': '--dsw-alias-border-l3',
   '--db-hover': '--dsw-alias-interactive-bg-hover',
   '--db-tree-sel': '--dsw-alias-interactive-bg-hover-solid',
-  '--db-row-sel': '--dsw-alias-interactive-bg-hover-solid',
+  // 选区底色必须固定为插件蓝：宿主 --dsw-alias-interactive-bg-hover-solid 在亮色是中性灰，
+  // 与 --db-hover / --db-current-row 几乎同色，会让框选、行选、列选和当前行分不清。
   '--db-accent': '--dsw-alias-state-business-primary',
   '--db-on-accent': '--dsw-alias-label-on-color',
   '--db-backdrop': '--dsw-alias-bg-mask-1',

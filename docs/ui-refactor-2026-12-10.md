@@ -419,14 +419,36 @@ L1 的验收标准建议写成硬条件：**同尺寸截图 sha256 一致**（�
 
 - `ConnectionPreview`：`cloneElement` 给触发点注入 `onPointerEnter/Leave`，240ms 后浮出，不改变原 DOM（树行与状态栏各自的布局不受影响）；portal 到 `body`，用 `useWorkbenchTheme()` 内联 `--db-*` 变量（否则 body 层没有主题变量，卡片会变成透明）。
 - 定位：卡片在触发元素**右侧**弹出（`left = rect.right + 6`、`top` 贴行顶），不再向上盖住连接列表；右侧放不下时翻到左侧。渲染后用 `useLayoutEffect` 量卡片高度并在绘制前把 `top` 夹回视口内，避免底边溢出。
-- `pointer-events:none`：只读信息层，鼠标穿过不会闪烁，也不会挡住树行的拖拽与点击。
+- 可移入选择（2026-12-18 修订）：`pointer-events:auto`，触发点与卡片都延迟 180ms 关闭，指针可从连接行/状态栏移入卡片；卡片 `max-height:calc(100dvh - 16px);overflow:auto` 并 `user-select:text`，仍不抢焦点。名称与字段值带 `data-preview-value`：双击整值选中，单值选区内复制时写入完整 `textContent`，避免被省略内容只复制可视片段；portal 根节点阻止指针/点击事件冒泡回工作台。
 - 内容：第一行完整连接名；第二行状态（已连接/未连接）+ 方言 + 环境；字段两列 = 地址 / 端口 / 用户名 / 服务名（Oracle 系）/ 数据库 / 租户 / 集群 / 实例 / 命名空间 / 版本。空值整行省略，**永不显示密码与证书**。
 
 **3. 两处挂载**
-左侧树 `db-tree-conn-row` 整行包一层；底部状态栏 `db-shell-status-conn` 包一层，连接名的 `title` 撤掉（改 `aria-label`），否则浏览器原生 tooltip 会盖住卡片。状态栏连接名 hover 时加虚线下划线作为可悬停提示。
+左侧树 `db-tree-conn-row` 整行包一层；底部状态栏 `db-shell-status-conn` 包一层，连接名不再挂原生 `title`（状态栏用 `aria-label`，左侧树移除 `data-title` 不再由 `useTruncatedTitles` 写 `title`），否则浏览器原生 tooltip 会与预览卡片重复并盖住卡片。状态栏连接名 hover 时加虚线下划线作为可悬停提示。
 
 **4. 样式**
 `.db-conn-preview{position:fixed;z-index:70;box-sizing:border-box;width:252px;...}` 及 `.db-conn-preview-name/meta/state/fields`，全部走语义色 token。
 
 **5. 夹具**
 `audit-fixture.mjs` 的连接 mock 补 `settings`（host/port/username/database），新增场景 `13-conn-preview-status` / `14-conn-preview-tree`，并把卡片文字与盒模型写进 `audit.json` 的 `conn-preview` 项。
+
+---
+
+## 十八、v3.10 查询重命名与保存后标题同步（2026-12-18）
+
+**1. 所有已保存查询支持重命名**
+- SQL 模板：`SqlTemplateStore.renameTemplate` 原地改当前版本链 head 的标题（不新增版本、不改正文；`titleSource` 置为 `user`，`updatedAt` 刷新），标题按既有规则去重（跨连接/跨库追加序号）；空标题、非本连接、非当前 head 拒绝。
+- 命令查询（Kafka/Redis）：`SqlTemplateStore.renameKnowledge` 原地改标题并把 `version+1`，便于已打开的绑定页签重查同步；不做正文改写。
+- 新增 host 动作 `knowledge-template-rename` / `knowledge-rename`（准入 `READ`，保存过的连接即可重命名，不要求 live generation；`sql-knowledge` provider 校验连接与 id）。
+
+**2. 重命名入口与双击内联编辑**
+- 统一控件 `workspace/parts/controls/inline-rename.tsx`：打开即聚焦并全选，Enter / 失焦提交，Esc 取消；失败保留输入并重聚焦，由调用方显示错误；点击/双击事件不冒泡到行。
+- SQL 左树查询条目（`sql/connection-tree.tsx`）：右键菜单新增「重命名」；**双击名称标签**进入内联编辑（双击名称以外的行区域仍打开查询）。
+- SQL 查询列表（`sql/queries-page.tsx`）：行右键/详情「更多」菜单新增「重命名」；双击标题单元格进入内联编辑。
+- 命令查询列表（`workspace/knowledge/command-queries-page.tsx`）：操作菜单新增「重命名」；双击标题单元格内联编辑；订阅 `useKnowledgeRevision`，归档/重命名后左树与列表同步刷新。
+- Kafka 左树查询条目（`kafka/catalog-tree.tsx`）：右键菜单新增「重命名」；双击名称标签内联编辑，成功后本地更新标题并 `bumpKnowledge`。
+- SQL 左树版本号改为独立小角标（复用 `.db-queries-version`，16px 高、6px 间距），查询分组计数与「未归属」同样用小角标；长名称省略号截断，避免版本号与名称粘连。验收脚本改为加载真实 CSS 并断言角标尺寸、描边与间距。
+
+**3. 保存后绑定与标题同步**
+- 修复 SQL 新建查询保存后状态不同步：`SqlTabSaveDialog` 在新的绑定回执到达时同步 `title` / `savedTitle` / `lastSavedSql` 并清除脏标记，`onTitle` 与 `onBound` 同时把页签 `name` 改为回执标题，保存后页签立即呈现已保存查询名且不再误标未保存。
+- 已绑定页签同步外部改名：SQL 页签 `useSqlTabKnowledge` 订阅知识域 revision，在版本号不变时仅同步标题（本地未改标题时覆盖输入框并更新页签；本地正编辑标题时只更新已保存基线，不覆盖本地输入）。命令页签在 revision 变化时重查，若正文未变仅更新绑定与页签名，不打断未保存的本地命令编辑。
+- 验收：`scripts/queries-tree-hierarchy-ui-acceptance.mjs` 增加左树双击/右键重命名、Esc 取消、列表双击标题/右键重命名入口；存储/准入测试补 `renameTemplate`、`renameKnowledge` 与 `knowledge-rename` / `knowledge-template-rename` 准入用例。

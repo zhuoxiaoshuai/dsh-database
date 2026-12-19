@@ -129,7 +129,7 @@
 - 编辑态：`reuseSavedPassword = !input.password && !!editing?.hasPassword`；密码框 `required={auth.password && !reuseSavedPassword}`，占位符「留空使用已保存密码」。
 - 提交时 `useSavedPassword: reuseSavedPassword`，请求里 `password` 为空串。
 - 宿主（`src/host/connection-service.ts`）：用户没填密码且有已保存密文 → 直接 `resolvePassword` 复用；**不得**因主机/库/账号/CA 变更而抛「登录身份已修改，请重新输入密码。」（该拦截已删除，`test/connection-text.test.mjs` 有用例守着）。
-- 只有用户重填密码时才写入新密文；`reusableLogin` 仍用于 CA 复用判断，与密码无关。
+- 只有用户重填密码时才写入新密文；编辑其他参数仍复用已保存密码（`src/host/connection-service.ts:817`）。CA 复用判断走 `src/host/connection-service.ts` 的条件 `!caPem && !resetSavedCa && sameLogin(...)`（`sameLogin` 位于 `src/host/connection-service-support.ts`），与密码复用解耦。
 - 「记住密码」与密码 `?` 包在同一个 `.db-form-checks-pair` 内；`?` 文案只写用户可观察的后果：「密码仅保存在本机，只对当前用户可用。修改其它连接参数仍沿用已保存密码，只有重填密码才会更新。」
 
 ## 7. 文案：正文只放控件

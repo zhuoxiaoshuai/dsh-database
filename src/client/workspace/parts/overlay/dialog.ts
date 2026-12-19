@@ -73,7 +73,12 @@ export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void,
       document.removeEventListener('keydown',keyboard);document.removeEventListener('focusin',focus)
       const index=stack.indexOf(node);if(index>=0)stack.splice(index,1)
       const destination=returnFocus?.current??previous
-      if(destination?.isConnected)destination.focus({preventScroll:true})
+      if(destination?.isConnected&&destination!==document.body)destination.focus({preventScroll:true})
+      else{
+        // 打开者已随菜单/弹层卸载时，把焦点交还给仍在栈顶的下层弹框，避免焦点掉到 body 使 Esc 失权。
+        const top=stack.filter(item=>isRendered(item)).at(-1)
+        if(top){const next=top.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]')??top;next.focus({preventScroll:true})}
+      }
     }
   },[ref,active])
 }

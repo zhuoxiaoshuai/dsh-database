@@ -3,7 +3,7 @@
 > 生成方式：静态扫描 `test/**`（含守卫 `*.guard.mjs`）与 `scripts/*.mjs` 的相对导入/引用，并对 `src/` 内部依赖做一次传递闭包（2026-12-18）。
 > 层：L1 unit / L2 contract / L3 integration / L4 guards / L5 scripts。状态：`covered` = 测试直接导入；`indirect` = 被已覆盖 src 模块传递导入；`script` = 仅 L5 脚本直接或传递引用；`uncovered` = 静态未命中，需人工确认/补 owner。
 
-共 666 个模块：covered 326 / indirect 334 / script 3 / uncovered 3
+共 667 个模块：covered 327 / indirect 334 / script 3 / uncovered 3
 
 | src 模块 | 层 | owner 测试 / 脚本 | 状态 |
 | --- | --- | --- | --- |
@@ -225,10 +225,11 @@
 | `src/client/workspace/parts/controls/form-field.tsx` | L4 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）` | indirect |
 | `src/client/workspace/parts/controls/indent-guides.ts` | L4 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）` | indirect |
 | `src/client/workspace/parts/controls/listbox.ts` | L4/L3 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）`<br>`guards/execution-target.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/sql-execution-busy.test.mjs（经 client/sql-workspace-tab.tsx）` | indirect |
+| `src/client/workspace/parts/controls/native-input-assist.ts` | L1 | `unit/client/native-input-assist.test.mjs` | covered |
 | `src/client/workspace/parts/controls/resource-actions.tsx` | L4/L3 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）`<br>`guards/execution-target.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/sql-execution-busy.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/kafka-catalog.test.mjs（经 client/kafka/catalog-list.tsx）` | indirect |
 | `src/client/workspace/parts/controls/search-field.tsx` | L4 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）` | indirect |
 | `src/client/workspace/parts/controls/search-select.tsx` | L4/L3 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）`<br>`guards/execution-target.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/sql-execution-busy.test.mjs（经 client/sql-workspace-tab.tsx）` | indirect |
-| `src/client/workspace/parts/controls/text-editor-extensions.ts` | L1 | `unit/client/editor-interactions.test.mjs`<br>`unit/client/editor-duplicate-shortcut.test.mjs` | covered |
+| `src/client/workspace/parts/controls/text-editor-extensions.ts` | L1 | `unit/client/editor-interactions.test.mjs`<br>`unit/client/editor-duplicate-shortcut.test.mjs`<br>`unit/client/editor-input-assist.test.mjs` | covered |
 | `src/client/workspace/parts/feedback/clipboard.ts` | L4/L3/L1 | `guards/client-css-token-invariants.guard.mjs（经 client/ai-result-card.tsx）`<br>`guards/client-dependency-boundary.test.mjs（经 client/index.tsx）`<br>`guards/execution-target.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/sql-execution-busy.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/kafka-catalog.test.mjs（经 client/kafka/catalog-list.tsx）`<br>`integration/client/workspace/oracle-ref-lifecycle.test.mjs（经 client/sql/archived-result-view.tsx）`<br>…(+4) | indirect |
 | `src/client/workspace/parts/feedback/copy-button.tsx` | L4 | `guards/client-dependency-boundary.test.mjs（经 client/index.tsx）` | indirect |
 | `src/client/workspace/parts/feedback/download.ts` | L4/L3 | `guards/client-css-token-invariants.guard.mjs（经 client/ai-result-card.tsx）`<br>`guards/client-dependency-boundary.test.mjs（经 client/index.tsx）`<br>`guards/execution-target.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/sql-execution-busy.test.mjs（经 client/sql-workspace-tab.tsx）`<br>`integration/client/workspace/oracle-ref-lifecycle.test.mjs（经 client/sql/archived-result-view.tsx）` | indirect |

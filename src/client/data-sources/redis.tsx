@@ -16,7 +16,14 @@ const logo = { viewBox: '0 0 256 220', artwork: (
     <path fill="#621B1C" d="m185.295 35.998l34.836 13.766l-34.806 13.753z" />
     <path fill="#9A2928" d="m146.755 51.243l38.54-15.245l.03 27.519l-3.779 1.478z" />
   </>
-) }
+), compact: { viewBox: '0 0 256 220', artwork: (
+<>
+    <path fill="#C6302B" d="M128 14 246 66 128 118 10 66z" />
+    <path fill="#912626" d="M128 62 246 114 128 166 10 114z" />
+    <path fill="#C6302B" d="M128 110 246 162 128 214 10 162z" />
+    <path fill="#fff" opacity=".92" d="M128 40 186 66 128 92 70 66z" />
+  </>
+) } }
 
 export const redisModule: ClientSourceModule = {
   id: 'redis', descriptor: redisSource, connection: redisConnectionForm, history: redisHistory, logo,

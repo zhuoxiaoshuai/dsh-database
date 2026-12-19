@@ -3,9 +3,9 @@ import { SolidColumn, SolidFields, SolidIndex, SolidIndexes, SolidPrimaryKey, So
 import { indexRowsFromCatalog } from './catalog-indexes.ts'
 import { TreeBranch } from './workspace/tree/tree-branch.tsx'
 import { refreshCatalogLayer } from './schema/refresh.ts'
-import { formatCount } from './table-structure.tsx'
+import { estimatedRowsTitle, formatEstimatedRows } from './workspace/tree/estimated-rows.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
-import type { Connection } from '../shared/workbench.ts'
+import { supportsTableStats, type Connection } from '../shared/workbench.ts'
 import { isTreeFocusSelected, type TreeFocus } from './tree-focus.ts'
 import { TreeRetryHint, TreeTypeIcon } from './workspace/tree/tree-loading-icon.tsx'
 import { HighlightText } from './workspace/tree/highlight-text.tsx'
@@ -81,22 +81,26 @@ export function TableTreeNode({
     return () => controller.abort()
   }, [indexesOpen, live, objectKind, connection.id, connection.generation, cache, schemaName, tableName])
 
-  // 行数三态：已到值就显示真实值（0 也是真实值）；加载中显示 …；已尝试但库端无值显示 —；失败显示可重试的错误态。
-  const stats = cache.statsStatus(connection, schemaName, tableName)
-  const rowEstimate = objectKind === 'table' ? formatCount(stats?.value?.estimatedRows) : null
-  const statsMark = rowEstimate
-    ? <small className="db-tree-stat" title="估算行数">{rowEstimate.value}</small>
-    : stats?.status === 'loading'
-      ? <small className="db-tree-stat" title="统计加载中" aria-label="统计加载中">…</small>
-      : stats?.status === 'error'
-        // 失败不再“图标突然消失”：保留可重试的错误标记，点击只重试该表统计，不动目录。
-        ? <small className="db-tree-stat" role="button" tabIndex={0} style={{color:'var(--db-error)'}}
-            title={stats.error ? `统计失败：${stats.error}（点击重试）` : '统计失败（点击重试）'} aria-label="统计失败，点击重试"
-            onClick={event => { event.stopPropagation(); cache.loadTableStats(connection, schemaName, [tableName], { priority: true, force: true }) }}
-            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); cache.loadTableStats(connection, schemaName, [tableName], { priority: true, force: true }) } }}>!</small>
-        : stats?.status === 'ready'
-          ? <small className="db-tree-stat" title="统计未知" aria-label="统计未知">—</small>
+  // 表估算行数：仅 MySQL（supportsTableStats）渲染，带 ≈；加载中 …，失败可重试 !；未加载/未知不渲染不占位（不出 —）。
+  const statsSupported = objectKind === 'table' && supportsTableStats(connection.dialect)
+  const stats = statsSupported ? cache.statsStatus(connection, schemaName, tableName) : undefined
+  const estimateValue = stats?.value?.estimatedRows
+  const estimateCompact = statsSupported && estimateValue !== undefined && estimateValue !== null && stats?.status !== 'loading' && stats?.status !== 'error'
+    ? formatEstimatedRows(estimateValue)
+    : null
+  const statsMark = !statsSupported ? null
+    : estimateCompact !== null
+      ? <span className="db-tree-meta db-tree-meta-estimate" title={estimatedRowsTitle(estimateValue)} aria-label={`估算约 ${estimateCompact} 行`}>{`≈${estimateCompact}`}</span>
+      : stats?.status === 'loading'
+        ? <span className="db-tree-meta db-tree-meta-estimate" title="统计加载中" aria-label="统计加载中">…</span>
+        : stats?.status === 'error'
+          // 失败保留可重试错误标记，点击只重试该表统计，不动目录。
+          ? <span className="db-tree-meta db-tree-meta-estimate is-err" role="button" tabIndex={0}
+              title={stats.error ? `统计失败：${stats.error}（点击重试）` : '统计失败（点击重试）'} aria-label="统计失败，点击重试"
+              onClick={event => { event.stopPropagation(); cache.loadTableStats(connection, schemaName, [tableName], { priority: true, force: true }) }}
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); cache.loadTableStats(connection, schemaName, [tableName], { priority: true, force: true }) } }}>!</span>
           : null
+  const tableTitle = estimateCompact !== null ? `${tableName} · 约 ${estimateCompact} 行（估算；精确值请 COUNT(*)）` : tableName
   const columns = (detail?.columns || []) as Record<string, unknown>[]
   const indexes = indexRowsFromCatalog(detail)
   const primary = new Set((detail?.primaryKeys || []).map(String))
@@ -121,7 +125,7 @@ export function TableTreeNode({
             : <SolidTable size={14} className="db-tree-icon db-tree-icon-table" />}
         </TreeTypeIcon>
       </span>
-      <span className="db-tree-label" data-title={tableName} ref={labelRef}><HighlightText text={tableName} query={query}/></span>
+      <span className="db-tree-label" data-title={tableName} title={tableTitle} ref={labelRef}><HighlightText text={tableName} query={query}/></span>
       {statsMark}
     </>}
   >
@@ -138,12 +142,14 @@ export function TableTreeNode({
           </TreeTypeIcon>
         </span>
         <span className="db-tree-label">字段</span>
+        {!fieldsOpen && !detailLoading && detail && <span className="db-tree-meta db-tree-meta-group" title={`共 ${columns.length} 个字段`}>{columns.length}</span>}
       </>}
     >
       {columns.map(column => {
         const colName = String(column.name || '')
+        const colType = String(column.type || '').trim()
         const isPk = primary.has(colName) || /PRI/i.test(String(column.key || column.columnKey || ''))
-        return <button key={colName} type="button" className={`db-tree-leaf ${isTreeFocusSelected(treeFocus, `column:${schemaName}:${tableName}:${colName}`) ? 'is-selected' : ''}`}
+        return <button key={colName} type="button" data-tree-kind="column" title={colType ? `${colName} · ${colType}` : colName} className={`db-tree-leaf ${isTreeFocusSelected(treeFocus, `column:${schemaName}:${tableName}:${colName}`) ? 'is-selected' : ''}`}
           onClick={event => {
             event.stopPropagation()
             onFocus({ kind: 'column', schema: schemaName, table: tableName, objectKind, column: colName })
@@ -154,6 +160,7 @@ export function TableTreeNode({
           <span className="db-tree-twist db-tree-twist-empty" aria-hidden="true" />
           <span className="db-tree-mark">{isPk ? <SolidPrimaryKey size={14} className="db-tree-icon db-tree-icon-pk" /> : <SolidColumn size={14} className="db-tree-icon db-tree-icon-col" />}</span>
           <span className="db-tree-label" data-title={colName}>{colName}</span>
+          {colType && <span className="db-tree-meta db-tree-meta-field db-tree-meta-mono" title={`类型：${colType}`}>{colType}</span>}
         </button>
       })}
       {detailLoading && !columns.length && <p className="db-muted db-tree-hint">正在读取字段…</p>}
@@ -173,18 +180,26 @@ export function TableTreeNode({
           </TreeTypeIcon>
         </span>
         <span className="db-tree-label">索引</span>
+        {!indexesOpen && indexesLoaded && <span className="db-tree-meta db-tree-meta-group" title={`共 ${indexes.length} 个索引`}>{indexes.length}</span>}
       </>}
     >
-      {indexes.map(index => <button key={index.name} type="button" className={`db-tree-leaf ${isTreeFocusSelected(treeFocus, `index:${schemaName}:${tableName}:${index.name}`) ? 'is-selected' : ''}`}
-        onClick={event => {
-          event.stopPropagation()
-          onFocus({ kind: 'index', schema: schemaName, table: tableName, index: index.name })
-        }}>
-        <span className="db-tree-pick db-tree-pick-empty" aria-hidden="true" />
-        <span className="db-tree-twist db-tree-twist-empty" aria-hidden="true" />
-        <span className="db-tree-mark"><SolidIndex size={14} className="db-tree-icon db-tree-icon-index" /></span>
-        <span className="db-tree-label" data-title={index.name}>{index.name}</span>
-      </button>)}
+      {indexes.map(index => {
+        const unique = index.unique === 'YES'
+        const singleColumn = index.columnNames.length === 1 ? index.columnNames[0] : ''
+        const columnsTitle = index.columnNames.length ? `索引列：${index.columnNames.join(', ')}${unique ? '（唯一索引）' : ''}` : (unique ? '唯一索引' : '索引')
+        return <button key={index.name} type="button" data-tree-kind="index" title={`${index.name} · ${columnsTitle}`} className={`db-tree-leaf ${isTreeFocusSelected(treeFocus, `index:${schemaName}:${tableName}:${index.name}`) ? 'is-selected' : ''}`}
+          onClick={event => {
+            event.stopPropagation()
+            onFocus({ kind: 'index', schema: schemaName, table: tableName, index: index.name })
+          }}>
+          <span className="db-tree-pick db-tree-pick-empty" aria-hidden="true" />
+          <span className="db-tree-twist db-tree-twist-empty" aria-hidden="true" />
+          <span className="db-tree-mark"><SolidIndex size={14} className="db-tree-icon db-tree-icon-index" /></span>
+          <span className="db-tree-label" data-title={index.name}>{index.name}</span>
+          {unique && <span className="db-tree-uchip" title="唯一索引">唯一</span>}
+          {singleColumn && <span className="db-tree-meta db-tree-meta-index db-tree-meta-mono" title={columnsTitle}>{singleColumn}</span>}
+        </button>
+      })}
       {indexesLoading && !indexes.length && <p className="db-muted db-tree-hint">正在读取索引…</p>}
       {!indexesLoading && !indexes.length && <p className="db-muted db-tree-hint">没有索引</p>}
     </TreeBranch>}

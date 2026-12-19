@@ -29,7 +29,7 @@ const CHOICE_BASE_PADDING = 8
 const CHOICE_INDENT = 14
 /** 插入线相对行首的起始缩进，与 `.db-tree-row` 的 padding-left 对齐。 */
 const DROP_LINE_BASE = 4
-const DROP_LINE_INDENT = 18
+const DROP_LINE_INDENT = 12
 
 /** 「我的连接」树：多级文件夹、指针拖拽排序/归类、文件夹增删改。 */
 type ConnectionTreeListProps = {
@@ -276,6 +276,7 @@ function ConnectionTreeListBody({
             row={<>
               <span className="db-tree-mark">{open ? <SolidFolderOpen size={14} className="db-tree-icon" /> : <SolidFolder size={14} className="db-tree-icon" />}</span>
               <span className="db-tree-label" data-title={folder.name}><HighlightText text={folder.name} query={trimmedSearch}/></span>
+              {!open && <span className="db-tree-meta db-tree-meta-folder" title={`含 ${node.count} 个连接（递归合计，不含子文件夹）`}>{node.count}</span>}
               {capabilities.hoverActions && <div className="db-tree-folder-actions" onDoubleClick={event => event.stopPropagation()}>
                 <button type="button" className="db-icon-button db-tree-folder-add" aria-label={`在 ${folder.name} 中新建`} title="新建子项" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); setFolderMenu({ id: folder.id, element: event.currentTarget, mode: 'create' }) }}><Plus size={14} /></button>
                 <button type="button" className="db-icon-button" aria-label={`${folder.name} 文件夹操作`} title="更多" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); setFolderMenu({ id: folder.id, element: event.currentTarget }) }}><Ellipsis size={14} /></button>

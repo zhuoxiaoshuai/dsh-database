@@ -1,5 +1,6 @@
 import {createPortal} from 'react-dom'
 import React,{createContext,useContext,useCallback,useEffect,useRef,useState} from 'react'
+import {AlertTriangle} from 'lucide-react'
 import {DialogFrame} from './dialog-frame.tsx'
 import {Button} from '../controls/button.tsx'
 const ConfirmationContext=createContext<HTMLElement|null>(null)
@@ -21,6 +22,6 @@ export function useWorkbenchConfirm(){
     const promise=new Promise<boolean>(done=>{resolve=done})
     pending.current={promise,resolve};setOptions(next);return promise
   },[])
-  const confirmation=options?<DialogFrame title={options.title} size="confirm" close={()=>finish(false)} footer={<><Button onClick={()=>finish(false)}>取消</Button><Button variant={options.danger?'danger':'primary'} onClick={()=>finish(true)}>{options.confirmLabel??'确认'}</Button></>}>{options.body}</DialogFrame>:null
+  const confirmation=options?<DialogFrame title={options.title} size="confirm" icon={<AlertTriangle/>} iconTone={options.danger?'danger':'warn'} close={()=>finish(false)} footer={<><Button onClick={()=>finish(false)}>取消</Button><Button variant={options.danger?'danger':'primary'} onClick={()=>finish(true)}>{options.confirmLabel??'确认'}</Button></>}>{options.body}</DialogFrame>:null
   return {confirm,confirmation:host&&confirmation?createPortal(confirmation,host):confirmation,cancel:()=>finish(false)}
 }

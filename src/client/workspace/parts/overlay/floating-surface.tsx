@@ -80,13 +80,17 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
     const observer = new ResizeObserver(place)
     if (owner) observer.observe(owner)
     if (surface.current) observer.observe(surface.current)
+    // 浮层高度已被 maxHeight 夹住时，异步候选/筛选结果只改内容不改外框尺寸，ResizeObserver 不会触发；
+    // 监听浮层内容变化重算高度，否则选择器会在「加载中」一行高度处卡死。
+    const contentObserver = new MutationObserver(() => place())
+    if (surface.current) contentObserver.observe(surface.current,{subtree:true,childList:true,characterData:true})
     // 面板被宿主收起/切走时锚点往往只是不可见（不是脱离），同样要收起浮层：浮层挂在 body 上，
     // 不跟着面板一起消失，会留在宿主界面中间。
     const mutations=new MutationObserver(()=>{if(point)return;if(!anchor.current||!isRendered(anchor.current))latest.current(false)})
     if(owner)mutations.observe(owner,{subtree:true,attributes:true,attributeFilter:['hidden','aria-hidden','class'],childList:true})
     window.addEventListener('resize',place); window.addEventListener('scroll',scroll,true)
     return () => {
-      observer.disconnect();mutations.disconnect()
+      observer.disconnect();mutations.disconnect();contentObserver.disconnect()
       window.removeEventListener('resize',place); window.removeEventListener('scroll',scroll,true)
     }
   },[open,width,point?.x,point?.y,focus,exclusive,fit,align])

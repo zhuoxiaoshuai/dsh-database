@@ -1,6 +1,22 @@
 import {EditorSelection, EditorState, type Extension} from '@codemirror/state'
 import {EditorView, keymap} from '@codemirror/view'
 import {defaultKeymap, history, historyKeymap} from '@codemirror/commands'
+import {closeBrackets, closeBracketsKeymap} from '@codemirror/autocomplete'
+import {bracketMatching} from '@codemirror/language'
+
+/** 编辑器共用的括号/引号输入辅助与匹配高亮；调用方需把 keymap 放在 defaultKeymap 之前。 */
+export function editorInputAssistExtensions():Extension[] {
+  return [
+    closeBrackets(),
+    bracketMatching(),
+    EditorView.theme({
+      '&.cm-focused .cm-matchingBracket': {backgroundColor:'var(--db-warn-tint)', boxShadow:'inset 0 0 0 1px var(--db-warn)'},
+      '&.cm-focused .cm-nonmatchingBracket': {backgroundColor:'var(--db-error-tint)', boxShadow:'inset 0 0 0 1px var(--db-error)'},
+    }),
+  ]
+}
+
+export const editorInputAssistKeymap = closeBracketsKeymap
 
 /** Ctrl+D：有选区就把选中文本原样再插一份并选中副本；无选区则整行复制到下一行，光标落在副本同列。 */
 export function duplicateSelectionOrLine(view:EditorView):boolean {
@@ -67,9 +83,9 @@ export function toggleLineCommentAtLineStart(token:string) {
 
 /** Text editing only. Completion, dialect and source limits remain caller-owned. */
 export function textEditorExtensions(label:string, maxLength?:number, run?:(text:string)=>void, commentLine?:string):Extension[] {
- return [history(),EditorView.lineWrapping,...(maxLength===undefined?[]:[EditorState.changeFilter.of(transaction=>transaction.newDoc.length<=maxLength)]),
+ return [history(),EditorView.lineWrapping,...editorInputAssistExtensions(),...(maxLength===undefined?[]:[EditorState.changeFilter.of(transaction=>transaction.newDoc.length<=maxLength)]),
  // 纯文本编辑器没有语言 commentTokens，Ctrl+/ 用显式行首注释命令兜底。
  ...(commentLine?[EditorState.languageData.of(()=>[{commentTokens:{line:commentLine}}])]:[]),
- keymap.of([...(commentLine?[{key:'Mod-/',run:toggleLineCommentAtLineStart(commentLine)}]:[]),...(run?[{key:'Mod-Enter',run:(editor:EditorView)=>{run(editor.state.doc.toString());return true}}]:[]),...defaultKeymap,...historyKeymap]),
+ keymap.of([...editorInputAssistKeymap,...(commentLine?[{key:'Mod-/',run:toggleLineCommentAtLineStart(commentLine)}]:[]),...(run?[{key:'Mod-Enter',run:(editor:EditorView)=>{run(editor.state.doc.toString());return true}}]:[]),...defaultKeymap,...historyKeymap]),
  EditorView.contentAttributes.of({'aria-label':label,spellcheck:'false'})]
 }

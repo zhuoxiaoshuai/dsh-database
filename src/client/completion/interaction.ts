@@ -1,6 +1,6 @@
 import { Prec, type Extension } from '@codemirror/state'
 import { EditorView, ViewPlugin, keymap, tooltips } from '@codemirror/view'
-import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type Completion, type CompletionSource } from '@codemirror/autocomplete'
+import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
 import { resolveWorkbenchTheme, subscribeWorkbenchTheme } from '../workspace/parts/theme/workbench-theme.ts'
 import { hostAliasedVariables } from '../workspace/parts/theme/theme-tokens.ts'
 
@@ -10,6 +10,37 @@ function guardCompletionKey(run: (view: EditorView) => boolean) {
   return (view: EditorView) => {
     if (view.composing) return false
     return run(view)
+  }
+}
+
+function completionOptionKey(item: string | Completion): string {
+  if (typeof item === 'string') return item
+  const section = typeof item.section === 'string' ? item.section : item.section?.name || ''
+  return `${item.label}\0${item.apply ?? ''}\0${item.type || ''}\0${item.detail || ''}\0${item.info || ''}\0${item.boost ?? ''}\0${item.displayLabel || ''}\0${section}`
+}
+
+export function completionOptionSignature(result: CompletionResult | null | undefined): string {
+  if (!result) return ''
+  return `${result.from}\0${result.to}\0${result.options.map(completionOptionKey).join('\n')}`
+}
+
+/** 重复查询时复用内容一致的候选项对象，保留 CodeMirror 基于对象身份的选中项。 */
+export function createCompletionOptionReuse() {
+  let previous = new Map<string, Completion>()
+  return (result: CompletionResult | null): CompletionResult | null => {
+    if (!result) return result
+    const next = new Map<string, Completion>()
+    let changed = false
+    const options = result.options.map(item => {
+      if (typeof item === 'string') return item
+      const key = completionOptionKey(item)
+      const option = previous.get(key) ?? item
+      if (option !== item) changed = true
+      next.set(key, option)
+      return option
+    })
+    previous = next
+    return changed ? { ...result, options } : result
   }
 }
 
@@ -87,6 +118,7 @@ export function createCompletionInteraction(source: CompletionSource | readonly 
             tooltipPointer = false
             return
           }
+          options.onClose?.(editor)
           closeCompletion(editor)
         },
       }),

@@ -164,8 +164,8 @@ const GA_REGIONS = [
     name: '结果区头部（结果 / 消息 / 摘要页签 / 成功 chip / 右侧动作）',
     dims: {
       layout: [
-        size('GA06-L1', '.db-query-result-head', 'height', 25, 2, 'design-measure.json#MAIN/results/.res-head（924×25）'),
-        size('GA06-L2', '.db-query-result-tabs button', 'height', 24, 2, 'design-measure.json#MAIN/results/.rtab（44×24）'),
+        size('GA06-L1', '.db-query-result-head', 'height', 32, 2, 'table-core-v1.3（结果栏 32）'),
+        size('GA06-L2', '.db-query-result-tabs button', 'height', 31, 2, 'table-core-v1.3（页签 31 + 1px 底线 = 32）'),
       ],
       color: [
         color('GA06-C1', '.db-query-result-head', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/results/.res-head bg'),
@@ -184,9 +184,9 @@ const GA_REGIONS = [
     name: '结果网格（表头 / 行 / 行号列 / 横竖线 / 列宽 / 拖拽手柄 / 选中 / 超长截断）',
     dims: {
       layout: [
-        size('GA07-L1', '.db-query-result-grid thead th', 'height', 27, 2, 'design-measure.json#MAIN/grid/.grid th（36×27）'),
-        size('GA07-L2', '.db-query-result-grid tbody td', 'height', 23, 2, 'design-measure.json#MAIN/grid/.grid td（36×23）'),
-        size('GA07-L3', '.db-query-result-grid thead th:first-child', 'width', 36, 2, 'design-measure.json#MAIN/grid/.grid th.rownum（36×27）'),
+        size('GA07-L1', '.db-query-result-grid thead th', 'height', 30, 2, 'table-core-v1.3（表头 30）'),
+        size('GA07-L2', '.db-query-result-grid tbody td', 'height', 28, 2, 'table-core-v1.3（数据行 28）'),
+        size('GA07-L3', '.db-query-result-grid thead th:first-child', 'width', 40, 2, 'table-core-v1.3（行号列 40）'),
         size('GA07-L4', '.db-query-result-grid .db-object-column-resizer', 'width', 7, 3, 'design-measure.json#MAIN/grid/.col-grip（7×26）；实现类名 .db-object-column-resizer'),
       ],
       color: [
@@ -235,7 +235,7 @@ const GA_REGIONS = [
         color('GA09-C1', '.db-query-result-foot', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/resFoot/.res-foot bg'),
       ],
       function: [
-        act('GA09-F1', 'footerActions', '页脚保存修改 / 新增存在，CSV / JSON 在结果头右侧 actions 槽存在', '01 R-M37 / R-M38；results.tsx:26 头部槽位'),
+        act('GA09-F1', 'footerActions', '页脚保留新增入口；保存/撤销收进未保存操作岛，CSV / JSON 在结果头右侧', 'table-edit-review-v1.3 + table-detail-v1.3'),
         act('GA09-F2', 'footerExport', '点击头部 CSV 图标 → 触发下载', '01 R-M37'),
       ],
       // GA09-I1「点击维护开关 → 文案翻转」随入口删除而作废：功能已移除，断言废止（不再有 aria-pressed 可翻）。
@@ -251,7 +251,7 @@ const GA_REGIONS = [
     },
     dims: {
       layout: [
-        size('GA10-L1', '.db-cell-preview-bar', 'height', 24, 2, 'design-measure.json#MAIN/states/.cell-preview（674×24）'),
+        size('GA10-L1', '.db-cell-preview-bar', 'height', 28, 2, 'table-detail-v1.3（预览条 28）'),
       ],
       color: [
         color('GA10-C1', '.db-cell-preview-bar', 'backgroundColor', 'rgb(255, 255, 255)', 'design-measure.json#MAIN/states/.cell-preview bg'),

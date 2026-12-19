@@ -1,5 +1,3 @@
-export const catalogLabels: Record<string, string> = { objects: '对象数量', dataBytes: '数据大小', indexBytes: '索引大小', charset: '字符集', collation: '排序规则', name: '字段名', type: '类型', nullable: '允许空值', defaultValue: '默认值', defaultvalue: '默认值', comment: '注释', extra: '自增 / Identity', key: '键', precision: '精度', scale: '小数位', length: '长度' }
-export const catalogValue = (v: unknown) => v === null || v === undefined ? '未提供' : typeof v === 'object' ? JSON.stringify(v) : String(v)
 export type FormattedQuantity = { value: string; unit?: string }
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
 function finiteNumber(value: unknown): number | null {

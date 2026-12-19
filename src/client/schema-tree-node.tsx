@@ -41,12 +41,18 @@ export function SchemaTreeNode({
   const snapshot = cache.tablesSnapshot(connection, name)
   const previous = useRef(snapshot)
   if (snapshot) previous.current = snapshot
-  const objects = snapshot ?? previous.current ?? []
+  const loadedObjects = snapshot ?? previous.current
+  const objects = loadedObjects ?? []
   const historicalObjects = historical || (!snapshot && !!previous.current)
   const status = cache.tablesStatus(connection, name)
   const needle = search.trim().toLocaleLowerCase()
   const searching = !!needle
   const match = (value: string) => !needle || value.toLocaleLowerCase().includes(needle)
+  const tableTotal = loadedObjects?.filter(item => item.kind === 'table').length ?? 0
+  const viewTotal = loadedObjects?.filter(item => item.kind === 'view').length ?? 0
+  const schemaMeta = !searching && loadedObjects
+    ? (viewTotal > 0 ? `${tableTotal} 表 · ${viewTotal} 视图` : `${tableTotal} 表`)
+    : ''
   const tables = objects.filter(item => item.kind === 'table' && match(item.name))
   const views = objects.filter(item => item.kind === 'view' && match(item.name))
   // 搜索命中对象时自动展开路径；用户手动展开的状态不被改写，清空搜索即恢复。
@@ -113,7 +119,7 @@ export function SchemaTreeNode({
           <SolidDatabase size={14} className={`db-tree-icon db-tree-icon-schema ${active ? 'is-current' : ''}`} />
         </TreeTypeIcon>
       </span>
-      <span className="db-tree-label" data-title={name}><HighlightText text={name} query={search}/></span>
+      <span className="db-tree-label" data-title={schemaMeta ? undefined : name} title={schemaMeta ? `${name} · ${schemaMeta}` : undefined}><HighlightText text={name} query={search}/></span>
     </>}
   >
     {/* 固定分类层：与 Navicat 一致，表/视图作为常驻名词节点，顺序恒定、空分类也显示。 */}
@@ -134,6 +140,7 @@ export function SchemaTreeNode({
           </TreeTypeIcon>
         </span>
         <span className="db-tree-label">表</span>
+        {!tablesExpanded && !searching && loadedObjects && <span className="db-tree-meta db-tree-meta-group" title={`共 ${tableTotal} 张表`}>{tableTotal}</span>}
       </>}
     >
       {tables.map(table => tableNode(table, 'table'))}
@@ -156,6 +163,7 @@ export function SchemaTreeNode({
       row={<>
         <span className="db-tree-mark"><SolidView size={14} className="db-tree-icon db-tree-icon-view" /></span>
         <span className="db-tree-label">视图</span>
+        {!viewsExpanded && !searching && loadedObjects && <span className="db-tree-meta db-tree-meta-group" title={`共 ${viewTotal} 个视图`}>{viewTotal}</span>}
       </>}
     >
       {views.map(view => tableNode(view, 'view'))}

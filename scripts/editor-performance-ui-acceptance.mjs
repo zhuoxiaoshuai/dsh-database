@@ -17,7 +17,7 @@ const fixture = `
   import { useExecutionDocument } from './src/client/workspace/source/use-execution-document.ts'
   import { SchemaCache } from './src/client/schema/schema-cache.ts'
   import { SqlEditor } from './src/client/editor.tsx'
-  import { StandardSourceMount } from './src/client/workspace-sources.tsx'
+  import { StandardSourceMount } from './test/fixtures/workspace-sources.tsx'
   import { clientModules } from './src/client/data-sources/registry.ts'
   import { useSqlCatalogController } from './src/client/sql/catalog-controller.ts'
   const initialSql = ${JSON.stringify(initialSql)}

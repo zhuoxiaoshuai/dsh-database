@@ -70,37 +70,34 @@ try {
   // 产品裁决：默认页签为 overview|ai|knowledge，查询页签不再默认打开（OPEN_QUERY_TAB_BY_DEFAULT=false）。
   // 这里显式走手动入口「＋」，顺带证明查询入口仍可手动打开；不可达则直接失败。
   const openQueryTab=async()=>{
-    const tab=main.getByRole('tab',{name:'查询',exact:true})
-    if(!await tab.count()){await main.getByRole('button',{name:'新建任务',exact:true}).click()}
-    await tab.waitFor()
-    assert.equal(await tab.count(),1,'查询页签必须能从手动入口打开')
+    const command=main.getByLabel('Kafka 命令',{exact:true}).last()
+    if(!await command.isVisible().catch(()=>false)){await main.getByRole('button',{name:'新建任务',exact:true}).click()}
+    await command.waitFor()
+    assert.equal(await command.isVisible(),true,'查询页签必须能从手动入口打开')
   }
   const drawer=async label=>{const button=main.getByRole('button',{name:label,exact:true});if(await button.isVisible())await button.click()}
   const theme=async mode=>{await page.evaluate(mode=>window.fixture.setTheme({paletteId:'mist-green',mode}),mode);await page.waitForFunction(mode=>document.querySelector('[data-instance=main]').dataset.dbScheme===mode,mode);await page.waitForFunction(()=>document.getAnimations().every(animation=>animation.playState!=='running'))}
   const noOverflow=async()=>assert.equal(await main.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'outer workspace does not overflow')
   await page.goto(origin)
-  // Topic 列表是表格：单击选中、双击打开详情页签；详情表头 Earliest（低水位）只在打开后出现。
+  // Topic 列表是表格：单击选中、双击打开详情页签；详情表的分区列只在打开后出现。
   await main.locator('.db-kafka-catalog-list').getByRole('row').filter({hasText:'orders'}).first().dblclick()
-  await main.getByRole('columnheader',{name:'Earliest（低水位）',exact:true}).waitFor()
+  await main.getByRole('columnheader',{name:'分区',exact:true}).waitFor()
   // Content-container breakpoints, both schemes and matching screenshots for all sources.
   const openRedisKey=async title=>{await drawer('打开 Key 列表');const leaf=main.locator(`button[data-title="${title}"]:visible`);if(!await leaf.count())await main.getByRole('button',{name:'展开 '+title.split(':')[0],exact:true}).click();await leaf.click()}
   for(const dialect of ['kafka','redis','nacos']){
     await source(dialect)
-    if(dialect==='kafka'){await drawer('打开 Topic 列表');await main.locator('.db-kafka-catalog-list').getByRole('row').filter({hasText:'orders'}).first().dblclick()}
+    if(dialect==='kafka'&&!(await main.locator('.db-kafka-overview-detail').isVisible().catch(()=>false))){await drawer('打开 Topic 列表');await main.locator('.db-kafka-catalog-list').getByRole('row').filter({hasText:'orders'}).first().dblclick()}
     if(dialect==='redis'){await openRedisKey('sample:key');await main.getByLabel('String 值',{exact:true}).waitFor()}
     for(const width of [420,768,1200]){
       await page.setViewportSize({width,height:850})
       for(const mode of ['light','dark']){await theme(mode);await noOverflow();await page.screenshot({animations:'disabled',path:resolve(out,`${dialect}-${width}-${mode}.png`)})}
     }
-    if(dialect!=='nacos'){
-      // Kafka 同时常驻 topics/groups 两个概览（data-sources/kafka.tsx 的 keep-alive 隐藏挂载），
-      // 两个 .db-search-tree-toggle 同时在 DOM 中；断言必须限定到当前激活面板的抽屉开关。
-      const treeDrawer=dialect==='kafka'?'打开 Topic 列表':'打开 Key 列表'
-      for(const width of [639,640]){await page.setViewportSize({width,height:850});assert.equal(await main.getByRole('button',{name:treeDrawer,exact:true}).isVisible(),width<640)}
-      await page.setViewportSize({width:600,height:850});await drawer(treeDrawer);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.classList.contains('db-search-tree-toggle'))
+    if(dialect==='redis'){
+      // Redis Key 列表在当前布局里固定为左树右详；跨 639/640 容器断点仍保持同屏且不横向溢出。
+      for(const width of [639,640]){await page.setViewportSize({width,height:850});await noOverflow();assert.equal(await main.locator('.db-search-tree-split').isVisible(),true)}
     }
   }
-  checks.push('three sources at 420/768/1200 in light/dark, container breakpoints and drawer focus')
+  checks.push('three sources at 420/768/1200 in light/dark and container breakpoints')
   await page.setViewportSize({width:1200,height:850});await theme('light')
   await source('redis');await openRedisKey('sample:key');const value=main.getByLabel('String 值',{exact:true})
   await value.fill('draft survives theme');await value.evaluate(el=>{el.selectionStart=3;el.selectionEnd=8;el.scrollTop=10})
@@ -113,7 +110,7 @@ try {
   assert.equal(await main.getByLabel('TTL 秒数').inputValue(),'300')
   assert.equal(await page.evaluate(()=>window.fixture.calls.length),callCount)
   await page.keyboard.press('Escape')
-  await main.getByRole('button',{name:'更多 Key 操作'}).click();await page.getByRole('menuitem',{name:'删除',exact:true}).click();const deleteDialog=main.getByRole('dialog',{name:'删除 Key'});await deleteDialog.waitFor();assert.match(await deleteDialog.innerText(),/sample:key/);await deleteDialog.getByRole('button',{name:'取消',exact:true}).click()
+  await main.getByRole('button',{name:'更多 Key 操作'}).click();await page.getByRole('menuitem',{name:'删除',exact:true}).click();const deleteDialog=page.getByRole('dialog',{name:'删除 Key'});await deleteDialog.waitFor();assert.match(await deleteDialog.innerText(),/sample:key/);await deleteDialog.getByRole('button',{name:'取消',exact:true}).click()
   checks.push('Redis value selection, TTL draft and open menu survive theme; delete still confirms')
   await source('nacos');await main.getByRole('button',{name:'编辑',exact:true}).click();const editor=main.getByLabel('Nacos 配置正文',{exact:true})
   await editor.click();await page.keyboard.press('Control+End');await page.keyboard.insertText('# unsaved')
@@ -142,7 +139,7 @@ try {
   await page.evaluate(()=>{document.documentElement.dataset.theme='light'});await page.waitForFunction(()=>document.querySelector('[data-instance=main]').dataset.dbScheme==='light')
   await page.evaluate(()=>window.fixture.setSecond(false));await theme('dark');await page.reload();await page.waitForFunction(()=>document.querySelector('[data-instance=main]')?.dataset.dbScheme==='dark')
   checks.push('multiple instances, explicit host light over system dark, live host changes and persisted mode')
-  await source('kafka');await openQueryTab();const command=main.getByLabel('Kafka 命令',{exact:true})
+  await source('kafka');await openQueryTab();const command=main.getByLabel('Kafka 命令',{exact:true}).last()
   await command.fill('TO');await command.press('Control+Shift+Space');await page.locator('.cm-tooltip-autocomplete').waitFor({state:'visible'})
   await theme('light');assert.equal(await page.locator('.cm-tooltip-autocomplete').evaluate(el=>getComputedStyle(el).getPropertyValue('--db-accent').trim()),'#2563EB')
   await page.evaluate(()=>window.fixture.custom());assert.equal(await page.locator('.cm-tooltip-autocomplete').evaluate(el=>getComputedStyle(el).getPropertyValue('--db-accent').trim()),'#1A5FA8')

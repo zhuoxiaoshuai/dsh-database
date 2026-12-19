@@ -591,6 +591,9 @@ AI 阅读成本属于架构质量指标。
 - 可删除兼容代码
 - 已被公共能力替代的旧实现
 
+### 测试规范自查
+- 新增/修改测试按 [testing-strategy.md §11 评审清单](testing-strategy.md)（正确分层、命名/标题合规、无源码文本断言、无私有运行时、一测一契约、错误+副作用、共享 helper、无残留 env/skip、台账已更新）；新增 `src/` 模块已登记 [test-coverage-map.md](test-coverage-map.md)。
+
 ---
 
 ## 28. 优先级

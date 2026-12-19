@@ -365,6 +365,11 @@ function buildPie(
   }
 }
 
+/** 折线点串（SVG path d）：M x y L x y …；图表 SVG 与导出的 HTML 报告共用。 */
+export function linePath(points: ChartPoint[]): string {
+  return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
+}
+
 /** 计算图表几何数据；空数据、单点、负值、超长标签与非数值列均安全返回。 */
 export function buildChartGeometry(input: ChartGeometryInput): ChartGeometry {
   const plot = chartPlot(input.width, input.height, input.padding ?? DEFAULT_PADDING)

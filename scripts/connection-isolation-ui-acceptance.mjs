@@ -9,8 +9,8 @@ import {build} from 'esbuild'
 import {ConnectionService} from '../src/host/connection-service.ts'
 import {ExecutionStore} from '../src/host/execution-store.ts'
 import {connectionApi} from '../src/host/connection-api.ts'
-import { memoryPasswordProtector } from '../test/helpers/memory-password-protector.ts'
-import { waitForCondition } from '../test/helpers/wait-for.mjs'
+import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
+import { waitForCondition } from '../test/support/wait-for.mjs'
 
 // Actual workbench, HTTP handlers and lifecycle service; only database handshakes are controlled.
 const outdir = resolve('artifacts/ui/connection-isolation')

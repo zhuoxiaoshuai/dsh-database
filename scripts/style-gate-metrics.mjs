@@ -346,12 +346,7 @@ export async function collectStyleMetrics({ page, mode, limits, exemptions = {},
       counts.rows++
       const height = row.getBoundingClientRect().height
       if (height > limits.tableRowMaxHeight) {
-        let debugHtml
-        if (process.env.STYLE_GATE_DEBUG_HTML) {
-          debugHtml = [...row.querySelectorAll('*')].map(n => ({ n, h: n.getBoundingClientRect().height }))
-            .filter(x => x.h >= 27).sort((a, b) => b.h - a.h).slice(0, 4)
-            .map(x => `${x.n.tagName}.${(x.n.className || '').toString().slice(0, 30)}:${x.h.toFixed(1)}:${getComputedStyle(x.n).display}/lh${getComputedStyle(x.n).lineHeight}`).join(' | ')
-        }
+        const debugHtml = undefined
         fail('table-row-height', describe(row) + ' @table', height.toFixed(1) + 'px', '≤' + limits.tableRowMaxHeight + 'px', debugHtml)
       }
     }
@@ -438,15 +433,9 @@ export const FONT_SIZE_EXEMPTIONS = Object.freeze([
   // 2026-12-11：窄档命令条字号 11 → 12（正文档），原 `.db-sql-toolbar` 11px 豁免随之删除；
   // 640 下改为命令条横向滚动 + picker 收缩来保单行。
   // 2026-12-11：侧栏标题实现为 12px（正文档），原先 10px 的豁免已无命中对象，删除。
-  // 版本徽章：main-v2#L104 `.ver{...font-size:9.5px...}`、narrow-v2#L95 同值。
-  Object.freeze({ scope: '.db-queries-version', maxWidth: Number.POSITIVE_INFINITY, size: 9.5, design: 'main-v2#L104 .ver{font-size:9.5px}；narrow-v2#L95 同值' }),
-  // 连接行副标题：2026-12-12 用户裁决改为「只留类型名（≤10 字）」，不再带 IP / 库名；
-  // 字号 11px 元信息档，与 13px 名称拉开层级；只放行 .db-tree-conn-type 这一处，正文仍按 ≥12 判。
-  Object.freeze({ scope: '.db-tree-conn-type', maxWidth: Number.POSITIVE_INFINITY, size: 11, design: '2026-12-12 用户裁决：行内只留类型名（≤10 字，11px），地址不再进树' }),
-  // 连接名称后的环境角标：9px 徽标（用户 2026-12-12 裁决：名称后标注环境，不同环境不同颜色）。
-  Object.freeze({ scope: '.db-tree-env', maxWidth: Number.POSITIVE_INFINITY, size: 9, design: '2026-12-12 用户裁决：名称后环境角标（9px，SIT/UAT/PVT/未设置）' }),
-  // 状态栏读数：2026-12-11 视觉改版定为 11px 元信息档（等宽数字、右对齐）。
-  Object.freeze({ scope: '.db-shell-status', maxWidth: Number.POSITIVE_INFINITY, size: 11, design: 'design/mockup-2026-12-10/workbench.html#.status（11px）' }),
+  // 左侧连接树 v2（2026-12-19，随组件统一稿收回）：树内常规与「唯一」徽章统一 16/12；
+  // 2026-12-20 连接行改为单行名称，原第二行类型/环境 8px 豁免已无命中对象，删除。
+  // 状态栏读数与「唯一」徽章已随统一基准抬到 12px（2026-12-19），原先 11/10px 豁免无命中对象，已删除。
   // 缺口说明（2026-11-15 裁决）：main-v2#L141 `.tree-row .side-tag{font-size:9px}` 目前实现未引入 .side-tag，
   // 因此不登记豁免——豁免必须挂在真实存在、可实测的元素上；引入该类时再登记并补验证。
 ])

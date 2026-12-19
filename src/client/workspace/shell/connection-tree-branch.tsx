@@ -16,14 +16,13 @@ import { catalogFilterCopy, sqlCatalogFilterCopy } from './catalog-filter-copy.t
 import { HighlightText } from '../tree/highlight-text.tsx'
 import { ResourceStatus } from '../parts/feedback/resource-status.tsx'
 import { formatConnectionText } from '../../../shared/connection-text.ts'
-import { connectionTypeTag, connectionEnvironmentTag } from './connection-meta.ts'
 import { ConnectionPreview } from '../parts/controls/connection-preview.tsx'
 
 /* 状态点改为贴在方言图标右下角（对齐 exec）：几何与配色统一由样式分片给，组件不再写内联定位。 */
 
 export function ConnectionTreeBranch({
   item, depth, sourceTree, selected, picked, connecting, actionBlocked, treeBusy, search, catalogRoot, expanded, overflow, drag, onMove,
-  onPick, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onNewQuery, newQueryLabel, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
+  onPick, onOpenConnection, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onNewQuery, newQueryLabel, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
 }: {
   depth: number
   sourceTree?: React.ReactNode
@@ -41,6 +40,8 @@ export function ConnectionTreeBranch({
   drag?: RowDragBinding
   onMove?(): void
   onPick(): void
+  /** 双击已连接行：打开/复用该连接的对象页签。 */
+  onOpenConnection?(): void
   /** 行首复选框：加入/移出批量选中集。 */
   onTogglePick?(): void
   onConnect(): void
@@ -64,10 +65,7 @@ export function ConnectionTreeBranch({
   const descriptor = clientWorkspaceDescriptor(item.dialect)
   const dialectName = descriptor.displayName
   const settings = item.settings
-  // 连接行第二行：只放类型简写（品牌色），地址不再进树——重复显示会抢掉名称。
-  const typeTag = connectionTypeTag(item)
-  // 名称后的环境角标：SIT / UAT / PVT / 未设置，各自配色。
-  const envTag = connectionEnvironmentTag(item)
+  // 类型与环境标识只在连接卡片 / 详情展示，树内连接行保持单行名称，不重复占位。
   const showsSchemaTree = descriptor.showsSchemaTree
   const tree = clientModules.get(item.dialect).tree
   const catalogRoots = tree?.nodes?.(item) ?? tree?.roots ?? []
@@ -105,6 +103,12 @@ export function ConnectionTreeBranch({
     : connecting ? (item.lifecycle?.status === 'queued' ? '等待连接' : item.lifecycle?.kind === 'recover' ? '恢复中' : '连接中')
       : '正在读取数据库列表'
   const lifecycleText = item.lifecycle?.message ? singleLineText(item.lifecycle.message) : ''
+  const isConnecting = connecting || recovering
+  const isFailed = !isConnecting && !item.live && !item.closing && item.lifecycle?.status === 'failed'
+  // 无多选能力时连接行仍保留 14px 槽位，避免名称起点随状态左右跳（v2 布局契约）。
+  const pickSlot = onTogglePick
+    ? <TreePick checked={!!picked} label={`${picked ? '取消选择' : '选择'} ${item.name}`} onToggle={onTogglePick} />
+    : <span className="db-tree-pick" aria-hidden="true" />
   const statusLabel = item.closing ? '正在关闭' : item.recoveryPaused ? '自动恢复已暂停' : recovering ? recoveryLabel : connecting
     ? (item.lifecycle?.status === 'queued' ? '等待连接' : item.lifecycle?.kind === 'recover' ? '恢复中' : '连接中')
     : item.lifecycle?.nextRetryAt
@@ -116,7 +120,7 @@ export function ConnectionTreeBranch({
           : item.live ? '已连接' : '未连接'
 
   return <ConnectionPreview connection={item}><div
-    className={`db-tree-conn-row db-tree-conn-${item.dialect}${item.live ? ' is-live' : ' is-off'}${picked ? ' is-picked' : ''}${drag?.dragging ? ' is-drag-source' : ''}`}
+    className={`db-tree-conn-row db-tree-conn-${item.dialect}${item.live ? ' is-live' : ' is-off'}${isConnecting ? ' is-loading' : ''}${isFailed ? ' is-failed' : ''}${picked ? ' is-picked' : ''}${drag?.dragging ? ' is-drag-source' : ''}`}
     data-connection-id={item.id}
     data-tree-kind="connection"
     data-tree-id={item.id}
@@ -127,17 +131,21 @@ export function ConnectionTreeBranch({
       className="db-tree-conn"
       expanded={open}
       selected={selected}
-      showTwist={canExpand || open}
+      showTwist={canExpand || open || (!item.live && !isConnecting && !isFailed)}
       twistLabel={open ? `折叠 ${item.name}` : `展开 ${item.name}`}
       onToggle={onToggleExpanded}
       onSelect={() => onPick()}
       onMouseDown={event => { if (event.detail > 1) event.preventDefault() }}
-      pick={onTogglePick && <TreePick checked={!!picked} label={`${picked ? '取消选择' : '选择'} ${item.name}`} onToggle={onTogglePick} />}
+      pick={pickSlot}
       onDoubleClick={event => {
         event.preventDefault()
         window.getSelection()?.removeAllRanges()
-        // 已连接：双击展开/收起目录子树；未连接：双击发起连接（单击只选中，不发起连接）。
-        if (canExpand) onToggleExpanded()
+        // Kafka 已连接：双击打开/复用对象页签；未连接：双击发起连接（单击只选中，不发起连接）。
+        // 其他数据源保持原语义：已连接双击展开/收起目录，未连接双击发起连接。
+        if (onOpenConnection) {
+          if (item.live) onOpenConnection()
+          else if (!connecting) onConnect()
+        } else if (canExpand) onToggleExpanded()
         else if (!item.live && !connecting) onConnect()
       }}
       onContextMenu={capabilities.menu ? event => {
@@ -154,11 +162,9 @@ export function ConnectionTreeBranch({
         <span className="db-tree-conn-main">
           <span className="db-tree-conn-head">
             <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
-            <span className="db-tree-env" data-env={envTag.kind} title={envTag.label} aria-label={`环境 ${envTag.label}`}>{envTag.code}</span>
+            {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
           </span>
-          <span className="db-tree-conn-type" data-dialect={item.dialect} title={typeTag.label} aria-label={typeTag.label}>{typeTag.code}</span>
         </span>
-        {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
         {capabilities.hoverActions && <div className="db-tree-conn-actions" onDoubleClick={event => event.stopPropagation()}>
           {(connecting || !!item.lifecycle?.nextRetryAt) && <button type="button" className="db-icon-button is-pinned" aria-label={`${cancelLabel} ${item.name}`} title={cancelLabel} disabled={blocked} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); cancel() }}><Power size={14} /></button>}
           <button type="button" className="db-icon-button" aria-label={`更多 ${item.name} 操作`} title="更多" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onOpenOverflow({element:event.currentTarget}) }}><Ellipsis size={14} /></button>

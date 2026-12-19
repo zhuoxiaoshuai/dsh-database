@@ -1,7 +1,7 @@
 import React from 'react'
 import { JSON_CHILD_LIMIT, JSON_NODE_LIMIT } from './json-structure.ts'
 
-const HINT = { margin: 0, padding: '2px 0 2px 12px', color: 'var(--db-muted)', fontSize: 11 } as const
+const HINT = { margin: 0, padding: '2px 0 2px 12px', color: 'var(--db-muted)', fontSize: 12 } as const
 
 /** 结构化预览：原生 details/summary 折叠，不用额外状态，展开层级不随重渲染丢失。 */
 export function JsonStructure({ value }: { value: unknown }): React.ReactElement {

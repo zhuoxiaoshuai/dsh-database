@@ -51,14 +51,14 @@ const TITLE: React.CSSProperties = {
 
 const META_FONT: React.CSSProperties = {
   color: 'var(--db-muted, #6b7280)',
-  fontSize: 11,
+  fontSize: 12,
   flexShrink: 0,
 }
 
 const NOTE: React.CSSProperties = {
   padding: '6px 10px',
   color: 'var(--db-muted, #6b7280)',
-  fontSize: 11,
+  fontSize: 12,
   borderTop: '1px solid color-mix(in srgb, var(--db-line) 60%, transparent)',
 }
 

@@ -6,10 +6,12 @@ import {isRendered} from './pointer-scope.ts'
 import {dialogLayer} from './dialog-layer.tsx'
 import {useWorkbenchTheme} from '../theme/use-workbench-theme.ts'
 import {IconButton} from '../controls/button.tsx'
-export function DialogFrame({title,ariaLabel,close,busy=false,children,footer,context,lead,badge,size='form',className='',closeLabel='关闭',onSubmit,onInvalidCapture}: {
+export function DialogFrame({title,ariaLabel,close,busy=false,children,footer,context,lead,badge,icon,iconTone='warn',size='form',className='',closeLabel='关闭',onSubmit,onInvalidCapture}: {
   title:string;ariaLabel?:string;close():void;busy?:boolean;children:React.ReactNode;footer?:React.ReactNode;context?:React.ReactNode;
   /** 标题前的返回/导航控件，与标题同一行，不额外占高 */
   lead?:React.ReactNode;
+  /** 可选 32×32 图标槽，仅确认 / 危险 / 警告类弹窗使用 */
+  icon?:React.ReactNode;iconTone?:'warn'|'danger';
   /** 标题后的类型徽章，与标题同一行，不额外占高 */
   badge?:React.ReactNode;
   size?:'confirm'|'form'|'wide'|'xwide';className?:string;closeLabel?:string;onSubmit?:React.FormEventHandler<HTMLFormElement>;onInvalidCapture?:React.FormEventHandler<HTMLFormElement>;
@@ -52,7 +54,7 @@ export function DialogFrame({title,ariaLabel,close,busy=false,children,footer,co
   const theme=useWorkbenchTheme(owner)
   const dismiss=()=>{if(!busy)close()}
   useDialog(ref,dismiss,shown);const backdrop=useBackdropDismiss(dismiss)
-  const heading=<header className="db-dialog-heading">{lead}<div><h2 title={title}>{title}{badge&&<span className="db-dialog-badge" title={typeof badge==='string'?badge:undefined}>{badge}</span>}</h2>{context&&<div className="db-dialog-context" title={typeof context==='string'?context:undefined}>{context}</div>}</div><IconButton label={closeLabel} disabled={busy} onClick={dismiss}><X size={16}/></IconButton></header>
+  const heading=<header className="db-dialog-heading">{lead}{icon&&<span className={`db-dialog-icon${iconTone==='danger'?' is-danger':''}`} aria-hidden="true">{icon}</span>}<div><h2 title={title}>{title}{badge&&<span className="db-dialog-badge" title={typeof badge==='string'?badge:undefined}>{badge}</span>}</h2>{context&&<div className="db-dialog-context" title={typeof context==='string'?context:undefined}>{context}</div>}</div><IconButton label={closeLabel} disabled={busy} onClick={dismiss}><X size={16}/></IconButton></header>
   const body=<>{heading}<div className="db-dialog-body">{children}</div>{footer&&<footer className="db-dialog-footer">{footer}</footer>}</>
   const attributes={className:`db-dialog db-dialog-${size} ${className}`,role:'dialog','aria-modal':true as const,'aria-label':ariaLabel??title,'data-db-dialog-id':id,tabIndex:-1}
   const content=onSubmit?<form {...attributes} ref={ref as React.RefObject<HTMLFormElement>} onSubmit={onSubmit} onInvalidCapture={onInvalidCapture}>{body}</form>:<div {...attributes} ref={ref as React.RefObject<HTMLDivElement>}>{body}</div>

@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile, mkdtemp } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { buildObFixtureWorker } from '../test/helpers/ob-jdbc-fixture.mjs'
+import { buildObFixtureWorker } from '../test/support/ob-jdbc-fixture.mjs'
 
 const root=resolve('artifacts/oceanbase/ui');await mkdir(root,{recursive:true})
 const run=await mkdtemp(join(root,'run-'))
@@ -15,7 +15,7 @@ await build({stdin:{resolveDir:resolve('.'),loader:'tsx',contents:`
 import React,{useState} from 'react'; import {createRoot} from 'react-dom/client';
 import {connectionBridge} from './src/client/connection-bridge.ts';
 import {ConnectionForm} from './src/client/workspace/connection/connection-form.tsx';
-import {StandardSourceMount} from './src/client/workspace-sources.tsx';
+import {StandardSourceMount} from './test/fixtures/workspace-sources.tsx';
 import {clientModules} from './src/client/data-sources/registry.ts';
 import {useSqlCatalogController} from './src/client/sql/catalog-controller.ts';
 import {useWorkspaceCatalogs} from './src/client/sql/workspace-catalogs.ts'

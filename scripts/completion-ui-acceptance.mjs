@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { build } from 'esbuild'
 
 const fixture = `
-  import React, { useState } from 'react'
+  import React, { useEffect, useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { EditorView } from '@codemirror/view'
   import { completionStatus, currentCompletions, selectedCompletionIndex } from '@codemirror/autocomplete'
@@ -18,14 +18,22 @@ const fixture = `
 
   const cache = new SchemaCache(async (_connection, request) => {
     await new Promise(resolve => setTimeout(resolve, 80))
-    if (request.kind === 'tables') return { items: [{ name: 'users', kind: 'BASE TABLE' }, { name: 'user_stats', kind: 'BASE TABLE' }, { name: 'orders', kind: 'BASE TABLE' }, { name: '用户', kind: 'BASE TABLE', comment: '客户资料' }, { name: 'cold_names', kind: 'BASE TABLE' }, { name: 'cold_closed', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'fixture' }
+    if (request.kind === 'tables') return { items: [{ name: 'users', kind: 'BASE TABLE' }, { name: 'user_stats', kind: 'BASE TABLE' }, { name: 'orders', kind: 'BASE TABLE' }, { name: '用户', kind: 'BASE TABLE', comment: '客户资料' }, { name: 'cold_names', kind: 'BASE TABLE' }, { name: 'cold_closed', kind: 'BASE TABLE' }, { name: 'cold_refresh', kind: 'BASE TABLE' }, { name: 'cold_blur', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'fixture' }
+    if (request.table === 'cold_refresh') {
+      await new Promise(resolve => { window.cold_refresh = resolve })
+      return { columns: [{ name: 'item_refresh', type: 'varchar' }], primaryKeys: [], collectedAt: '', source: 'fixture' }
+    }
+    if (request.table === 'cold_blur') {
+      await new Promise(resolve => { window.cold_blur = resolve })
+      return { columns: [{ name: 'item_blur', type: 'varchar' }], primaryKeys: [], collectedAt: '', source: 'fixture' }
+    }
     if (request.table?.startsWith('cold_')) await new Promise(resolve => { window[request.table] = resolve })
     return { columns: [{ name: '姓名', type: 'varchar', comment: '客户名称' }, { name: 'name', type: 'varchar' }, { name: 'id', type: 'integer' }, { name: 'username', type: 'varchar' }], primaryKeys: ['id'], collectedAt: '', source: 'fixture' }
   }, { emitCoalesceMs: 0, prewarmTableLimit: 0, schedule: task => task() })
-  const redisKeys = ['cache:local', 'space key']
 
   function App() {
     const [dialect, setDialect] = useState('mysql')
+    const [schema, setSchema] = useState('app')
     const [value, setValue] = useState('')
     const [command, setCommand] = useState('PING')
     const [cursor, setCursor] = useState(4)
@@ -34,16 +42,24 @@ const fixture = `
     const [lastRun, setLastRun] = useState('')
     const [keyStatus, setKeyStatus] = useState('partial')
     const [lookups, setLookups] = useState(0)
+    const [redisKeys, setRedisKeys] = useState(['cache:local', 'space key'])
+    useEffect(() => {
+      window.switchSchema = () => setSchema(current => current === 'app' ? 'app2' : 'app')
+      return () => { delete window.switchSchema }
+    }, [])
     const connection = { id: dialect, generation: 'g1', name: dialect, dialect, environment: 'sit', database: 'app', live: true }
     return <div className="db-workbench" style={{height:'100vh'}}>
       <select aria-label="数据库类型" value={dialect} onChange={event => { setDialect(event.target.value); setValue('') }}><option value="mysql">MySQL</option><option value="oracle">Oracle</option><option value="redis">Redis</option></select>
       <button id="busy" onClick={() => setRunDisabled(value => !value)}>切换执行状态</button>
+      <button id="bump-cache" onMouseDown={event => event.preventDefault()} onClick={() => { cache.loadColumns(connection, schema, 'emit_probe').catch(() => {}) }}>触发缓存事件</button>
+      <button id="redis-add-unrelated" onMouseDown={event => event.preventDefault()} onClick={() => setRedisKeys(keys => [...keys, 'unrelated:key'])}>加无关 Key</button>
+      <button id="redis-add-match" onMouseDown={event => event.preventDefault()} onClick={() => setRedisKeys(keys => [...keys, 'cache:cat'])}>加匹配 Key</button>
       <output id="run-count">{runCount}</output>
       <output id="last-run">{lastRun}</output>
       <output id="key-status">{keyStatus}</output><output id="key-lookups">{lookups}</output>
       <div style={{height:320}}>{dialect === 'redis'
         ? <><RedisCommandEditor value={command} onChange={setCommand} onCursorChange={setCursor} onRun={text => { setLastRun(text); setRunCount(n => n + 1) }} keys={redisKeys} identity="redis:g1" suggestKeys={async (prefix, signal) => { setLookups(n => n + 1); await new Promise(resolve => setTimeout(resolve, 40)); if (signal.aborted) throw Error('cancelled'); return { keys: ['cache:remote'], complete: false, scannedPages: 5 } }} onKeySuggestionStatus={setKeyStatus} /><p id="redis-hint">{redisParameterHint(command.slice(0, cursor))}</p></>
-        : <SqlEditor key={dialect} value={value} dialect={dialect} schema="app" connection={connection} cache={cache} onChange={setValue} runDisabled={runDisabled} onRun={text => { setLastRun(text || ''); setRunCount(n => n + 1) }} />}</div>
+        : <SqlEditor key={dialect} value={value} dialect={dialect} schema={schema} connection={connection} cache={cache} onChange={setValue} runDisabled={runDisabled} onRun={text => { setLastRun(text || ''); setRunCount(n => n + 1) }} />}</div>
     </div>
   }
   createRoot(document.getElementById('app')).render(<App />)
@@ -165,6 +181,53 @@ try {
   await page.keyboard.press('Escape'); await page.evaluate(() => window.cold_closed())
   await page.waitForTimeout(150)
   assert.equal(await page.locator('.cm-tooltip-autocomplete:visible').count(), 0)
+  await typeSql('SELECT * FROM ')
+  await page.keyboard.press('Control+Shift+Space')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.length > 3)
+  for (const expected of [1, 2, 3]) {
+    await page.keyboard.press('ArrowDown')
+    const selected = await page.evaluate(() => {
+      const probe = window.completionProbe()
+      return { index: probe.selected, label: probe.options[probe.selected] }
+    })
+    assert.equal(selected.index, expected)
+    assert.equal(await page.locator('.cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel').textContent(), selected.label)
+  }
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await page.evaluate(() => window.completionProbe().selected), 2)
+  await typeSql('SELECT * FROM users, cold_refresh WHERE i')
+  await page.waitForFunction(() => window.cold_refresh && window.completionProbe().status === 'active')
+  await page.keyboard.press('ArrowDown')
+  const selectedBeforeRefresh = await page.evaluate(() => {
+    const probe = window.completionProbe()
+    return { index: probe.selected, label: probe.options[probe.selected] }
+  })
+  assert.ok(selectedBeforeRefresh.index > 0)
+  await page.evaluate(() => window.cold_refresh())
+  await page.waitForFunction(label => {
+    const probe = window.completionProbe()
+    return probe.status === 'active' && probe.options.includes('item_refresh') && probe.options[probe.selected] === label
+  }, selectedBeforeRefresh.label)
+  await typeSql('SELECT * FROM cold_blur WHERE it')
+  await page.waitForFunction(() => window.cold_blur)
+  await page.locator('#busy').focus()
+  await page.evaluate(() => window.cold_blur())
+  await page.waitForTimeout(80)
+  await editor.focus()
+  assert.equal(await page.evaluate(() => window.completionProbe().focused), true)
+  await page.locator('#bump-cache').click()
+  assert.equal(await page.evaluate(() => window.completionProbe().focused), true)
+  await page.waitForTimeout(200)
+  assert.equal(await page.evaluate(() => window.completionProbe().status), null)
+  assert.equal(await page.locator('.cm-tooltip-autocomplete:visible').count(), 0)
+  await typeSql('SELECT * FROM ')
+  await page.keyboard.press('Control+Shift+Space')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().focused)
+  await page.evaluate(() => window.switchSchema())
+  await page.waitForFunction(() => window.completionProbe().status === null)
+  assert.equal(await page.evaluate(() => window.completionProbe().focused), true)
+  assert.equal(await page.locator('.cm-tooltip-autocomplete:visible').count(), 0)
+  await page.evaluate(() => window.switchSchema())
   await typeSql('SELECT * FROM us')
   await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''))
   await editor.click()
@@ -256,6 +319,22 @@ try {
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'cache:local' }).first().waitFor()
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'cache:remote' }).first().waitFor({ timeout: 5000 }).catch(async error => { console.error('redis suggestion debug', await redis.textContent(), await page.locator('#key-status').textContent(), await page.locator('#key-lookups').textContent(), await page.locator('.cm-tooltip-autocomplete li').allTextContents(), errors); throw error })
   assert.equal(await page.locator('#key-status').textContent(), 'partial')
+  await page.keyboard.press('ArrowDown')
+  const redisSelectedBeforeRefresh = await page.evaluate(() => {
+    const probe = window.completionProbe()
+    return { index: probe.selected, label: probe.options[probe.selected] }
+  })
+  assert.ok(redisSelectedBeforeRefresh.index > 0)
+  await page.locator('#redis-add-unrelated').click()
+  await page.waitForTimeout(450)
+  assert.equal(await page.locator('#key-lookups').textContent(), '1')
+  assert.equal(await page.evaluate(() => window.completionProbe().focused), true)
+  assert.equal(await page.evaluate(() => window.completionProbe().options[window.completionProbe().selected]), redisSelectedBeforeRefresh.label)
+  await page.locator('#redis-add-match').click()
+  await page.waitForFunction(label => {
+    const probe = window.completionProbe()
+    return probe.status === 'active' && probe.options.includes('cache:cat') && probe.options[probe.selected] === label
+  }, redisSelectedBeforeRefresh.label)
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'cache:remote' }).first().click()
   assert.equal(await redis.textContent(), 'GET cache:remote')
   assert.equal(Number(await page.locator('#run-count').textContent()), 4, 'accepting a Key must not execute the command')

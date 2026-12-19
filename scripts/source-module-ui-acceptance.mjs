@@ -16,7 +16,7 @@ await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   import { createRoot } from 'react-dom/client'
   import { startAndWait } from './scripts/lib/start-and-wait.ts'
   import { connectionBridge } from './src/client/connection-bridge.ts'
-  import { StandardSourceMount } from './src/client/workspace-sources.tsx'
+  import { StandardSourceMount } from './test/fixtures/workspace-sources.tsx'
   import { clientModules } from './src/client/data-sources/registry.ts'
   import { clientWorkspaceDescriptor, supportedAllDataSources } from './src/shared/data-sources/registry.ts'
   import { useWorkspaceNavigation } from './src/client/workspace/source/workspace-navigation.ts'

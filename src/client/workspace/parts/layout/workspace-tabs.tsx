@@ -214,7 +214,7 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
     onActivate(target.id)
   }
   const canCloseTab = (tab: WorkspaceTab) => tab.closable === true && !tab.pinned
-  const renderTab = (tab: WorkspaceTab) => <div key={tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind} className={`db-query-tab ${active === tab.id ? 'is-active' : ''} ${sorting?.sourceId === tab.id ? 'is-drag-source' : ''}`}
+  const renderTab = (tab: WorkspaceTab) => <div key={tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind} role="presentation" className={`db-query-tab ${active === tab.id ? 'is-active' : ''} ${sorting?.sourceId === tab.id ? 'is-drag-source' : ''}`}
     onContextMenu={canCloseTab(tab) ? event => { event.preventDefault(); event.stopPropagation(); setTabMenu({ id: tab.id, x: event.clientX, y: event.clientY }) } : undefined}>
     <button type="button" role="tab" tabIndex={active === tab.id ? 0 : -1} aria-selected={active === tab.id} aria-description={tab.dirty ? '未保存' : undefined} title={tab.title || (typeof tab.label === 'string' ? tab.label : undefined)} onClick={() => onActivate(tab.id)}><span className="db-task-label">{tab.label}</span>{tab.dirty && <span className="db-unsaved-dot" aria-hidden="true" title="未保存" />}</button>
     {tab.closable && <button type="button" className="db-icon-button" aria-label="关闭页签" title={`关闭 ${tab.title || (typeof tab.label === 'string' ? tab.label : '页签')}`} onClick={() => close(tab)}><X size={14} /></button>}
@@ -245,6 +245,12 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   </div>}<div ref={list} className="db-query-tabs" role="tablist" aria-label={label} onKeyDown={event => {
     if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === 'Tab') {
       event.preventDefault(); cycle(event.shiftKey ? -1 : 1); return
+    }
+    if (event.key === 'Delete' && (event.target as Element).matches('[role=tab]')) {
+      const id = (event.target as HTMLElement).closest<HTMLElement>('[data-tab-id]')?.dataset.tabId
+      const tab = tabs.find(item => item.id === id)
+      if (tab && canCloseTab(tab)) { event.preventDefault(); close(tab) }
+      return
     }
     if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key) || !(event.target as Element).matches('[role=tab]')) return
     const buttons = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]') || [])

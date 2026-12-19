@@ -2,11 +2,11 @@ import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Compartment, Prec, Transaction } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
-import { duplicateSelectionOrLine, insertFlushNewline, toggleLineCommentAtLineStart } from './workspace/parts/controls/text-editor-extensions.ts'
+import { duplicateSelectionOrLine, editorInputAssistExtensions, editorInputAssistKeymap, insertFlushNewline, toggleLineCommentAtLineStart } from './workspace/parts/controls/text-editor-extensions.ts'
 import { editorSearchExtensions, openEditorSearch } from './workspace/parts/controls/editor-search.ts'
 import { sql, MySQL, MSSQL, PLSQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
 import { workbenchHighlighting, workbenchEditorTheme } from './workspace/parts/theme/editor-theme.ts'
-import { closeCompletion, completionStatus } from '@codemirror/autocomplete'
+import { closeCompletion, completionStatus, startCompletion } from '@codemirror/autocomplete'
 import type { Connection, Dialect, SqlDialect } from '../shared/workbench.ts'
 import { locateStatement } from '../shared/sql-lex.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
@@ -54,12 +54,14 @@ export function SqlEditor(props: {
   const [menu, setMenu] = useState<{ element: HTMLElement; x?: number; y?: number; text: string; empty: boolean; docEmpty: boolean; canUndo: boolean; canRedo: boolean; table?: { schema: string; table: string } }>()
   const [menuNote, setMenuNote] = useState('')
   const dialectConf = useRef(new Compartment())
-  const refreshCompletions = useRef(createEditorCompletionRefresh())
+  const completionStarter = useRef<(view: EditorView) => boolean>(startCompletion)
+  const refreshCompletions = useRef(createEditorCompletionRefresh(view => completionStarter.current(view)))
   const { root, view, current } = useEditorHost({ ...props, disabled: props.readOnly, visible }, current => {
     const source = createSqlCompletionSource(() => current.current, refreshCompletions.current)
+    completionStarter.current = view => source.requery(view)
     const interaction = createCompletionInteraction(source, { onClose: editor => refreshCompletions.current.dismiss(editor), activateOnCompletion: completion => opensTableSlot(completion.label) })
     return { extensions: [
-      lineNumbers(), history(), drawSelection(), EditorView.lineWrapping, ...interaction.extensions, workbenchHighlighting, workbenchEditorTheme,
+      lineNumbers(), history(), drawSelection(), EditorView.lineWrapping, ...editorInputAssistExtensions(), ...interaction.extensions, workbenchHighlighting, workbenchEditorTheme,
       dialectConf.current.of(dialectSupport(current.current.dialect)),
       // 查找/替换必须在自带 keymap 之前注册：searchKeymap 与 defaultKeymap 同优先级，靠前者先命中。
       ...editorSearchExtensions(),
@@ -69,6 +71,7 @@ export function SqlEditor(props: {
         { key: 'Enter', run: insertFlushNewline },
       ])),
       keymap.of([
+        ...editorInputAssistKeymap,
         { key: 'Mod-Enter', run: editor => {
           const selection = editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)
           current.current.onRun(selection.trim() ? selection : undefined, selection.trim() ? 'current' : 'all')
@@ -150,7 +153,7 @@ export function SqlEditor(props: {
         '.cm-searchMatch': { background: 'var(--db-warn-tint)' },
         '.cm-searchMatch.cm-searchMatch-selected': { background: 'var(--db-warn-tint)' },
       }),
-    ], dispose: interaction.dispose }
+    ], dispose: () => { completionStarter.current = startCompletion; interaction.dispose() } }
   })
   useImperativeHandle(props.formatRef, () => ({
     captureFormat() {
@@ -190,7 +193,9 @@ export function SqlEditor(props: {
   useEffect(() => {
     if (visible) return
     const instance = view.current
-    if (instance) closeCompletion(instance)
+    if (!instance) return
+    refreshCompletions.current.dismiss(instance)
+    closeCompletion(instance)
   }, [visible])
   useEffect(() => {
     if (!props.cache) return
@@ -201,7 +206,14 @@ export function SqlEditor(props: {
       refreshCompletions.current(instance, current.current)
     })
   }, [props.cache])
-  useEffect(() => { setMenu(undefined) }, [props.connection?.id, props.connection?.generation, props.schema, props.dialect, visible])
+  useEffect(() => { setMenu(undefined) }, [visible])
+  useEffect(() => {
+    setMenu(undefined)
+    const instance = view.current
+    if (!instance) return
+    refreshCompletions.current.observe(instance, current.current)
+    closeCompletion(instance)
+  }, [props.connection?.id, props.connection?.generation, props.schema, props.dialect])
   const searchFromMenu = (replace: boolean) => {
     if (replace && (props.readOnly || current.current.disabled)) return
     const instance = view.current

@@ -10,7 +10,7 @@ const out = resolve('artifacts/ui/plugin-unification/after')
 await mkdir(out, { recursive: true })
 await build({ stdin: { resolveDir: resolve('.'), loader: 'tsx', contents: `
   import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
-  import {StandardSourceMount} from './src/client/workspace-sources.tsx';import {clientModules} from './src/client/data-sources/registry.ts';
+  import {StandardSourceMount} from './test/fixtures/workspace-sources.tsx';import {clientModules} from './src/client/data-sources/registry.ts';
   import {useWorkbenchTheme} from './src/client/workspace/parts/theme/use-workbench-theme.ts';
   import {setWorkbenchTheme} from './src/client/workspace/parts/theme/workbench-theme.ts';import {workbenchThemes} from './src/client/workspace/parts/theme/theme-tokens.ts';
   import './src/client/style.css';

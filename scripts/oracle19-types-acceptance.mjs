@@ -6,7 +6,7 @@ import {oracleDialect} from '../src/host/data-sources/oracle/driver.mjs'
 import {applyOracleTemporalSession} from '../src/host/data-sources/oracle/temporal.mjs'
 import {hydrateOracleBinds,bindOracleValue} from '../src/host/data-sources/oracle/values.mjs'
 import {oracleValues} from '../src/host/data-sources/oracle/resources.mjs'
-import { ORACLE_TYPE_MATRIX } from '../test/helpers/oracle-type-matrix.mjs'
+import { ORACLE_TYPE_MATRIX } from '../test/support/oracle-type-matrix.mjs'
 
 const mode=process.env.ORACLE19_DRIVER_MODE==='thick'?'thick':'thin'
 const report={startedAt:new Date().toISOString(),status:'NOT_RUN',mode,driver:oracle.versionString,oracle19c:'NOT_RUN',checks:[],matrix:ORACLE_TYPE_MATRIX.map(item=>({type:item.type,live:'NOT_RUN',read:item.kind==='unsupported'?'restricted':'planned',write:item.writable?'planned':'restricted'})),cleanup:'NOT_RUN'}

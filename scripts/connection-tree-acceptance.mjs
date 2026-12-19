@@ -23,6 +23,9 @@ await build({
 
       const conn = (id, name, folderId) => ({
         id, name, dialect: 'mysql', environment: 'sit', database: 'app', live: true,
+        settings: id === 'c1'
+          ? { host: 'analytics-db-primary.internal.example.com', port: 3306, username: 'orders_reader_account_name', database: 'app' }
+          : { host: 'localhost', port: 3306, username: 'root', database: 'app' },
         ...(folderId ? { folderId } : {}),
       })
       const initialFolders = [
@@ -45,7 +48,7 @@ await build({
         const [calls, setCalls] = useState([])
         const toggleExpanded = id => setExpandedIds(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id])
         return <div className="db-workbench" style={{ height: '100%' }}>
-          <div style={{ width: 320, height: '100%', overflow: 'auto', borderRight: '1px solid #ddd' }}>
+          <div className="db-object-sidebar" style={{ width: 320, height: '100%', overflow: 'auto', borderRight: '1px solid #ddd' }}>
             <ConnectionTreeList
               connections={connections}
               folders={folders}
@@ -129,11 +132,11 @@ const folderBox = async label => {
 const state = async () => JSON.parse(await page.locator('#state').textContent())
 /** 行内按下点：X 落在图标列右侧（避开行首多选槽 14px 与箭头 14px），保证起拖而不是点控件。 */
 const GRAB_X = 84
-const press = async (box, offset = 6) => {
+const press = async (box, offset = 12) => {
   await page.mouse.move(box.x + GRAB_X, box.y + offset)
   await page.mouse.down()
 }
-const lift = async (box, offset = 6, distance = 8) => {
+const lift = async (box, offset = 12, distance = 8) => {
   await page.mouse.move(box.x + GRAB_X, box.y + offset + 3)
   assert.equal(await page.locator('[data-drag-card]').count(), 0, '3px 位移不得拿起')
   await page.mouse.move(box.x + GRAB_X, box.y + offset + distance)
@@ -155,6 +158,29 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.locator('.db-conn-tree').waitFor()
 
+  await wait('连接行单行结构（24px、logo 13、名称 12/500，无类型/环境第二行）', async () => {
+    const info = await rowOf('c0').evaluate(row => {
+      const label = row.querySelector('.db-tree-conn-head > .db-tree-label')
+      const head = row.querySelector('.db-tree-conn-head')
+      const mark = row.querySelector('.db-tree-dialect-mark')
+      const tree = row.closest('.db-object-tree')
+      return {
+        height: row.getBoundingClientRect().height,
+        labelFs: label ? getComputedStyle(label).fontSize : '',
+        labelFw: label ? getComputedStyle(label).fontWeight : '',
+        headH: head ? head.getBoundingClientRect().height : 0,
+        markW: mark ? mark.getBoundingClientRect().width : 0,
+        secondLine: tree ? tree.querySelectorAll('.db-tree-conn-sub, .db-tree-conn-type, .db-tree-env').length : -1,
+      }
+    })
+    assert.equal(info.height, 24, '连接行高度应为 24px（与其余行一致）')
+    assert.equal(info.labelFs, '12px', '连接名称字号应为 12px')
+    assert.equal(info.labelFw, '500', '连接名称字重应为 500')
+    assert.equal(info.headH, 14, '连接名称行高应为 14px')
+    assert.equal(info.markW, 13, '连接 logo 宽度应为 13px')
+    assert.equal(info.secondLine, 0, '树内不应再渲染类型/环境第二行')
+  })
+
   // 1. 根级就地新建：草稿位置 = 落盘位置，保存前后不跳
   await wait('根级草稿出现在第一个连接之前', async () => {
     await page.getByLabel('新建文件夹').click()
@@ -175,7 +201,7 @@ try {
 
   // 2. 文件夹内就地新建：缩进 + Esc 取消
   await wait('子文件夹草稿缩进与取消', async () => {
-    await folderRow('生产库').hover()
+    await folderRow('生产库').locator(':scope > .db-tree-folder > .db-tree-row').hover()
     await page.getByLabel('生产库 文件夹操作').click()
     await page.getByRole('menuitem', { name: '新建子文件夹' }).click()
     const draft = page.locator('[data-inline-edit]')
@@ -188,7 +214,7 @@ try {
       const contentLeft = node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft)
       return draftRow && folderRow ? contentLeft(draftRow) - contentLeft(folderRow) : NaN
     })
-    assert.ok(Math.abs(indent - 18) <= 1, `子级草稿缩进应为 18px（实际 ${indent}）`)
+    assert.ok(Math.abs(indent - 12) <= 1, `子级草稿缩进应为 12px（实际 ${indent}）`)
     const first = await rowBox('c2')
     assert.ok(Math.abs((draftBox.y + draftBox.height) - first.y) <= 1, '子级草稿应紧贴第一个连接上方')
     await page.getByLabel('文件夹名称').press('Escape')
@@ -226,7 +252,7 @@ try {
   // 3.6 文件夹「+」小菜单：新建子连接带上 folderId
   await wait('文件夹 + 菜单新建子连接', async () => {
     await reset()
-    await folderRow('生产库').hover()
+    await folderRow('生产库').locator(':scope > .db-tree-folder > .db-tree-row').hover()
     await page.getByLabel('在 生产库 中新建').click()
     assert.equal(await page.locator('[role="menuitem"]').count(), 2, '「+」菜单只提供新建子连接/新建子文件夹')
     await page.getByRole('menuitem', { name: '新建子连接' }).click()
@@ -262,6 +288,43 @@ try {
     await page.locator('[data-fixture-source="c0"]').waitFor()
     await rowOf('c0').dblclick()
     await page.locator('[data-fixture-source="c0"]').waitFor({ state: 'detached' })
+  })
+
+  // 3.9 连接预览卡片：无原生名称 tooltip，可移入，双击完整选中并复制完整值
+  await wait('连接预览卡片可移入并完整复制', async () => {
+    await reset()
+    const nameLabel = page.locator('[data-connection-id="c1"] .db-tree-label').first()
+    assert.equal(await nameLabel.getAttribute('data-title'), '订单查询', '连接名写入 data-title 供截断回退')
+    assert.equal(await nameLabel.getAttribute('title'), null, '连接名不再出现原生悬停名称 tooltip')
+    await rowOf('c1').hover()
+    const card = page.locator('.db-conn-preview')
+    await card.waitFor({ timeout: 3000 })
+    assert.equal(await card.locator('.db-conn-preview-name').textContent(), '订单查询', '卡片第一行显示完整连接名')
+    const box = await card.boundingBox()
+    assert.ok(box, '卡片应可定位')
+    await page.mouse.move(box.x + box.width / 2, box.y + 24)
+    await page.waitForTimeout(260)
+    assert.equal(await card.count(), 1, '指针移入卡片后保持打开')
+    const target = card.locator('dd', { hasText: 'analytics-db-primary.internal.example.com' })
+    await target.dblclick()
+    assert.equal(await page.evaluate(() => window.getSelection()?.toString() || ''), 'analytics-db-primary.internal.example.com', '双击完整选中字段值')
+    await page.evaluate(() => {
+      const node = [...document.querySelectorAll('.db-conn-preview dd')].find(item => item.textContent === 'analytics-db-primary.internal.example.com')
+      const range = document.createRange()
+      range.setStart(node.firstChild, 0)
+      range.setEnd(node.firstChild, 8)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+    const copied = await page.evaluate(() => {
+      const clipboardData = new DataTransfer()
+      const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData })
+      const dispatched = document.querySelector('.db-conn-preview').dispatchEvent(event)
+      return { text: clipboardData.getData('text/plain'), prevented: !dispatched }
+    })
+    assert.equal(copied.text, 'analytics-db-primary.internal.example.com', '复制写入完整字段值')
+    assert.equal(copied.prevented, true, '复制由卡片接管')
   })
 
   // 4. 4px 拿起、源行隐藏、扁插线、按拿起后布局命中、落位
@@ -362,7 +425,7 @@ try {
     })
     const line = await page.locator('[data-tree-drop-line]').boundingBox()
     const root = await page.locator('.db-conn-tree').boundingBox()
-    assert.ok(Math.abs((line.x - root.x) - 22) <= 1, `子级插线缩进应为 22px（实际 ${line.x - root.x}）`)
+    assert.ok(Math.abs((line.x - root.x) - 16) <= 1, `子级插线缩进应为 16px（实际 ${line.x - root.x}）`)
     await page.mouse.up()
     await page.waitForFunction(() => {
       const current = JSON.parse(document.getElementById('state').textContent)

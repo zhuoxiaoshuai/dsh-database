@@ -1,5 +1,6 @@
 import React from 'react'
 import { Filter, Plus, RefreshCw, X } from 'lucide-react'
+import { assistNativeInputKeyDown } from './workspace/parts/controls/native-input-assist.ts'
 import {
   OBJECT_FILTER_LIMIT,
   OBJECT_FILTER_OPERATOR_LABELS,
@@ -75,7 +76,8 @@ export function ObjectFilterBar({
     {sqlMode
       ? <div className="db-object-filter-sql">
           <input aria-label="筛选表达式" className="db-object-filter-sql-input" value={sql} spellCheck={false}
-            placeholder="status = 1 AND username LIKE '%test%'" onChange={event => onSqlChange(event.target.value)} />
+            placeholder="status = 1 AND username LIKE '%test%'" onChange={event => onSqlChange(event.target.value)}
+            onKeyDown={event => { assistNativeInputKeyDown(event, sql, onSqlChange) }} />
         </div>
       : <div className="db-object-filter-conds">
           {conditions.map((condition, index) => {
@@ -96,7 +98,10 @@ export function ObjectFilterBar({
                 ? <input aria-label={`第 ${index + 1} 个条件的值`} className="db-object-filter-value" value={condition.value} spellCheck={false}
                     placeholder={condition.operator === 'contains' ? '包含的文本' : '值'}
                     onChange={event => patch(condition.id, { value: event.target.value })}
-                    onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (!busy) onApply() } }} />
+                    onKeyDown={event => {
+                      if (assistNativeInputKeyDown(event, condition.value, value => patch(condition.id, { value }))) return
+                      if (event.key === 'Enter') { event.preventDefault(); if (!busy) onApply() }
+                    }} />
                 : <span className="db-object-filter-value is-blank" aria-hidden="true">—</span>}
               <button type="button" className="db-object-filter-kill" aria-label={`删除条件 ${index + 1}`}
                 title="删除条件" onClick={() => removeCondition(condition.id)}>
