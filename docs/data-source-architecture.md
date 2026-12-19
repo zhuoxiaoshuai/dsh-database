@@ -128,7 +128,7 @@ Redis 专属适配位于 `src/host/data-sources/redis/execution.ts`。公共外�
 
 ## 1. 系统定位
 
-DSH Database 是：
+DSH DB Suite（`dsh-db-suite`）是：
 
 “统一数据源工作平台 + 数据源差异化能力扩展体系”。
 

@@ -1,4 +1,4 @@
-# DSH Database
+# 数据库套件
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-0B7285?style=flat-square)](LICENSE)
 [![release](https://img.shields.io/github/v/release/zhuoxiaoshuai/dsh-database?style=flat-square&label=release)](https://github.com/zhuoxiaoshuai/dsh-database/releases)
@@ -53,7 +53,7 @@
 
 ## 本次更新
 
-`1.0.33`：当前版本。以下是相对 `0.1.0-alpha` 的近期变更。
+`1.0.33`：`package.json` 里的版本号，是源码版本，不是已发布版本。**1.0 线上没有任何可下载产物。** 本仓只发过一个 release，属于 `0.1.0-alpha` 系列的预发布，所以下面[安装](#安装)里的地址只能落到那个 alpha 包，`releases/latest/download/dsh-database.tgz` 实测 404（2026-12-20 复测）。想跑 1.0.33 只能本地 `npm pack`，前置 JDK 21 + Maven；写这份文档的机器上没有这两样，构建记为 `NOT_RUN`。以下是相对 `0.1.0-alpha` 的近期变更。
 
 - 表级维护补上新建、重命名、清空和删除入口；破坏性操作需要输入目标表名。
 - CSV 导入按表头映射可写字段，每批最多 100 行、单批单事务提交。
@@ -99,10 +99,12 @@ Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询
 ## 安装
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz  # NOT_RUN：本机无 dsh CLI（command -v dsh → exit 1）；URL 实测 200，安装未实测
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v<版本>/dsh-database.tgz  # NOT_RUN：本机无 dsh CLI（command -v dsh → exit 1）；<版本> 用 Releases 页面上的 tag 替换
 ```
 
 装完后重启 `dsh web`。需要 Node.js 24 或以上。git 仓库里没有 `lib/`，不要用 `github:` 安装。本机没有 `dsh`，重启这一步 NOT_RUN。
+
+上面这条装的是 alpha 包，也是目前唯一能装的东西。1.0.x 没有下载包，1.0.33 只能来自你自己的构建，见下一条。
 
 从源码打包另需 **JDK 21 与 Maven**：`npm pack` 会先构建 OceanBase JDBC 桥接，缺 `mvn` 时构建脚本 `scripts/build-ob-jdbc.mjs:28-29` 抛 `spawnSync mvn ENOENT`。直接安装上面的 tgz 不需要 JDK 与 Maven。
 
@@ -111,10 +113,16 @@ dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/relea
 ```sh
 npm ci  # 实测可跑：284 packages，exit 0
 npm pack  # NOT_RUN：缺 JDK 21 + Maven，实测 exit 1（spawnSync mvn ENOENT）
-dsh plugin --profile web add ./dsh-db-suite-<版本>.tgz  # NOT_RUN：本机无 dsh CLI，且上一条未产出 tgz
 ```
 
-`<版本>` 替换成 `npm pack` 输出的文件名，与 `package.json` 一致。
+`npm pack` 会把文件写到仓库根目录，名字是 `dsh-db-suite-<版本>.tgz`（`<版本>` 取 `package.json`）。按路径安装的完整可复制写法：
+
+```sh
+TGZ="$(ls -1t dsh-db-suite-*.tgz | head -1)"   # 仓库根目录里最新的一次构建
+dsh plugin --profile web add "./$TGZ"          # NOT_RUN：本机无 dsh CLI
+```
+
+1.0.33 没有可以下载的 tgz：Releases 页上只有 alpha 资产，这个本地文件就是全部。
 
 卸载：
 
@@ -127,29 +135,37 @@ dsh plugin --profile web remove dsh-db-suite  # NOT_RUN：本机无 dsh CLI
 桌面版的 PATH 里没有 `dsh`。从托盘打开 **DSH 终端**，然后执行：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz  # NOT_RUN：本机无 dsh CLI；URL 实测 200，安装未实测
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v<版本>/dsh-database.tgz  # NOT_RUN：本机无 dsh CLI；<版本> 用 Releases 页面上的 tag 替换
 ```
 
-插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
+插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。装自己打的包就沿用上面的 `$TGZ`，在同一个 shell 里执行 `dsh plugin --profile desktop add "$TGZ"`（`NOT_RUN`：本机无 dsh CLI）；在 Windows 上从资源管理器把文件路径拖进终端，比手打路径稳。
 
-上述下载链接指向 `v0.1.0-alpha.12.15` 这个 release，资产名以 `dsh-database` 开头（`dsh-database.tgz`，另有带版本号的 `dsh-database-0.1.0-alpha.12.15.tgz`）。版本号随 release 变化：改用 `latest` 路径时，认准资产名前缀 `dsh-database`；只有当仓库存在正式（非预发布）版本时 `latest/download/<资产名>` 才能解析，当前唯一 tag 是预发布，实测 `latest` 落到发布列表、下载 404。本地打包的文件名以 `npm pack` 输出为准（`dsh-db-suite-<版本>.tgz`），与 `package.json` 一致。发布包与本地源码的验收记录应分别核对。
+安装段这两条 `dsh plugin add` 链接都只写到 `releases/download/v<版本>/`：真实 tag 只出现在 [Releases 页面](https://github.com/zhuoxiaoshuai/dsh-database/releases)，而且它不等于 `package.json` 的版本。把页面上那个 tag 填进 `<版本>`，资产名认准 `dsh-database` 前缀（`dsh-database.tgz`，另有带版本号的 `dsh-database-<版本>.tgz`）。`latest/download/<资产名>` 只有在仓库存在非预发布版本时才能解析；本仓只有预发布，所以 `latest` 落到发布列表、下载 404（2026-12-20 复测）。本地打包的文件名以 `npm pack` 输出为准（`dsh-db-suite-<版本>.tgz`），与 `package.json` 一致。发布包与本地源码的验收记录应分别核对。
 
 ## 最快 3 步
 
 1. **打开页签。** 重启安装时选择的 profile，打开会话右侧的「数据库」页签。
+   **结果：** 右侧栏出现「数据库」页签；**＋** 在「我的连接」旁边，没加连接之前列表里没有行。
 2. **添加并测试连接。** 点击「我的连接」旁的 **＋**，填写连接信息，点「测试连接」，确认可用后点「连接」（编辑已有连接时为「保存并重连」）。
+   **结果：** 「测试连接」在弹窗结果行报成功或原始错误；点「连接」后弹窗关闭，连接行显示进度，连接留在列表里。
 3. **执行或交给 AI。** 选择目标后执行一条语句；也可以打开 **AI Query**，让模型处理当前文档。
+   **结果：** 页签里出现结果网格；失败会留在连接行上，页签不关。
 
 「测试连接」只校验表单，不会保存连接；保存后连接立即出现在列表。完整流程见[首次使用](#首次使用)。
+
+这几句「看到什么」是按界面代码写的，不是真机跑出来的：装完到页签出现这一步本机仍是 `NOT_RUN`（无 `dsh` CLI），屏幕上的原话可能有出入。
 
 ## 首次使用
 
 需要一个能登录的数据库账号。每一步做完都能看到结果。
 
 1. **打开页签。** 重启你安装时选择的 profile，然后打开会话右侧的「数据库」页签。
+   **结果：** 页签出现；**＋** 在「我的连接」旁边，此时列表里还没有连接。
 2. **添加连接。** 点击「我的连接」旁的 **＋**，选择数据源，填写地址、账号及目标库／Service Name／DB 或 Broker 列表，并选择 SIT、UAT 或 PVT。
    > 提示：「测试连接」只校验表单，不会保存连接。
-3. **建立连接。** 点击「连接」。窗口关闭后，连接行显示进度，可取消，失败后可直接改配置。
+   **结果：** 还没有写入任何东西——「测试连接」之后连接列表仍然没有变化。
+3. **建立连接。** 点击「连接」。
+   **结果：** 弹窗关闭，连接行显示进度，可取消；失败信息留在该行上，可以直接改。
 4. **跑一条语句。** SQL 先选目标库／Schema，再执行 MySQL 的 `SELECT 1;`、Oracle 的 `SELECT 1 FROM DUAL;`；Redis 执行 `PING`；Kafka 执行 `TOPICS`。
 
    **结果：** 出现结果网格；失败会留在连接行上，页签不关。
@@ -169,7 +185,7 @@ SQL 查询和 AI Query 的格式化：选中文本后，「格式化全文」变
 
 成功登录后的网络故障按 0.5、1、2、5、15、30、60 秒退避，随后每 60 秒恢复一次，加入 ±20% 抖动。认证、证书或配置错误停止自动恢复；首次登录失败保留离线条目，需修正配置后再连接。主动断开持久保存离线意图。停止自动恢复仅在当前 Host 运行期间暂停恢复，健康通道保持可用。AI 工具默认直接放行；需要重连主动离线或暂停恢复的连接时，会用已保存凭据自动连接并保持在线，没有可复用凭据则提示先在工作台登录。AI 状态查询只返回当前状态并触发符合该意图的后台恢复。Worker 丢失且无可复用凭据时需重新登录；密码和自定义 CA 仍只按既有加密保存选项保存。
 
-最多 20 个活动或待连接的逻辑连接；建连及测试总并发 6，后台恢复最多占 4 个。查询每连接最多 3 个、AI 最多 2 个，全局最多 16 个、AI 最多 14 个。按需目录读取每连接最多 1 个，总数受 20 个连接上限约束；后台目录并发另限总计 4 个。前台优先并按连接轮转。空闲时不运行周期探活，实际请求和驱动断线事件才触发后台恢复。取消或超时先结束或隔离对应资源，最多等待 10 秒清理；无法隔离时才回收对应 Worker。清理完成前保留配额，健康通道仍可使用；旧连接代次的目录任务与结果会失效。恢复只修复资源，不重放失败的查询或写入。导入或复制的配置默认离线；旧文件缺少离线意图时按原有可复用登录规则兼容。
+并发上限来自三个调度器。`MAX_LIVE = 20` 个活动或待连接的逻辑连接（`src/host/connection-service-support.ts:16`，建连时在 `src/host/connection-service.ts:737` 判定）；建连及测试总并发 6、后台恢复最多占 4 个，是 `new ConnectionScheduler(1, 6, 1, 4, …)` 的前四个参数（`src/host/connection-service.ts:93`），恢复走的是传 `'background'` 的通道（`:762`）。查询每连接最多 3 个、AI 最多 2 个，全局最多 16 个、AI 最多 14 个：`MAX_READONLY = 3`、`MAX_GLOBAL_READONLY = 16`、`MAX_AI_READONLY = MAX_READONLY - 1`、`MAX_GLOBAL_AI_READONLY = MAX_GLOBAL_READONLY - 2`（`src/host/connection-service-support.ts:19-22`，接入在 `src/host/connection-service.ts:94`）。按需目录读取每连接最多 1 个，总数受 `MAX_LIVE` 约束，后台目录并发另限总计 4 个（`new ConnectionScheduler(1, MAX_LIVE, 1, 4, …, 'catalog')`，`src/host/connection-service.ts:95`）。前台优先并按连接轮转。空闲时不运行周期探活，实际请求和驱动断线事件才触发后台恢复。取消或超时先结束或隔离对应资源，最多等待 10 秒清理（`RESOURCE_CLEANUP_GRACE_MS`，`src/host/source-runtime.mjs:7`）；无法隔离时才回收对应 Worker。清理完成前保留配额，健康通道仍可使用；旧连接代次的目录任务与结果会失效。恢复只修复资源，不重放失败的查询或写入。导入或复制的配置默认离线；旧文件缺少离线意图时按原有可复用登录规则兼容。
 
 不再扫描整个 Schema 预热字段。展开目录时读取表名，SQL 引用具体对象时合并读取字段；索引、约束、DDL、存储和类型上下文在对应界面按需加载。类型目录按会话/Schema 缓存。目录读取共享一个绝对期限：可选详情软预算 10 秒、Worker 硬期限 20 秒、Host 兜底 25 秒，分项不可用不会伪装为空数据。局部恢复保留连接代次、左侧目录和现有结果，页签、连接及对话切换不会重新执行已有 SQL。显示结果缓存上限 32 MiB，优先回收非当前完成结果；草稿和在途操作保留，回收的结果优先从执行记录读取，无法读取时需手动执行。旧代次结果只供历史查看。
 
@@ -271,6 +287,8 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 ## AI 工具
 
+模型实际能调到 **24 个工具**——SQL 第一代 6、Redis 3、Kafka 10、Nacos 5。代码里定义了 33 个名字，另外 9 个 `db_*` 有实现、有测试但从未注册，模型调不到。下面折叠块把 33 个都列出来，并标了各自属于哪一组。
+
 `database_status` 不传 topic 时返回已登录的 SQL 连接，以及带 `connectionId`、`generation` 的下一步参数。Redis、Kafka、Nacos 用各自的 `*_status`。传 topic 才加载某一节用法。缺连接或 generation 过期时，工具返回当前连接列表。该数据源只有一条已登录连接时，可以省略 `connectionId` 和 `generation`。`database_execute_sql` 传入 `sql` 就会执行，即使同时带了 `action=read`。`action=read` 且没有 `sql` 时读取最近活动的 SQL 连接的当前语句；工作台没有语句时返回 `empty`，不回空 `sql`。列表和结构用 `database_catalog`，不要 `SHOW TABLES`。
 
 `kafka_scan` 的 `offsets`/`timestamp`、`kafka_produce` 的 `headers` 是对象，`kafka_produce_batch` 的 `messages` 是数组；`kafka_produce` 的 `value`/`key` 可传文本或 `{base64}`。`kafka_peek` 的 `from` 取 `BEGINNING`、`LATEST` 或 `OFFSET`。
@@ -278,25 +296,69 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入当前会话工作区的 `.dsh/database-results/` 目录（CSV），回执只保留摘要、行数与相对路径，模型可继续用读取工具查看该文件；该目录最多保留最近 20 个结果文件，写入新文件时清理最旧。未达阈值时仍内联返回。写入失败（如宿主未提供文件系统或写入被沙箱拒绝）时查询照常成功，退回内联截断结果并附警告。可用插件配置 `resultFileMaxRows` 调整行数阈值，`resultFilesEnabled=false` 关闭文件交付。
 
 <details>
-<summary>展开工具参考</summary>
+<summary>工具名单：代码里 33 个，运行时注册 24 个</summary>
 
-| 工具 | 说明 |
+SQL 这套能力在源码里有两份：`database_*`（第一代，真正在跑的那份）与 `db_*`（把同一批操作重排成「目标 + `kind`」）。**运行时注册 24 个**——SQL 第一代 6、Redis 3、Kafka 10、Nacos 5——模型能调的就是这 24 个。9 个 `db_*` 有实现、有测试，但它们的注册入口 `registerV2CandidateTools`（`src/host/ai-tools-v2.ts:448`）在 `src/` 里没有调用点，只有 `test/ai-v2-*.test.mjs` 调它；`db_status` 的 `capabilities.pending` 自述同一件事（工作集接入与正式切换尚未接通）。把它们列出来是因为代码不能删（删了会带走那批测试与工作集能力声明），不是因为它们现在可用。逐工具参数见 [AI 工具清单](docs/AI工具清单.md)。
+
+SQL 第一代（6）：
+
+| 工具 | 用途 |
 | --- | --- |
-| `database_status` | 已登录 SQL 连接，以及可直接套用的下一步参数。传 topic 只返回那一节用法 |
-| `database_catalog` | `schemas` / `tables` / `table`。不要用 SQL 去查 `information_schema` |
-| `database_execute_sql` | `action=read` 读取当前 AI Query 文本；加 `scope=tabs` 读查询页页签；带上 `sql` 则执行；UAT／PVT 只读，SIT 可写 |
-| `database_templates` | 经验库只读：列出、检索、读取、分组。不执行，也不保存 |
-| `database_import_connections` | 登记主机，不接收密码 |
-| `redis_status` `redis_key` | 已登录 Redis 连接；`redis_key action=scan` 游标列 Key，`action=read` 读类型、TTL、值 |
-| `redis_execute` | 仅 SIT，一次一条命令 |
-| `kafka_status` `kafka_topics` | 连接；Topic 操作：`action=list` 搜索分页、`describe` 分区水位、`config` 配置、`time_offsets` 时间定位、`groups` 反查消费组 |
-| `kafka_groups` | 消费组操作：`action=list` 搜索分页、`status` 单组详情、`topics` 关联 Topic、`lag` 分区积压 |
-| `kafka_peek` | peek 一个分区。`from` 为 `BEGINNING`、`LATEST` 或 `OFFSET`。接管编辑器后会拒绝 |
-| `kafka_scan` | 有界跨分区扫描，按 `key`/`header` 精确匹配；`offsets` 与 `timestamp` 二选一 |
-| `kafka_produce` `kafka_produce_batch` `kafka_tombstone` | SIT 单条／批量发布及 compact 墓碑。`value`/`key` 传文本或 `{base64}`；`messages` 是数组 |
-| `kafka_create_topic` `kafka_set_group_offsets` | SIT 创建测试 Topic、调整无运行成员消费组位点 |
-| `nacos_status` `nacos_namespaces` | 已登录 Nacos 连接；Namespace 列表 |
-| `nacos_config` `nacos_config_write` `nacos_services` | 配置读（search/get/history/listeners）、配置写（仅 SIT 的 preview/publish/delete）、服务读（search/detail） |
+| `database_status` | 已登录 SQL 连接，以及下一步可直接复用的 `connectionId` / `generation`。传 `topic` 只返回那一节用法 |
+| `database_import_connections` | 按 `dialect` 登记主机；不收密码、不登录、不校验连通性，单次最多 50 条，Nacos 不在范围 |
+| `database_catalog` | `kind=schemas` / `tables` / `table`，配 `search`、`offset`、`detailScope`、`brief`。不要用它查 `information_schema` |
+| `database_execute_sql` | 传 `sql` 就执行（最多 8 条语句、每条 500 行、首错停止）；`action=read` 读当前 AI 查询文本，加 `scope=tabs` 读查询页页签。UAT／PVT 只读 |
+| `database_history` | 按 `taskId` 或 `executionId` 回看执行记录与 `verdict`，不重跑 SQL |
+| `database_templates` | 经验库只读：`libraries` / `search` / `get` / `cluster`。不执行、不保存 |
+
+SQL 第二代（9，未装配）：
+
+| 工具 | 用途 |
+| --- | --- |
+| `db_status` | 可选目标与支持的 `kind`，可按 `target` / `environment` / `family` 过滤；`topic` 取某一节用法 |
+| `db_list` | 按 `kind` 列对象：SQL 用 `schema` / `table`，Redis 用 `key`，Kafka 用 `topic` / `group`，Nacos 用 `namespace` / `config` / `config_version` / `service` |
+| `db_describe` | 看对象属性：`kind=table` 看结构（`detail` 取 `full` / `keys` / `indexes` / `definition` / `storage` / `types`），Kafka 用 `topic` / `group`，Nacos 用 `config` / `service` |
+| `db_read` | 读内容：表前 N 行、单个 Redis Key、Kafka 单分区、Nacos 配置或历史版本 |
+| `db_execute` | 执行 `command`：默认 SQL（`kind=command`，限额同 `database_execute_sql`），`kind=redis` 执行明确 Redis 命令（仅 SIT）。写操作必须有明确目标 |
+| `db_editor` | 读当前 SQL 或查询页页签。只读本地文本：不执行、不登录、不覆盖 |
+| `db_history` | 与 `database_history` 同一份执行记录 |
+| `db_templates` | 与 `database_templates` 同一个只读经验库 |
+| `db_import` | 与 `database_import_connections` 同一条登记链路 |
+
+Redis（3）：
+
+| 工具 | 用途 |
+| --- | --- |
+| `redis_status` | 已登录 Redis 连接，带 `connectionId` / `generation` |
+| `redis_key` | `action=scan` 用 SCAN 游标列 Key（可能出现空页与重复）；`action=read` 读类型、TTL 和分页值 |
+| `redis_execute` | 任意单条命令，仅 SIT。`DSH_REDIS_COMMAND_BLACKLIST` 默认是空的，只有管理员配置才拦；实际限制仍看 Redis ACL |
+
+Kafka（10）：
+
+| 工具 | 用途 |
+| --- | --- |
+| `kafka_status` | 已登录 Kafka 连接 |
+| `kafka_topics` | `list` / `describe` / `config` / `time_offsets` / `groups` |
+| `kafka_peek` | 限量读单分区；用临时消费组，不提交业务位点 |
+| `kafka_groups` | `list` / `status` / `topics` / `lag` |
+| `kafka_scan` | 跨最多 8 个分区的有界扫描，按 `key` / `header` 匹配；回续读位置与是否扫完 |
+| `kafka_produce` | 发单条消息，仅 SIT。结果未知时先读 Topic 核对，不要直接重试 |
+| `kafka_produce_batch` | 顺序发最多 10 条，仅 SIT，部分成功逐条回执 |
+| `kafka_tombstone` | 向 compact Topic 发非空 Key 的 null Value 墓碑，仅 SIT |
+| `kafka_create_topic` | 建 `dsh-test-` 前缀测试 Topic，仅 SIT |
+| `kafka_set_group_offsets` | 调整无运行成员消费组的位点，仅 SIT；校验旧值并回读 |
+
+Nacos（5）：
+
+| 工具 | 用途 |
+| --- | --- |
+| `nacos_status` | 已登录 Nacos 连接 |
+| `nacos_namespaces` | Namespace 列表 |
+| `nacos_config` | `search` / `get` / `history` / `listeners`；`get` 返回配置与 MD5，正文脱敏 |
+| `nacos_config_write` | `preview` / `publish` / `delete`，仅 SIT；发布要预览令牌与期望 MD5 |
+| `nacos_services` | `search` / `detail`，服务与实例 |
+
+另外 9 个看起来像工具的名字不是工具：`database_list_connections`、`database_list_schemas`、`database_search_tables`、`database_describe_table`、`database_query_readonly`、`database_explain_plan`、`database_search_templates`、`database_get_template`、`database_read_collab` 都是 `database_status` 的 `topic` 取值，各自映射到某个已有工具的一节用法，不会出现在模型的工具列表里。
 
 </details>
 
@@ -325,9 +387,49 @@ AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入�
 
 **页签空白。** 第一步确认插件是否被这个 profile 加载：页签在插件启动时注册（id 为 `database`，正文挂在会话右侧页签槽位），没加载就不会出现；宿主重载或从浏览器入口进来时页签 id 会对不上，此时按 `local-` 前缀兜底，不报错。**当前没有「页签不出现」的提示文案，这是缺口**，界面上不会告诉你是哪一步失败，只能去宿主终端看插件加载输出。退回：重启该 profile 并刷新页面；仍然空白按「装不上」查。
 
-**权限改不了数。** 第一步看被拦时的提示：未设置环境时写「该连接未设置环境……请先在连接设置中显式选择 SIT 或 UAT」；已经选了档位时写「当前连接权限为 …，网格维护已禁用」，对象页写「对象页数据只读……改用 SIT 或 UAT 连接」。改的地方在连接表单的「权限」下拉，这个字段就是环境，四个值：未设置、SIT、UAT、PVT。**两件事要一起看**：连接级只读锁优先于环境分级，开着就一律拒绝写入，得先关掉；把环境改到 SIT 会同时放开 AI 写入（AI 只在 SIT 放行），不只放开人工。退回：把环境改回 PVT 或未设置，即恢复「人工网格与结构维护只读」。
+**权限改不了数。** 先看被拦时的提示，下面这些是界面原文（出处 `src/client/sql-workspace-tab.tsx:279-280`、`src/client/object-workspace.tsx:313,454,521-522`）：未设置环境时网格提示 `该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT 或 UAT。`，对象页横幅写 `该连接未设置环境，当前只读；请在连接设置中显式选择 SIT 或 UAT 后再编辑。`；已经选了档位时网格提示 `当前连接权限为 PVT，网格维护已禁用。`（PVT 换成你实际选的档位），对象页写 `当前连接权限为 PVT，对象页数据只读；如需编辑请在连接设置中改用 SIT 或 UAT 连接。` AI 侧同样会被拦：v1 的失败回执在 `next` 里写 `该环境只读：UAT/PVT 不允许写入，改用 SIT 连接`，v2 的 `db_execute` 直接给 `ENVIRONMENT_READ_ONLY`（环境不对）或 `TARGET_READONLY`（连接级只读锁）。
 
-**回退到上一版。** 命令是 `dsh plugin --profile <profile> remove dsh-db-suite`，再 `dsh plugin --profile <profile> add <旧 tgz 路径>`。但 releases 只有一个 tag `v0.1.0-alpha.12.15`，资产只有 `dsh-database.tgz` 与 `dsh-database-0.1.0-alpha.12.15.tgz`，**没有任何 1.0.x 的包**；所以「退回上一版」目前没有官方包可下，需要自备 tgz，仓内没有旧版本资产。
+| 看到的提示 | 原因 | 改哪里 |
+| --- | --- | --- |
+| `该连接未设置环境（当前只读），请先在连接设置中显式选择 SIT 或 UAT。` | 环境未设置（`prod` 和未知写法也归到这里） | 打开连接表单，显式选 SIT 或 UAT |
+| `当前连接权限为 PVT，网格维护已禁用。` / `当前连接权限为 PVT，对象页数据只读；如需编辑请在连接设置中改用 SIT 或 UAT 连接。` | 档位是 PVT 或未设置 | 环境改成 SIT 或 UAT |
+| 环境已经是 SIT 仍然一律拒绝写入（v2 `db_execute` 回 `TARGET_READONLY`） | 连接级只读锁优先于环境分级 | 先关掉只读锁 |
+| `db_execute` 返回 `ENVIRONMENT_READ_ONLY`；v1 的写类工具在 UAT／PVT 直接报错（Kafka 写 `Kafka 写操作仅在 SIT 开放。`） | AI 写入只在 SIT 放行 | 换 SIT 连接，或改由人工执行 |
+
+**两件事要一起看**：连接级只读锁优先于环境分级，开着就一律拒绝写入，得先关掉；把环境改到 SIT 会同时放开 AI 写入（AI 只在 SIT 放行），不只放开人工。退回：把环境改回 PVT 或未设置，即恢复「人工网格与结构维护只读」。
+
+这一段没有可执行命令：档位和只读锁都在连接记录里，整个文件是原子写入。要改就改在表单上；手改会被下一次写盘覆盖（见下一段）。
+
+**连接配置只有一个文件，坏了就什么都读不出来。** 保存的连接、文件夹和最近目标在 `<DSH home>/database/database-workspace.json`，同一系统用户下的所有 profile 共用一份（共享根：设了 `DSH_HOME` 就用它，否则 `~/.dsh`；`APPDATA\dsh-desktop\harness\database` 与 `~/.dsh/database` 这些旧目录会一次性并入，标记文件 `.connections-merged-v1`）。同目录还有 `ai-executions.json`（AI 执行记录）、`pane-closed.json`（关闭的页签）和 `audit/audit.jsonl`（AI 写审计）。密码不在这个文件里明文出现：默认只在 Host 内存，勾了「记住密码」才是 Windows DPAPI 密文。
+
+恢复先靠自动：主文件解析失败时，插件挑同目录里最新一份还能通过校验的 `database-workspace.json.*.bak`，把坏文件改名成 `database-workspace.json.corrupt-<时间戳>`，再把备份原子写回主路径；`console.warn` 会写明用了哪份备份、坏文件去了哪。超过 16 MiB 的文件按损坏跳过。一份 `.bak` 都校验不过时，面板数据一直是空的——原文件保留，插件拒绝覆盖它。
+
+备份的来路要说清：`.bak` 只在一次性合并旧数据根之前写一次（`src/host/saved-connections.ts:156-158`），不是每次保存都写。从没合并过数据根的机器一份都没有，用之前先列目录。
+
+手工路径——先停宿主，然后：
+
+```sh
+cd "${DSH_HOME:-$HOME/.dsh}/database"
+ls -1 database-workspace.json.*.bak                     # 文件名带毫秒时间戳，最后一个最新
+cp "$(ls -1 database-workspace.json.*.bak | sort | tail -1)" database-workspace.json
+```
+
+```powershell
+cd "$env:USERPROFILE\.dsh\database"                      # 设了 DSH_HOME 就换成 "$env:DSH_HOME\database"
+$bak = Get-ChildItem database-workspace.json.*.bak | Sort-Object Name | Select-Object -Last 1
+Copy-Item $bak.FullName database-workspace.json
+```
+
+怎么判断是中招了：看目录。自愈成功会留下 `database-workspace.json.corrupt-<毫秒时间戳>`，并打一条 `console.warn` 写明用了哪份备份、坏文件叫什么；自愈失败则什么也不改名，连接列表一直是空的（`src/host/saved-connections.ts:116-124`）。拿回来的是备份那一刻的状态，之后保存的改动就没了——先核对连接列表再连。自愈不会改 `.bak`，坏文件留在旁边。不要在宿主运行时手改这个 JSON：写盘是原子操作（临时文件 + rename），手改会被覆盖。上面这些命令只在替身文件上跑过，没有在真实宿主上跑（`NOT_RUN`），PowerShell 那一组一次都没执行。
+
+**回退到上一版。** 没有任何已发布的 1.0.x 包：唯一的 release 在 `0.1.0-alpha` 系列，资产是 `dsh-database.tgz` 与 `dsh-database-<版本>.tgz`，没有 `dsh-db-suite` 资产，仓内也不带旧版本资产。把 alpha 资产另存为当前目录下的 `dsh-database.tgz`，回退就是：
+
+```sh
+dsh plugin --profile desktop remove dsh-db-suite
+dsh plugin --profile desktop add ./dsh-database.tgz   # NOT_RUN：本机无 dsh CLI
+```
+
+网页版安装把 `--profile desktop` 换成 `web`，文件名换成你实际保存的名字。旧包从哪来：从 Releases 页面重新下 alpha 资产、留着你自己 `npm pack` 的产物，或者检出旧 tag 从源码打包（需要 JDK 21 + Maven，因为 `npm pack` 会先构建 OceanBase 桥接）。降级前先复制一份 `database-workspace.json`：这个文件带 `version` 字段，旧代码只接受 1–4。
 
 ## 开发
 
