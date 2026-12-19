@@ -23,6 +23,8 @@ The repository is written entirely with AI.
 
 Names in the screenshots are test data.
 
+*Screenshot note: all five screenshots in this README are as of 2026-09-30 (`docs/screenshots/`); the current UI still needs a real-host capture.*
+
 ## Contents
 
 - [Why DSH Database](#why-dsh-database)
@@ -65,15 +67,22 @@ Names in the screenshots are test data.
 
 ## Features
 
-| Source | Common tasks |
+| Name in the picker | Common tasks |
 | --- | --- |
-| MySQL / Oracle | Database/schema, table, column and structure browsing; query/object tabs, SQL batches, execution plans, grid maintenance and SQL knowledge analysis |
-| OceanBase MySQL | MySQL-mode direct connection: catalog, query, paging, read-only EXPLAIN, plain DML and controlled grid edits. Structure maintenance is closed and live acceptance is `NOT_RUN`; see the [guide](docs/datasource/oceanbase-mysql.md) |
-| SQL Server | Database/schema, table, column and structure browsing; SQL batches, execution plans, grid and structure maintenance; SQL authentication and NTLM. Live acceptance is `NOT_RUN`, see the [guide](docs/datasource/sqlserver.md) |
-| Redis | DB/key browsing, types, TTL, values and a single-command console |
-| Kafka | Topics/groups, partitions, watermarks, lag, message previews, bounded search and SIT publish/repair actions |
-| Nacos 2.4.3 | Namespace, Group/Data ID search, configuration publishing/deletion, history/Diff, listeners, service/instance reads and instance enable/disable |
-| OceanBase Oracle (candidate) | OB 3.2.3-series Oracle mode over a bundled JDBC bridge: catalog, query, EXPLAIN, plain DML and controlled grid edits. Requires an existing Java runtime; live acceptance is `NOT_RUN`, see the [guide](docs/datasource/oceanbase-oracle.md) |
+| MySQL | Database/schema, table, column and structure browsing; query/object tabs, SQL batches, execution plans, grid maintenance and structure maintenance; batch import, ER diagram, indexes; column comments inline only |
+| OceanBase MySQL | MySQL-mode direct connection: catalog, query, paging, read-only EXPLAIN, plain DML, controlled grid edits and batch import. **Structure maintenance is closed and there is no ER diagram.** Live acceptance is `NOT_RUN`; see the [guide](docs/datasource/oceanbase-mysql.md) |
+| Oracle | Database/schema, table, column and structure browsing; SQL batches, execution plans, grid and structure maintenance, ER diagram. **No batch import** (Oracle 19c rejects multi-row `VALUES`, so the import entry is hidden) and **no index page**; column comments are supported |
+| OceanBase Oracle (candidate) | OB 3.2.3-series Oracle mode over a bundled JDBC bridge: catalog, query, EXPLAIN, plain DML and controlled grid edits. **No structure maintenance, no batch import, no ER diagram, no index page.** Requires an existing Java runtime; column-comment support is cut in the driver layer and stays `NOT_RUN`. Live acceptance is `NOT_RUN`; see the [guide](docs/datasource/oceanbase-oracle.md) |
+| SQLite | One database file under `main`: catalog, query, grid maintenance, structure maintenance, batch import, indexes. **No column comments, no ER diagram**; no username or password |
+| SQL Server | Database/schema, table, column and structure browsing; SQL batches, execution plans, grid and structure maintenance, batch import, indexes; SQL authentication and NTLM (NTLM needs a domain). **No ER diagram.** Live acceptance is `NOT_RUN`; see the [guide](docs/datasource/sqlserver.md) |
+| PostgreSQL | Database/schema, table, column and structure browsing; SQL batches, execution plans, grid and structure maintenance, batch import. **No index page and no ER diagram**; column comments are supported |
+| Redis | DB/key browsing, types, TTL, values and a single-command console; no SQL page and no structure maintenance |
+| Kafka | Topics/groups, partitions, watermarks, lag, message previews, bounded search and SIT publish/repair actions; no SQL page |
+| Nacos 2.4.3 | Namespace, Group/Data ID search, configuration publishing/deletion, history/Diff, listeners, service/instance reads and instance enable/disable; no SQL/command document or knowledge library |
+
+The first column is the name shown when you pick a data source while creating a connection. The picker groups them as structured (first seven), unstructured (Redis) and middleware (Kafka, Nacos).
+
+CSV import inserts at most 100 rows per batch, one transaction per batch; the parameter cap per statement differs by source: 65535 for MySQL, OceanBase MySQL and PostgreSQL, 2000 for SQL Server, 32766 for SQLite.
 
 SQL, Redis and Kafka share query, AI Query, history and knowledge entry points. Nacos reuses the connection shell, tabs, editors, lists and operation records through resource pages. It has no SQL/command document or knowledge library.
 
@@ -90,17 +99,19 @@ Nacos 2.4.3 supports configuration editing, history/diff, listeners and service 
 ## Install
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz  # NOT_RUN: no dsh CLI here (command -v dsh → exit 1); URL returns 200, install not exercised
 ```
 
-Restart `dsh web` afterwards. Node.js 24 or newer is required. The git repository does not ship `lib/`, so do not install from `github:`.
+Restart `dsh web` afterwards. Node.js 24 or newer is required. The git repository does not ship `lib/`, so do not install from `github:`. There is no `dsh` here, so the restart step is NOT_RUN.
+
+Packing from source additionally needs **JDK 21 and Maven**: `npm pack` builds the OceanBase JDBC bridge first, and without `mvn` the build script `scripts/build-ob-jdbc.mjs:28-29` throws `spawnSync mvn ENOENT`. Installing the tgz above does not need JDK or Maven.
 
 From a clone you can also pack it locally:
 
 ```sh
-npm ci
-npm pack
-dsh plugin --profile web add ./dsh-db-suite-<version>.tgz
+npm ci  # ran here: 284 packages, exit 0
+npm pack  # NOT_RUN: needs JDK 21 + Maven; ran here, exit 1 (spawnSync mvn ENOENT)
+dsh plugin --profile web add ./dsh-db-suite-<version>.tgz  # NOT_RUN: no dsh CLI here, and the previous step produced no tgz
 ```
 
 Replace `<version>` with the filename `npm pack` prints; it matches `package.json`.
@@ -108,7 +119,7 @@ Replace `<version>` with the filename `npm pack` prints; it matches `package.jso
 To uninstall:
 
 ```sh
-dsh plugin --profile web remove dsh-db-suite
+dsh plugin --profile web remove dsh-db-suite  # NOT_RUN: no dsh CLI here
 ```
 
 Do not copy `cordis.patch.yml` into the profile by hand.
@@ -116,12 +127,12 @@ Do not copy `cordis.patch.yml` into the profile by hand.
 On Desktop, `dsh` is not on PATH. Open **DSH Terminal** from the tray and run:
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz  # NOT_RUN: no dsh CLI here; URL returns 200, install not exercised
 ```
 
 It is the same plugin on a different profile. `--profile web` does not install into the desktop app.
 
-The download URL above always resolves to the latest published release. The local pack filename is whatever `npm pack` prints and matches `package.json`. Verify the release package and the local source separately.
+The download URL above points at the `v0.1.0-alpha.12.15` release, and the asset name starts with `dsh-database` (`dsh-database.tgz`, plus a versioned `dsh-database-0.1.0-alpha.12.15.tgz`). Version numbers change per release: on the `latest` path, match the `dsh-database` asset prefix. `latest/download/<asset>` only resolves while the repository has a non-prerelease release; the only tag here is a prerelease, so `latest` lands on the releases list and the download returns 404 (measured). The local pack filename is whatever `npm pack` prints (`dsh-db-suite-<version>.tgz`) and matches `package.json`. Verify the release package and the local source separately.
 
 ## Fastest 3 steps
 
@@ -158,7 +169,7 @@ Connection setup, catalog loading, failures and recovery are managed independent
 
 After a successful login, network recovery backs off at 0.5, 1, 2, 5, 15, 30 and 60 seconds, then continues every 60 seconds with ±20% jitter. Authentication, certificate and configuration errors stop recovery. A failed first login retains an offline profile for correction. Explicit disconnect persists offline intent. Pausing automatic recovery lasts for the current Host run and preserves healthy resources. An AI tool reconnects an explicitly offline or paused connection with saved credentials, without separate approval, and keeps it online; without reusable credentials it asks you to log in from the workbench first. AI status tools return immediately and only schedule recovery consistent with that intent. A lost Worker requires another login unless reusable credentials already exist. Passwords and custom CAs retain the existing encrypted saving options.
 
-Limits are 20 active or pending logical connections, six simultaneous setup/test tasks, and at most four background recovery tasks. Queries allow three per connection (two AI), and 16 globally (14 AI). On-demand catalog work allows one task per connection, up to the 20-connection ceiling; background catalog work is additionally capped at four tasks globally. Foreground demand is prioritized and connections rotate. Cancelled or timed-out native requests must finish or their Worker is recycled. Old generations invalidate queued catalog work and leave completed results as historical snapshots. Recovery never replays unknown writes. Imported/copied profiles default to offline; older files without desired state retain the existing reusable-login compatibility rules.
+Limits are 20 active or pending logical connections, six simultaneous setup/test tasks, and at most four background recovery tasks. Queries allow three per connection (two AI), and 16 globally (14 AI). On-demand catalog work allows one task per connection, up to the 20-connection ceiling; background catalog work is additionally capped at four tasks globally. Foreground demand is prioritized and connections rotate. No periodic keepalive runs while idle: only actual requests and driver disconnect events trigger background recovery. Cancellation or timeout first finishes or isolates the affected resources, waiting at most 10 seconds for cleanup, and only recycles the Worker when isolation fails. Old generations invalidate queued catalog work and leave completed results as historical snapshots. Recovery never replays unknown writes. Imported/copied profiles default to offline; older files without desired state retain the existing reusable-login compatibility rules.
 
 Schema-wide field prewarming is disabled. Navigation loads names; completion coalesces field requests for referenced objects. Indexes, constraints, DDL, storage and type context load on demand. Catalog subcalls share one absolute deadline: a 10-second optional-detail budget, a 20-second Worker deadline and a 25-second Host fallback. Partial unavailable details are reported explicitly. Tab, connection and conversation switches retain editors and completed results without rerunning SQL. Completed display payloads use a 32 MiB LRU budget; drafts and in-flight work remain owned by their workspaces. Evicted results are restored through execution records where available; missing records require manual execution. Historical generations cannot authorize writes.
 
@@ -170,15 +181,17 @@ Controlled lifecycle regressions and real workbench component acceptance use sim
 
 Typing in AI Query or clicking **接管** takes control of the document. AI cannot overwrite the text while you control it. Finish editing and click **归还 AI** to let the model continue. The ordinary query page and AI Query are separate entry points.
 
-| Operation | SIT | UAT / PVT |
-| --- | --- | --- |
-| Human SQL, ordinary or taken-over coedit | Native SQL under database account privileges | Native SQL under database account privileges |
-| AI SQL | Reads and DML | Read-only |
-| Grid edits / structured DDL | Human preview and confirmation | Disabled |
-| Human Redis console | Subject to ACL and command validation | Subject to ACL and command validation |
-| AI Redis | Structured reads and `redis_execute` | Structured reads; `redis_execute` disabled |
-| Kafka reads | Allowed | Allowed |
-| Kafka writes | Human confirmation or AI tools; broker permissions still apply | Disabled |
+| Operation | SIT | UAT | PVT / unset |
+| --- | --- | --- | --- |
+| Human SQL, ordinary or taken-over coedit | Native SQL under database account privileges | Native SQL under database account privileges | Native SQL under database account privileges |
+| AI SQL | Reads and DML | Read-only | Read-only |
+| Grid edits / structured DDL | Human preview and confirmation | Human preview and confirmation | Disabled |
+| Human Redis console | Subject to ACL and command validation | Subject to ACL and command validation | Subject to ACL and command validation |
+| AI Redis | Structured reads and `redis_execute` | Structured reads; `redis_execute` disabled | Structured reads; `redis_execute` disabled |
+| Kafka reads | Allowed | Allowed | Allowed |
+| Kafka writes | Human confirmation or AI tools; broker permissions still apply | Disabled | Disabled |
+
+**The environment label decides whether human edits run: on UAT, grid edits and structure maintenance execute for real, so a wrong label means writes are open.** AI writes run on SIT only; human SQL has no environment gate and still runs under the database account.
 
 **UAT/PVT do not prevent human SQL or human Redis writes.** Use a read-only database account or Redis ACL to prohibit writes. AI SQL results on SIT return unredacted cells to the model; ordinary human queries do not automatically send their results to it.
 
@@ -188,7 +201,7 @@ Each connection can also define table-level **data locks**: `readonly` lets AI r
 
 **Table notes** add one line of business meaning per table (optionally scoped by schema). When AI calls `database_catalog`, a table detail receipt carries `note`, and a table list receipt carries `notes` for matched tables only. Notes are context only and never affect permissions, locks or redaction.
 
-Imported `dev`/`test` labels map to SIT, `staging` to UAT, `prod` to PVT, and unknown labels to UAT. Passwords remain in memory during the current login by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. Passwords live only in Host memory or Windows DPAPI ciphertext and are never AI tool arguments; the same applies to CA private-key material. See [SECURITY.md](SECURITY.md).
+Imported `dev`/`test` labels map to SIT and `staging` to UAT; `prod`, any unknown label and an empty value all map to **unset** (not PVT, not UAT). On unset, neither human edits nor AI writes run, while human SQL still runs under the database account privileges. Passwords remain in memory during the current login by default. On Windows, optional **记住密码** encrypts them using current-user DPAPI. Passwords live only in Host memory or Windows DPAPI ciphertext and are never AI tool arguments; the same applies to CA private-key material. See [SECURITY.md](SECURITY.md).
 
 AI write approvals and outcomes (pending, approved, denied, unknown, failed) are appended to `<DSH home>/database/audit/audit.jsonl`, a directory shared across profiles. Each line contains only structured summary fields: action, connection, environment, target, statement kind, affected tables, statement SHA-256 and execution ID; raw SQL text, bound parameters, passwords, CA material and connection strings are never written. The file rotates at 5 MB and keeps three historical files. This audit covers the AI channel only; human-initiated writes are out of scope for this release, and audit failures never change approval or execution results. AI-delivered CSV result files now include a UTF-8 BOM, so Chinese text opens correctly in Excel.
 
@@ -302,6 +315,20 @@ AI single-statement SQL results that reach 500 rows or exceed 64 KiB are written
 | Write result is unknown | Read the target to verify the change before resubmitting |
 | Query times out | SQL driver query timeout is 25 seconds; Host query deadline is 32 seconds. Maintenance and source operations have separate limits; see [timeout configuration](src/host/request-timeouts.mjs) |
 
+### Emergency paths
+
+The install-to-tab step below was **not executed in a real host** (NOT_RUN: this machine has no `dsh` CLI and no host). What follows are paths that exist in code and docs, not run results.
+
+**Cannot install.** Start by locating the profile: the host home contains `profiles/<name>/`, and the plugin lives under that profile. Home resolution order is `DSH_HOME` → infer from the plugin's profile path → the Desktop legacy `APPDATA` → `~/.dsh`. The UI side shows nothing: the repo has no install log, `dsh plugin` appears only as `add` and `remove`, and whether an install took effect is visible only in the host terminal output. To back out, `remove` and reinstall; see "Back to the previous version" below.
+
+**Cannot connect.** Start with the red text in the test/connect result row of the connection window (`role="alert"`); the raw error sits there. Logs: `<DSH home>/database/audit/audit.jsonl` records AI write approvals and outcomes only (rotates at 5 MB, keeps 3 files) and **does not record connection failures**. The host has no general log file; only the Oracle subprocess writes `oracle-runtime.log`. Back out: correct the address or account in the form and retry; if it still fails, check the profile as in "Cannot install".
+
+**Blank tab.** Start by confirming the profile loaded the plugin: the tab is registered when the plugin starts (id `database`, content injected into the conversation right-sidebar tab slot); without the plugin it never appears. After a host reload or when entering from a browser entry, the tab id may not match and the pane falls back to a `local-` id without throwing. **There is no message for a missing tab today; that is a gap**, so the UI cannot tell you which step failed — read the plugin loading output in the host terminal. Back out: restart that profile and refresh; if it stays blank, follow "Cannot install".
+
+**Writes are blocked by permissions.** Start with the blocking message: with no environment set it says the connection has no environment and asks you to choose SIT or UAT in connection settings; with a level chosen it says the current permission is … and grid maintenance is disabled (the object page says object data is read-only and to switch to a SIT or UAT connection). The switch is the permission dropdown in the connection form; the field is the environment and has four values: unset, SIT, UAT, PVT. **Two things go together**: the connection-level read-only lock takes precedence over environment grading and rejects every write until it is cleared; and moving the environment to SIT also opens AI writes (AI is allowed on SIT only), not human writes alone. Back out: set the environment back to PVT or unset to restore read-only human grid and structure maintenance.
+
+**Back to the previous version.** Run `dsh plugin --profile <profile> remove dsh-db-suite`, then `dsh plugin --profile <profile> add <path to the old tgz>`. The releases page has one tag, `v0.1.0-alpha.12.15`, with two assets, `dsh-database.tgz` and `dsh-database-0.1.0-alpha.12.15.tgz`; there is **no 1.0.x package**, so there is no official download for "the previous version" — supply the tgz yourself. The repo ships no older asset.
+
 ## Development
 
 Use Node.js 24 or newer. Install dependencies, then run the checks from the repository directory:
@@ -312,9 +339,11 @@ npm run check
 npm run test:package-closure
 ```
 
+`check` runs Host/client type checking, unit tests and builds. Package closure separately checks shipped runtime files.
+
 Building the OceanBase bridge additionally requires a JDK (21 in CI) and Maven. `npm run build` reuses `jdbc/target/` when it is newer than `jdbc/pom.xml` and `jdbc/src`, and resolves Maven artifacts from `artifacts/maven/`. A clean clone has no `jdbc/target/`, so the first build runs Maven.
 
-`check` runs Host/client type checking, unit tests and builds. Package closure separately checks shipped runtime files. Run browser and live-source acceptance separately:
+Run browser and live-source acceptance separately:
 
 | Command | Requirements and scope |
 | --- | --- |

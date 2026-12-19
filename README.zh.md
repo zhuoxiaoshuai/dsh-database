@@ -23,6 +23,8 @@
 
 截图里的库名、表名是测试数据。
 
+*截图说明：本 README 的 5 张截图均截至 2026-09-30（`docs/screenshots/`），当前版本界面待真机截图。*
+
 ## 目录
 
 - [为什么用它](#为什么用它)
@@ -65,15 +67,22 @@
 
 ## 功能概览
 
-| 数据源 | 常用功能 |
+| 界面名称 | 常用功能 |
 | --- | --- |
-| MySQL／Oracle | 库／Schema、表、列和结构；多查询与对象页签、SQL 批量、执行计划、网格维护、SQL 经验分析 |
-| OceanBase MySQL | MySQL 模式直连：目录、查询、分页、只读 EXPLAIN、普通 DML 和受控网格编辑；结构维护未开放；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-mysql.md) |
-| SQL Server | 库／Schema、表、列和结构；SQL 批量、执行计划、网格维护、结构维护；SQL 认证与 NTLM；实连验收 NOT_RUN，参见[接入说明](docs/datasource/sqlserver.md) |
-| OceanBase Oracle（候选） | OB 3.2.3 系列 Oracle 模式直连、目录、查询、EXPLAIN、普通 DML 和受控网格编辑；需要已有 Java；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-oracle.md) |
-| Redis | DB／Key 浏览、类型、TTL、值和单条命令台 |
-| Kafka | Topic／消费组、分区、水位与 Lag、消息预览、有界检索，以及 SIT 发布与修复 |
-| Nacos 2.4.3 | Namespace、Group/Data ID 搜索、配置发布/删除、历史/Diff、监听者、服务实例读取与上下线 |
+| MySQL | 库／Schema、表、列和结构；多查询与对象页签、SQL 批量、执行计划、网格维护、结构维护；批量导入、ER 图、索引；列注释只支持内联注释 |
+| OceanBase MySQL | MySQL 模式直连：目录、查询、分页、只读 EXPLAIN、普通 DML、受控网格编辑和批量导入；**不开放结构维护，没有 ER 图**；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-mysql.md) |
+| Oracle | 库／Schema、表、列和结构；SQL 批量、执行计划、网格维护、结构维护、ER 图；**不支持批量导入**（Oracle 19c 不认多行 `VALUES`，导入入口不出现）、**没有索引页**；列注释支持 |
+| OceanBase Oracle（候选） | OB 3.2.3 系列 Oracle 模式直连、目录、查询、EXPLAIN、普通 DML 和受控网格编辑；**不开放结构维护，没有批量导入、ER 图、索引**；需要已有 Java；列注释在驱动侧重载被裁掉，列为 NOT_RUN；实连验收 NOT_RUN，参见[接入说明](docs/datasource/oceanbase-oracle.md) |
+| SQLite | 单个库文件的 main 库、目录、查询、网格维护、结构维护、批量导入、索引；**不支持列注释，没有 ER 图**；不需要账号与密码 |
+| SQL Server | 库／Schema、表、列和结构；SQL 批量、执行计划、网格维护、结构维护、批量导入、索引；SQL 认证与 NTLM（NTLM 必须填域）；**没有 ER 图**；实连验收 NOT_RUN，参见[接入说明](docs/datasource/sqlserver.md) |
+| PostgreSQL | 库／Schema、表、列和结构；SQL 批量、执行计划、网格维护、结构维护、批量导入；**没有索引页与 ER 图**；列注释支持 |
+| Redis | DB／Key 浏览、类型、TTL、值和单条命令台；没有 SQL 页，也没有结构维护 |
+| Kafka | Topic／消费组、分区、水位与 Lag、消息预览、有界检索，以及 SIT 发布与修复；没有 SQL 页 |
+| Nacos 2.4.3 | Namespace、Group/Data ID 搜索、配置发布/删除、历史/Diff、监听者、服务实例读取与上下线；不创建 SQL/命令文档或经验库 |
+
+第一列是新建连接、挑数据源时界面上显示的名字，分三组：结构化（前七类）、非结构化（Redis）、中间件（Kafka、Nacos）。
+
+CSV 导入每批最多 100 行、一批一个事务；单条语句的参数上限按数据源不同：MySQL、OceanBase MySQL、PostgreSQL 为 65535，SQL Server 为 2000，SQLite 为 32766。
 
 SQL、Redis、Kafka 共享查询、AI Query、历史和经验入口。Nacos 通过资源页面复用连接外壳、页签、编辑器、列表和操作记录，不创建 SQL/命令文档或经验库。
 
@@ -83,23 +92,26 @@ Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询
 
 - **从 Nacos 发现数据源**：新建连接时选择已有 Nacos 连接，扫描配置里的 `spring.datasource` JDBC URL，解析占位符后列出候选；只预填表单，密码留空，不自动保存或连接。
 - **结果全量导出**：分页结果可逐页拉取后导出 CSV/JSON，上限 50,000 行，可取消；达到上限时在文件名与界面标注截断。
+- **导入 CSV**：可写的 SIT／UAT 表可按列映射导入 UTF-8 CSV，先在弹窗里看 10 行预览；每批 100 行、一批一个事务、一批一次确认，失败即停并报出已提交行数。Oracle 19c 不支持多行 `VALUES`，导入入口在该数据源里不出现。
 - **只读 ER 图**：MySQL / Oracle 对象页可查看外键关系图；无外键时按命名约定保守推断并以虚线标注，单次最多 120 张表。
 - **图表与离线报告**：结果区新增图表页签（折线/柱状/饼图，纯 SVG），可导出单文件离线 HTML 报告；报告不含脚本与外链，最多展示 5,000 行。
 
 ## 安装
 
 ```sh
-dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
+dsh plugin --profile web add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz  # NOT_RUN：本机无 dsh CLI（command -v dsh → exit 1）；URL 实测 200，安装未实测
 ```
 
-装完后重启 `dsh web`。需要 Node.js 24 或以上。git 仓库里没有 `lib/`，不要用 `github:` 安装。
+装完后重启 `dsh web`。需要 Node.js 24 或以上。git 仓库里没有 `lib/`，不要用 `github:` 安装。本机没有 `dsh`，重启这一步 NOT_RUN。
+
+从源码打包另需 **JDK 21 与 Maven**：`npm pack` 会先构建 OceanBase JDBC 桥接，缺 `mvn` 时构建脚本 `scripts/build-ob-jdbc.mjs:28-29` 抛 `spawnSync mvn ENOENT`。直接安装上面的 tgz 不需要 JDK 与 Maven。
 
 如果已经克隆了仓库，也可以在本地打包：
 
 ```sh
-npm ci
-npm pack
-dsh plugin --profile web add ./dsh-db-suite-<版本>.tgz
+npm ci  # 实测可跑：284 packages，exit 0
+npm pack  # NOT_RUN：缺 JDK 21 + Maven，实测 exit 1（spawnSync mvn ENOENT）
+dsh plugin --profile web add ./dsh-db-suite-<版本>.tgz  # NOT_RUN：本机无 dsh CLI，且上一条未产出 tgz
 ```
 
 `<版本>` 替换成 `npm pack` 输出的文件名，与 `package.json` 一致。
@@ -107,7 +119,7 @@ dsh plugin --profile web add ./dsh-db-suite-<版本>.tgz
 卸载：
 
 ```sh
-dsh plugin --profile web remove dsh-db-suite
+dsh plugin --profile web remove dsh-db-suite  # NOT_RUN：本机无 dsh CLI
 ```
 
 不要把 `cordis.patch.yml` 再抄进 profile。
@@ -115,12 +127,12 @@ dsh plugin --profile web remove dsh-db-suite
 桌面版的 PATH 里没有 `dsh`。从托盘打开 **DSH 终端**，然后执行：
 
 ```sh
-dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/latest/download/dsh-db-suite.tgz
+dsh plugin --profile desktop add https://github.com/zhuoxiaoshuai/dsh-database/releases/download/v0.1.0-alpha.12.15/dsh-database.tgz  # NOT_RUN：本机无 dsh CLI；URL 实测 200，安装未实测
 ```
 
 插件是同一份，只是 profile 不同。`--profile web` 不会装进桌面应用。
 
-上述下载链接始终指向最近一次正式发布。本地打包的文件名以 `npm pack` 输出为准，与 `package.json` 一致。发布包与本地源码的验收记录应分别核对。
+上述下载链接指向 `v0.1.0-alpha.12.15` 这个 release，资产名以 `dsh-database` 开头（`dsh-database.tgz`，另有带版本号的 `dsh-database-0.1.0-alpha.12.15.tgz`）。版本号随 release 变化：改用 `latest` 路径时，认准资产名前缀 `dsh-database`；只有当仓库存在正式（非预发布）版本时 `latest/download/<资产名>` 才能解析，当前唯一 tag 是预发布，实测 `latest` 落到发布列表、下载 404。本地打包的文件名以 `npm pack` 输出为准（`dsh-db-suite-<版本>.tgz`），与 `package.json` 一致。发布包与本地源码的验收记录应分别核对。
 
 ## 最快 3 步
 
@@ -169,15 +181,17 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 
 在 AI Query 中输入，或点击「接管」，会切换为用户控制；此时 AI 不能覆盖文本。编辑完成后点击「归还 AI」，让模型继续协作。普通查询页与 AI Query 是不同入口。
 
-| 操作 | SIT | UAT／PVT |
-| --- | --- | --- |
-| 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
-| AI SQL | 读取与写入直接执行，回执带结果与 verdict | 只读 |
-| 网格改数／结构化 DDL | 人工预览与确认后执行 | 禁用 |
-| 人工 Redis 命令台 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 |
-| AI Redis | 结构化读取及 `redis_execute` | 结构化读取；禁用 `redis_execute` |
-| Kafka 读取 | 支持 | 支持 |
-| Kafka 写操作 | 人工确认或 AI 工具执行，仍受 Broker 权限限制 | 禁用 |
+| 操作 | SIT | UAT | PVT／未设置 |
+| --- | --- | --- | --- |
+| 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
+| AI SQL | 读取与写入直接执行，回执带结果与 verdict | 只读 | 只读 |
+| 网格改数／结构化 DDL | 人工预览与确认后执行 | 人工预览与确认后执行 | 禁用 |
+| 人工 Redis 命令台 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 |
+| AI Redis | 结构化读取及 `redis_execute` | 结构化读取；禁用 `redis_execute` | 结构化读取；禁用 `redis_execute` |
+| Kafka 读取 | 支持 | 支持 | 支持 |
+| Kafka 写操作 | 人工确认或 AI 工具执行，仍受 Broker 权限限制 | 禁用 | 禁用 |
+
+**环境标签直接决定人工能不能改数：标成 UAT 时，网格改数与结构维护会真实执行，标错档位等于放开了改数。** AI 的写入只有 SIT 放行；人工 SQL 不受环境闸门限制，仍按数据库账号权限执行。
 
 **UAT／PVT 不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。
 
@@ -187,7 +201,7 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 
 「表释义」可为表补一句话业务含义（可选限定 Schema）。AI 调用 `database_catalog` 时，表详情回执带 `note`，表列表回执带 `notes`（仅命中的表）。释义只作为上下文，不参与权限、锁与脱敏判定。
 
-导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 归为 PVT，其他未知写法按 UAT 处理。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。密码只在 Host 内存或 Windows DPAPI 密文中，不作为 AI 工具参数；CA 私钥材料同理。详见 [SECURITY.md](SECURITY.md)。
+导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT；`prod`、其他未知写法以及空值一律归为「未设置」（不是 PVT，也不是 UAT），该档人工与 AI 均不可写，人工 SQL 仍按数据库账号权限执行。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。密码只在 Host 内存或 Windows DPAPI 密文中，不作为 AI 工具参数；CA 私钥材料同理。详见 [SECURITY.md](SECURITY.md)。
 
 AI 写操作的审批与结果（待确认、批准、拒绝、结果未知、异常）会追加到 `<DSH home>/database/audit/audit.jsonl`，该目录跨 profile 共享。每条记录只含结构化摘要：动作、连接、环境、目标、语句类型、涉及表、语句 SHA-256 和执行 ID；不写入 SQL 原文、绑定参数、密码、CA 材料或连接串。文件达到 5MB 时轮转，保留 3 份历史。审计只覆盖 AI 通道，人工写入不在本轮范围；审计写入失败不影响审批与执行结果。另外，AI 交付的大结果 CSV 现在带 UTF-8 BOM，用 Excel 直接打开中文不再乱码。
 
@@ -300,6 +314,20 @@ AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入�
 | Redis 命令台 `SELECT` 后左侧 DB 没变 | 在对象树里选择 DB；命令台每次使用独立连接 |
 | 写入显示「未知」 | 回读目标确认实际变化，避免直接重复提交 |
 | 查询超时 | SQL 驱动查询时限为 25 秒，Host 查询期限为 32 秒；维护与各数据源另有时限，见[超时配置](src/host/request-timeouts.mjs) |
+
+### 救急路径
+
+装完到页签出现这一段，本轮**没有在真实宿主里执行过**（NOT_RUN：本机没有 `dsh` CLI 与宿主），下面写的是代码和文档里能查到的路径，不是运行结果。
+
+**装不上。** 第一步先确认装到哪个 profile：宿主 home 下是 `profiles/<名字>/`，插件装在这个目录里；home 的解析顺序是 `DSH_HOME` → 从插件所在 profile 反推 → Desktop 旧 `APPDATA` → `~/.dsh`。界面这一侧没有提示：仓内没有安装日志，`dsh plugin` 只有 `add` 和 `remove` 两种形态，装完是否生效要在宿主终端看命令输出。要退回就先 `remove` 再重装，见下面「回退到上一版」。
+
+**连不上。** 第一步看连接窗口里测试／连接结果那一行的红字（`role="alert"`），错误原文就在那里。日志：`<DSH home>/database/audit/audit.jsonl` 只记 AI 写操作的审批与结果（5MB 轮转、保留 3 份），**不记连接失败**；宿主侧没有通用日志文件，只有 Oracle 子进程会写 `oracle-runtime.log`。退回：先在表单里改地址或账号重试，仍不通就按「装不上」那条查 profile。
+
+**页签空白。** 第一步确认插件是否被这个 profile 加载：页签在插件启动时注册（id 为 `database`，正文挂在会话右侧页签槽位），没加载就不会出现；宿主重载或从浏览器入口进来时页签 id 会对不上，此时按 `local-` 前缀兜底，不报错。**当前没有「页签不出现」的提示文案，这是缺口**，界面上不会告诉你是哪一步失败，只能去宿主终端看插件加载输出。退回：重启该 profile 并刷新页面；仍然空白按「装不上」查。
+
+**权限改不了数。** 第一步看被拦时的提示：未设置环境时写「该连接未设置环境……请先在连接设置中显式选择 SIT 或 UAT」；已经选了档位时写「当前连接权限为 …，网格维护已禁用」，对象页写「对象页数据只读……改用 SIT 或 UAT 连接」。改的地方在连接表单的「权限」下拉，这个字段就是环境，四个值：未设置、SIT、UAT、PVT。**两件事要一起看**：连接级只读锁优先于环境分级，开着就一律拒绝写入，得先关掉；把环境改到 SIT 会同时放开 AI 写入（AI 只在 SIT 放行），不只放开人工。退回：把环境改回 PVT 或未设置，即恢复「人工网格与结构维护只读」。
+
+**回退到上一版。** 命令是 `dsh plugin --profile <profile> remove dsh-db-suite`，再 `dsh plugin --profile <profile> add <旧 tgz 路径>`。但 releases 只有一个 tag `v0.1.0-alpha.12.15`，资产只有 `dsh-database.tgz` 与 `dsh-database-0.1.0-alpha.12.15.tgz`，**没有任何 1.0.x 的包**；所以「退回上一版」目前没有官方包可下，需要自备 tgz，仓内没有旧版本资产。
 
 ## 开发
 
