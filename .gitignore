@@ -13,7 +13,7 @@ artifacts/host/run-*/*
 *.tgz
 *.log
 .npm-cache/
-.cursor/*.log
+.cursor/
 打包.cmd
 .trae/
 .workbuddy/
