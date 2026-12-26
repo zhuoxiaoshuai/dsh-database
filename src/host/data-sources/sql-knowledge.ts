@@ -39,7 +39,7 @@ export function sqlKnowledgeProvider(id: SqlDataSourceId): KnowledgeProvider<Sql
         return { items: store.searchSummaries(String(body.query || ''), dialect, connectionId) }
       }
       if (action === 'template-get' && typeof body.id === 'string') {
-        const item = store.get(body.id, true)
+        const item = store.get(body.id, true, body.latest === true)
         if (!item) throw new Error('模板不存在、未发布或已归档。')
         return item
       }
@@ -49,7 +49,7 @@ export function sqlKnowledgeProvider(id: SqlDataSourceId): KnowledgeProvider<Sql
       }
       if (action === 'template-preview') {
         if (typeof body.sql !== 'string') throw new Error('请提供 SQL。')
-        return store.preview(body.sql, dialect, connectionId)
+        return store.preview(body.sql, dialect, connectionId, typeof body.schema === 'string' && body.schema.trim() ? body.schema.trim() : undefined)
       }
       if (action === 'template-archive' && typeof body.id === 'string') {
         const guard = parseArchiveGuard(body.archiveGuard)

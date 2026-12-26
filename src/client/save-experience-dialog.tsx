@@ -30,10 +30,12 @@ export function SaveExperienceDialog({
     if (!edited.current) setName(defaultName || '')
   }, [open, defaultName])
   if (!open) return null
-  return <DialogFrame title="保存到查询" close={onCancel} busy={busy} footer={<><Button disabled={busy} onClick={onCancel}>{success ? '关闭' : '取消'}</Button><Button variant="primary" disabled={busy || !name.trim() || !!success} onClick={() => onConfirm(name.trim())}>保存</Button></>}>
+  const canSubmit = !busy && !success && !!name.trim()
+  const submit = () => { if (canSubmit) onConfirm(name.trim()) }
+  return <DialogFrame title="保存到查询" close={onCancel} busy={busy} onSubmit={event => { event.preventDefault(); submit() }} footer={<><Button disabled={busy} onClick={onCancel}>{success ? '关闭' : '取消'}</Button><Button type="submit" variant="primary" disabled={!canSubmit}>保存</Button></>}>
     {error && <ResourceError message={error}/>}
     {success && !error && <p className="db-info-note" role="status">{success}</p>}
-    <label className="db-form-label">名称<input value={name} onChange={e => { edited.current = true; setName(e.target.value) }} placeholder="例如：查询 hosts" autoFocus /></label>
+    <label className="db-form-label">名称<input name="query-name" value={name} onChange={e => { edited.current = true; setName(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }} placeholder="例如：查询 hosts" autoFocus /></label>
     {nameHint && !success && <p className="db-muted" role="note">{nameHint}</p>}
     {parseHint && !success && <p className="db-info-note" role="note">这条 SQL 仍可保存，但{parseHint}，暂不参与按表匹配；修好后重新保存即可恢复。</p>}
     {!success && similar?.length ? <p className="db-info-note db-save-similar" role="note">
@@ -45,6 +47,5 @@ export function SaveExperienceDialog({
         {similar[0].exact ? '查看该条' : '去对比合并'}
       </button>
     </p> : null}
-    <p className="db-muted">简介和标签会自动识别；完全相同的 SQL 会合并到已有查询。</p>
   </DialogFrame>
 }

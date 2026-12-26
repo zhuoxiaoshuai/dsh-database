@@ -29,7 +29,7 @@ export type SqlWorkspaceTabProps = {
   /** 绑定页签头部的标题输入：提交后立刻镜像到页签名（脏点由本地差异决定）。 */
   onTitle?(title: string): void
   /** 把脏状态抬到页签条，供脏点与关闭确认使用。 */
-  onDirty?(dirty: boolean): void
+  onDirty?(dirty: boolean, gridDirty: boolean, unverified: boolean): void
   /** 关闭确认里「保存并关闭」需要的保存句柄。 */
   onSaveHandle?(handler: (() => Promise<boolean>) | undefined): void
   /** 只读横幅里的「关闭页签」。 */

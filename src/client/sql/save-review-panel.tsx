@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { assistNativeInputKeyDown } from '../workspace/parts/controls/native-input-assist.ts'
+import { SelectionCheckbox } from '../workspace/parts/controls/selection-checkbox.tsx'
+import { checkState, toggleIds } from '../selection-model.ts'
 import { createPortal } from 'react-dom'
 import { LoaderCircle, Trash2, Undo2, X } from 'lucide-react'
 import { useWorkbenchTheme } from '../workspace/parts/theme/use-workbench-theme.ts'
+import { CompareDialog } from '../workspace/parts/layout/compare-dialog.tsx'
+import { cellReviewText, needsReviewDiffDetail, summarizeReviewDiff, type ReviewDiffSummary } from './save-review-diff.ts'
 
 /** 变更对比表格的一格：同一列在不同变更类型下的原值/新值。 */
 export type SaveReviewCell = {
@@ -35,6 +39,17 @@ type ReviewKind = SaveReviewItem['kind']
 type ReviewFilter = 'all' | ReviewKind
 type EditState = { itemId: string; column: string; value: string; placeholder?: string; dirty: boolean }
 
+const VIRTUAL_ROW_THRESHOLD = 80
+const VIRTUAL_OVERSCAN = 8
+const VIRTUAL_INITIAL_ROWS = 24
+const REVIEW_ROW_HEIGHT = 41
+const REVIEW_DIFF_ROW_HEIGHT = 49
+
+/** 修改行里存在未保存改值的单元格时展示双行 diff，行高与普通行不同；虚拟滚动按结构高度累加偏移。 */
+function isDiffItem(item: SaveReviewItem): boolean {
+  return item.kind === 'update' && item.cells.some(cell => cell.changed)
+}
+
 const KIND_LABEL: Record<ReviewKind, string> = { update: '修改', insert: '新增', delete: '删除' }
 const FILTERS: { key: ReviewFilter; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -55,6 +70,19 @@ function editSeed(kind: ReviewKind, cell: SaveReviewCell): { value: string; plac
   if (kind === 'insert' && cell.absent) return { value: '', placeholder: '默认值' }
   if (cell.after === null) return { value: '', placeholder: 'NULL' }
   return { value: cell.after ?? '' }
+}
+
+type ReviewDetail = { itemId: string; column: string }
+type SummaryCacheEntry = { before: string | null | undefined; after: string | null | undefined; summary: ReviewDiffSummary }
+
+/** 长文本改值：只展示去掉公共前后缀后的改动片段；完整对照在「详情」弹层里用双栏差异查看。 */
+function CompactReviewDiff({ summary }: { summary: ReviewDiffSummary }) {
+  const prefix = <>{summary.prefixOmitted && '…'}<span className="db-review-ctx">{summary.prefix}</span></>
+  const suffix = <><span className="db-review-ctx">{summary.suffix}</span>{summary.suffixOmitted && '…'}</>
+  return <span className="db-review-diff is-compact">
+    <span className="db-review-old">{prefix}<span className="db-review-removed">{summary.removed || '∅'}</span>{suffix}</span>
+    <span className="db-review-new">{prefix}<span className="db-review-added">{summary.added || '∅'}</span>{suffix}</span>
+  </span>
 }
 
 /**
@@ -82,10 +110,14 @@ export function SaveReviewPanel({
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [filter, setFilter] = useState<ReviewFilter>('all')
   const [editing, setEditing] = useState<EditState>()
+  const [detail, setDetail] = useState<ReviewDetail>()
   const editingRef = useRef<EditState>()
+  const detailRef = useRef<ReviewDetail>()
+  detailRef.current = detail
   const editorRef = useRef<HTMLInputElement>(null)
-  const checkAll = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
+  const tableWrapRef = useRef<HTMLDivElement>(null)
+  const summaryCacheRef = useRef<WeakMap<SaveReviewItem, Map<string, SummaryCacheEntry>>>(new WeakMap())
 
   const savableItems = useMemo(() => items.filter(item => !item.blocked), [items])
   const savableIds = useMemo(() => new Set(savableItems.map(item => item.id)), [savableItems])
@@ -100,10 +132,68 @@ export function SaveReviewPanel({
     () => filter === 'all' ? items : items.filter(item => item.kind === filter),
     [items, filter],
   )
+  // 变更很多时只挂载视口附近的行（上下 spacer 占位保持滚动条总高度），避免一次生成几百行整行 DOM。
+  const isVirtual = visibleItems.length > VIRTUAL_ROW_THRESHOLD
+  const rowsLayout = useMemo(() => {
+    const offsets = new Array<number>(visibleItems.length + 1)
+    offsets[0] = 0
+    for (let index = 0; index < visibleItems.length; index++) {
+      offsets[index + 1] = offsets[index] + (isDiffItem(visibleItems[index]) ? REVIEW_DIFF_ROW_HEIGHT : REVIEW_ROW_HEIGHT)
+    }
+    return { offsets }
+  }, [visibleItems])
+  const [virtualRange, setVirtualRange] = useState({ start: 0, end: VIRTUAL_INITIAL_ROWS })
+  const measureVirtualWindow = useCallback(() => {
+    const node = tableWrapRef.current
+    if (!node || !isVirtual) return
+    const viewport = node.clientHeight
+    if (viewport <= 0) return
+    const { offsets } = rowsLayout
+    const count = offsets.length - 1
+    if (!count) return
+    const top = Math.max(0, node.scrollTop)
+    const bottom = top + viewport
+    let low = 0
+    let high = count - 1
+    let first = count - 1
+    while (low <= high) {
+      const mid = (low + high) >> 1
+      if (offsets[mid + 1] > top) { first = mid; high = mid - 1 } else low = mid + 1
+    }
+    let lo = first
+    let hi = count - 1
+    let last = first
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (offsets[mid] < bottom) { last = mid; lo = mid + 1 } else hi = mid - 1
+    }
+    const start = Math.max(0, first - VIRTUAL_OVERSCAN)
+    const end = Math.min(count, last + 1 + VIRTUAL_OVERSCAN)
+    setVirtualRange(previous => previous.start === start && previous.end === end ? previous : { start, end })
+  }, [isVirtual, rowsLayout])
+  useLayoutEffect(() => {
+    if (!isVirtual) return
+    const node = tableWrapRef.current
+    measureVirtualWindow()
+    if (!node) return
+    const onScroll = () => measureVirtualWindow()
+    node.addEventListener('scroll', onScroll, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measureVirtualWindow)
+    observer?.observe(node)
+    return () => {
+      node.removeEventListener('scroll', onScroll)
+      observer?.disconnect()
+    }
+  }, [isVirtual, measureVirtualWindow])
+  useEffect(() => {
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0
+    setVirtualRange(previous => previous.start === 0 && previous.end === VIRTUAL_INITIAL_ROWS ? previous : { start: 0, end: VIRTUAL_INITIAL_ROWS })
+  }, [filter])
   const visibleSavable = useMemo(() => visibleItems.filter(item => !item.blocked), [visibleItems])
   const visibleSelected = visibleItems.filter(item => activeSelected.has(item.id)).length
-  const allChecked = visibleSavable.length > 0 && visibleSelected === visibleSavable.length
-  const partial = visibleSelected > 0 && !allChecked
+  const visibleState = checkState(visibleSelected, visibleSavable.length)
+  const allChecked = visibleState === 'checked'
+  const partial = visibleState === 'mixed'
 
   const setEditState = (next: EditState | undefined) => {
     editingRef.current = next
@@ -134,6 +224,22 @@ export function SaveReviewPanel({
     }
     onConfirm()
   }
+  const summaryOf = (item: SaveReviewItem, cell: SaveReviewCell): ReviewDiffSummary => {
+    let entries = summaryCacheRef.current.get(item)
+    if (!entries) {
+      entries = new Map()
+      summaryCacheRef.current.set(item, entries)
+    }
+    const hit = entries.get(cell.column)
+    if (hit && hit.before === cell.before && hit.after === cell.after) return hit.summary
+    const summary = summarizeReviewDiff(cell.before, cell.after)
+    entries.set(cell.column, { before: cell.before, after: cell.after, summary })
+    return summary
+  }
+  const openDetail = (item: SaveReviewItem, cell: SaveReviewCell) => {
+    cancelEditing()
+    setDetail({ itemId: item.id, column: cell.column })
+  }
   const beginEdit = (item: SaveReviewItem, cell: SaveReviewCell) => {
     if (saving || item.blocked || item.kind === 'delete' || !cell.editable) return
     if (editingRef.current?.itemId === item.id && editingRef.current.column === cell.column) return
@@ -141,6 +247,17 @@ export function SaveReviewPanel({
     setEditState({ itemId: item.id, column: cell.column, value: seed.value, placeholder: seed.placeholder, dirty: false })
   }
 
+  // 编辑中的行滚出渲染窗口后主动提交，避免输入框随虚拟化卸载而丢值（与失焦提交一致）。
+  useEffect(() => {
+    if (!isVirtual) return
+    const current = editingRef.current
+    if (!current) return
+    const index = visibleItems.findIndex(item => item.id === current.itemId)
+    const clampedStart = Math.min(virtualRange.start, Math.max(0, visibleItems.length - 1))
+    const clampedEnd = Math.min(visibleItems.length, Math.max(clampedStart + 1, virtualRange.end))
+    if (index >= clampedStart && index < clampedEnd) return
+    commitEditing()
+  }, [isVirtual, virtualRange.start, virtualRange.end, visibleItems])
   useEffect(() => {
     dialogRef.current?.focus({ preventScroll: true })
   }, [])
@@ -156,11 +273,15 @@ export function SaveReviewPanel({
     if (filter !== 'all' && !items.some(item => item.kind === filter)) setFilter('all')
   }, [items, filter])
   useEffect(() => {
-    if (checkAll.current) checkAll.current.indeterminate = partial
-  }, [partial])
-  useEffect(() => {
     if (editing && !items.some(item => item.id === editing.itemId)) setEditState(undefined)
   }, [items, editing])
+  // 详情对应的行/单元格被还原或改回原值后自动收起，避免停留在过期快照上。
+  useEffect(() => {
+    if (!detail) return
+    const item = items.find(entry => entry.id === detail.itemId)
+    const cell = item?.cells.find(entry => entry.column === detail.column)
+    if (!item || !cell || item.kind !== 'update' || !cell.changed) setDetail(undefined)
+  }, [items, detail])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || saving) return
@@ -168,6 +289,8 @@ export function SaveReviewPanel({
       if (editingRef.current) return
       event.preventDefault()
       event.stopPropagation()
+      // 详情弹层在最上层：Esc 先关它，不关闭整个变更对比弹窗。
+      if (detailRef.current) { setDetail(undefined); return }
       onBack()
     }
     document.addEventListener('keydown', onKeyDown, true)
@@ -182,15 +305,8 @@ export function SaveReviewPanel({
       return next
     })
   }
-  const toggleAll = () => {
-    setSelected(current => {
-      const next = new Set(current)
-      for (const item of visibleSavable) {
-        if (allChecked) next.delete(item.id)
-        else next.add(item.id)
-      }
-      return next
-    })
+  const toggleAll = (checked: boolean) => {
+    setSelected(current => toggleIds(current, visibleSavable.map(item => item.id), checked))
   }
   const revoke = (ids: string[]) => {
     if (saving || !ids.length) return
@@ -208,8 +324,18 @@ export function SaveReviewPanel({
     setFilter(next)
     setSelected(new Set())
   }
+  const clampedRangeStart = isVirtual ? Math.min(virtualRange.start, Math.max(0, visibleItems.length - 1)) : 0
+  const clampedRangeEnd = isVirtual
+    ? Math.min(visibleItems.length, Math.max(clampedRangeStart + 1, virtualRange.end))
+    : visibleItems.length
+  const rangeStart = virtualRange.end > 0 ? clampedRangeStart : 0
+  const renderedItems = isVirtual ? visibleItems.slice(rangeStart, clampedRangeEnd) : visibleItems
+  const topPad = isVirtual ? rowsLayout.offsets[rangeStart] : 0
+  const bottomPad = isVirtual ? rowsLayout.offsets[visibleItems.length] - rowsLayout.offsets[clampedRangeEnd] : 0
   const targetText = connection ? `${connection} · ${target || '未知表'}` : target || '未知表'
   const revokeSelectedLabel = activeSelected.size ? `还原所选 ${activeSelected.size} 项` : '还原所选'
+  const detailItem = detail ? items.find(item => item.id === detail.itemId) : undefined
+  const detailCell = detail && detailItem ? detailItem.cells.find(cell => cell.column === detail.column) : undefined
 
   const content = <div
     className={`db-workbench db-save-review-layer${theme.dark ? ' db-dark' : ''}`}
@@ -217,9 +343,9 @@ export function SaveReviewPanel({
     style={theme.style}
     role="presentation"
   >
-    <section ref={dialogRef} className="db-save-review" role="dialog" aria-modal="true" aria-label="变更对比" tabIndex={-1}>
+    <section ref={dialogRef} className="db-save-review" role="dialog" aria-modal="true" aria-label="变更预览" tabIndex={-1}>
       <header className="db-save-review-head">
-        <strong className="db-save-review-title">变更对比</strong>
+        <strong className="db-save-review-title">变更预览</strong>
         <span className="db-save-review-target" title={targetText}>{targetText}</span>
         <button type="button" className="db-save-review-close" aria-label="关闭" disabled={saving} onClick={onBack}>
           <X size={16} strokeWidth={1.8} aria-hidden="true" />
@@ -250,12 +376,19 @@ export function SaveReviewPanel({
       </div>
 
       <div className="db-save-review-body">
-        {visibleItems.length > 0 ? <div className="db-save-review-table-wrap">
-          <table className="db-review-table">
+        {visibleItems.length > 0 ? <div ref={tableWrapRef} className="db-save-review-table-wrap">
+          <table className={`db-review-table${isVirtual ? ' is-virtual' : ''}`}
+            style={isVirtual ? { minWidth: 182 + columns.length * 240 } : undefined}>
+            {isVirtual && <colgroup>
+              <col style={{ width: 42 }} />
+              <col style={{ width: 84 }} />
+              {columns.map(column => <col key={column} style={{ width: 240 }} />)}
+              <col style={{ width: 56 }} />
+            </colgroup>}
             <thead>
               <tr>
                 <th className="db-review-col-check">
-                  <input ref={checkAll} type="checkbox" aria-label="全选" checked={allChecked} disabled={saving || !visibleSavable.length} onChange={toggleAll} />
+                  <label className="db-pick-hit"><SelectionCheckbox aria-label="全选" checked={allChecked} indeterminate={partial} disabled={saving || !visibleSavable.length} onChange={toggleAll} /></label>
                 </th>
                 <th className="db-review-col-kind">状态</th>
                 {columns.map(column => <th key={column} className="db-review-col-field"><span>{column}</span></th>)}
@@ -263,10 +396,12 @@ export function SaveReviewPanel({
               </tr>
             </thead>
             <tbody>
-              {visibleItems.map(item => <tr key={item.id} className={`db-review-row is-${item.kind}${item.blocked ? ' is-blocked' : ''}`}>
+              {isVirtual && rangeStart > 0 && <tr className="db-review-spacer" aria-hidden="true">
+                <td colSpan={columns.length + 3} style={{ height: topPad }} />
+              </tr>}
+              {renderedItems.map(item => <tr key={item.id} className={`db-review-row is-${item.kind}${item.blocked ? ' is-blocked' : ''}${isDiffItem(item) ? ' is-diff' : ''}`}>
                 <td className="db-review-col-check">
-                  <input type="checkbox" aria-label={`选择 ${item.keyLabel}`} checked={activeSelected.has(item.id)}
-                    disabled={saving || !!item.blocked} onChange={() => toggle(item.id)} />
+                  <label className="db-pick-hit"><SelectionCheckbox aria-label={`选择 ${item.keyLabel}`} checked={activeSelected.has(item.id)} disabled={saving || !!item.blocked} onChange={() => toggle(item.id)} /></label>
                 </td>
                 <td className="db-review-cell-kind">
                   <span className={`db-review-badge is-${item.kind}`}>{KIND_LABEL[item.kind]}</span>
@@ -279,6 +414,9 @@ export function SaveReviewPanel({
                   const hasCellRevert = !saving
                     && ((item.kind === 'update' && !!cell.changed) || (item.kind === 'insert' && !cell.absent))
                   const showCellRevert = hasCellRevert && !isEditing
+                  const longDiff = item.kind === 'update' && !!cell.changed && needsReviewDiffDetail(cell.before, cell.after)
+                  const summary = longDiff ? summaryOf(item, cell) : undefined
+                  const showCellDetail = longDiff && !isEditing && !saving
                   const className = [
                     'db-review-cell',
                     item.kind === 'update' && cell.changed ? 'is-changed' : '',
@@ -287,6 +425,7 @@ export function SaveReviewPanel({
                     canEdit ? 'is-editable' : '',
                     isEditing ? 'is-editing' : '',
                     hasCellRevert ? 'has-cell-revert' : '',
+                    longDiff ? 'has-cell-detail' : '',
                   ].filter(Boolean).join(' ')
                   const editor = <input
                     ref={editorRef}
@@ -328,10 +467,12 @@ export function SaveReviewPanel({
                       </span>
                     }
                   } else if (item.kind === 'update' && cell.changed) {
-                    body = <span className="db-review-diff">
-                      <span className="db-review-old">{valueNode(cell.before)}</span>
-                      <span className="db-review-new">{valueNode(cell.after)}</span>
-                    </span>
+                    body = longDiff && summary
+                      ? <CompactReviewDiff summary={summary} />
+                      : <span className="db-review-diff">
+                        <span className="db-review-old">{valueNode(cell.before)}</span>
+                        <span className="db-review-new">{valueNode(cell.after)}</span>
+                      </span>
                   } else if (item.kind === 'delete') {
                     body = <span className="db-review-old is-deleted">{valueNode(cell.before)}</span>
                   } else if (item.kind === 'insert') {
@@ -356,6 +497,16 @@ export function SaveReviewPanel({
                     }}
                   >
                     {body}
+                    {showCellDetail && <button
+                      type="button"
+                      className="db-review-cell-detail"
+                      aria-label={`查看 ${cell.column} 详情`}
+                      title="查看完整差异"
+                      onClick={event => {
+                        event.stopPropagation()
+                        openDetail(item, cell)
+                      }}
+                    >详情</button>}
                     {showCellRevert && <button
                       type="button"
                       className="db-review-cell-revert"
@@ -376,6 +527,9 @@ export function SaveReviewPanel({
                   </button>
                 </td>
               </tr>)}
+              {isVirtual && bottomPad > 0 && <tr className="db-review-spacer" aria-hidden="true">
+                <td colSpan={columns.length + 3} style={{ height: bottomPad }} />
+              </tr>}
             </tbody>
           </table>
         </div> : <div className="db-review-empty-state"><Trash2 size={16} strokeWidth={1.6} aria-hidden="true" /><p>当前筛选下没有变更。</p></div>}
@@ -385,13 +539,25 @@ export function SaveReviewPanel({
       <footer className="db-save-review-foot">
         {blockedCount > 0 && <span className="db-save-review-foot-note is-warn" role="note">{blockedCount} 项缺少完整且非空的主键/唯一键，不会提交</span>}
         <div className="db-save-review-foot-actions">
-          <button type="button" className="db-save-review-back" disabled={saving} onClick={onBack}>取消</button>
+          <button type="button" className="db-save-review-back" disabled={saving} onClick={onBack}>关闭</button>
           <button type="button" className="db-save-review-confirm" disabled={saving || !savableItems.length} onClick={confirmAll}>
             {saving && <LoaderCircle size={13} strokeWidth={2} className="db-save-review-spin" aria-hidden="true" />}
-            {saving ? '正在保存…' : `确认保存 ${savableItems.length} 项`}
+            {saving ? '正在保存…' : `保存 ${savableItems.length} 项`}
           </button>
         </div>
       </footer>
+      {detailItem && detailCell && <CompareDialog
+        title={`${detailCell.column} 变更详情`}
+        target={`${KIND_LABEL[detailItem.kind]} · ${detailItem.keyLabel}`}
+        closeLabel="关闭详情"
+        onClose={() => setDetail(undefined)}
+        before={cellReviewText(detailCell.before)}
+        after={cellReviewText(detailCell.after)}
+        beforeLabel="修改前"
+        afterLabel="修改后"
+        label="单元格差异"
+        autoFocus
+      />}
     </section>
   </div>
 

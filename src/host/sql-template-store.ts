@@ -149,11 +149,27 @@ function uniqueTemplateTitle(base: string, used: Set<string>): string {
   return uniqueTitle(base, used, TITLE_MAX_LENGTH)
 }
 
-/** SQL 经验库当前可见（每条版本链只有一个 head）且未被排除的标题；跨连接、跨方言都算同名。 */
-function visibleTitles(file: KnowledgeFile, excludeIds: Set<string>): Set<string> {
+/** 旧版全局判重给系统自动标题追加的 ` N` 后缀（N ≥ 2，不认前导零）；用户标题不据此改写。 */
+function numberedTitleBase(title: string): string | undefined {
+  const match = /^(.*\S)\s+(\d+)$/.exec(title.trim())
+  if (!match) return undefined
+  const suffix = Number(match[2])
+  if (!Number.isSafeInteger(suffix) || suffix < 2 || match[2] !== String(suffix)) return undefined
+  return match[1]
+}
+
+/** 查询标题的唯一性只在同一连接、同一数据库（schema）内判定；不同库/不同连接允许同名。 */
+function templateScopeKey(item: { connectionId?: string; schema?: string }): string {
+  return `${item.connectionId || ''}\u0000${item.schema || ''}`
+}
+
+/** 指定作用域内当前可见（每条版本链只有一个 head）且未被排除的标题。 */
+function visibleTitles(file: KnowledgeFile, excludeIds: Set<string>, scope: { connectionId?: string; schema?: string }): Set<string> {
   const used = new Set<string>()
+  const key = templateScopeKey(scope)
   for (const item of latestPublishedByFamily(file.templates)) {
     if (item.archived || item.unpublished || excludeIds.has(item.id)) continue
+    if (templateScopeKey(item) !== key) continue
     used.add(item.title)
   }
   return used
@@ -172,7 +188,7 @@ function visibleCommandTitles(file: KnowledgeFile, excludeIds: Set<string>): Set
 /** 隐藏条目转为可见时补一次去重：它的标题来自补录建议名，此前从未和可见 head 比较过。 */
 function dedupeOnReveal(item: SqlTemplate, file: KnowledgeFile): void {
   if (!item.unpublished) return
-  item.title = uniqueTemplateTitle(item.title, visibleTitles(file, new Set([item.id])))
+  item.title = uniqueTemplateTitle(item.title, visibleTitles(file, new Set([item.id]), item))
 }
 
 function resolveTitleMeta(requested: string | undefined, features: TemplateFeatures, used: Set<string>, source?: 'auto' | 'user'): { title: string; titleSource: 'auto' | 'user' } {
@@ -455,10 +471,14 @@ export class SqlTemplateStore {
     return this.ensure().templates.map(item => withArchiveGuard(item))
   }
 
-  get(id: string, publishedOnly = false): SqlTemplate | undefined {
-    const item = this.ensure().templates.find(row => row.id === id)
+  get(id: string, publishedOnly = false, latest = false): SqlTemplate | undefined {
+    const templates = this.ensure().templates
+    const item = templates.find(row => row.id === id)
     if (!item || item.archived || (publishedOnly && item.unpublished)) return undefined
-    return withArchiveGuard(item)
+    if (!latest) return withArchiveGuard(item)
+    const head = lineageHead(templates, item)
+    if (!head || head.archived || head.lineageAmbiguous || item.lineageAmbiguous) return undefined
+    return withArchiveGuard(head)
   }
 
   search(query: string, dialect?: string, connectionId?: string): SqlTemplate[] {
@@ -512,12 +532,23 @@ export class SqlTemplateStore {
     }
   }
 
-  /** 恢复可见时只给重名的 head 加序号：正文不变，标题避让。 */
+  /** 恢复可见时只给同库重名的 head 加序号：正文不变，标题避让。 */
   #dedupeRestoredTitles(file: KnowledgeFile, restored: Set<string>): void {
     if (!restored.size) return
-    const used = visibleTitles(file, restored)
+    const usedByScope = new Map<string, Set<string>>()
+    const scopeSet = (item: { connectionId?: string; schema?: string }) => {
+      const key = templateScopeKey(item)
+      let used = usedByScope.get(key)
+      if (!used) { used = new Set<string>(); usedByScope.set(key, used) }
+      return used
+    }
+    for (const item of latestPublishedByFamily(file.templates)) {
+      if (item.archived || item.unpublished || restored.has(item.id)) continue
+      scopeSet(item).add(item.title)
+    }
     for (const item of file.templates) {
       if (!restored.has(item.id) || item.archived || !isWritableLineageHead(file.templates, item)) continue
+      const used = scopeSet(item)
       item.title = uniqueTemplateTitle(item.title, used)
       used.add(item.title)
     }
@@ -580,7 +611,7 @@ export class SqlTemplateStore {
     const current = this.#need(input.id, file)
     this.#assertTarget(current, { connectionId, dialect: input.dialect })
     if (!isWritableLineageHead(file.templates, current)) throw new Error('模板不存在或已归档。')
-    const title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([current.id])))
+    const title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([current.id]), current))
     if (title === current.title) return withArchiveGuard(current)
     Object.assign(current, { title, titleSource: 'user', updatedAt: new Date().toISOString() })
     this.#commit(file)
@@ -689,7 +720,7 @@ export class SqlTemplateStore {
     await this.#parseQueue
   }
 
-  async preview(sql: string, dialect: DialectKind, connectionId?: string) {
+  async preview(sql: string, dialect: DialectKind, connectionId?: string, schema?: string) {
     const draft = await normalizeSqlExperience(sql, dialect)
     const published = latestPublishedByFamily(this.ensure().templates)
       .filter(item => (!connectionId || item.connectionId === connectionId) && item.dialect === dialect && !item.lineageAmbiguous)
@@ -698,7 +729,7 @@ export class SqlTemplateStore {
     // 完全相同会走「合并元信息」，落盘沿用已有条目的标题，弹窗不能再显示一个带序号的假名字。
     const similar = similarTemplates(draft, published)
     const exact = similar.find(hit => hit.exact)
-    const generatedTitle = exact ? exact.title : uniqueTemplateTitle(generatedBase, visibleTitles(this.ensure(), new Set()))
+    const generatedTitle = exact ? exact.title : uniqueTemplateTitle(generatedBase, visibleTitles(this.ensure(), new Set(), { connectionId, schema }))
     return { draft, similar, generatedBase: exact ? generatedTitle : generatedBase, generatedTitle }
   }
 
@@ -798,7 +829,7 @@ export class SqlTemplateStore {
     return { id: receipt.id, title: receipt.title, merged: !!(exact || mergedInto), version: receipt.version, archiveGuard: archiveGuard(receipt) }
   }
 
-  async ingestUnpublished(sqls: string[], dialect: DialectKind): Promise<void> {
+  async ingestUnpublished(sqls: string[], dialect: DialectKind, options: { enrich?: boolean } = {}): Promise<void> {
     const file = structuredClone(this.ensure())
     const ids: string[] = []
     for (const sql of sqls.slice(0, 20)) {
@@ -814,6 +845,7 @@ export class SqlTemplateStore {
       } catch { /* skip invalid leftover sql */ }
     }
     this.#commit(file)
+    if (options.enrich === false) return
     for (const id of ids) this.#scheduleEnrich(id)
   }
 
@@ -858,17 +890,17 @@ export class SqlTemplateStore {
     if (input.action === 'create') {
       const exact = this.#findExactPublished(draft, input.dialect, input.connectionId, file)
       if (exact) {
+        // 历史条目再次保存时补记库归属；已有归属不随保存页签漂移。
+        assignSchema(exact, input.schema)
         // 只有用户真改过标题才覆盖；占位名（SQL-1）和自动名不算。
         const requested = input.title?.trim()
         if (input.titleSource !== 'auto' && requested && !isPlaceholderTitle(requested)) {
-          exact.title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([exact.id])))
+          exact.title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([exact.id]), exact))
           exact.titleSource = 'user'
         }
         dedupeOnReveal(exact, file)
         if (input.summary?.trim() || draft.suggestedSummary) exact.summary = summary
         exact.tags = normalizeKnowledgeTags([...exact.tags, ...tags])
-        // 历史条目再次保存时补记库归属；已有归属不随保存页签漂移。
-        assignSchema(exact, input.schema)
         exact.unpublished = false
         exact.updatedAt = new Date().toISOString()
         this.#touch(exact)
@@ -893,7 +925,7 @@ export class SqlTemplateStore {
       assignSchema(current, input.schema)
       const requested = input.title?.trim()
       if (input.titleSource !== 'auto' && requested && !isPlaceholderTitle(requested)) {
-        current.title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([current.id])))
+        current.title = uniqueTemplateTitle(requested, visibleTitles(file, new Set([current.id]), current))
         current.titleSource = 'user'
       }
       dedupeOnReveal(current, file)
@@ -912,14 +944,16 @@ export class SqlTemplateStore {
     const parseIssue = parseIssueOf(draft, input.sql, input.dialect)
     // 新版本会顶替旧 head，沿用同名；变体是并列条目，必须另起一个不重名的标题。
     const exemptIds = input.action === 'newVersion' && current ? new Set([current.id]) : new Set<string>()
-    const titleMeta = resolveTitleMeta(input.title, draft.features, visibleTitles(file, exemptIds), input.titleSource)
+    const nextConnectionId = input.connectionId || current?.connectionId
+    const nextSchema = current?.schema || input.schema
+    const titleMeta = resolveTitleMeta(input.title, draft.features, visibleTitles(file, exemptIds, { connectionId: nextConnectionId, schema: nextSchema }), input.titleSource)
     const next = this.#fromDraft(draft, input.dialect, {
       title: titleMeta.title,
       titleSource: titleMeta.titleSource,
       summary,
       tags,
-      connectionId: input.connectionId || current?.connectionId,
-      schema: current?.schema || input.schema,
+      connectionId: nextConnectionId,
+      schema: nextSchema,
       familyId: current?.familyId,
       lineageId: input.action === 'newVersion' ? current?.lineageId : undefined,
       variant: input.action === 'variant' ? clipText(input.variant, input.dialect) : current?.variant,
@@ -1027,7 +1061,7 @@ export class SqlTemplateStore {
     // 合并会新增一行：绕过上限的话，下次启动加载侧 `templates.length > MAX_TEMPLATES` 会整库拒载。
     if (file.templates.length + file.commands.length >= MAX_TEMPLATES) throw new Error('经验模板数量已达上限。')
     const exemptIds = new Set([target.id, ...sourceIds])
-    const used = visibleTitles(file, exemptIds)
+    const used = visibleTitles(file, exemptIds, target)
     // 未改名时沿用目标的标题与来源标记：合并不应把 auto 标题变成“用户手改”，否则后续补解析再也改不动。
     const requested = input.title?.trim() || ''
     const titleMeta = requested && requested !== target.title
@@ -1127,7 +1161,7 @@ export class SqlTemplateStore {
   planTitleMigration(): TitleMigrationPlan {
     const file = this.ensure()
     const heads = new Set(latestPublishedByFamily(file.templates).map(item => item.id))
-    const used = new Set<string>()
+    const usedByScope = new Map<string, Set<string>>()
     const entries: TitleMigrationEntry[] = []
     // 按 updatedAt 升序保证重名时“先来的拿原名”，结果可重复。
     const ordered = file.templates.slice().sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id))
@@ -1140,6 +1174,9 @@ export class SqlTemplateStore {
         entries.push({ id: item.id, title: item.title, decision: 'skip-not-head', nextTitle: item.title, titleSource: item.titleSource ?? 'user', reason: '旧版本或未发布，不参与列表重名' })
         continue
       }
+      const scope = templateScopeKey(item)
+      let used = usedByScope.get(scope)
+      if (!used) { used = new Set<string>(); usedByScope.set(scope, used) }
       const placeholder = !item.title.trim() || isPlaceholderTitle(item.title)
       const base = placeholder ? generatedTemplateTitle(item.features) : item.title.trim()
       const nextTitle = uniqueTemplateTitle(base, used)
@@ -1241,9 +1278,9 @@ export class SqlTemplateStore {
     if (change.kind === 'update' && after) {
       if (sql) {
         const item = file.templates.find(row => row.id === change.id)!
-        // 标题统一走去重：同名判定范围是全部可见（未归档）head，跨连接、跨方言都算同名。
+        // 标题统一走去重：同名判定范围是同一连接、同一数据库内的全部可见（未归档）head。
         // 旧 head 会被新版本顶替（或原地改名），先排除自身，避免和自己重名被加序号。
-        const title = uniqueTemplateTitle(after.title, visibleTitles(file, new Set([item.id])))
+        const title = uniqueTemplateTitle(after.title, visibleTitles(file, new Set([item.id]), item))
         if (draft) {
           if (file.templates.length + file.commands.length >= MAX_TEMPLATES) throw new Error('经验模板数量已达上限。')
           // 用户 2026-11-23：整理提案同样允许未解析正文落盘，只把原因记下来，不再要求先修好。
@@ -1378,10 +1415,37 @@ export class SqlTemplateStore {
     const heads = latestPublishedByFamily(this.#file.templates)
       .filter(item => !item.archived && !item.unpublished)
       .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id))
-    // 先把所有现有标题占住，避免给 A 的重复项分配 “A 2” 时撞掉本来就唯一存在的 “A 2”。
-    const reserved = new Set(heads.map(head => head.title.trim() || '未命名查询'))
-    const kept = new Set<string>()
+    // 按「连接 + 库」分组去重；先把各自作用域内现有标题占住，避免分配 “A 2” 时撞掉本来就唯一存在的 “A 2”。
+    const reservedByScope = new Map<string, Set<string>>()
+    const keptByScope = new Map<string, Set<string>>()
+    const scopeSet = (map: Map<string, Set<string>>, scope: string) => {
+      let set = map.get(scope)
+      if (!set) { set = new Set<string>(); map.set(scope, set) }
+      return set
+    }
     for (const head of heads) {
+      scopeSet(reservedByScope, templateScopeKey(head)).add(head.title.trim() || '未命名查询')
+    }
+    // 旧版按全局判重，系统自动标题可能因别的库重名而被追加序号；回到本库作用域后重算一次，
+    // 不冲突就恢复原名。用户手改过的标题（titleSource=user）无法判断后缀来源，保持原样。
+    for (const head of heads) {
+      if (head.titleSource !== 'auto') continue
+      const current = head.title.trim() || '未命名查询'
+      const base = numberedTitleBase(current)
+      if (!base) continue
+      const reserved = scopeSet(reservedByScope, templateScopeKey(head))
+      const others = new Set(reserved)
+      others.delete(current)
+      const nextTitle = uniqueTemplateTitle(base, others)
+      if (nextTitle === current) continue
+      reserved.delete(current)
+      reserved.add(nextTitle)
+      head.title = nextTitle
+    }
+    for (const head of heads) {
+      const scope = templateScopeKey(head)
+      const reserved = scopeSet(reservedByScope, scope)
+      const kept = scopeSet(keptByScope, scope)
       const title = head.title.trim() || '未命名查询'
       if (!kept.has(title)) {
         head.title = title
@@ -1516,7 +1580,7 @@ export class SqlTemplateStore {
       const titleIsAuto = current.titleSource === 'auto'
         || (current.titleSource === undefined && (current.title === cheap.suggestedTitle || current.title === generatedTemplateTitle(cheap.features)))
       if (titleIsAuto && draft.features.parseOk) {
-        current.title = uniqueTemplateTitle(generatedTemplateTitle(draft.features), visibleTitles(file, new Set([current.id])))
+        current.title = uniqueTemplateTitle(generatedTemplateTitle(draft.features), visibleTitles(file, new Set([current.id]), current))
         current.titleSource = 'auto'
       }
       if (!current.summary.trim() || current.summary === cheap.suggestedSummary || current.summary === UNPARSED_TEMPLATE_SUMMARY) current.summary = draft.suggestedSummary.slice(0, KNOWLEDGE_TEXT_MAX_LENGTH)

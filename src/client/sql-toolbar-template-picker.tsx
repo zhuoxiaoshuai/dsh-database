@@ -13,7 +13,7 @@ type TemplateItem = { id: string; title: string; summary: string; originalSql?: 
 /**
  * 模板/查询选择器。
  *
- * 2026-12-13 用户裁决：命令条不再挂载它（编辑器右下角已有查找入口），`SqlPickersSlot` 只渲染连接 › 库 › 表。
+ * 2026-12-13 用户裁决：命令条不再挂载它（查找入口在命令条「清空」后），`SqlPickersSlot` 只渲染连接 › 库 › 表。
  * 组件保留是因为公共组件夹具（public-components-ui-acceptance）与本文件同源的交互仍按它验收；
  * 以后要恢复模板入口时从这里挂载，不要另写一套浮层逻辑。
  */

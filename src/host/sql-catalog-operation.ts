@@ -30,6 +30,8 @@ import type { OperationMetadata } from './operation-runtime.ts'
 export type CatalogToolInput = {
   kind?: string
   schema?: string
+  /** 批量表列表：一次读取多个已核验的库/schema（仅 kind=tables）。 */
+  schemas?: string[]
   table?: string
   search?: string
   offset?: number
@@ -79,7 +81,13 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
   const availableNotes = usableTableNotes(tableNotes)
   const kind = args.kind
   if (kind !== 'schemas' && kind !== 'tables' && kind !== 'table') throw new Error('kind 须为 schemas、tables 或 table。')
-  if ((kind === 'tables' || kind === 'table') && !args.schema) throw new Error('请提供 schema。')
+  const batchSchemas = args.schemas === undefined ? undefined
+    : kind === 'tables'
+      ? [...new Set(args.schemas.map(name => typeof name === 'string' ? name.trim() : '').filter(Boolean))]
+      : null
+  if (batchSchemas === null) throw new Error('schemas 仅用于 kind=tables 批量目录查询。')
+  if (args.schemas !== undefined && (!batchSchemas || batchSchemas.length === 0)) throw new Error('请提供至少一个 schema。')
+  if ((kind === 'tables' || kind === 'table') && !args.schema && !batchSchemas?.length) throw new Error('请提供 schema。')
   if (kind === 'table' && !args.table) throw new Error('请提供 table。')
   const scoped = typeof args.detailScope === 'string' && args.detailScope && args.detailScope !== 'full'
     ? args.detailScope as CatalogRequest['detailScope']
@@ -87,16 +95,18 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
   // detailScope:'full' 与 brief:false 都表示要完整结构；旧实现把前者排除后落到 brief 默认值，静默返回精简列。
   const wantsFull = args.detailScope === 'full' || args.brief === false
   const input: CatalogRequest = kind === 'schemas' ? { kind, offset: args.offset || 0, ...(args.refresh ? { refresh: true } : {}) }
-    : kind === 'tables' ? { kind, schema: args.schema || '', search: args.search, offset: args.offset || 0, ...(args.refresh ? { refresh: true } : {}) }
+    : kind === 'tables' ? { kind, ...(batchSchemas?.length ? { schemas: batchSchemas } : { schema: args.schema || '' }), search: args.search, offset: args.offset || 0, ...(args.refresh ? { refresh: true } : {}) }
     : { kind, schema: args.schema || '', table: args.table || '', ...(scoped ? { detailScope: scoped } : wantsFull ? { detailScope: 'full' } : {}), ...(args.refresh ? { refresh: true } : {}) }
   const title = kind === 'schemas' ? `列出 ${clipName(connection.name)} 的数据库，确认可见库和表数量`
-    : kind === 'tables' ? (args.search ? `查找 ${clipName(args.schema)} 中匹配“${clipName(args.search, 24)}”的表，定位业务表` : `查找 ${clipName(args.schema)} 中的表，确认有哪些业务表`)
+    : kind === 'tables' ? (batchSchemas?.length
+      ? `批量查找 ${clipName(connection.name)} 的 ${batchSchemas.length} 个库中匹配“${clipName(args.search || '', 24)}”的表，定位业务表`
+      : (args.search ? `查找 ${clipName(args.schema)} 中匹配“${clipName(args.search, 24)}”的表，定位业务表` : `查找 ${clipName(args.schema)} 中的表，确认有哪些业务表`))
     : `查看 ${clipName(args.schema)}.${clipName(args.table)} 的结构，确认字段后再写查询`
   const reason = kind === 'schemas' ? '为确认可见 Schema 和表数量。'
     : kind === 'tables' ? (args.search ? `按表名包含匹配“${clipName(args.search, 24)}”（不区分大小写），定位可用业务表。` : `浏览 ${clipName(args.schema)} 的表和视图，便于后续查询。`)
     : '为确认字段、索引和约束后再写查询。'
   const metadata: OperationMetadata = { operation: 'database_catalog', type: 'catalog', historyVisible: false, initiator: 'ai', title, reason,
-    schema: kind === 'schemas' ? undefined : args.schema, tables: kind === 'table' ? [args.table!] : undefined }
+    schema: kind === 'schemas' || batchSchemas?.length ? undefined : args.schema, tables: kind === 'table' ? [args.table!] : undefined }
   const dialect = connection.dialect
   const statement = catalogStatementFor(dialect, input)
   const sql = visibleCatalogSql(statement)
@@ -104,6 +114,10 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     if (kind === 'table') return queryDraft(draftSelects(dialect, args.schema || '', [args.table || '']))
     if (kind === 'tables') {
       if (!result) return undefined
+      if (batchSchemas?.length) {
+        const first = (result.items || []).find(item => typeof item.schema === 'string' && item.schema && item.name)
+        return first ? queryDraft(draftSelects(dialect, String(first.schema), [String(first.name)])) : undefined
+      }
       const names = (result.items || []).map(item => String(item.name || '')).filter(Boolean)
       return queryDraft(draftSelects(dialect, args.schema || '', names.length ? names : ['请填写表名']))
     }
@@ -200,6 +214,11 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     }
     const names = (result.items || []).map(item => String(item.name || '')).filter(Boolean)
     annotate({ sql, params: statement.params, draft: draftFor(result), ...(kind === 'tables' ? { tables: names } : {}) })
+    if ((result as CatalogResult & { batchUnsupported?: unknown }).batchUnsupported === true) return {
+      status: 'succeeded',
+      conclusion: '当前方言不支持批量目录查询，改走已有的逐库目录查询。',
+      value: { batchUnsupported: true, source: result.source, collectedAt: result.collectedAt },
+    }
     const bags = [result, result.indexes, result.constraints, result.definition, result.storage] as { status?: string; reason?: string }[]
     const unavailable = bags.find(item => item?.status === 'unavailable')?.reason
     if (unavailable) return {
@@ -223,8 +242,10 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
     const tableNoteMap = kind === 'tables' ? collectTableNotes(availableNotes, args.schema, names) : undefined
     const listScope = kind === 'schemas' ? 'schemas' as const : 'tables' as const
     const refresh = refreshNext(listScope)
-    // 续页与刷新是两件事：stale 时两条建议都要给，不能让刷新建议挤掉正常翻页。
-    const follow = result.more
+    const stalled = result.more === true && count === 0
+    // 续页与刷新是两件事：stale 时两条建议都要给，不能让刷新建议挤掉正常翻页；
+    // 游标不前进时不再生成同 offset 的续页建议，改为报告未完成。
+    const follow = result.more && count > 0
       ? [{
           tool: 'database_catalog',
           args: {
@@ -238,11 +259,20 @@ export function prepareCatalogTool(connection: Connection & { dialect: SqlDialec
           note: '继续下一页；offset 为本次实际返回条数累加。',
         }]
       : undefined
-    return { status: 'succeeded', conclusion: kind === 'schemas' ? (count ? `列出 ${count} 个数据库。` : '没有可见数据库。')
-      : (names.length ? `查询成功，返回 ${names.length} 张表，可继续查下一个库。` : '查询成功，未找到匹配的表。'),
+    const conclusion = result.stale === true
+      ? (kind === 'schemas'
+        ? (count ? `本地快照列出 ${count} 个数据库；快照可能过期，无法确认是否有未列出的数据库。` : '本地快照为空且可能过期，无法确认是否存在可见数据库。')
+        : (names.length ? `本地快照返回 ${names.length} 张表；快照可能过期，无法确认是否有未列出的匹配表。` : '本地快照为空且可能过期，无法确认是否存在匹配表。'))
+      : stalled
+        ? (kind === 'schemas' ? '数据库目录分页未前进，结果不完整。' : '表目录分页未前进，结果不完整。')
+        : (kind === 'schemas' ? (count ? `列出 ${count} 个数据库。` : '没有可见数据库。')
+          : (names.length ? `查询成功，返回 ${names.length} 张表，可继续查下一个库。` : '查询成功，未找到匹配的表。'))
+    const next = [...(refresh ?? []), ...(follow ?? [])]
+    return { status: 'succeeded', conclusion,
     value: { items: result.items || [], more: !!result.more, ...(kind === 'tables' ? { estimated: true } : {}),
+      ...(stalled ? { incomplete: true, help: '目录分页游标未前进，结果未完成；请刷新后重试。' } : {}),
       ...(tableNoteMap && Object.keys(tableNoteMap).length ? { notes: tableNoteMap } : {}),
       source: result.source, collectedAt: result.collectedAt, ...staleness, sql,
-      ...(refresh || follow ? { next: [...(refresh ?? []), ...(follow ?? [])] } : {}) } }
+      ...(next.length ? { next } : stalled ? { next: [] } : {}) } }
   } }
 }

@@ -13,7 +13,7 @@ import { KNOWLEDGE_SORT_KEYS, KNOWLEDGE_SORT_LABEL, type KnowledgeSortKey } from
 import { DialogFrame } from '../workspace/parts/overlay/dialog-frame.tsx'
 import { ObjectListShell } from '../workspace/parts/layout/object-list-shell.tsx'
 import { connectionTypeTag } from '../workspace/shell/connection-meta.ts'
-import { TreeMenu } from '../workspace/tree/tree-menu.tsx'
+import { TreeMenu, TreeMenuSeparator } from '../workspace/tree/tree-menu.tsx'
 import type { MenuAnchor } from '../workspace/parts/overlay/floating-surface.tsx'
 import type { TemplateEntry } from './knowledge-dialogs.tsx'
 import { bumpKnowledge, useKnowledgeRevision } from '../workspace/knowledge/knowledge-revision.ts'
@@ -365,12 +365,15 @@ export function QueriesPage({ bridge, connection, active, schema, onOpen, onNew,
       </KnowledgeListShell>
       {menu && <TreeMenu anchor={menu} label={`${menu.row.title || '未命名查询'} 操作`} close={() => setMenu(undefined)}>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onOpen(menu.row.id) }}><PenLine size={14} />打开查询</button>
-        <button type="button" role="menuitem" onClick={() => startRename(menu.row)}><Pencil size={14} />重命名</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onInsert(menu.row) }}><Terminal size={14} />插入到当前 SQL 页签</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onSimilar(menu.row) }}><GitCompare size={14} />查看相似…</button>
+        <TreeMenuSeparator />
+        <button type="button" role="menuitem" onClick={() => startRename(menu.row)}><Pencil size={14} />重命名</button>
+        <TreeMenuSeparator />
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); void copyTitle(menu.row) }}><Copy size={14} />复制标题</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); void copySql(menu.row) }}><Copy size={14} />复制 SQL</button>
-        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onArchive(menu.row) }}><Trash2 size={14} />删除…</button>
+        <TreeMenuSeparator />
+        <button type="button" role="menuitem" className="db-stop" onClick={() => { setMenu(undefined); onArchive(menu.row) }}><Trash2 size={14} />删除…</button>
       </TreeMenu>}
       {tidyChange && <DialogFrame title="待审批变更" close={() => tidy.select('')} size="wide" busy={tidy.busy}
         footer={<button type="button" className="db-sql-toolbar-btn" disabled={tidy.busy} onClick={() => tidy.select('')}>关闭</button>}>

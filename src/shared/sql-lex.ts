@@ -53,7 +53,8 @@ export function lexProfileOf(dialect: Dialect): LexProfile {
     supportsQQuote: source.supportsQQuote,
     supportsDollarQuote: source.supportsDollarQuote === true,
     identifierQuote: source.identifierQuote,
-    backslashEscapes: dialect === 'mysql',
+    // SQLite 复用 mysql 格式化器，但其字符串不使用反斜杠转义；只有 MySQL 系需要开启。
+    backslashEscapes: dialect === 'mysql' || dialect === 'oceanbase-mysql',
   }
 }
 

@@ -14,6 +14,7 @@ export type SqlStep = {
   result?: Result
   error?: string
   writeReceipt?: 'succeeded' | 'unknown'
+  scope?: 'statement' | 'script'
 }
 
 function isBlankStatement(sql: string): boolean {
@@ -40,6 +41,7 @@ function expandExecutedResult(step: SqlStep, result: Result): SqlStep[] {
       sql,
       kind,
       status: 'ok' as const,
+      ...(step.scope ? { scope: step.scope } : {}),
       ...(['insert', 'update', 'delete'].includes(kind) ? { writeReceipt: 'succeeded' as const } : {}),
       result: set,
     }

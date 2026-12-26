@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, Copy, MoreHorizontal } from 'lucide-react'
+import { ChevronDown, Copy, CopyPlus, GitCompare, Info, MoreHorizontal, X } from 'lucide-react'
 import type { KnowledgeTabBinding } from '../../shared/workbench.ts'
 import type { SimilarHit } from './knowledge-dialogs.tsx'
 import { IconButton } from '../workspace/parts/controls/button.tsx'
@@ -9,9 +9,6 @@ import { useFloatingSurface, type MenuAnchor } from '../workspace/parts/overlay/
 import { TreeMenu } from '../workspace/tree/tree-menu.tsx'
 
 export type SqlTabKnowledgeHeaderProps = {
-  title: string
-  setTitle(value: string): void
-  onTitle?(title: string): void
   unavailable: boolean
   similarHits: SimilarHit[]
   binding?: KnowledgeTabBinding
@@ -33,7 +30,6 @@ export type SqlTabKnowledgeHeaderProps = {
 }
 
 export type SqlTabKnowledgeHeaderSlot = {
-  title: React.ReactNode
   entryActions: React.ReactNode
   context: React.ReactNode
   end: React.ReactNode
@@ -41,25 +37,31 @@ export type SqlTabKnowledgeHeaderSlot = {
   banners: React.ReactNode
 }
 
-/** ≤760px 时「详情 / 相似」收进 ⋯ 菜单，其余动作保持常驻。 */
-function useNarrowHeader(): boolean {
+/** 左侧连接树与右栏展开时，卡头会比视口窄。 */
+function useNarrowHeader(menuButton: React.RefObject<HTMLButtonElement>, entryId?: string): boolean {
   const query = '(max-width: 760px)'
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches)
   useEffect(() => {
     const media = window.matchMedia(query)
-    const update = () => setNarrow(media.matches)
+    const toolbar = menuButton.current?.closest<HTMLElement>('.db-sql-toolbar')
+    const update = () => setNarrow(media.matches || !!toolbar && toolbar.clientWidth > 0 && toolbar.clientWidth < 900)
+    const observer = toolbar ? new ResizeObserver(update) : undefined
+    if (toolbar) observer?.observe(toolbar)
     update()
     media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
+    return () => {
+      observer?.disconnect()
+      media.removeEventListener('change', update)
+    }
+  }, [menuButton, entryId])
   return narrow
 }
 
 /**
- * 查询卡片 28px 卡头的条目片段（V8）：标题槽 / 条目动作 / 右端上下文 / 尾部 ⋯ 与弹层。
- * 片段由 SqlRunWorkspace 按「左簇动作 → 右端上下文」拼成单行，Tab 顺序与视觉顺序一致。
+ * 查询卡片 28px 卡头的条目片段（V8）：条目动作 / 右端上下文 / 尾部 ⋯ 与弹层。
+ * 查询名称只在页签与连接树显示；重命名走连接树，卡头不再占用标题槽。
  */
-export function useSqlTabKnowledgeHeader({ title, setTitle, onTitle, unavailable, similarHits, binding, onSimilar, dirty, meta, setMeta, remote, applyRemote, saveBound, saveAsNew, onCloseTab, saveError, saveOpen, scope, sql }: SqlTabKnowledgeHeaderProps): SqlTabKnowledgeHeaderSlot {
+export function useSqlTabKnowledgeHeader({ unavailable, similarHits, binding, onSimilar, dirty, meta, setMeta, remote, applyRemote, saveBound, saveAsNew, onCloseTab, saveError, saveOpen, scope, sql }: SqlTabKnowledgeHeaderProps): SqlTabKnowledgeHeaderSlot {
   const [detailOpen, setDetailOpen] = useState(false)
   const [moreAnchor, setMoreAnchor] = useState<MenuAnchor>()
   const [copied, setCopied] = useState('')
@@ -68,7 +70,7 @@ export function useSqlTabKnowledgeHeader({ title, setTitle, onTitle, unavailable
   const moreButton = useRef<HTMLButtonElement>(null)
   const detailAnchor = useRef<HTMLButtonElement | null>(null)
   const popRef = useRef<HTMLDivElement>(null)
-  const narrow = useNarrowHeader()
+  const narrow = useNarrowHeader(moreButton, binding?.entryId)
   const closeDetail = () => setDetailOpen(false)
   const { theme, position } = useFloatingSurface({ open: detailOpen && !!binding, anchor: detailAnchor, surface: popRef, close: closeDetail, width: 320, exclusive: true })
 
@@ -84,11 +86,6 @@ export function useSqlTabKnowledgeHeader({ title, setTitle, onTitle, unavailable
     window.clearTimeout(copyTimer.current)
     copyTimer.current = window.setTimeout(() => setCopied(''), 1600)
   }
-
-  const titleSlot = binding
-    ? <input className="db-cmd-title" aria-label="条目标题" title={title || '未命名查询'} value={title} disabled={unavailable}
-      placeholder="未命名查询" onChange={event => { setTitle(event.target.value); onTitle?.(event.target.value) }} />
-    : null
 
   const entryActions = binding && !narrow
     ? <>
@@ -127,7 +124,6 @@ export function useSqlTabKnowledgeHeader({ title, setTitle, onTitle, unavailable
         }}>
         <div className="db-knowledge-pop-head">
           <strong>条目详情</strong>
-          <span>简介与标签随「保存」写入条目</span>
         </div>
         <div className="db-knowledge-pop-body">
           <label className="db-knowledge-pop-field"><span>简介</span>
@@ -152,10 +148,10 @@ export function useSqlTabKnowledgeHeader({ title, setTitle, onTitle, unavailable
         </div>
       </div>, document.body)}
     {binding && moreAnchor && <TreeMenu anchor={moreAnchor} label="更多条目操作" close={() => setMoreAnchor(undefined)}>
-      {narrow && <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); detailAnchor.current = moreButton.current; setDetailOpen(true) }}>条目详情</button>}
-      {narrow && !unavailable && !!similarHits.length && <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); onSimilar?.(binding.entryId, similarHits) }}>查看相似 {similarHits.length}</button>}
-      <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); void saveAsNew() }}>另存为新条目</button>
-      {onCloseTab && <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); onCloseTab() }}>关闭页签</button>}
+      {narrow && <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); detailAnchor.current = moreButton.current; setDetailOpen(true) }}><Info size={14} aria-hidden="true"/>条目详情</button>}
+      {narrow && !unavailable && !!similarHits.length && <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); onSimilar?.(binding.entryId, similarHits) }}><GitCompare size={14} aria-hidden="true"/>查看相似 {similarHits.length}</button>}
+      <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); void saveAsNew() }}><CopyPlus size={14} aria-hidden="true"/>另存为新条目</button>
+      {onCloseTab && <button type="button" role="menuitem" onClick={() => { setMoreAnchor(undefined); onCloseTab() }}><X size={14} aria-hidden="true"/>关闭页签</button>}
     </TreeMenu>}
   </>
 
@@ -174,5 +170,5 @@ export function useSqlTabKnowledgeHeader({ title, setTitle, onTitle, unavailable
     {saveError && !saveOpen && <p className="db-error" role="alert">{saveError}</p>}
   </>
 
-  return { title: titleSlot, entryActions, context, end, overlays, banners }
+  return { entryActions, context, end, overlays, banners }
 }

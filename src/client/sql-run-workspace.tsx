@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Search } from 'lucide-react'
 import { SqlCmdBar } from './sql-cmdbar.tsx'
 import { SqlEditor } from './editor.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
@@ -20,6 +19,13 @@ export type SqlQueryActions = {
   explain: boolean
   applyToQuery: boolean
   ai: boolean
+}
+
+/** 「更多执行方式」菜单里的运行 SQL 文件项。 */
+export type SqlRunFileAction = {
+  disabled?: boolean
+  disabledReason?: string
+  onClick(): void
 }
 
 const defaultActions: SqlQueryActions = {
@@ -72,12 +78,13 @@ export function SqlRunWorkspace({
   actions: actionsPatch,
   iconActions = false,
   readOnly = false,
+  runAfter,
   toolbarStart,
   toolbarExtra,
   toolbarEnd,
   headerCard = false,
-  headerTitle,
   entryActions,
+  runFileAction,
   headerContext,
   leading,
   keepResults,
@@ -121,13 +128,16 @@ export function SqlRunWorkspace({
   iconActions?: boolean
   /** 只读：正文禁止编辑，保存动作禁用。 */
   readOnly?: boolean
+  /** 运行按钮（含更多执行方式箭头）之后插入的上下文控件（数据库选择器）。 */
+  runAfter?: React.ReactNode
   toolbarStart?: React.ReactNode
   toolbarExtra?: React.ReactNode
   toolbarEnd?: React.ReactNode
   /** V8：把工具条呈现为查询卡片的 28px 卡头，条目头片段并入同一行。 */
   headerCard?: boolean
-  headerTitle?: React.ReactNode
   entryActions?: React.ReactNode
+  /** 「运行 SQL 文件…」菜单项（SQL 页签提供，收进主运行按钮右侧的「更多执行方式」菜单）。 */
+  runFileAction?: SqlRunFileAction
   headerContext?: React.ReactNode
   /** 页签返回按钮等首行最左插槽（仅页签场景传入）。 */
   leading?: React.ReactNode
@@ -204,7 +214,6 @@ export function SqlRunWorkspace({
     {/* V8 两段式：左组 = 标题 │ 运行 │ 解释·格式化·保存 │ 置顶·清空 │ 详情·相似；右组 = 版本/未保存 + 目标胶囊 + ⋯。 */}
     <div className="db-sql-toolbar-main">
       {leading}
-      {headerTitle && <>{headerTitle}<span className="db-cmd-sep db-cmd-title-sep" aria-hidden="true"><i /></span></>}
       {toolbarStart}
       <SqlCmdBar
         actions={actions}
@@ -222,6 +231,8 @@ export function SqlRunWorkspace({
         onToggleKeepResults={onToggleKeepResults}
         saveLabel={saveLabel}
         entryActions={entryActions}
+        afterRun={runAfter}
+        runFileAction={runFileAction}
         onRun={run}
         onCancel={onCancel}
         onExplain={onExplain}
@@ -230,6 +241,7 @@ export function SqlRunWorkspace({
         onApply={onApply}
         onFormat={handleFormat}
         onClear={handleClear}
+        onSearch={() => formatRef.current?.openSearch()}
       />
       {formatError && <span className="db-error" role="alert">{formatError}</span>}
     </div>
@@ -247,11 +259,7 @@ export function SqlRunWorkspace({
       rootRef={rootRef}
       resultKey={resultKey}
       toolbar={toolbar}
-      editor={visible => <><div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} schemas={schemas} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onShowTable={onShowTable} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} />
-        {/* 查找入口收到编辑器右下角：命令条保持干净，Ctrl+F 之外仍有可点入口。 */}
-        <button type="button" className="db-editor-find" aria-label="查找" title="查找（Ctrl+F）" onClick={() => formatRef.current?.openSearch()}>
-          <Search size={12} strokeWidth={1.7} aria-hidden="true" /><kbd>Ctrl F</kbd>
-        </button></div></>}
+      editor={visible => <div className="db-sql-editor"><SqlEditor formatRef={formatRef} value={sql} dialect={connection.dialect} schema={schema} schemas={schemas} connection={connection} cache={cache} visible={visible} readOnly={readOnly} runDisabled={runDisabled || !actions.run || !onRun} formatDisabled={busy || readOnly} explainDisabled={explainDisabled} onChange={onChange} onSelectionChange={text => { setFormatSelection(text.length > 0); onSelectionChange?.(text) }} onCursorChange={onCursorChange} onShowTable={onShowTable} onRun={(text, mode) => onRun?.(text, mode ?? (text?.trim() ? 'current' : 'all'))} onSave={onSave} onFormat={handleFormat} onExplain={actions.explain && onExplain ? () => onExplain() : undefined} /></div>}
       result={resultFrame}
       resultHint={resultHint}
       resultOpen={controlledOpen}

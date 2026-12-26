@@ -1,21 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import { Annotation, EditorState, StateEffect, StateField, Transaction, type Extension } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { MergeView, diff, type Change } from '@codemirror/merge'
+import { Annotation, EditorState, Transaction, type Extension } from '@codemirror/state'
+import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap, selectAll, toggleComment } from '@codemirror/commands'
+import { MergeView, diff, getChunks, uncollapseUnchanged, type Change } from '@codemirror/merge'
 import { workbenchEditorTheme, workbenchHighlighting } from '../theme/editor-theme.ts'
 import { indentGuides } from '../controls/indent-guides.ts'
+import { duplicateSelectionOrLine } from '../controls/text-editor-extensions.ts'
+import { createDiagnosticsField, setDiagnostics, type TextDiffIssue } from '../controls/editor-diagnostics.ts'
 
-export type TextDiffIssue = { from: number; to: number; line: number; column: number; message: string }
+export type { TextDiffIssue } from '../controls/editor-diagnostics.ts'
 
 const noLanguage: Extension[] = []
 const noIssues: readonly TextDiffIssue[] = []
 const collapsedPhrases = { '$ unchanged lines': '$ 行未修改 · 点击展开' }
 const collapseUnchanged = { margin: 2, minSize: 3 }
 const diffConfig = { scanLimit: 10000, timeout: 100 }
-/** 定位变更块时，块末尾之后固定留出的字符数。 */
-const REVEAL_AFTER_CHARS = 6
+/** 定位变更块时，块末尾与视口右缘保留的字符数。 */
+const REVEAL_AFTER_CHARS = 5
 /** 视口边缘保留的极小呼吸边距（px）。 */
 const REVEAL_EDGE_PAD_PX = 4
 
@@ -23,12 +25,6 @@ type Block = { fromA: number; toA: number; fromB: number; toB: number }
 const normalizeText = (text: string) => text.replace(/\r\n?/g, '\n')
 
 const externalSync = Annotation.define<boolean>()
-const setDiagnostics = StateEffect.define<{ issues: readonly TextDiffIssue[]; after: string }>()
-
-class TextDiffIssueWidget extends WidgetType {
-  constructor(readonly message: string) { super() }
-  toDOM() { const node = document.createElement('span'); node.className = 'db-config-issue-inline'; node.textContent = this.message; node.title = this.message; return node }
-}
 
 const charWidthCache = new Map<string, number>()
 function measureCharWidth(scroller: HTMLElement): number {
@@ -50,28 +46,33 @@ function measureCharWidth(scroller: HTMLElement): number {
   return result
 }
 
-function buildDiagnostics(state: EditorState, issues: readonly TextDiffIssue[], source: string): DecorationSet {
-  if (!issues.length) return Decoration.none
-  const ranges = []
-  const normalized = normalizeText(source)
-  const lines = new Set<number>()
-  const clamp = (value: number) => Math.max(0, Math.min(value, state.doc.length))
-  for (const issue of issues) {
-    const from = clamp(normalized.slice(0, Math.max(0, Math.min(issue.from, normalized.length))).length)
-    const to = clamp(normalized.slice(0, Math.max(0, Math.min(issue.to, normalized.length))).length)
-    if (to > from) ranges.push(Decoration.mark({ class: 'db-config-error-range' }).range(from, to))
-    const line = state.doc.line(Math.min(Math.max(1, issue.line), state.doc.lines))
-    if (lines.has(line.number)) continue
-    lines.add(line.number)
-    ranges.push(Decoration.line({ class: 'db-config-error-line' }).range(line.from))
-    ranges.push(Decoration.widget({ widget: new TextDiffIssueWidget(issues.filter(item => item.line === issue.line).map(item => item.message).join('；')), side: 1 }).range(line.to))
+type CollapsedGap = { from: number; fromLine: number; toLine: number }
+
+/**
+ * 按 @codemirror/merge 的 collapseUnchanged 规则重算未修改段，保留 gap 序号与左右栏的对应关系。
+ * 不读取 DOM 或库内私有字段，折叠栏是否实际存在以 uncollapseUnchanged 的过滤结果为准。
+ */
+function collapsedGaps(state: EditorState, isA: boolean): Array<CollapsedGap | null> {
+  const chunks = getChunks(state)?.chunks
+  if (!chunks) return []
+  const gaps: Array<CollapsedGap | null> = []
+  let prevLine = 1
+  for (let i = 0; ; i++) {
+    const chunk = i < chunks.length ? chunks[i] : null
+    const fromLine = i ? prevLine + collapseUnchanged.margin : 1
+    const toLine = chunk
+      ? state.doc.lineAt(Math.min(state.doc.length, isA ? chunk.fromA : chunk.fromB)).number - 1 - collapseUnchanged.margin
+      : state.doc.lines
+    gaps.push(toLine - fromLine + 1 >= collapseUnchanged.minSize ? { from: state.doc.line(fromLine).from, fromLine, toLine } : null)
+    if (!chunk) break
+    prevLine = state.doc.lineAt(Math.min(state.doc.length, isA ? chunk.toA : chunk.toB)).number
   }
-  return Decoration.set(ranges, true)
+  return gaps
 }
 
 /**
- * 统一的横向定位规则：把变更块末尾之后 6 个字符留到视口内（块末尾距视口右缘约 6 个字符宽）；
- * 若变更块之后不足 6 个字符，则让变更块起点左缘顶头显示。
+ * 统一的横向定位规则：把变更块末尾放在视口右缘左侧 5 个字符处；块后不足 5 个字符
+ * 或到达行尾时由 diff 内容右侧的留白补齐，不再改回块起点顶头。
  * 每次都按内容坐标计算并 clamp 到 [0, maxScroll]，不依赖当前 scrollLeft，避免时前时后。
  */
 function revealScrollLeft(editor: EditorView, from: number, to: number, charWidth: number): number | null {
@@ -88,13 +89,8 @@ function revealScrollLeft(editor: EditorView, from: number, to: number, charWidt
   const endCoords = endChar === start ? startCoords : editor.coordsAtPos(endChar)
   if (!endCoords) return null
   const scrollerRect = scroller.getBoundingClientRect()
-  const startX = startCoords.left - scrollerRect.left + scroller.scrollLeft
   const endX = endCoords.left - scrollerRect.left + scroller.scrollLeft
-  const trailing = doc.lineAt(endChar).to - endChar
-  const gutterWidth = scroller.querySelector('.cm-gutters')?.getBoundingClientRect().width || 0
-  const target = trailing < REVEAL_AFTER_CHARS
-    ? startX - gutterWidth - REVEAL_EDGE_PAD_PX
-    : endX + REVEAL_AFTER_CHARS * charWidth - viewport + REVEAL_EDGE_PAD_PX
+  const target = endX + REVEAL_AFTER_CHARS * charWidth - viewport + REVEAL_EDGE_PAD_PX
   const clamped = Math.max(0, Math.min(maxScroll, Math.round(target)))
   return Math.abs(clamped - scroller.scrollLeft) <= 0.5 ? null : clamped
 }
@@ -233,6 +229,9 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
   const position = useRef(-1)
   const afterRef = useRef(after)
   afterRef.current = after
+  const issuesRef = useRef(issues)
+  issuesRef.current = issues
+  const expandIssuesRef = useRef<() => void>(() => {})
   const onAfterChangeRef = useRef(onAfterChange)
   onAfterChangeRef.current = onAfterChange
   const [navigation, setNavigation] = useState({ index: -1, total: 0 })
@@ -251,25 +250,19 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
     if (!rootEl) return
     const docBefore = normalizeText(before)
     const docAfter = normalizeText(afterRef.current)
-    const diagnosticsField = StateField.define<DecorationSet>({
-      create(state) { return buildDiagnostics(state, issues, docAfter) },
-      update(value, transaction) {
-        let next = value.map(transaction.changes)
-        for (const effect of transaction.effects) {
-          if (effect.is(setDiagnostics)) next = buildDiagnostics(transaction.state, effect.value.issues, effect.value.after)
-        }
-        return next
-      },
-      provide: field => EditorView.decorations.from(field),
-    })
+    const diagnosticsField = createDiagnosticsField(issues, docAfter)
     const shared = [EditorState.phrases.of(collapsedPhrases), lineNumbers(), highlightActiveLine(), workbenchHighlighting, workbenchEditorTheme, indentGuides(), ...language]
-    const aExtensions: Extension[] = [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.editorAttributes.of({ class: 'db-diff-a' }), EditorView.contentAttributes.of({ tabindex: '0' }), ...shared]
+    // 只读列也挂上默认键位（写命令在 readOnly 下自行返回 false）：Ctrl+A 全选、方向键/Home/End/PageUp 导航与 Shift 扩选。
+    const readOnlyKeymap = keymap.of([{key: 'Mod-a', run: selectAll}, ...defaultKeymap])
+    const aExtensions: Extension[] = [EditorState.readOnly.of(true), EditorView.editable.of(false), EditorView.editorAttributes.of({ class: 'db-diff-a' }), EditorView.contentAttributes.of({ tabindex: '0' }), readOnlyKeymap, ...shared]
     const bExtensions: Extension[] = [
       EditorState.readOnly.of(!editable),
       EditorView.editable.of(editable),
       EditorView.editorAttributes.of({ class: 'db-diff-b' }),
       EditorView.contentAttributes.of({ tabindex: '0' }),
-      ...(editable ? [history(), keymap.of([...defaultKeymap, ...historyKeymap])] : []),
+      ...(editable
+        ? [history(), keymap.of([{key: 'Mod-a', run: selectAll}, {key: 'Mod-d', run: duplicateSelectionOrLine}, {key: 'Mod-/', run: toggleComment}, ...defaultKeymap, ...historyKeymap])]
+        : [readOnlyKeymap]),
       ...shared,
       diagnosticsField,
     ]
@@ -331,12 +324,52 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
       setNavigation(current => current.index === index && current.total === next.length ? current : { index, total: next.length })
       syncRail()
     }
+    let disposed = false
+    let expandQueued = false
+    function expandIssueGaps(probeLines?: readonly number[]) {
+      if (!view) return
+      const chunks = getChunks(view.b.state)?.chunks
+      if (!chunks) return
+      const gapsA = collapsedGaps(view.a.state, true)
+      const gapsB = collapsedGaps(view.b.state, false)
+      const positionsA: number[] = []
+      const positionsB: number[] = []
+      if (!chunks.length) {
+        // 两侧没有差异时整篇折叠没有导航意义，直接展开全文（包括两侧相同但有异常行的场景）。
+        if (gapsA[0]) positionsA.push(gapsA[0].from)
+        if (gapsB[0]) positionsB.push(gapsB[0].from)
+      } else {
+        const maxLine = view.b.state.doc.lines
+        const lines = (probeLines ?? issuesRef.current.map(issue => issue.line)).map(line => Math.min(Math.max(1, line), maxLine))
+        if (!lines.length) return
+        gapsB.forEach((gap, index) => {
+          if (!gap || !lines.some(line => line >= gap.fromLine && line <= gap.toLine)) return
+          positionsB.push(gap.from)
+          const gapA = gapsA[index]
+          if (gapA) positionsA.push(gapA.from)
+        })
+      }
+      if (!positionsA.length && !positionsB.length) return
+      if (positionsA.length) view.a.dispatch({ effects: positionsA.map(from => uncollapseUnchanged.of(from)) })
+      if (positionsB.length) view.b.dispatch({ effects: positionsB.map(from => uncollapseUnchanged.of(from)) })
+      scheduleMeasure()
+    }
+    expandIssuesRef.current = () => expandIssueGaps()
+    const queueExpandIssueGaps = () => {
+      if (expandQueued || disposed) return
+      expandQueued = true
+      queueMicrotask(() => {
+        expandQueued = false
+        if (!disposed) expandIssueGaps()
+      })
+    }
     const bListener = EditorView.updateListener.of(update => {
       if (!update.docChanged) return
       const external = update.transactions.length > 0 && update.transactions.every(transaction => transaction.annotation(externalSync))
       if (!external && editable && onAfterChangeRef.current) onAfterChangeRef.current(update.state.doc.toString())
       refreshBlocks()
       scheduleMeasure()
+      queueExpandIssueGaps()
     })
     bExtensions.push(bListener)
     view = new MergeView({
@@ -348,6 +381,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
       diffConfig,
     })
     viewRef.current = view
+    expandIssueGaps()
     if (editable) {
       railRoot = document.createElement('div')
       railRoot.className = 'db-diff-rail'
@@ -432,7 +466,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
       const block = blocksRef.current[index]
       if (!block) return
       const charWidth = measureCharWidth(view.a.scrollDOM)
-      // 以变更块的首尾字符位置定位，统一按块末尾后 6 个字符可见（后文不足 6 个字符则块起点顶头）。
+      // 以变更块的首尾字符位置定位，统一让块末尾距视口右缘保留 5 个字符宽。
       const startA = Math.min(block.fromA, view.a.state.doc.length), endA = Math.min(Math.max(block.toA, block.fromA), view.a.state.doc.length)
       const startB = Math.min(block.fromB, view.b.state.doc.length), endB = Math.min(Math.max(block.toB, block.fromB), view.b.state.doc.length)
       let ratio: number | null = null
@@ -449,8 +483,10 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
     }
     locateIssueRef.current = issue => {
       const editor = view.b
-      const line = editor.state.doc.line(Math.min(issue.line, editor.state.doc.lines))
-      const anchor = Math.min(line.to, line.from + issue.column - 1)
+      // 先展开异常行所在的未修改段，再按展开后的行位置定位。
+      expandIssueGaps([issue.line])
+      const line = editor.state.doc.line(Math.min(Math.max(1, issue.line), editor.state.doc.lines))
+      const anchor = Math.max(line.from, Math.min(line.to, line.from + Math.max(0, issue.column - 1)))
       const ratio = revealColumn(editor, anchor, Math.min(line.to, anchor + 1), measureCharWidth(editor.scrollDOM))
       if (ratio !== null && bar) applyRatio(ratio, [bar])
       const delta = centerScrollDelta(rootEl, editor, anchor)
@@ -534,6 +570,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
       if (autoFocus) panel.current?.focus({ preventScroll: true })
     })
     return () => {
+      disposed = true
       cancelAnimationFrame(frame)
       if (measureFrame) cancelAnimationFrame(measureFrame)
       resizeObserver.disconnect()
@@ -553,6 +590,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
       blocksRef.current = []
       revealBlockRef.current = () => {}
       locateIssueRef.current = () => {}
+      expandIssuesRef.current = () => {}
       view.destroy()
     }
   }, [before, extensionKey, editable])
@@ -571,9 +609,22 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
     const view = viewRef.current
     if (!view) return
     view.b.dispatch({ effects: setDiagnostics.of({ issues, after: normalizeText(afterRef.current) }) })
+    expandIssuesRef.current()
   }, [issues, after])
   const editingRight = (target: EventTarget | null) => editable && !!(target as Element | null)?.closest?.('.db-diff-b')
   return <section ref={panel} className={`db-config-diff-panel${navigation.index >= 0 ? ' is-navigated' : ''}${editable ? ' is-editable' : ''}`} tabIndex={0} aria-label="差异导航" onKeyDownCapture={event => {
+    const target = event.target as Element | null
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+      // 焦点落在编辑器正文里时交给该列自己的键位（只选中当前列）；落在面板/工具条上时全选右列（变更后）。
+      if (target?.closest?.('.cm-editor')) return
+      const view = viewRef.current
+      if (!view) return
+      event.preventDefault()
+      event.stopPropagation()
+      view.b.dispatch({ selection: { anchor: 0, head: view.b.state.doc.length }, scrollIntoView: false })
+      view.b.focus()
+      return
+    }
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
     // 右列正在编辑时方向键归光标，不能抢来切换变更块。
     if (editingRight(event.target)) return
@@ -581,7 +632,7 @@ export function TextDiff({ before, after, extensions: language = noLanguage, ext
     event.stopPropagation()
     move(event.key === 'ArrowDown' ? 1 : -1)
   }}>
-    <div className="db-config-diff-toolbar"><span className="db-resource-summary" aria-live="polite">{navigation.total ? `${navigation.index < 0 ? '—' : navigation.index + 1} / ${navigation.total} 处变更` : '无内容变更'}</span><span className="db-config-diff-hint">↑ / ↓ 定位变更</span>
+    <div className="db-config-diff-toolbar"><span className="db-resource-summary" aria-live="polite">{navigation.total ? `${navigation.index < 0 ? '—' : navigation.index + 1} / ${navigation.total} 处变更` : '无内容变更'}</span><span className="db-config-diff-hint">↑ / ↓ 定位变更 · Ctrl+A 全选</span>
       <button type="button" className="db-icon-button" aria-label="上一处变更" title="上一处变更（↑）" disabled={!navigation.total} onClick={() => move(-1)}><ArrowUp size={14} /></button>
       <button type="button" className="db-icon-button" aria-label="下一处变更" title="下一处变更（↓）" disabled={!navigation.total} onClick={() => move(1)}><ArrowDown size={14} /></button>
     </div>

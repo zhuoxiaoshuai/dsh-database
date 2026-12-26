@@ -13,7 +13,7 @@ export type SqlEditorHandle = {
   captureFormat(): SqlEditorFormatRequest
   /** 清空走编辑器事务（进 undo 栈），供工具条“清空”按钮复用。 */
   clear(): void
-  /** 打开编辑器查找面板（Ctrl+F 同一条路径），供编辑器右下角查找入口复用。 */
+  /** 打开编辑器查找面板（Ctrl+F 同一条路径），供命令条「清空」后的查找图标按钮复用。 */
   openSearch(): void
 }
 

@@ -51,7 +51,19 @@ export function useResultColumns(result: Result, catalog?: ResultCatalog, object
       && names.every(Boolean) && names.length === new Set(names).size
       && (!known || /^(BASE TABLE|TABLE)$/i.test(String(known.record.kind)))
       ? { ...target, columns: names } : undefined
-    return { comments: fields.map(field => typeof field?.comment === 'string' ? field.comment.trim() : undefined),
-      types: fields.map(field => String(field?.type || '')), insert }
+    const comments = fields.map(field => typeof field?.comment === 'string' ? field.comment.trim() : undefined)
+    return {
+      comments,
+      fields: fields.map(field => field ? {
+        ...(typeof field.name === 'string' ? { name: field.name } : {}),
+        ...(typeof field.type === 'string' ? { type: field.type } : {}),
+        ...(typeof field.nullable === 'boolean' ? { nullable: field.nullable } : {}),
+        ...(typeof field.key === 'string' ? { key: field.key } : {}),
+        ...(typeof field.comment === 'string' ? { comment: field.comment.trim() } : {}),
+        ...(typeof field.sensitive === 'boolean' ? { sensitive: field.sensitive } : {}),
+      } : undefined),
+      types: fields.map(field => String(field?.type || '')),
+      insert,
+    }
   }, [cache, connection, origins, source, target, result.columns.length, revision, visible])
 }

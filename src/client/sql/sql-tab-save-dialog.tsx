@@ -20,7 +20,6 @@ export function SqlTabSaveDialog({ knowledge, sql, bridge, connection, schema, o
     knowledge.lastSavedSql.current = sql
     knowledge.setTitle(savedTitle)
     knowledge.setSavedTitle(savedTitle)
-    knowledge.setDirty(false)
     knowledge.setSaveSuccess('')
     onTitle?.(savedTitle)
   }

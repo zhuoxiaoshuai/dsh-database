@@ -1,4 +1,4 @@
-import { SqlToolbarSchemaTable } from './sql-toolbar-schema-table.tsx'
+import { SqlSchemaPicker, SqlTablePicker } from './sql-toolbar-schema-table.tsx'
 import type { SchemaCache } from './schema/schema-cache.ts'
 import type { Connection } from '../shared/workbench.ts'
 import { connectionTypeTag } from './workspace/shell/connection-meta.ts'
@@ -15,19 +15,36 @@ function connectionEndpoint(connection: Connection): string {
 }
 
 /**
- * 卡头右端上下文组的目标槽位（V8）：
- * - 已连接且有库：`库 › 表` scope 胶囊（两段真实 SearchSelect）；
- * - 未连接：`● 未连接 类型 · 地址 ｜ 连接` 胶囊，「连接」只触发 onConnect，整块不可点；
- * - 已连接但尚未选库：保持缺省，不渲染占位。
+ * 数据库选择器：放在卡头运行按钮之后，与右侧表结构选择器分离。
+ * 连接成功前也保留显示，只是禁用不可点击；连接成功后恢复可选。
  */
-export function SqlPickersSlot({
-  connection, schema, schemas, cache, onSchemaChange, picked, onPickTable, onConnect,
+export function SqlSchemaSlot({
+  connection, schema, schemas, onSchemaChange,
 }: {
   connection: Connection
   schema: string
   schemas: string[]
-  cache: SchemaCache
   onSchemaChange(schema: string): void
+}) {
+  if (connection.live && !schema) return null
+  const disabled = !connection.live
+  return <span className={`db-scope-capsule db-schema-capsule${disabled ? ' is-disabled' : ''}`}>
+    <SqlSchemaPicker schema={schema} schemas={schemas} onSchemaChange={onSchemaChange} disabled={disabled} />
+  </span>
+}
+
+/**
+ * 卡头右端上下文组的目标槽位（V8）：
+ * - 已连接且有库：表结构选择器胶囊（仅表段，数据库选择器已移至运行按钮后）；
+ * - 未连接：`● 未连接 类型 · 地址 ｜ 连接` 胶囊，「连接」只触发 onConnect，整块不可点；
+ * - 已连接但尚未选库：保持缺省，不渲染占位。
+ */
+export function SqlTableSlot({
+  connection, schema, cache, picked, onPickTable, onConnect,
+}: {
+  connection: Connection
+  schema: string
+  cache: SchemaCache
   picked: string
   onPickTable(name: string): void
   onConnect?(): void
@@ -47,13 +64,11 @@ export function SqlPickersSlot({
     </span>
   }
   if (!schema) return null
-  return <span className="db-scope-capsule">
-    <SqlToolbarSchemaTable
+  return <span className="db-scope-capsule db-table-capsule">
+    <SqlTablePicker
       connection={connection}
       schema={schema}
-      schemas={schemas}
       cache={cache}
-      onSchemaChange={onSchemaChange}
       picked={picked}
       onPickTable={onPickTable}
     />

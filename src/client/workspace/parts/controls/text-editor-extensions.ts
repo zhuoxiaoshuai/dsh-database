@@ -1,6 +1,6 @@
 import {EditorSelection, EditorState, type Extension} from '@codemirror/state'
 import {EditorView, keymap} from '@codemirror/view'
-import {defaultKeymap, history, historyKeymap} from '@codemirror/commands'
+import {defaultKeymap, deleteLine, history, historyKeymap, moveLineDown, moveLineUp} from '@codemirror/commands'
 import {closeBrackets, closeBracketsKeymap} from '@codemirror/autocomplete'
 import {bracketMatching} from '@codemirror/language'
 
@@ -86,6 +86,6 @@ export function textEditorExtensions(label:string, maxLength?:number, run?:(text
  return [history(),EditorView.lineWrapping,...editorInputAssistExtensions(),...(maxLength===undefined?[]:[EditorState.changeFilter.of(transaction=>transaction.newDoc.length<=maxLength)]),
  // 纯文本编辑器没有语言 commentTokens，Ctrl+/ 用显式行首注释命令兜底。
  ...(commentLine?[EditorState.languageData.of(()=>[{commentTokens:{line:commentLine}}])]:[]),
- keymap.of([...editorInputAssistKeymap,...(commentLine?[{key:'Mod-/',run:toggleLineCommentAtLineStart(commentLine)}]:[]),...(run?[{key:'Mod-Enter',run:(editor:EditorView)=>{run(editor.state.doc.toString());return true}}]:[]),...defaultKeymap,...historyKeymap]),
+ keymap.of([...editorInputAssistKeymap,{key:'Mod-d',run:duplicateSelectionOrLine},{key:'Alt-ArrowUp',run:moveLineUp},{key:'Alt-ArrowDown',run:moveLineDown},{key:'Mod-Shift-k',run:deleteLine},...(commentLine?[{key:'Mod-/',run:toggleLineCommentAtLineStart(commentLine)}]:[]),...(run?[{key:'Mod-Enter',run:(editor:EditorView)=>{run(editor.state.doc.toString());return true}}]:[]),...defaultKeymap,...historyKeymap]),
  EditorView.contentAttributes.of({'aria-label':label,spellcheck:'false'})]
 }

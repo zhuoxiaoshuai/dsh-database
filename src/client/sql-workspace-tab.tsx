@@ -1,15 +1,17 @@
 import { memo } from 'react'
+import { CircleSlash, Quote, RotateCcw } from 'lucide-react'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
 import {useTabVisible,useTabUsage} from './workspace/tab-host.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { UnknownGridNotice } from './sql/unknown-grid-notice.tsx'
 import { SqlReceipts } from './sql/sql-receipts.tsx'
 import { SqlRunWorkspace } from './sql-run-workspace.tsx'
-import { SqlTabResultActions } from './sql/sql-tab-result-actions.tsx'
+import { SqlTabResultActions, SqlTabResultLeadingActions } from './sql/sql-tab-result-actions.tsx'
 import { useSqlTabKnowledgeHeader } from './sql/sql-tab-knowledge-header.tsx'
-import { SqlPickersSlot } from './sql-pickers-slot.tsx'
+import { SqlSchemaSlot, SqlTableSlot } from './sql-pickers-slot.tsx'
 import { SqlResultSummary } from './sql/sql-result-summary.tsx'
 import { SqlTabSaveDialog } from './sql/sql-tab-save-dialog.tsx'
+import { SqlFileImportDialog } from './sql-file-import-dialog.tsx'
 import { isBinaryCell, type DataGridHandle, type GridBatchEdit } from './data-grid.tsx'
 import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
 import { ResultSetTabs } from './sql-result-section.tsx'
@@ -21,15 +23,16 @@ import { structureScopeKey, targetMatchesScope } from './workspace-structure-sco
 import { resultFoot, RESULT_FOOT_CLASS, RESULT_FOOT_KEEP } from './sql-result-foot.tsx'
 import { SaveReviewPanel, type SaveReviewItem } from './sql/save-review-panel.tsx'
 import { useWorkbenchConfirm } from './workspace/parts/overlay/confirm.tsx'
-import { executeDmlOp } from './execute-dml.ts'
+import { executeDmlBatch, executeDmlOp, type DmlOp } from './execute-dml.ts'
 import { useGridSave } from './sql/use-grid-save.ts'
 import { useTabExecution } from './sql/use-tab-execution.ts'
 import { useQueryMaintenance } from './sql/use-query-maintenance.ts'
 import { canReplaySqlRun, type SqlRunSnapshot} from './sql/run-snapshot.ts'
 import { createSqlBatch, resultTabLabel, runSqlBatch, resolveRunStatements, summarizeBatchOutcome, type SqlStep } from '../shared/sql-batch.ts'
+import { sqlStepCanRetry } from '../shared/sql-receipts.ts'
 import { executionTargetSchema, canManualWrite, environmentLabel, normalizeEnvironment, isAbortError, type Result } from '../shared/workbench.ts'
 import { classifyManualSql, stripLeadingComments, wrapExplainSql } from '../shared/sql-text.ts'
-import { gridDraftOperations, commitCellChange, applySavedEdits, rowKey as gridRowKey, selectedCellValue as gridSelectedCellValue, createGridDraftHistory, recordGridDraft, replaceGridDraftCurrent, undoGridDraft, redoGridDraft, emptyGridDraftState, type CellChanges, type GridDraftHistory, type GridDraftState } from './editable-grid-state.ts'
+import { gridDraftOperations, commitCellChange, applySavedEdits, rowKey as gridRowKey, selectedCellValue as gridSelectedCellValue, createGridDraftHistory, recordGridDraft, undoGridDraft, redoGridDraft, emptyGridDraftState, type CellChanges, type GridDraftHistory, type GridDraftState } from './editable-grid-state.ts'
 import { SQL_SPLIT_RATIO_DEFAULT } from './sql-pane-layout.ts'
 import { ResultExportButtons, downloadResult } from './results.tsx'
 import { ChartView } from './charts/chart-view.tsx'
@@ -39,6 +42,7 @@ import { ArchivedResultView } from './sql/archived-result-view.tsx'
 import type { SqlWorkspaceTabProps } from './sql/sql-workspace-tab-props.ts'
 import { useSqlTabKnowledge } from './sql/use-sql-tab-knowledge.ts'
 import { connectionTypeTag } from './workspace/shell/connection-meta.ts'
+import { verticalActiveRow, type ResultViewMode } from './vertical-record-model.ts'
 
 function SqlWorkspaceTabContents({
   bridge, connection, schema, schemas, cache, initialSql, tabId, tabName, savedExperience, binding, contentEpoch, templateReloadKey, active = true, leading, onStatus, onSql, onSavedExperience, onBound, onTitle, onDirty, onSaveHandle, onCloseTab, onCompareMerge, onOpenSimilar, onSimilar, onSchemaChange, onConnect,
@@ -52,6 +56,7 @@ function SqlWorkspaceTabContents({
   // 用户需求（2026-11-14）：结果面板默认不显示，执行 SQL 后才出现。
   const [resultOpen, setResultOpen] = useState(false)
   const [ratio, setRatio] = useState(SQL_SPLIT_RATIO_DEFAULT)
+  const [sqlFileOpen, setSqlFileOpen] = useState(false)
   const tabRef = useRef<HTMLDivElement>(null)
   // 表结构选中态交给工作区右栏 dock：SQL 工具栏下拉、编辑器右键与右侧表结构面板共用同一目标。
   const structure = useWorkspaceStructure(tabId)
@@ -61,6 +66,7 @@ function SqlWorkspaceTabContents({
   const [draftStore, setDraftStore] = useState<GridDraftHistory>(() => createGridDraftHistory())
   const draftStoreRef = useRef(draftStore)
   draftStoreRef.current = draftStore
+  const [gridSaveError, setGridSaveError] = useState('')
   const { changed, draftRows, deletedRows } = draftStore.current
   const applyDraftStore = (next: GridDraftHistory) => {
     draftStoreRef.current = next
@@ -70,14 +76,10 @@ function SqlWorkspaceTabContents({
   const mutateDraft = (updater: (current: GridDraftState) => GridDraftState): GridDraftState => {
     const before = draftStoreRef.current
     const next = recordGridDraft(before, updater(before.current))
-    if (next !== before) applyDraftStore(next)
-    return next.current
-  }
-  /** 内部同步（保存逐项落账、清空）：只替换当前态，不产生撤销步骤。 */
-  const updateDraftCurrent = (updater: (current: GridDraftState) => GridDraftState): GridDraftState => {
-    const before = draftStoreRef.current
-    const next = replaceGridDraftCurrent(before, updater(before.current))
-    if (next !== before) applyDraftStore(next)
+    if (next !== before) {
+      if (gridSaveError) setGridSaveError('')
+      applyDraftStore(next)
+    }
     return next.current
   }
   const resetDraft = () => applyDraftStore(createGridDraftHistory(emptyGridDraftState()))
@@ -110,10 +112,10 @@ function SqlWorkspaceTabContents({
   const viewIdentity = JSON.stringify([connection.id, connection.generation, schema, tabId])
   const knowledge = useSqlTabKnowledge({
     bridge, connection, schema, binding, tabName, active, templateReloadKey, contentEpoch, initialSql, savedExperience, viewIdentity,
-    sql, setSql, onStatus, onTitle, onBound, onDirty, onCloseTab, onSaveHandle,
+    sql, setSql, onStatus, onTitle, onBound, onCloseTab, onSaveHandle,
   })
   const {
-    title, setTitle, meta, setMeta, remote, unavailable, similarHits, dirty,
+    meta, setMeta, remote, unavailable, similarHits, dirty,
     saveOpen, setSaveOpen, saveError, setSaveError,
     applyRemote, saveBound, saveAsNew,
   } = knowledge
@@ -126,6 +128,7 @@ function SqlWorkspaceTabContents({
   useEffect(() => {
     setBusy(false)
     setEditing(undefined); setConfirmWrite(false); setReviewOpen(false)
+    setGridSaveError('')
     clearDraftHistory()
   }, [viewIdentity])
   const [keepResults, setKeepResults] = useState(false)
@@ -139,7 +142,9 @@ function SqlWorkspaceTabContents({
   const [archived, setArchived] = useState<ArchivedResultSet[]>([])
   // 当前结果与归档由同一页签共同持有：只统计一次， pending/ dirty 仍保护整个页签。
   const workspacePayload = useMemo(() => [steps, archived], [steps, archived])
-  useTabUsage(workspacePayload, busy || saving, Object.keys(changed).length > 0 || draftRows.length > 0 || Object.keys(deletedRows).length > 0)
+  const hasEdits = Object.keys(changed).length > 0 || draftRows.length > 0 || Object.keys(deletedRows).length > 0 || editingDirty
+  useTabUsage(workspacePayload, busy || saving || knowledge.saveBusy, hasEdits)
+  useEffect(() => { onDirty?.(dirty && !knowledge.unverified, hasEdits, knowledge.unverified) }, [dirty, hasEdits, knowledge.unverified, onDirty])
   const oracleContext = connection.dialect === 'oracle'
     ? { bridge, connection, schema: capability?.schema || schema, table: capability?.table, capability }
     : undefined
@@ -157,7 +162,7 @@ function SqlWorkspaceTabContents({
   const pickTable = (name: string) => {
     structure.pick(name ? { connectionId: connection.id, schema, table: name } : null, structureScopeKey(connection.id, schema))
   }
-  // SQL 编辑器右键表名 →「显示表格」：与表结构下拉走同一份表结构目标，归属连接固定为当前页签连接。
+  // SQL 编辑器右键表名/表选区 →「查看详情」：与表结构下拉走同一份表结构目标，归属连接固定为当前页签连接。
   const showTable = (target: { schema: string; table: string }) => {
     if (target.schema !== schema) onSchemaChange(target.schema)
     structure.pick({ connectionId: connection.id, schema: target.schema, table: target.table }, structureScopeKey(connection.id, target.schema))
@@ -172,6 +177,11 @@ function SqlWorkspaceTabContents({
       ? bridge.executeManual(connection, text, signal, { ...(page === undefined ? {} : { page }), schema: target })
       : bridge.execute(context, text, signal)
   }
+  const protectGridEdits = () => {
+    if (!hasEdits && !saving) return false
+    setGridHint(saving ? '正在保存修改，请稍后再试。' : '结果表格有未提交修改，请先保存或撤销。')
+    return true
+  }
   const runBatch = async (nextSteps: SqlStep[], opts?: { from?: number; only?: number; explain?: boolean; target?: string; verifyUnknown?: boolean; keep?: boolean; page?: number }) => {
     if (!nextSteps.length) return
     const liveDraft = draftStoreRef.current.current
@@ -181,6 +191,7 @@ function SqlWorkspaceTabContents({
     if (!opts?.verifyUnknown && uncertainSave.current) {
       setGridHint('请先通过未知写入核验入口丢弃旧草稿并刷新。'); return
     }
+    if (!opts?.verifyUnknown && protectGridEdits()) return
     const target = opts?.target ?? schema
     if (target !== schema) { setGridHint('请先选择原执行目标，再刷新核验。'); return }
     running.current?.abort()
@@ -294,6 +305,16 @@ function SqlWorkspaceTabContents({
   const [cell, setCell] = useState<{ row: number; col: number }>()
   // 结果内查找条默认收起：页脚「查找」按钮与 Ctrl+F 都走这一个开关，条在网格下方展开。
   const [resultSearchOpen, setResultSearchOpen] = useState(false)
+  // 查询结果展示形态：默认表格；纵向视图在底栏右下角切换，选中行与草稿状态跨视图保留。
+  const [resultView, setResultView] = useState<ResultViewMode>('table')
+  const switchResultView = (mode: ResultViewMode) => {
+    setResultView(mode)
+    if (mode !== 'vertical' || !result?.columns.length) return
+    const next = verticalActiveRow(cell?.row, draftRows.length, result.rows.length)
+    if (next === undefined) return
+    const col = cell && cell.col >= 0 && cell.col < result.columns.length ? cell.col : 0
+    if (!cell || cell.row !== next || cell.col !== col) setCell({ row: next, col })
+  }
   // 本批次的时间窗：摘要页报开始/结束/运行时间，不在每条语句上编造时间戳。
   const [runWindow, setRunWindow] = useState<{ startedAt: number; finishedAt?: number }>()
   const discardEdits = () => {
@@ -306,6 +327,7 @@ function SqlWorkspaceTabContents({
     const uncertain = gridSave.discard()
     resetDraft()
     setReviewOpen(false)
+    setGridSaveError('')
     setEditing(undefined)
     setEditingDirty(false)
     setGridHint('已撤销本页未保存修改。')
@@ -476,9 +498,14 @@ function SqlWorkspaceTabContents({
     if (!result) return { operations: [], error: '当前结果仅支持查看。', blocked: 0 }
     let blocked = 0
     const liveChanged: Record<string, Record<string, string | null>> = {}
+    const indexByKey = new Map<string, number>()
+    result.rows.forEach((row, i) => {
+      const key = rowKey(row, i)
+      if (!indexByKey.has(key)) indexByKey.set(key, i)
+    })
     for (const [key, patch] of Object.entries(draft.changed)) {
       if (Object.hasOwn(draft.deleted, key)) continue
-      const index = result.rows.findIndex((row, i) => rowKey(row, i) === key)
+      const index = indexByKey.get(key) ?? -1
       if (index >= 0 && rowLocatable(result.rows[index])) liveChanged[key] = patch
       else if (index >= 0) blocked++
     }
@@ -494,108 +521,136 @@ function SqlWorkspaceTabContents({
     const error = operations.length ? undefined : blocked ? '待保存行缺少完整且非空的主键或唯一键，无法安全定位。' : base.error || '没有待保存的修改。'
     return { operations, error, blocked }
   }
-  const save = async () => {
+  /** 点击保存前的共同准备：提交当前编辑框、绑定维护能力、生成待保存操作并写入保存器快照。返回待保存项数。 */
+  const prepareDraftForSave = async (): Promise<number | undefined> => {
     const snapshot = snapshotRef.current
     const view = viewRef.current
-    if (!ownsSnapshot(snapshot)) { setGridHint('原结果与草稿已冻结，请撤销修改并重新查询。'); return }
-    if (uncertainSave.current) { setGridHint('上次写入结果未知，请核验并撤销旧草稿、刷新结果后重新编辑。'); return }
-    if (!result) { setGridHint('当前结果仅支持查看。'); return }
-    if (!capability?.canEnable || !capability.table) { setGridHint(capability?.reason || '当前结果不能保存。'); return }
+    if (!ownsSnapshot(snapshot)) { setGridHint('原结果与草稿已冻结，请撤销修改并重新查询。'); return undefined }
+    if (uncertainSave.current) { setGridHint('上次写入结果未知，请核验并撤销旧草稿、刷新结果后重新编辑。'); return undefined }
+    if (!result) { setGridHint('当前结果仅支持查看。'); return undefined }
+    if (!capability?.canEnable || !capability.table) { setGridHint(capability?.reason || '当前结果不能保存。'); return undefined }
     // 不等输入框先失焦：把正在输入的单格/批量草稿同步落入草稿存储，再统一从 ref 读最新改值。
+    const activeElement = document.activeElement
+    if (activeElement instanceof HTMLElement && activeElement.matches('.db-vr-editor')) activeElement.blur()
     gridRef.current?.commitPending()
     const gate = await ensureMaintenance(snapshot)
-    if (!ownsSnapshot(snapshot) || viewRef.current !== view) return
-    if (!gate.ok) { setGridHint(gate.reason); return }
+    if (!ownsSnapshot(snapshot) || viewRef.current !== view) return undefined
+    if (!gate.ok) { setGridHint(gate.reason); return undefined }
     const { operations: ops, error } = buildDraftOperations({
       changed: draftStoreRef.current.current.changed,
       drafts: draftStoreRef.current.current.draftRows,
       deleted: draftStoreRef.current.current.deletedRows,
     })
-    if (error) { setGridHint(error); return }
-    if (gridSave.prepare(ops, () => ownsSnapshot(snapshot))) {
-      setReviewError('')
-      setGridHint('')
-      setReviewOpen(true)
-    }
+    if (error) { setGridHint(error); return undefined }
+    if (!gridSave.prepare(ops, () => ownsSnapshot(snapshot))) return undefined
+    return ops.length
   }
-  /**
-   * 保存成功后把已提交的改动原地并回当前结果：不重新查询，视图保持用户按保存前看到的样子。
-   * 自增、默认值等由数据库生成的值仍要手动重新查询后才会出现。
-   */
-  const mergeSavedEdits = (edits: { step: number; changed: CellChanges; drafts: { id: string; values: Record<string, string | null> }[]; deletedKeys: string[] }) => {
-    setSteps(old => old.map((step, index) => index !== edits.step || !step.result
-      ? step
-      : { ...step, result: applySavedEdits({ result: step.result, keys: keyColumns, changed: edits.changed, drafts: edits.drafts, deletedKeys: edits.deletedKeys }) }))
+  /** 保存直接提交，不再强制打开变更对比；右侧「变更预览」按钮按需查看。 */
+  const save = async () => {
+    if (saving || editLocked) return
+    const count = await prepareDraftForSave()
+    if (!count) return
+    setGridSaveError('')
+    setReviewError('')
+    setReviewOpen(false)
+    setGridHint(`正在保存 ${count} 项…`)
+    await confirmSave({ fromPreview: false })
   }
-  const confirmSave = async () => {
+  /** 右侧「变更预览」：只准备并打开面板，不提交。 */
+  const openPreview = async () => {
+    if (saving || editLocked) return
+    const count = await prepareDraftForSave()
+    if (!count) return
+    setGridSaveError('')
+    setReviewError('')
+    setGridHint('')
+    setReviewOpen(true)
+  }
+  const confirmSave = async (options: { fromPreview?: boolean } = {}) => {
+    const fromPreview = options.fromPreview !== false
     const snapshot = snapshotRef.current
-    if (!ownsSnapshot(snapshot)) { setConfirmWrite(false); setReviewOpen(false); setGridHint('执行目标已变化，旧草稿不能提交。'); return }
+    if (!ownsSnapshot(snapshot) || !result) { setConfirmWrite(false); setReviewOpen(false); setGridHint('执行目标已变化，旧草稿不能提交。'); return }
     if (uncertainSave.current) { setGridHint('上次写入结果未知，不能再次提交旧草稿。'); setConfirmWrite(false); return }
     if (!capability?.table) return
     // 维护目标是 SQL 解析出的来源 schema（例如 other.t），不能被页签默认 schema 覆盖。
     const targetSchema = capability.schema || snapshot.schema
-    // 以本次真正提交的操作为准构造副本：删除行只提交 DELETE，不能把它当成「全部改动已保存」，
-    // 否则会把用户其它未提交的编辑并回视图（库里并没有）。
-    const submitted = gridSave.saveOps.current
-    const savedKeys = new Set(submitted.filter(op => op.kind === 'update').map(op => op.rowKey).filter((key): key is string => !!key))
-    const savedDraftIds = new Set(submitted.filter(op => op.kind === 'insert').map(op => op.draftId).filter((id): id is string => !!id))
-    const deletedKeys = submitted.filter(op => op.kind === 'delete').map(op => op.rowKey).filter((key): key is string => !!key)
+    const current = () => snapshotRef.current === snapshot && ownsSnapshot(snapshot)
     const draftNow = draftStoreRef.current.current
-    const savedEdits = {
-      step: activeStep,
-      changed: Object.fromEntries(Object.entries(draftNow.changed).filter(([key]) => savedKeys.has(key))),
-      drafts: draftNow.draftRows.filter(row => savedDraftIds.has(row.id)),
-      deletedKeys,
+    const committedOps: DmlOp[] = []
+    const mergeCommitted = () => {
+      if (!committedOps.length) return
+      const deleted = new Set<string>()
+      const inserted = new Set<string>()
+      const updates: CellChanges = {}
+      for (const op of committedOps) {
+        if (op.kind === 'delete' && op.rowKey) deleted.add(op.rowKey)
+        if (op.kind === 'insert' && op.draftId) inserted.add(op.draftId)
+        if (op.kind === 'update' && op.rowKey && draftNow.changed[op.rowKey]) updates[op.rowKey] = draftNow.changed[op.rowKey]
+      }
+      const deletedKeys = [...deleted]
+      const drafts = draftNow.draftRows.filter(row => inserted.has(row.id))
+      const nextResult = applySavedEdits({ result, keys: keyColumns, changed: updates, drafts, deletedKeys })
+      setSteps(old => current() ? old.map((step, index) =>
+        index === activeStep && step.result === result ? { ...step, result: nextResult } : step,
+      ) : old)
+
+      const liveDraft = draftStoreRef.current.current
+      let nextChanged = { ...liveDraft.changed }
+      for (const key of Object.keys(updates)) delete nextChanged[key]
+      let nextDeleted = { ...liveDraft.deletedRows }
+      if (deleted.size) {
+        // 保留剩余草稿的行身份，缺键值的草稿以结果行号定位。
+        const removedIndexes = new Set(deletedKeys.map(key => draftNow.deletedRows[key]))
+        let offset = 0
+        const nextIndexes = result.rows.map((_, index) => {
+          if (removedIndexes.has(index)) offset++
+          return index - offset
+        })
+        for (const key of deleted) delete nextDeleted[key]
+        nextDeleted = Object.fromEntries(Object.entries(nextDeleted).map(([key, index]) =>
+          [key.startsWith('#') ? `#${nextIndexes[index]}` : key, nextIndexes[index]],
+        ))
+        nextChanged = Object.fromEntries(Object.entries(nextChanged).map(([key, patch]) =>
+          [key.startsWith('#') ? `#${nextIndexes[Number(key.slice(1))]}` : key, patch],
+        ))
+      }
+      applyDraftStore(createGridDraftHistory({
+        changed: nextChanged,
+        draftRows: liveDraft.draftRows.filter(row => !inserted.has(row.id)),
+        deletedRows: nextDeleted,
+      }))
+      if (deleted.size || inserted.size) setCell(undefined)
     }
-    const savedCount = Object.keys(savedEdits.changed).length + savedEdits.drafts.length + savedEdits.deletedKeys.length
     setReviewError('')
-    setGridHint('')
+    if (fromPreview) setGridHint('')
     await gridSave.submit({
-      current: () => ownsSnapshot(snapshot),
-      execute: op => executeDmlOp(bridge, connection, targetSchema, capability.table!, op, () => ownsSnapshot(snapshot)),
-      committed: op => {
-        // 真正写库开始后旧快照不再可撤销：避免部分提交失败后用撤销把已入库的改动复活到草稿里。
-        clearDraftHistory()
-        updateDraftCurrent(current => {
-          let nextDrafts = current.draftRows
-          let nextChanged = current.changed
-          if (op.draftId) nextDrafts = current.draftRows.filter(row => row.id !== op.draftId)
-          if (op.rowKey) {
-            nextChanged = { ...current.changed }
-            delete nextChanged[op.rowKey!]
-          }
-          return { ...current, changed: nextChanged, draftRows: nextDrafts }
-        })
-      },
+      current,
+      execute: op => executeDmlOp(bridge, connection, targetSchema, capability.table!, op, current),
+      executeBatch: ops => executeDmlBatch(bridge, connection, targetSchema, capability.table!, ops, current),
+      committed: op => { committedOps.push(op) },
       success: () => {
-        mergeSavedEdits(savedEdits)
-        // 只清本次提交涉及的草稿与改值：删除单行不应连带清掉其它未保存编辑。
-        updateDraftCurrent(current => {
-          let nextChanged = current.changed
-          if (savedKeys.size) {
-            nextChanged = { ...current.changed }
-            for (const key of savedKeys) delete nextChanged[key]
-          }
-          const nextDrafts = savedDraftIds.size ? current.draftRows.filter(row => !savedDraftIds.has(row.id)) : current.draftRows
-          let nextDeleted = current.deletedRows
-          if (deletedKeys.length) {
-            nextDeleted = { ...current.deletedRows }
-            for (const key of deletedKeys) delete nextDeleted[key]
-          }
-          return { changed: nextChanged, draftRows: nextDrafts, deletedRows: nextDeleted }
-        })
-        clearDraftHistory()
+        if (!current()) return
+        mergeCommitted()
         setEditing(undefined)
         setEditingDirty(false)
         setReviewOpen(false)
-        setGridHint(`已保存 ${savedCount} 项修改；结果保持当前视图，未重新查询。`)
+        setGridSaveError('')
+        setGridHint(`已保存 ${committedOps.length} 项修改；结果保持当前视图，未重新查询。`)
       },
       failure: error => {
         const text = error instanceof Error ? error.message : '保存失败'
-        if ((error as { effect?: string })?.effect === 'unknown') verificationRead.current = { sql: snapshot!.statements[0], schema: snapshot!.schema }
-        // 失败保留对比页与全部草稿，错误就地展示在对比页底部，方便重试或返回撤销。
-        setReviewError(text)
-        setGridHint(text)
+        const unknown = (error as { effect?: string })?.effect === 'unknown'
+        if (unknown) verificationRead.current = { sql: snapshot!.statements[0], schema: snapshot!.schema }
+        if (!current()) return
+        mergeCommitted()
+        if (fromPreview) {
+          setReviewError(text)
+          setGridSaveError('')
+        } else {
+          setGridSaveError(text)
+          setReviewError('')
+        }
+        setGridHint(unknown ? '写入结果未知，请先核验并刷新结果' : '保存失败，本批已全部回滚')
       },
     })
   }
@@ -710,7 +765,7 @@ function SqlWorkspaceTabContents({
   const { confirmation } = useWorkbenchConfirm()
   /** 移除一个结果集并重排索引；关尽后让结果头退回「消息」视图（设计 main-v2#L231-235）。 */
   const removeResult = (index: number) => {
-    if (busy || !Number.isInteger(index) || !steps[index]) return
+    if (busy || !Number.isInteger(index) || !steps[index] || protectGridEdits()) return
     ++runSeq.current // Tombstone the finished batch: queued callbacks cannot resurrect a closed result.
     const next = steps.filter((_, offset) => offset !== index).map((step, offset) => ({ ...step, index: offset }))
     setSteps(next)
@@ -736,6 +791,7 @@ function SqlWorkspaceTabContents({
    * 撤销按钮亮着却没有任何可撤销的内容。
    */
   const clearWorkspace = () => {
+    if (protectGridEdits()) return
     ++runSeq.current
     running.current?.abort()
     running.current = null
@@ -766,7 +822,6 @@ function SqlWorkspaceTabContents({
   }
   // 数据编辑工具条四个按钮的禁用口径（本批裁决）：批量结果 / 只读连接 / 正在保存时必须「可见但不可用」。
   // 置灰而不是隐藏 —— 隐藏会让功能凭空消失，用户看不出这里有东西。
-  const hasEdits = Object.keys(changed).length > 0 || draftRows.length > 0 || Object.keys(deletedRows).length > 0 || editingDirty
   // 编辑结束（提交/取消/结果失效）后由网格上报 false；这里兜底，防止 editing 被外部清空时残留。
   useEffect(() => { if (!editing) setEditingDirty(false) }, [editing])
   const editLocked = saving || !singleSelect || !writable
@@ -812,7 +867,54 @@ function SqlWorkspaceTabContents({
     window.addEventListener('keydown', onUndoRedoKey, true)
     return () => window.removeEventListener('keydown', onUndoRedoKey, true)
   }, [active, historyEnabled, editingDirty])
-  const editableHint = !staleResult && !uncertainSave.current && singleSelect && writable && !!capability?.canUpdate
+  // 结果区常用快捷键：只在焦点/悬停在结果框内生效，不抢 SQL 编辑器、查找框、预览弹窗和普通输入框。
+  useEffect(() => {
+    if (!active) return
+    const onResultKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      const activeElement = document.activeElement instanceof Element ? document.activeElement : null
+      const frame = tabRef.current?.querySelector('.db-query-result-frame')
+      if (!frame) return
+      const bodyFocus = !activeElement || activeElement === document.body || activeElement === document.documentElement
+      // 焦点丢到 body（例如保存按钮重渲染）仍视为结果区范围，避免有草稿时 Ctrl+S 落到 SQL 保存查询。
+      const inScope = bodyFocus || !!frame.contains(target) || !!frame.contains(activeElement) || !!(frame instanceof HTMLElement && frame.matches(':hover'))
+      if (!inScope) return
+      const blockedSelector = '.cm-editor, input, textarea, select, [contenteditable="true"], [contenteditable=""], .db-save-review-layer, .db-dialog, .db-grid-find-popover'
+      const inResultEditor = !!target?.closest('.db-cell-editor, .db-vr-editor') || !!activeElement?.closest('.db-cell-editor, .db-vr-editor')
+      const blockedControl = !!target?.closest(blockedSelector) || !!activeElement?.closest(blockedSelector)
+      const key = event.key.toLowerCase()
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && !event.altKey && !event.shiftKey && key === 's') {
+        if (blockedControl && !inResultEditor) return
+        if (reviewOpen) return
+        // 没有结果草稿时把 Ctrl+S 交给 SQL 页签自己的「保存到查询」；有改动就优先保存修改。
+        if (!inResultEditor && !hasEdits) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (saving) return
+        if (!singleSelect || !writable || !capability?.canEnable) return
+        void save()
+        return
+      }
+      if (blockedControl || reviewOpen) return
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'p') {
+        if (!singleSelect || !writable || !hasEdits || saving || editLocked) return
+        event.preventDefault()
+        event.stopPropagation()
+        void openPreview()
+        return
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'n') {
+        if (!singleSelect || !writable || !capability?.canInsert || editLocked || capabilityBusy || uncertainSave.current || staleResult) return
+        event.preventDefault()
+        event.stopPropagation()
+        void addRow()
+        return
+      }
+    }
+    window.addEventListener('keydown', onResultKey, true)
+    return () => window.removeEventListener('keydown', onResultKey, true)
+  }, [active, saving, reviewOpen, singleSelect, writable, capability, hasEdits, editLocked, capabilityBusy, staleResult, uncertainSave, save, openPreview, addRow])
   // 「单表 select *」由服务端按 DEFAULT_QUERY_PAGE_SIZE 自动分页：页脚提供翻页，避免只看到第 1 页却毫无提示。
   const pagedResult = result?.paged === true && steps.length === 1 ? result : undefined
   const pageIndex = pagedResult?.page ?? 0
@@ -861,10 +963,28 @@ function SqlWorkspaceTabContents({
     }
   }
   const cancelExport = () => exportAbort.current?.abort()
-  // 保存前对比弹窗的数据：直接由当前草稿状态推导，和待提交操作同源（更新按行合并、新增按草稿行、删除按行）。
-  // 每项带齐结果集全部列的单元格快照，弹窗按原表列结构渲染整行，修改格堆叠展示原文与新值。
+  // 保存前对比弹窗的数据：仅在弹窗打开时构建，避免每次网格渲染都为全部变更行生成整行快照。
+  // 只展示「主键/唯一键列 + 有改动的列」：未修改列不进入对比表，显著减少弹窗首帧的节点量与打开耗时；
+  // 没有可靠键列时退回全部列，保证缺键行/删除行仍可辨认。
   const reviewItems: SaveReviewItem[] = []
-  if (result) {
+  const reviewColumns: string[] = []
+  if (result && reviewOpen) {
+    const keySet = new Set(keyColumns)
+    const changedColumns = new Set<string>()
+    for (const [key, patch] of Object.entries(changed)) {
+      if (Object.hasOwn(deletedRows, key)) continue
+      for (const column of Object.keys(patch)) changedColumns.add(column)
+    }
+    for (const draft of draftRows) for (const column of Object.keys(draft.values)) changedColumns.add(column)
+    for (const column of result.columns) {
+      if (!keySet.size || keySet.has(column) || changedColumns.has(column)) reviewColumns.push(column)
+    }
+    const specs = reviewColumns.map(column => ({ column, colIndex: result.columns.indexOf(column) }))
+    const indexByKey = new Map<string, number>()
+    result.rows.forEach((row, index) => {
+      const key = rowKey(row, index)
+      if (!indexByKey.has(key)) indexByKey.set(key, index)
+    })
     const keyLabelOf = (row: (string | null)[], index: number) => keyColumns.length
       ? keyColumns.map(key => {
           const value = row[result.columns.indexOf(key)] ?? null
@@ -873,10 +993,10 @@ function SqlWorkspaceTabContents({
       : `第 ${index + 1} 行`
     for (const [key, patch] of Object.entries(changed)) {
       if (Object.hasOwn(deletedRows, key)) continue
-      const index = result.rows.findIndex((row, i) => rowKey(row, i) === key)
+      const index = indexByKey.get(key) ?? -1
       const row = index >= 0 ? result.rows[index] : undefined
       const blocked = !row || !rowLocatable(row)
-      const cells = result.columns.map((column, colIndex) => {
+      const cells = specs.map(({ column, colIndex }) => {
         const before = row ? row[colIndex] ?? null : null
         const modified = !!row && Object.hasOwn(patch, column)
         return {
@@ -890,7 +1010,7 @@ function SqlWorkspaceTabContents({
       reviewItems.push({ id: `update:${key}`, kind: 'update', keyLabel: row ? keyLabelOf(row, index) : key, cells, blocked })
     }
     draftRows.forEach((draft, index) => {
-      const cells = result.columns.map(column => {
+      const cells = specs.map(({ column }) => {
         const assigned = Object.hasOwn(draft.values, column)
         return {
           column,
@@ -905,7 +1025,7 @@ function SqlWorkspaceTabContents({
     for (const [key, index] of Object.entries(deletedRows)) {
       const row = result.rows[index]
       if (!row) continue
-      const cells = result.columns.map((column, colIndex) => ({
+      const cells = specs.map(({ column, colIndex }) => ({
         column,
         before: row[colIndex] ?? null,
         editable: false,
@@ -919,13 +1039,13 @@ function SqlWorkspaceTabContents({
     {copiedRows?.length ? <span className="db-foot-copy-hint"><i>·</i><span>已复制 <b>{copiedRows.length}</b> 行</span></span> : null}
     {gridHint
       ? <span className="db-foot-hint db-muted db-query-result-hint" role="status" title={gridHint}><i>·</i><span>{gridHint}</span></span>
-      : editableHint && <span className="db-foot-edit-hint"><span className="hint-long"><i>·</i>选中即可编辑 · 双击定位光标</span><span className="hint-short"><i>·</i>选中即可编辑</span></span>}
+      : null}
   </> : undefined
   // 图表页签只按批次判断是否出现：若跟着当前结果变，点「结果1」时页签会凭空冒出并把其它页签挤位。
   const chartable = steps.some(step => (step.result?.columns.length || 0) > 0)
-  // V8 卡头条目片段：标题 / 详情·相似 / 版本·未保存 / ⋯ 与弹层，由 SqlRunWorkspace 拼进单行卡头。
+  // V8 卡头条目片段：详情·相似 / 版本·未保存 / ⋯ 与弹层；查询名称只在页签显示。
   const header = useSqlTabKnowledgeHeader({
-    title, setTitle, onTitle, unavailable, similarHits, binding, onSimilar, dirty, meta, setMeta, remote, applyRemote,
+    unavailable, similarHits, binding, onSimilar, dirty, meta, setMeta, remote, applyRemote,
     saveBound, saveAsNew, onCloseTab, saveError, saveOpen,
     scope: schema ? `${schema} · ${connectionTypeTag(connection)?.code ?? connection.dialect}` : undefined,
     sql,
@@ -940,10 +1060,11 @@ function SqlWorkspaceTabContents({
     <SqlRunWorkspace
       className="db-sql-run-workspace"
       headerCard
-      headerTitle={header.title}
       leading={leading}
       entryActions={header.entryActions}
+      runFileAction={{ disabled: unavailable || !connection.live, disabledReason: !connection.live ? '连接未建立' : '当前查询不可用', onClick: () => setSqlFileOpen(true) }}
       headerContext={header.context}
+      runAfter={<SqlSchemaSlot connection={connection} schema={schema} schemas={schemas} onSchemaChange={onSchemaChange} />}
       keepResults={keepResults}
       onToggleKeepResults={() => setKeepResults(v => !v)}
       saveLabel={binding ? '保存' : '保存到查询'}
@@ -973,7 +1094,7 @@ function SqlWorkspaceTabContents({
       iconActions
       readOnly={unavailable}
       canSave={!unavailable && (!binding || dirty)}
-      toolbarExtra={<SqlPickersSlot connection={connection} schema={schema} schemas={schemas} cache={cache} onSchemaChange={onSchemaChange} picked={pickedTable} onPickTable={pickTable} onConnect={onConnect} />}
+      toolbarExtra={<SqlTableSlot connection={connection} schema={schema} cache={cache} picked={pickedTable} onPickTable={pickTable} onConnect={onConnect} />}
       toolbarEnd={header.end}
       resultFrame={viewingSet ? <ArchivedResultView key={viewingSet.id} set={viewingSet} connection={connection} valueContext={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? oracleContext : undefined} catalog={viewingSet.owner === JSON.stringify([connection.id, connection.generation]) ? { connection, cache } : undefined} secondaryHeader={resultSetTabs} pane={pane} onPaneChange={setPane} /> : <QueryResultFrame
         keepFoot={RESULT_FOOT_KEEP}
@@ -1001,15 +1122,20 @@ function SqlWorkspaceTabContents({
         onResultTabClose={key => removeResult(Number(key))}
         canCloseResultTab={steps.length > 1 && !busy}
         summary={summaryNode}
+        footNotice={gridSaveError ? <div className="db-result-save-error" role="alert">
+          <span className="db-result-save-error-text" title={gridSaveError}><b>保存失败：</b>{gridSaveError}</span>
+          {!uncertainSave.current && <button type="button" onClick={() => void save()} disabled={saving || editLocked}>重试</button>}
+        </div> : undefined}
         exportActions={result?.columns.length ? <>
           {/* 查找入口已收进底栏「查找 Ctrl F」（v1.3）：头部动作组只留导出。 */}
           <ResultExportButtons result={result} />
         </> : null}
-        actions={<SqlTabResultActions pagedResult={pagedResult} busy={busy} saving={saving} pageIndex={pageIndex} turnManualPage={turnManualPage} exporting={exportRows} exportAll={exportAll} cancelExport={cancelExport} singleSelect={singleSelect} capabilityBusy={capabilityBusy} maintenanceReason={maintenanceReason} editLocked={editLocked} capability={capability} hasEdits={hasEdits} canUndo={historyEnabled && (canUndoHistory || editingDirty)} canRedo={historyEnabled && canRedoHistory} onUndo={undoDraftAction} onRedo={redoDraftAction} addRow={addRow} save={save} discardEdits={discardEdits} uncertainSave={uncertainSave} gridHint={gridHint} searchOpen={resultSearchOpen} onOpenSearch={() => setResultSearchOpen(true)} copiedRowCount={copiedRows?.length || undefined} onPasteCopiedRow={() => void pasteCopiedRows()} showEditActions={singleSelect && writable && !!(capability?.canInsert || capability?.canUpdate || capability?.canDelete)} />}
+        leadingActions={<SqlTabResultLeadingActions editLocked={editLocked} capability={capability} maintenanceReason={maintenanceReason} saving={saving} capabilityBusy={capabilityBusy} hasEdits={hasEdits} canUndo={historyEnabled && (canUndoHistory || editingDirty)} canRedo={historyEnabled && canRedoHistory} onUndo={undoDraftAction} onRedo={redoDraftAction} addRow={addRow} save={save} discardEdits={discardEdits} uncertainSave={uncertainSave} showEditActions={singleSelect && writable && !!(capability?.canInsert || capability?.canUpdate || capability?.canDelete)} searchOpen={resultSearchOpen} onOpenSearch={() => setResultSearchOpen(open => !open)} />}
+        actions={<SqlTabResultActions pagedResult={pagedResult} busy={busy} saving={saving} pageIndex={pageIndex} turnManualPage={turnManualPage} exporting={exportRows} exportAll={exportAll} cancelExport={cancelExport} singleSelect={singleSelect} capabilityBusy={capabilityBusy} maintenanceReason={maintenanceReason} copiedRowCount={copiedRows?.length || undefined} onPasteCopiedRow={() => void pasteCopiedRows()} previewCount={singleSelect && writable ? (Object.keys(changed).filter(key => !Object.hasOwn(deletedRows, key)).length + draftRows.length + Object.keys(deletedRows).length + (editingDirty ? 1 : 0)) : 0} onPreview={singleSelect && writable ? () => void openPreview() : undefined} viewMode={resultView} onViewModeChange={result?.columns.length ? switchResultView : undefined} />}
         message={steps.length ? <>
           {/* 操作回执（如「结果已删除」「请先选择原执行目标」）压成一行提示：完整逐条信息已在下方回执行里。 */}
           {message && <p className="db-sql-step-notice" role="status">{message}</p>}
-          <SqlReceipts localSteps={steps} actions={(step, index) => step.status === 'failed' && !busy ? <div className="db-sql-step-actions">
+          <SqlReceipts localSteps={steps} actions={(step, index) => sqlStepCanRetry(step) && !busy ? <div className="db-sql-step-actions">
             <button type="button" className="is-danger" onClick={() => retryOne(index)}>仅重试此条</button>
             {index < steps.length - 1 && <button type="button" onClick={() => continueFrom(index)}>从此条继续</button>}
           </div> : undefined} />
@@ -1022,6 +1148,7 @@ function SqlWorkspaceTabContents({
             return <>
               <QueryResultGrid
                 ref={gridRef}
+                viewMode={resultView}
                 columnViews={columnViews.current}
                 searchOpen={resultSearchOpen}
                 onSearchOpenChange={setResultSearchOpen}
@@ -1060,9 +1187,9 @@ function SqlWorkspaceTabContents({
                     mutateDraft(current => ({ ...current, draftRows: current.draftRows.map((draft, index) => -(index + 1) === row ? { ...draft, values: updater(draft.values) } : draft) }))
                   }
                   return <>
-                    {pos.row < 0 && <button type="button" onClick={() => updateDraftRowByRow(pos.row, values => { const next = { ...values }; delete next[column]; return next })}>使用默认值</button>}
-                    <button type="button" onClick={() => pos.row < 0 ? updateDraftRowByRow(pos.row, values => ({ ...values, [column]: null })) : commitCell(pos, null)}>设置为 NULL</button>
-                    <button type="button" onClick={() => pos.row < 0 ? updateDraftRowByRow(pos.row, values => ({ ...values, [column]: '' })) : commitCell(pos, '')}>设置为空字符串</button>
+                    {pos.row < 0 && <button type="button" onClick={() => updateDraftRowByRow(pos.row, values => { const next = { ...values }; delete next[column]; return next })}><RotateCcw size={14} aria-hidden="true" />使用默认值</button>}
+                    <button type="button" onClick={() => pos.row < 0 ? updateDraftRowByRow(pos.row, values => ({ ...values, [column]: null })) : commitCell(pos, null)}><CircleSlash size={14} aria-hidden="true" />设置为 NULL</button>
+                    <button type="button" onClick={() => pos.row < 0 ? updateDraftRowByRow(pos.row, values => ({ ...values, [column]: '' })) : commitCell(pos, '')}><Quote size={14} aria-hidden="true" />设置为空字符串</button>
                   </>
                 }}
                 detailColumn={cell != null ? result.columns[cell.col] : undefined}
@@ -1079,7 +1206,7 @@ function SqlWorkspaceTabContents({
               {reviewOpen && <SaveReviewPanel
                 target={capability ? [capability.schema, capability.table].filter(Boolean).join('.') : ''}
                 connection={connection.name}
-                columns={result.columns}
+                columns={reviewColumns}
                 items={reviewItems}
                 saving={saving}
                 error={reviewError}
@@ -1098,6 +1225,7 @@ function SqlWorkspaceTabContents({
     {header.overlays}
     <SqlTabSaveDialog knowledge={knowledge} sql={sql} bridge={bridge} connection={connection} schema={schema}
       onSavedExperience={onSavedExperience} onBound={onBound} onTitle={onTitle} onCompareMerge={onCompareMerge} onOpenSimilar={onOpenSimilar} />
+    {active && sqlFileOpen && <SqlFileImportDialog bridge={bridge} connection={connection} schema={schema} onClose={() => setSqlFileOpen(false)} />}
   </div>
 }
 

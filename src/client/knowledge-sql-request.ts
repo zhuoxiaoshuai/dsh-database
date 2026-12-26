@@ -12,8 +12,10 @@ type Frame = { type: string; requestId?: string; executionId?: string; connectio
   result?: Result & { executionId?: string; executionStatus?: string }; error?: string; effect?: string; phase?: string; status?: string; steps?: Result['steps']; batch?: Result[] }
 
 export async function executeKnowledgeRequest(endpoint: string, request: Request, connection: Connection, sql: string,
-  options: { signal: AbortSignal; stopSignal: AbortSignal }): Promise<Result & { executionStatus?: string; executionId?: string }> {
+  options: { signal: AbortSignal; stopSignal: AbortSignal; receiptRecoveryMs?: number }): Promise<Result & { executionStatus?: string; executionId?: string }> {
   const { signal, stopSignal } = options
+  // 测试可注入更短的恢复期限；生产调用不传时保持 10 秒。
+  const recoveryMs = options.receiptRecoveryMs ?? RECEIPT_RECOVERY_MS
   const requestId = crypto.randomUUID()
   // 执行目标只解析一次：下发、回执身份、恢复读三处必须用同一个值，否则身份校验必然自相矛盾。
   const schema = executionTargetSchema(connection)
@@ -51,13 +53,13 @@ export async function executeKnowledgeRequest(endpoint: string, request: Request
     throw failure('执行终态缺少可信回执，结果未知。')
   }
   const recover = async (): Promise<Frame> => {
-    const deadline = Date.now() + RECEIPT_RECOVERY_MS
+    const deadline = Date.now() + recoveryMs
     let last: ExecutionReceipt | undefined
     let revision = 0
     const reads = new AbortController(), abortReads = () => reads.abort()
   stopSignal.addEventListener('abort', cancel, { once: true })
     signal.addEventListener('abort', abortReads, { once: true })
-    const deadlineTimer = setTimeout(abortReads, RECEIPT_RECOVERY_MS)
+    const deadlineTimer = setTimeout(abortReads, recoveryMs)
     try {
       while (!signal.aborted && !reads.signal.aborted && Date.now() < deadline) {
         try {

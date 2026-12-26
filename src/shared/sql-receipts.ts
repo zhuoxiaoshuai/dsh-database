@@ -2,6 +2,11 @@ import type { Result } from './workbench.ts'
 import type { SqlStep } from './sql-batch.ts'
 import { classifyManualSql } from './sql-text.ts'
 
+/** 整段回退脚本可能已执行前序语句，失败后不能提供整段重试/续跑入口。 */
+export function sqlStepCanRetry(step: Pick<SqlStep, 'status' | 'scope'>): boolean {
+  return step.status === 'failed' && step.scope !== 'script'
+}
+
 /** Receipts own facts; bounded previews can only enrich the corresponding step. */
 export function sqlReceiptSteps(result: Pick<Partial<Result>, 'steps' | 'batch'>): SqlStep[] {
   let completed = 0
@@ -11,7 +16,7 @@ export function sqlReceiptSteps(result: Pick<Partial<Result>, 'steps' | 'batch'>
     const payload = receipt.status === 'succeeded' ? indexed ? byIndex.get(receipt.index) : result.batch?.[completed++] : undefined
     return { index: receipt.index, sql: receipt.sql, kind: classifyManualSql(receipt.sql), status: receipt.status === 'succeeded' ? 'ok' : receipt.status === 'not-run' ? 'skipped' : receipt.status,
       result: payload ? { ...payload, affectedRows: receipt.affectedRows ?? payload.affectedRows } : receipt.status === 'succeeded' && receipt.affectedRows !== undefined ? { columns: [], rows: [], truncated: false, elapsedMs: 0, affectedRows: receipt.affectedRows } : undefined,
-      error: receipt.message }
+      error: receipt.message, ...(receipt.scope ? { scope: receipt.scope } : {}) }
   })
 }
 
@@ -30,7 +35,8 @@ export function sqlBatchReceiptSteps(selected: SqlStep[], receipt: Partial<Resul
     if (failed && !receipt.statementsComplete && !projected.some(step => ['failed', 'unknown', 'cancelled'].includes(step.status))) projected.push({
       index: Math.max(-1, ...projected.map(step => step.index)) + 1,
       sql: selected[0].sql, kind: selected[0].kind, status: 'unknown',
-      error: receipt.message || '未收到完整脚本的可信回执，剩余结果未知。',
+      ...(selected[0].scope ? { scope: selected[0].scope } : {}),
+      error: receipt.message || '未收到完整脚本的执行结果。',
     })
     // 语句已全部成功、失败只发生在收尾时：不另造结果，但把错误挂到最后一条回执上，
     // 让「消息」里仍能看到收尾失败，而不是静默吞掉。
@@ -43,14 +49,14 @@ export function sqlBatchReceiptSteps(selected: SqlStep[], receipt: Partial<Resul
   }
   const normalized: SqlStep[] = selected.map((step, index) => {
     const fact = facts.find(item => item.index === index)
-    if (fact) return { ...step, status: fact.status, result: fact.result, error: fact.error }
+    if (fact) return { ...step, status: fact.status, result: fact.result, error: fact.error, ...(fact.scope ? { scope: fact.scope } : {}) }
     // Legacy successful records have no steps; each actual preview owns only itself.
     if (!failed && !receipt.steps?.length && previews[index]) return { ...step, status: 'ok', result: previews[index], error: undefined }
     const notSent = failed && receipt.effect === 'none' && (receipt.phase === 'check' || receipt.requestPhase === 'before-fetch')
     const status = notSent ? receipt.requestPhase === 'before-fetch' ? 'cancelled' : index === 0 ? 'failed' : 'skipped'
       : failed && selected.length === 1 && receipt.effect === 'none' ? 'failed'
       : failed && receipt.effect !== 'unknown' && !receipt.steps?.length && selected.every(item => ['select', 'show', 'explain'].includes(item.kind)) ? 'failed' : 'unknown'
-    return { ...step, status, result: undefined, error: receipt.message || '未收到该步骤的可信回执，结果未知。' }
+    return { ...step, status, result: undefined, error: receipt.message || '未收到该步骤的执行结果。' }
   })
   return normalized.map(step => ['insert', 'update', 'delete'].includes(step.kind) && ['ok', 'unknown'].includes(step.status)
     ? { ...step, writeReceipt: step.status === 'ok' ? 'succeeded' : 'unknown' } : step)

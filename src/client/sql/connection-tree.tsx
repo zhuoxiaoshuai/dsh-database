@@ -1,10 +1,10 @@
 import React, {useEffect,useRef,useState} from 'react'
-import {GitCompare, PenLine, Pencil, Plus, RefreshCw, Trash2} from 'lucide-react'
+import {FilePlus2, GitCompare, List, PenLine, Pencil, Plus, RefreshCw, Trash2} from 'lucide-react'
 import {SolidQuery, SolidQueryGroup} from '../workspace/tree/solid-icons.tsx'
 import {SchemaTreeNode} from '../schema-tree-node.tsx'
 import {TreeRetryHint} from '../workspace/tree/tree-loading-icon.tsx'
 import {TreeBranch} from '../workspace/tree/tree-branch.tsx'
-import {TreeMenu} from '../workspace/tree/tree-menu.tsx'
+import {TreeMenu, TreeMenuSeparator} from '../workspace/tree/tree-menu.tsx'
 import {HighlightText} from '../workspace/tree/highlight-text.tsx'
 import type {MenuAnchor} from '../workspace/parts/overlay/floating-surface.tsx'
 import {refreshCatalogLayer} from '../schema/refresh.ts'
@@ -61,7 +61,7 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
   search:string
   onRetry():void
   onQueries():void
-  onNewQuery():void
+  onNewQuery(schema?:string):void
   onKnowledge(id:string,action:KnowledgeTreeAction):void
   onRename?(id:string,title:string):Promise<void>
 }) {
@@ -147,15 +147,18 @@ function QueriesGroupNode({label,schema,unassignedCount,items,status,search,onRe
     {menu.entry
       ? <>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'open') }}><PenLine size={14}/>打开查询</button>
-        {onRename && <button type="button" role="menuitem" onClick={() => startRename(menu.entry!)}><Pencil size={14}/>重命名</button>}
-        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'insert') }}>插入到当前 SQL 页签</button>
+        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'insert') }}><FilePlus2 size={14} aria-hidden="true"/>插入到当前 SQL 页签</button>
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'similar') }}><GitCompare size={14}/>查看相似…</button>
-        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'archive') }}><Trash2 size={14}/>删除…</button>
+        {onRename && <><TreeMenuSeparator /><button type="button" role="menuitem" onClick={() => startRename(menu.entry!)}><Pencil size={14}/>重命名</button></>}
+        <TreeMenuSeparator />
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onRetry() }}><RefreshCw size={14}/>刷新</button>
+        <TreeMenuSeparator />
+        <button type="button" role="menuitem" className="db-stop" onClick={() => { setMenu(undefined); onKnowledge(menu.entry!.id,'archive') }}><Trash2 size={14}/>删除…</button>
       </>
       : <>
-        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onQueries() }}>打开查询列表</button>
-        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onNewQuery() }}><Plus size={14}/>新建查询</button>
+        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onQueries() }}><List size={14} aria-hidden="true"/>打开查询列表</button>
+        <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onNewQuery(schema) }}><Plus size={14}/>新建查询</button>
+        <TreeMenuSeparator />
         <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onRetry() }}><RefreshCw size={14}/>刷新</button>
       </>}
   </TreeMenu>}
@@ -167,7 +170,7 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
  onOpen(schema:string,name:string,kind:Kind):void;
  onMenu(event:React.MouseEvent,schema:string,name:string,kind:Kind):void;
  onQueries(scope:QueriesScope):void;
- onNewQuery():void;
+ onNewQuery(schema?:string):void;
  onKnowledge(id:string,action:KnowledgeTreeAction):void;
  onRenameKnowledge?(id:string,title:string):Promise<void>
 }) {
@@ -188,6 +191,16 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
  useEffect(()=>{if(schemasBusy)setCancelled(false)},[schemasBusy])
  // 折叠连接不取消在途读取：重新展开直接命中同一任务，不会重新发起目录请求。
  useEffect(()=>{if(!item.live)return;const controller=new AbortController();controllerRef.current=controller;void cache.loadSchemas(item,{signal:controller.signal}).catch(()=>{})},[cache,item.id,item.generation,item.live])
+ // 落盘快照/代次搬移的目录虽可先渲染，但连接已在线时静默刷新一次，避免每次打开都挂着「可能已过期」。
+ const autoRefreshed = useRef('')
+ useEffect(()=>{
+   if(!item.live){autoRefreshed.current='';return}
+   if(!schemasStale||schemasBusy||schemasError||historical)return
+   const token=`${item.id}\0${item.generation||''}`
+   if(autoRefreshed.current===token)return
+   autoRefreshed.current=token
+   void refreshCatalogLayer(cache,item,{layer:'connection'}).catch(()=>{})
+ },[cache,item,item.id,item.generation,item.live,schemasStale,schemasBusy,schemasError,historical])
  const cancelLoad=()=>{controllerRef.current?.abort();setCancelled(true)}
  // 取消后重试：新的 controller 显式刷新；AbortError 只用于取消本轮，不透出给用户。
  const retryLoad=()=>{setCancelled(false);const controller=new AbortController();controllerRef.current=controller;void cache.loadSchemas(item,{signal:controller.signal,refresh:true}).catch(()=>{})}
@@ -253,18 +266,19 @@ export function SqlConnectionTree({item,cache,selected,schema,search,searchHit,t
             search={search}
             onRetry={retryQueries}
             onQueries={() => onQueries({schema:name})}
-            onNewQuery={onNewQuery}
+            onNewQuery={nextSchema => onNewQuery(nextSchema ?? name)}
             onKnowledge={onKnowledge}
             onRename={onRenameKnowledge}
           />}
           onFocus={onFocus}
           onOpen={onOpen}
           onMenu={onMenu}
+          onNewQuery={nextSchema => onNewQuery(nextSchema ?? name)}
         />
       })}
       {historical && <p className="db-muted db-tree-hint">显示上次目录</p>}
-      {/* 重连/重启后库列表来自缓存，且不会自动重读：明确标出过期并给刷新入口，表列表同理。 */}
-      {schemasStale && !schemasBusy && !schemasError && !historical && <TreeRetryHint text="显示上次读取的数据库列表，可能已过期。" onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} action="刷新" />}
+      {/* 在线连接的 stale 快照会自动刷新一次；只有离线仍复用上次目录时才保留提示。 */}
+      {schemasStale && !schemasBusy && !schemasError && !historical && !item.live && <TreeRetryHint text="显示上次读取的数据库列表，可能已过期。" onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} action="刷新" />}
       {schemasBusy && !visibleSchemas.length && <p className="db-muted db-tree-hint">{schemasStale ? '显示缓存数据，正在刷新…' : '正在读取数据库…'} <button type="button" className="db-text-button" onClick={event => { event.preventDefault(); event.stopPropagation(); cancelLoad() }}>取消</button></p>}
       {cancelled && !schemasBusy && !schemasError && !status && <TreeRetryHint text="已取消读取数据库。" onRetry={retryLoad} />}
       {schemasError && <TreeRetryHint text={schemasError} onRetry={() => { onPick(); void refreshCatalogLayer(cache, item, { layer: 'connection' }).catch(() => {}) }} />}

@@ -2,7 +2,7 @@ import { useEffect, useReducer } from 'react'
 import type { SchemaCache } from '../schema/schema-cache.ts'
 import type { Connection } from '../../shared/workbench.ts'
 import type { TreePaneActions } from '../tree-pane-actions.ts'
-import type { TreeFocus } from '../tree-focus.ts'
+import { treeFocusKey, type TreeFocus } from '../tree-focus.ts'
 
 export type SqlCatalogController = {
   cache: SchemaCache
@@ -33,7 +33,7 @@ export function getSqlCatalogController(connection: Pick<Connection, 'id' | 'wor
     actionsRef: {},
     onSchema(value) { if (store.schema === value) return; store.schema = value; for (const listener of listeners) listener() },
     onTreeBusy(value) { if (store.treeBusy === value) return; store.treeBusy = value; for (const listener of listeners) listener() },
-    onTreeFocus(value) { if (store.treeFocus === value) return; store.treeFocus = value; for (const listener of listeners) listener() },
+    onTreeFocus(value) { if (treeFocusKey(store.treeFocus) === treeFocusKey(value)) return; store.treeFocus = value; for (const listener of listeners) listener() },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
   byId.set(connection.id, store)

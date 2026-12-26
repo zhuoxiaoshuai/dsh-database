@@ -1,8 +1,9 @@
 import { Prec, type Extension } from '@codemirror/state'
-import { EditorView, ViewPlugin, keymap, tooltips } from '@codemirror/view'
-import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
+import { Direction, EditorView, ViewPlugin, keymap, tooltips } from '@codemirror/view'
+import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, pickedCompletion, startCompletion, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
 import { resolveWorkbenchTheme, subscribeWorkbenchTheme } from '../workspace/parts/theme/workbench-theme.ts'
 import { hostAliasedVariables } from '../workspace/parts/theme/theme-tokens.ts'
+import { adoptCompletionOption } from './option-reuse.ts'
 
 let themeSequence = 0
 
@@ -11,6 +12,37 @@ function guardCompletionKey(run: (view: EditorView) => boolean) {
     if (view.composing) return false
     return run(view)
   }
+}
+
+/** 补全打开时左右移动光标仍按补全更新处理，避免 CodeMirror 因 selection 事务关闭弹层再重开。 */
+function moveCursorKeepingCompletion(arrowRight: boolean, prepareRight?: (view: EditorView) => void) {
+  return (view: EditorView) => {
+    if (completionStatus(view.state) === null) return false
+    const range = view.state.selection.main
+    if (!range.empty) return false
+    const ltr = view.textDirectionAt(range.head) === Direction.LTR
+    const next = view.moveByChar(range, arrowRight === ltr)
+    if (next.head === range.head) return true
+    // CodeMirror 在光标越过当前结果 to 时会先判为 pending，向右移动前先把本轮结果右界临时扩到文末。
+    if (arrowRight) prepareRight?.(view)
+    view.dispatch({
+      selection: { anchor: next.head, head: next.head },
+      userEvent: 'input.type',
+      scrollIntoView: true,
+    })
+    return true
+  }
+}
+
+function sourcePrepareRightMove(source: CompletionSource | readonly CompletionSource[], view: EditorView): boolean {
+  for (const item of Array.isArray(source) ? source : [source]) {
+    const prepare = (item as { prepareRightMove?: (view: EditorView) => void }).prepareRightMove
+    if (typeof prepare === 'function') {
+      prepare(view)
+      return true
+    }
+  }
+  return false
 }
 
 function completionOptionKey(item: string | Completion): string {
@@ -24,23 +56,15 @@ export function completionOptionSignature(result: CompletionResult | null | unde
   return `${result.from}\0${result.to}\0${result.options.map(completionOptionKey).join('\n')}`
 }
 
-/** 重复查询时复用内容一致的候选项对象，保留 CodeMirror 基于对象身份的选中项。 */
+/** 重复查询时复用语义相同的候选项对象，保留 CodeMirror 基于对象身份的选中项。 */
 export function createCompletionOptionReuse() {
   let previous = new Map<string, Completion>()
   return (result: CompletionResult | null): CompletionResult | null => {
     if (!result) return result
     const next = new Map<string, Completion>()
-    let changed = false
-    const options = result.options.map(item => {
-      if (typeof item === 'string') return item
-      const key = completionOptionKey(item)
-      const option = previous.get(key) ?? item
-      if (option !== item) changed = true
-      next.set(key, option)
-      return option
-    })
+    const options = result.options.map(item => typeof item === 'string' ? item : adoptCompletionOption(previous, next, item))
     previous = next
-    return changed ? { ...result, options } : result
+    return { ...result, options }
   }
 }
 
@@ -67,6 +91,7 @@ function completionTitles() {
 /** The editor owns this interaction and must dispose it when destroyed. */
 export function createCompletionInteraction(source: CompletionSource | readonly CompletionSource[], options: {
   onClose?(view: EditorView): void
+  onAcceptCompletion?(completion: Completion): void
   activateOnCompletion?: (completion: Completion) => boolean
 } = {}): { extensions: Extension[]; dispose(): void } {
   let tooltipPointer = false
@@ -91,6 +116,13 @@ export function createCompletionInteraction(source: CompletionSource | readonly 
       }),
       tooltips({ parent: document.body }),
       completionTitles(),
+      EditorView.updateListener.of(update => {
+        if (!options.onAcceptCompletion) return
+        for (const transaction of update.transactions) {
+          const completion = transaction.annotation(pickedCompletion)
+          if (completion) options.onAcceptCompletion(completion)
+        }
+      }),
       autocompletion({
         override: typeof source === 'function' ? [source] : source,
         activateOnTyping: true,
@@ -106,11 +138,14 @@ export function createCompletionInteraction(source: CompletionSource | readonly 
         { mac: 'Alt-`', run: view => completionStatus(view.state) === 'active' || startCompletion(view) },
         { mac: 'Alt-i', run: view => completionStatus(view.state) === 'active' || startCompletion(view) },
         { key: 'Escape', run: guardCompletionKey(view => { options.onClose?.(view); return closeCompletion(view) }) },
+        { key: 'ArrowLeft', run: guardCompletionKey(moveCursorKeepingCompletion(false)) },
+        { key: 'ArrowRight', run: guardCompletionKey(moveCursorKeepingCompletion(true, view => sourcePrepareRightMove(source, view))) },
         { key: 'ArrowDown', run: guardCompletionKey(moveCompletionSelection(true)) },
         { key: 'ArrowUp', run: guardCompletionKey(moveCompletionSelection(false)) },
         { key: 'PageDown', run: guardCompletionKey(moveCompletionSelection(true, 'page')) },
         { key: 'PageUp', run: guardCompletionKey(moveCompletionSelection(false, 'page')) },
         { key: 'Enter', run: guardCompletionKey(acceptCompletion) },
+        { key: 'Tab', run: guardCompletionKey(acceptCompletion) },
       ])),
       EditorView.domEventHandlers({
         blur(_event, editor) {
