@@ -137,6 +137,8 @@ Cursor 项目 Rule 会始终提供：
 
 ## 9. Code Review
 
+必须先读 [代码评审章程](code-review-charter.md)，再按本轮范围读取。评审默认只读，报告不授权实施；不得把缺陷、重构、清理和架构改造混成一批。
+
 Review 应重点读取：
 
 - git diff

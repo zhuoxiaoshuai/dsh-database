@@ -1,9 +1,41 @@
 node_modules/
 lib/
-artifacts/
+!scripts/lib/
+artifacts/*
+# 宿主验收证据要入库：只留 report.json 与索引，profile/截图等再生内容仍忽略
+!artifacts/host/
+artifacts/host/*
+!artifacts/host/latest.json
+!artifacts/host/run-*/
+artifacts/host/run-*/*
+!artifacts/host/run-*/report.json
 .env*
 *.tgz
 *.log
 .npm-cache/
-.cursor/*.log
+.cursor/
 打包.cmd
+.trae/
+.workbuddy/
+.tmp/
+
+# 本地材料与生成型产物：不进仓库（文件保留在工作区）
+.codebuddy/
+.superdesign/
+.screenshots/
+design/
+2026-11-*/
+site/shots/
+.probe-obj.json
+*.tsbuildinfo
+scripts/.probe-*
+ui-design-runs/
+# Kafka 预览台的打包/截图输出与进程号：入口脚本保留在工作区
+tools/kafka-preview/out/
+*.pid
+
+# verify-report：验收输出不入库，只保留历史处置依据（锚点门禁已于 2026-12-24 退役）
+verify-report/*
+!verify-report/anchors-remediation-lists.md
+!verify-report/anchors-expired-classification.md
+!verify-report/mutation-attempts-schema.md

@@ -1,12 +1,12 @@
+import { SQL_CATALOG_MAX_OFFSET } from '../../shared/limits.ts'
 import type { CatalogResult } from '../../shared/workbench.ts'
 import type { SqlDataSourceId } from '../../shared/data-sources/types.ts'
 import type { ExplorerProvider } from '../explorer-provider.ts'
 
-const MAX_OFFSET = 100000
 const decode = (text: string) => { try { return decodeURIComponent(text) } catch { throw new Error('对象引用无效。') } }
 const offsetOf = (cursor?: string) => {
   if (!cursor) return 0
-  if (!/^\d{1,6}$/.test(cursor) || Number(cursor) > MAX_OFFSET || Number(cursor) % 100 !== 0) throw new Error('分页游标无效。')
+  if (!/^\d{1,6}$/.test(cursor) || Number(cursor) > SQL_CATALOG_MAX_OFFSET || Number(cursor) % 100 !== 0) throw new Error('分页游标无效。')
   return Number(cursor)
 }
 const schemaRef = (name: string) => `schema:${encodeURIComponent(name)}`

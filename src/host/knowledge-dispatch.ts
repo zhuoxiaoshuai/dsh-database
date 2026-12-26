@@ -20,6 +20,7 @@ export function createKnowledgeProvider(sourceId: DataSourceId, noun = '知识')
       id: typeof body.id === 'string' ? body.id : undefined,
       expectedVersion: typeof body.expectedVersion === 'number' ? body.expectedVersion : undefined })
     if (action === 'knowledge-archive') return store.archiveKnowledge(sourceId, String(body.id || ''), connectionId, parseArchiveGuard(body.archiveGuard))
+    if (action === 'knowledge-rename') return store.renameKnowledge(sourceId, String(body.id || ''), connectionId, String(body.title ?? ''))
     if (action === 'knowledge-cluster') return { groups: store.clusterKnowledge(sourceId, connectionId) }
     if (action === 'knowledge-tidy-get') return { tidy: store.getTidy(connectionId) ?? null }
     if (action === 'knowledge-tidy-apply' || action === 'knowledge-tidy-reject') {

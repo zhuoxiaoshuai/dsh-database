@@ -1,9 +1,9 @@
+import { launchBrowser } from './lib/browser.mjs'
 /** Capture current workbench UI into docs/screenshots for the README. */
-import { createServer } from 'node:http'
-import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+import { mkdir, writeFile, unlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 
 const outdir = resolve('artifacts/ui/readme-screenshots')
 const shots = resolve('docs/screenshots')
@@ -106,16 +106,8 @@ await build({
 })
 await writeFile(resolve(outdir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"><style>html,body,#app,.db-workbench,.db-shell{height:100%;margin:0;background:#f6f7f8}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
 
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://localhost').pathname === '/' ? '/index.html' : new URL(request.url, 'http://localhost').pathname
-  try {
-    const body = await readFile(resolve(outdir, `.${path}`))
-    response.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html' })
-    response.end(body)
-  } catch { response.writeHead(404); response.end() }
-})
-await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
-const browser = await chromium.launch({ channel: 'msedge', headless: true }).catch(() => chromium.launch({ headless: true }))
+const server = await startFixtureServer(outdir)
+const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
@@ -125,7 +117,7 @@ const dump = async (name) => { await page.screenshot({ path: resolve(outdir, nam
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.getByText('Kafka · 127.0.0.1').waitFor()
-  await sidebar().getByText('Topics', { exact: true }).waitFor()
+  await sidebar().getByText('Topic', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'orders' }).waitFor()
   await shot('workbench.png')
   await page.getByRole('button', { name: 'orders' }).click()

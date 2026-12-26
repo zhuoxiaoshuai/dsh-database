@@ -1,0 +1,2 @@
+const { chromium } = require('playwright');
+(async()=>{const b=await chromium.launch({headless:true});for(const [view,name] of [['group','group'],['relation','relation'],['catalog','catalog']]){const p=await b.newPage({viewport:{width:360,height:800},deviceScaleFactor:2});await p.goto(`http://127.0.0.1:8765/?view=${view}`,{waitUntil:'networkidle'});await p.waitForTimeout(500);await p.screenshot({path:`tools/kafka-preview/out/${name}-360.png`});await p.close()}await b.close()})();

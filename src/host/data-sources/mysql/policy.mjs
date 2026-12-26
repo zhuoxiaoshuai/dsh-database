@@ -12,17 +12,13 @@ export function extractExplainSql(sql) {
   return match ? match[1].trim() : ''
 }
 
-export async function validateMaintenanceSelect(sql) {
-  const { default: mod } = await import('node-sql-parser')
-  const root = new mod.Parser().astify(sql, { database: 'MySQL' })
-  return !Array.isArray(root) && root?.type === 'select'
-}
-
 export async function authorize(sql, schema) {
   // MySQL executes version comments, while the parser treats them as comments.
   // Skip quoted text and ordinary comments before deciding whether a read is proven.
   const regions = /'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|`(?:``|[^`])*`|--(?=\s|$)[^\r\n]*|#[^\r\n]*|\/\*[\s\S]*?\*\//g
-  if ([...sql.matchAll(regions)].some(match => match[0].startsWith('/*!'))) return unverifiedStatement(sql)
+  if ([...sql.matchAll(regions)].some(match => match[0].startsWith('/*!') || match[0].startsWith('/*M!'))) return unverifiedStatement(sql)
+  const executable = sql.replace(regions, match => ' '.repeat(match.length))
+  if (/\bLOAD_FILE\s*\(/i.test(executable)) return unverifiedStatement(sql)
   const tables = new Set(), ctes = new Set(), references = [], aliases = new Set()
   const leading = sql.trim().replace(/^--[\s\S]*?\n/, '').trim()
   if (/^SHOW\s/i.test(leading)) {

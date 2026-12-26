@@ -1,0 +1,3 @@
+# 设计稿按 LF 检出：params:check 按原始字节与 LF 计数比对冻结台账，
+# 行尾若随平台（core.autocrlf）变化，同一 commit 在不同机器上会得到不同哈希。
+.trae/documents/*.html text eol=lf

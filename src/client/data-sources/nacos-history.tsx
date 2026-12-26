@@ -1,4 +1,3 @@
-import React from 'react'
 import { previewJson } from '../workspace/parts/preview-json.tsx'
 import type { HistoryDetailSource } from './types.ts'
 

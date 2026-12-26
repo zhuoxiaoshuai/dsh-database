@@ -1,3 +1,4 @@
+import { KAFKA_PAGE_CURSOR_MAX } from './command.mjs'
 const MAX_VALUE_PREVIEW = 64 * 1024
 export const MAX_KAFKA_RESULT_BYTES = 1024 * 1024
 // Leave room for Host execution metadata and the response envelope.
@@ -33,7 +34,7 @@ export function kafkaResultBytes(result) { return Buffer.byteLength(JSON.stringi
 /** List pagination is limited by count and encoded bytes; its cursor remains the next unread index. */
 export function kafkaNamePage(items, cursor, field, metadata = {}) {
   const raw = cursor === undefined || cursor === '' ? '0' : String(cursor)
-  if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > 1000000) throw new Error('页游标无效。')
+  if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > KAFKA_PAGE_CURSOR_MAX) throw new Error('页游标无效。')
   const start = Number(raw)
   const names = []
   let bytes = kafkaResultBytes(metadata) + 1024
@@ -75,4 +76,8 @@ export function kafkaFailureHealth(error) {
   // Topic / Group ACL and invalid input are operation errors, not broken connections.
   return /Connection|RequestTimeout|Authentication|SASLAuthentication/.test(name) || ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND'].includes(code)
     || (error?.cause && error.cause !== error && /Connection|RequestTimeout/.test(String(error.cause.name || ''))) ? 'degraded' : undefined
+}
+
+export function interrupted(error) {
+  return ['KafkaReadCancelled', 'KafkaReadDeadline'].includes(error?.name)
 }

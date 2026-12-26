@@ -1,20 +1,21 @@
+import {useTabUsage, useTabVisible} from './workspace/tab-host.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge, WorkspaceStorageStatus } from '../shared/workbench.ts'
 import { sameDocumentResultTarget, documentResult, ownsDocumentResult, preferLiveGrid, sqlDisplay } from '../shared/query-sync.ts'
 import type { ExecutionDocument } from '../shared/execution-document.ts'
-import { inferExecutionType, type DocumentExecutionResult, type DisplayResult, type ExecutionRecord, type WorkbenchEvent } from '../shared/execution.ts'
+import { inferExecutionType, isInternalExecutionType, type DocumentExecutionResult, type ExecutionRecord, type WorkbenchEvent } from '../shared/execution.ts'
 
 type ExecutionPage = { revision?: number; items: ExecutionRecord[]; events?: WorkbenchEvent[]; gap?: boolean; storage?: WorkspaceStorageStatus }
 type ExecutionListener = (page: ExecutionPage, error: string) => void
 const subscriptions = new WeakMap<WorkspaceBridge, { listeners: Set<ExecutionListener>; controller: AbortController; page: ExecutionPage }>()
-export function useExecutionItems(bridge: WorkspaceBridge | undefined, onPage?: (page: ExecutionPage) => void, onError?: () => void): { items: ExecutionRecord[]; error: string; storage?: WorkspaceStorageStatus } {
+export function useExecutionItems(bridge: WorkspaceBridge | undefined, onPage?: (page: ExecutionPage) => void, onError?: () => void, paused = false): { items: ExecutionRecord[]; error: string; storage?: WorkspaceStorageStatus } {
   const [storage, setStorage] = useState<WorkspaceStorageStatus>()
   const [items, setItems] = useState<ExecutionRecord[]>([])
   const [error, setError] = useState('')
   const callback = useRef({ onPage, onError })
   callback.current = { onPage, onError }
   useEffect(() => {
-    if (!bridge?.executions) return
+    if (paused || !bridge?.executions) return
     let hub = subscriptions.get(bridge)
     const listener: ExecutionListener = (page, failure) => {
       setItems(page.items || []); setError(failure)
@@ -49,7 +50,7 @@ export function useExecutionItems(bridge: WorkspaceBridge | undefined, onPage?: 
       shared.listeners.delete(listener)
       if (!shared.listeners.size) { shared.controller.abort(); subscriptions.delete(bridge) }
     }
-  }, [bridge])
+  }, [bridge, paused])
   return { items, error, storage }
 }
 /** One owner for current coediting results across all sources. */
@@ -57,7 +58,8 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
   bridge: WorkspaceBridge; connection?: Connection; document: ExecutionDocument; unsaved?: boolean; conversationId?: string
 }) {
   const [current, setCurrent] = useState<DocumentExecutionResult>()
-  const [peer, setPeer] = useState<{ connectionId: string; name?: string; status: string; executionId?: string }>()
+  const tabVisible = useTabVisible()
+  useTabUsage(current,false,unsaved)
   const owner = { connectionId: connection?.id || '', generation: connection?.generation, conversationId, document, unsaved }
   const ownerRef = useRef(owner); ownerRef.current = owner
   const currentRef = useRef(current)
@@ -99,24 +101,14 @@ export function useDocumentResultBus({ bridge, connection, document, unsaved = f
           ? { columns: [], rows: [], elapsedMs: 0, truncated: false, message: event.message } : undefined)
         accept({ identity: event.identity, executionId: event.executionId, result: payload, kind: event.kind, message: event.message })
       }
-      if (event.connectionId && event.connectionId !== ownerRef.current.connectionId && ['EXECUTION_STARTED', 'EXECUTION_FINISHED', 'EXECUTION_FAILED'].includes(event.type)) {
-        setPeer({ connectionId: event.connectionId, name: page.items.find(item => item.connectionId === event.connectionId)?.connectionName,
-          executionId: event.executionId, status: event.type === 'EXECUTION_STARTED' ? 'running' : 'done' })
-      }
     }
     if (page.gap) void hydrate()
-  }, () => { void hydrate() })
+  }, () => { void hydrate() }, !tabVisible || !connection?.live)
   useEffect(() => {
     if (current && !sameDocumentResultTarget(current.identity, ownerRef.current)) setCurrent(undefined)
-    if (!unsaved) void hydrate()
-  }, [key])
-  useEffect(() => { setPeer(undefined) }, [connection?.id, connection?.generation])
-  useEffect(() => {
-    if (!peer || peer.status !== 'done') return
-    const timer = setTimeout(() => setPeer(undefined), 8000)
-    return () => clearTimeout(timer)
-  }, [peer?.connectionId, peer?.executionId, peer?.status])
-  return { items, current: visible, stale, display: sqlDisplay(visible), accept, hydrate, peer, error, dismissPeer: () => setPeer(undefined) }
+    if (!unsaved && tabVisible) void hydrate()
+  }, [key, tabVisible])
+  return { items, current: visible, stale, display: sqlDisplay(visible), accept, hydrate, error }
 }
 
 export { historyItemsForConnection } from '../shared/execution.ts'
@@ -126,6 +118,6 @@ export function activeExecution(items: ExecutionRecord[], connectionId?: string)
     if (connectionId && item.connectionId !== connectionId) return false
     if (item.status !== 'preparing' && item.status !== 'checking' && item.status !== 'running') return false
     const type = item.type || inferExecutionType(item.operation)
-    return type !== 'verify' && type !== 'catalog' && type !== 'tool'
+    return !isInternalExecutionType(type)
   })
 }

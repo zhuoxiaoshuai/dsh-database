@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDirectRun } from './host/is-direct-run.ts'
 import { startStandalone, type StandaloneOptions, type StandaloneServer } from './serve.ts'
 
 export type DshProfile = 'web' | 'desktop'
@@ -27,15 +28,52 @@ export function detectDshProfiles(options: { env?: NodeJS.ProcessEnv; home?: str
   return found
 }
 
+type Semver = { core: [number, number, number]; prerelease: string[] }
+
+function parseSemver(value: string): Semver | undefined {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(value)
+  if (!match) return undefined
+  const prerelease = match[4]?.split('.') || []
+  if (prerelease.some(part => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'))) return undefined
+  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], prerelease }
+}
+
+function compareSemver(left: Semver, right: Semver): number {
+  for (let index = 0; index < 3; index += 1) {
+    const diff = left.core[index] - right.core[index]
+    if (diff !== 0) return diff
+  }
+  if (!left.prerelease.length || !right.prerelease.length) return left.prerelease.length === right.prerelease.length ? 0 : left.prerelease.length ? -1 : 1
+  const length = Math.max(left.prerelease.length, right.prerelease.length)
+  for (let index = 0; index < length; index += 1) {
+    const a = left.prerelease[index], b = right.prerelease[index]
+    if (a === undefined) return -1
+    if (b === undefined) return 1
+    if (a === b) continue
+    const aNumber = /^\d+$/.test(a), bNumber = /^\d+$/.test(b)
+    if (aNumber && bNumber) return a.length === b.length ? (a < b ? -1 : 1) : a.length - b.length
+    if (aNumber !== bNumber) return aNumber ? -1 : 1
+    return a < b ? -1 : 1
+  }
+  return 0
+}
+
 export function resolvePluginTarball(env: NodeJS.ProcessEnv = process.env, directories: readonly string[] = []): string {
   const explicit = env.DSH_DATABASE_TGZ?.trim()
   if (explicit) return explicit
+  let best: { path: string; version: Semver } | undefined
   for (const directory of directories) {
     if (!existsSync(directory)) continue
-    const match = readdirSync(directory).find(name => /^dsh-database-.*\.tgz$/i.test(name))
-    if (match) return join(directory, match)
+    const matches = readdirSync(directory).filter(name => /^dsh-db-suite-(.+)\.tgz$/i.test(name)).sort()
+    for (const name of matches) {
+      const version = parseSemver(name.slice('dsh-db-suite-'.length, -'.tgz'.length))
+      if (!version) continue
+      // Strictly newer only: equal versions keep the earlier directory, then filename order.
+      if (!best || compareSemver(version, best.version) > 0) best = { path: join(directory, name), version }
+    }
   }
-  throw new Error('未找到 dsh-database 安装包（.tgz）。')
+  if (!best) throw new Error('未找到 dsh-db-suite 安装包（.tgz）。')
+  return best.path
 }
 
 export function installDshPlugin(profiles: readonly DshProfile[], tarball: string): Promise<void> {
@@ -61,12 +99,11 @@ export function installDshPlugin(profiles: readonly DshProfile[], tarball: strin
 }
 
 export function openBrowser(url: string): void {
-  if (process.platform === 'win32') {
-    spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
-    return
-  }
-  const command = process.platform === 'darwin' ? 'open' : 'xdg-open'
-  spawn(command, [url], { detached: true, stdio: 'ignore' }).unref()
+  const windows = process.platform === 'win32'
+  const command = windows ? 'cmd.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+  const child = spawn(command, windows ? ['/c', 'start', '', url] : [url], { detached: true, stdio: 'ignore', windowsHide: true })
+  child.once('error', () => { console.error(`无法打开浏览器，请手动访问 ${url}`) })
+  child.unref()
 }
 
 export interface LaunchIo {
@@ -100,15 +137,7 @@ export async function runLaunch(io: LaunchIo = {}): Promise<{ mode: 'plugin' | '
   return { mode: 'standalone', url: started.url, close: () => started.close() }
 }
 
-function isDirectRun(): boolean {
-  const entry = process.argv[1]
-  if (!entry) return false
-  const left = resolve(entry)
-  const right = fileURLToPath(import.meta.url)
-  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
-}
-
-if (isDirectRun()) {
+if (isDirectRun(import.meta.url)) {
   runLaunch({
     args: process.argv.slice(2),
     directories: [fileURLToPath(new URL('..', import.meta.url)), process.cwd()],

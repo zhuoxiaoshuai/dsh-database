@@ -17,5 +17,5 @@ export type ExplorerPage = {
   collectedAt?: string
 }
 
-export type ExplorerListInput = { parent?: string; cursor?: string; search?: string; refresh?: boolean; database?: string }
+export type ExplorerListInput = { parent?: string; cursor?: string; search?: string; refresh?: boolean; database?: string; withTypes?: boolean }
 export type ExplorerReadInput = { ref: string; cursor?: string; offset?: number; database?: string; refresh?: boolean }

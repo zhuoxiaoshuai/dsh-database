@@ -15,7 +15,19 @@ export function validSteps(value: unknown): boolean {
   return value.every(step => {
     if (!step || typeof step !== 'object' || !Number.isSafeInteger(step.index) || step.index < 0 || indexes.has(step.index)
       || typeof step.sql !== 'string' || !['succeeded', 'failed', 'unknown', 'not-run'].includes(step.status)
-      || step.affectedRows !== undefined && (typeof step.affectedRows !== 'number' || !Number.isFinite(step.affectedRows))) return false
+      || step.affectedRows !== undefined && (typeof step.affectedRows !== 'number' || !Number.isFinite(step.affectedRows))
+      || step.scope !== undefined && step.scope !== 'statement' && step.scope !== 'script') return false
     indexes.add(step.index); return true
   })
+}
+
+/** 维护类 DDL 的逐步回执：state 与 general Result.steps 的 status 字段名不同，单独校验。 */
+export function validPartialDdlSteps(steps: unknown): boolean {
+  return Array.isArray(steps) && steps.length > 0 && steps.every(step =>
+    step && typeof step === 'object'
+    && typeof step.kind === 'string' && step.kind.length > 0
+    && typeof step.sql === 'string' && step.sql.length > 0
+    && ['success', 'failed', 'not-run', 'pending'].includes(step.state)
+    && (step.error === undefined || typeof step.error === 'string'),
+  )
 }

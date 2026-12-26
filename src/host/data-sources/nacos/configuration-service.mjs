@@ -10,6 +10,10 @@ export const paging = input => {
   if (!Number.isSafeInteger(pageNo) || pageNo < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new NacosError('invalid', '分页参数无效。')
   return {pageNo, pageSize}
 }
+const detailItem = (data, dataId) => {
+  const {encryptedDataKey, ...item} = data
+  return {...item, type: resolveNacosConfigType(item.type, dataId), encrypted: !!encryptedDataKey}
+}
 export class ConfigurationService {
   constructor(client) { this.client = client }
   async read(action, input, signal) {
@@ -24,12 +28,11 @@ export class ConfigurationService {
     if (action === 'nacos-config') {
       const data = await this.client.request('/v1/cs/configs', {query: {...query, show: 'all'}, signal, allowMissing:true})
       if (!data || !data.md5 || typeof data.content !== 'string') throw new NacosError('not-found', '配置不存在或缺少完整版本信息。')
-      const {encryptedDataKey, ...item} = data
-      return {...item,type:resolveNacosConfigType(item.type,input.dataId), encrypted: !!encryptedDataKey}
+      return detailItem(data, input.dataId)
     }
     if (action === 'nacos-history') {
       const data = await this.client.request(input.historyId ? '/v2/cs/history' : '/v2/cs/history/list', {query: {...target, ...(input.historyId ? {nid: input.historyId} : paging(input))}, signal})
-      if (input.historyId) { const {encryptedDataKey, ...item} = data;return {...item,type:resolveNacosConfigType(item.type,input.dataId), encrypted: !!encryptedDataKey} }
+      if (input.historyId) return detailItem(data, input.dataId)
       return {items: (data.pageItems || []).map(({content, encryptedDataKey, ...item}) => item), total: data.totalCount, pageNo: data.pageNumber}
     }
     if (action === 'nacos-listeners') return {listeners: await this.client.request('/v1/cs/configs/listener', {query, signal})}

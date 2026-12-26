@@ -1,0 +1,20 @@
+{
+  "status": "PASS",
+  "installedDesktop": "ASAR_NODE_RUNTIME",
+  "installedHarness": "0.3.0-rc.4",
+  "databaseExecution": "ALPHA_CONTROLLED_MAINTENANCE_UNVERIFIED",
+  "realDatabase": "NOT_RUN",
+  "liveDesktopRestart": "NOT_RUN",
+  "checks": [
+    "Uncredentialed plugin HTTP request rejected by real host authentication",
+    "Database tab opens from a mounted DSH conversation",
+    "Real Loader mounted host and client; no fixture data in real DSH surface",
+    "Authenticated browser status bound to a real host session; unknown session denied",
+    "Real host connection API enforces authentication, rejects invalid input and denies unknown conversations",
+    "Authenticated execution-list is conversation-scoped; live AI tool/callId correlation remains NOT_RUN",
+    "Authenticated browser created a database assistant side session through the dynamically registered preset",
+    "Database assistant memory route responds in real host",
+    "Database workbench entry remains idempotent in real DSH",
+    "No browser page errors"
+  ]
+}

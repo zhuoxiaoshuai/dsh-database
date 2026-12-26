@@ -1,20 +1,23 @@
-import { createHash } from 'node:crypto'
-import { existsSync, copyFileSync, readFileSync, mkdirSync, renameSync } from 'node:fs'
+import { existsSync, copyFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { sanitizeConnectionWorkbench, type ConnectionWorkbench, type SharedQuery } from '../shared/workbench.ts'
-import { writeJsonFile } from './json-file.ts'
+import { migrateLegacyWorkbenchTabs, sanitizeWorkbenchTabs, type PersistedWorkbenchTab } from '../shared/workbench-tabs.ts'
+import { atomicWriteFileSync, writeJsonFile } from './json-file.ts'
 import { redisCommandTextMayContainCredential } from '../shared/redis-command.ts'
 
 export type ConversationLayout = {
   workbenches: Record<string, ConnectionWorkbench>
+  /** 工作台级查询页签：与连接无关，每项自带目标连接与库。 */
+  tabs?: PersistedWorkbenchTab[]
+  activeTabId?: string | null
   /** Undefined means legacy layout; null records an explicitly empty selection. */
   lastActiveId?: string | null
 }
 
-const MAX_CACHED_SESSIONS = 200
-
-export function hashConversationId(id: string): string {
-  return createHash('sha256').update(id).digest('hex').slice(0, 32)
+/** 页签已提到工作区级：连接 workbench 里不再保留这两项，避免两套状态并存。 */
+function stripLegacyTabs(workbench: ConnectionWorkbench): ConnectionWorkbench {
+  const { queryTabs: _tabs, activeTabId: _active, ...rest } = workbench
+  return rest
 }
 
 export function sanitizeConversationWorkbench(value: unknown): ConnectionWorkbench {
@@ -38,89 +41,168 @@ function diskDocument(value: ConnectionWorkbench['aiDocument']): ConnectionWorkb
   return { ...value, text }
 }
 
+/** 工作区只有一份布局；旧的会话布局文件只作一次性迁移输入。 */
 export class ConversationWorkbenchStore {
   private readonly root: string
-  /** 每个会话一份驻内存 layout：读路径不再反复读盘解析，写路径只做一次同步落盘 */
-  readonly #cache = new Map<string, ConversationLayout>()
+  #cached?: ConversationLayout
   storageDegraded = false
   constructor(root: string) {
     this.root = root
   }
 
-  pathFor(owner: string): string {
-    return join(this.root, 'conversation-workbenches', `${hashConversationId(owner)}.json`)
+  private get workspacePath(): string {
+    return join(this.root, 'workspace-workbench.json')
   }
 
-  load(owner: string): ConversationLayout {
-    const cached = this.#cache.get(owner)
-    if (cached) { this.#cache.delete(owner); this.#cache.set(owner, cached); return structuredClone(cached) }
-    const path = this.pathFor(owner)
+  /**
+   * 幂等迁移：工作区文件已存在时绝不覆盖；不存在时取最近修改且能通过完整校验的会话布局复制过来。
+   * 复制失败时退回直接读原文件，保证草稿可见且原文件不被删除。
+   */
+  private resolveReadPath(): string {
+    const target = this.workspacePath
+    if (existsSync(target)) return target
+    const source = this.latestConversationFile()
+    if (!source) return target
+    try {
+      const text = readFileSync(source, 'utf8')
+      this.parseLayoutText(text)
+      atomicWriteFileSync(target, text)
+      return target
+    } catch {
+      this.storageDegraded = true
+      return source
+    }
+  }
+
+  private latestConversationFile(): string | undefined {
+    const directory = join(this.root, 'conversation-workbenches')
+    if (!existsSync(directory)) return undefined
+    const candidates: Array<{ path: string; time: number }> = []
+    try {
+      for (const name of readdirSync(directory)) {
+        if (!name.endsWith('.json')) continue
+        const path = join(directory, name)
+        const stat = statSync(path)
+        if (!stat.isFile()) continue
+        candidates.push({ path, time: stat.mtimeMs })
+      }
+    } catch {
+      this.storageDegraded = true
+      return undefined
+    }
+    candidates.sort((left, right) => right.time - left.time || left.path.localeCompare(right.path))
+    for (const candidate of candidates) {
+      try {
+        const text = readFileSync(candidate.path, 'utf8')
+        if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) continue
+        this.parseLayoutText(text)
+        return candidate.path
+      } catch { /* a newer corrupt candidate must not hide an older valid draft */ }
+    }
+    return undefined
+  }
+
+  private parseLayoutText(text: string): ConversationLayout {
+    const parsed = JSON.parse(text) as { version?: number; workbenches?: unknown; tabs?: unknown; activeTabId?: unknown; lastActiveId?: unknown }
+    if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) throw new Error('Unsupported conversation workbench layout.')
+    const workbenches: Record<string, ConnectionWorkbench> = {}
+    if (parsed.workbenches && typeof parsed.workbenches === 'object' && !Array.isArray(parsed.workbenches)) {
+      for (const [id, value] of Object.entries(parsed.workbenches as Record<string, unknown>)) {
+        if (typeof id !== 'string' || !id || id.length > 160) continue
+        try {
+          const sanitized = sanitizeConversationWorkbench(value)
+          workbenches[id] = { ...sanitized, sharedQuery: resetSessionScopedFields(sanitized.sharedQuery), ...(sanitized.aiDocument ? { aiDocument: diskDocument(sanitized.aiDocument) } : {}) }
+        } catch { /* skip one broken tab */ }
+      }
+    }
+    const lastActiveId = Object.hasOwn(parsed, 'lastActiveId') && typeof parsed.lastActiveId === 'string' ? parsed.lastActiveId.slice(0, 160) : null
+    // v1/v2：页签还挂在各自连接下，一次性提到工作区级，目标取原连接与该连接保存时的库。
+    const layout: ConversationLayout = parsed.version === 3
+      ? { workbenches: Object.fromEntries(Object.entries(workbenches).map(([id, workbench]) => [id, stripLegacyTabs(workbench)])) }
+      : migrateLegacyWorkbenchTabs(workbenches, lastActiveId)
+    if (parsed.version === 3) {
+      const tabs = sanitizeWorkbenchTabs(parsed.tabs)
+      if (tabs.length) layout.tabs = tabs
+      const activeTabId = typeof parsed.activeTabId === 'string' && tabs.some(tab => tab.id === parsed.activeTabId) ? parsed.activeTabId : null
+      if (activeTabId) layout.activeTabId = activeTabId
+    }
+    // 未记录时保持 undefined，交给 ConnectionService 按当前连接回填。
+    if (parsed.lastActiveId !== undefined) layout.lastActiveId = lastActiveId
+    return layout
+  }
+
+  load(): ConversationLayout {
+    if (this.#cached) return structuredClone(this.#cached)
+    const path = this.resolveReadPath()
     if (!existsSync(path)) {
       const empty: ConversationLayout = { workbenches: {} }
-      this.remember(owner, empty)
+      this.#cached = empty
       return structuredClone(empty)
     }
     try {
-      const parsed = JSON.parse(readFileSync(path, 'utf8')) as { version?: number; workbenches?: unknown; lastActiveId?: unknown }
-      if (parsed.version !== 1 && parsed.version !== 2) throw new Error()
-      if (parsed.version === 1 && !existsSync(`${path}.v1.bak`)) copyFileSync(path, `${path}.v1.bak`)
-      const workbenches: Record<string, ConnectionWorkbench> = {}
-      if (parsed.workbenches && typeof parsed.workbenches === 'object') {
-        for (const [id, value] of Object.entries(parsed.workbenches as Record<string, unknown>)) {
-          if (typeof id === 'string' && id.length <= 160) {
-            try {
-              const sanitized = sanitizeConversationWorkbench(value)
-              workbenches[id] = { ...sanitized, sharedQuery: resetSessionScopedFields(sanitized.sharedQuery), ...(sanitized.aiDocument ? { aiDocument: diskDocument(sanitized.aiDocument) } : {}) }
-            } catch { /* skip one broken tab */ }
-          }
-        }
+      const text = readFileSync(path, 'utf8')
+      if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) throw new Error('Conversation workbench layout is too large.')
+      if (path === this.workspacePath && !existsSync(`${path}.v1.bak`)) {
+        try { const previous = JSON.parse(text); if (previous.version === 1) copyFileSync(path, `${path}.v1.bak`) } catch { /* backup is best effort */ }
       }
-      const layout: ConversationLayout = { workbenches }
-      if (Object.hasOwn(parsed, 'lastActiveId')) layout.lastActiveId = typeof parsed.lastActiveId === 'string' ? parsed.lastActiveId.slice(0, 160) : null
-      this.remember(owner, layout)
+      const layout = this.parseLayoutText(text)
+      this.#cached = layout
       return structuredClone(layout)
     } catch {
       this.storageDegraded = true
       if (!existsSync(`${path}.corrupt.bak`)) copyFileSync(path, `${path}.corrupt.bak`)
       const empty: ConversationLayout = { workbenches: {} }
-      this.remember(owner, empty)
+      this.#cached = empty
       return structuredClone(empty)
     }
   }
 
-  save(owner: string, layout: ConversationLayout, knownIds: Set<string>): void {
-    const path = this.pathFor(owner)
+  /** 只读最近激活连接，不克隆整份 workbench；没有缓存时先加载一次。 */
+  peekLastActiveId(): string | undefined {
+    if (!this.#cached) this.load()
+    return this.#cached?.lastActiveId ?? undefined
+  }
+
+  save(layout: ConversationLayout, knownIds: Set<string>): void {
+    const path = this.workspacePath
     const workbenches: Record<string, ConnectionWorkbench> = {}
     for (const [id, value] of Object.entries(layout.workbenches)) {
       if (!knownIds.has(id)) continue
       const sanitized = sanitizeConversationWorkbench(value)
-      workbenches[id] = { ...sanitized, sharedQuery: resetSessionScopedFields(sanitized.sharedQuery), ...(sanitized.aiDocument ? { aiDocument: diskDocument(sanitized.aiDocument) } : {}) }
+      workbenches[id] = stripLegacyTabs({ ...sanitized, sharedQuery: resetSessionScopedFields(sanitized.sharedQuery), ...(sanitized.aiDocument ? { aiDocument: diskDocument(sanitized.aiDocument) } : {}) })
     }
-    if (existsSync(path) && !existsSync(`${path}.v1.bak`)) {
-      try { const previous = JSON.parse(readFileSync(path, 'utf8')); if (previous.version === 1) copyFileSync(path, `${path}.v1.bak`) }
-      catch { if (!existsSync(`${path}.corrupt.bak`)) copyFileSync(path, `${path}.corrupt.bak`) }
+    // 页签与连接隔离：删掉连接不清页签，指向已删除连接的页签保留给用户复制或另存。
+    const tabs = sanitizeWorkbenchTabs(layout.tabs)
+    const activeTabId = typeof layout.activeTabId === 'string' && tabs.some(tab => tab.id === layout.activeTabId) ? layout.activeTabId : null
+    // 过渡投影：单一真相是顶层 tabs，这里按目标连接反写一份，保证尚未切到新读取路径的客户端仍能看到页签。
+    for (const [id, workbench] of Object.entries(workbenches)) {
+      const owned = tabs.filter(tab => tab.target.connectionId === id)
+      if (!owned.length) continue
+      workbenches[id] = {
+        ...workbench,
+        queryTabs: owned.map(tab => ({ id: tab.id, name: tab.name, sql: tab.sql, ...(tab.binding ? { binding: tab.binding } : {}) })),
+        ...(activeTabId && owned.some(tab => tab.id === activeTabId) ? { activeTabId } : {}),
+      }
     }
+    this.#backupVersion(path, 1)
+    this.#backupVersion(path, 2)
     const lastActiveId = layout.lastActiveId && knownIds.has(layout.lastActiveId) ? layout.lastActiveId : null
-    try { writeJsonFile(path, { version: 2, workbenches, ...(layout.lastActiveId !== undefined ? { lastActiveId } : {}) }); this.storageDegraded = false }
+    try {
+      writeJsonFile(path, { version: 3, workbenches, ...(tabs.length ? { tabs } : {}), ...(activeTabId ? { activeTabId } : {}), ...(layout.lastActiveId !== undefined ? { lastActiveId } : {}) })
+      this.storageDegraded = false
+    }
     catch (error) { this.storageDegraded = true; throw error }
-    // 调用方不能通过引用修改权威缓存。
-    this.remember(owner, layout)
+    // 内存缓存保留调用方的真实状态（会话字段不在这里改写）；写盘的是上面清洗后的副本。
+    this.#cached = structuredClone({ ...layout, tabs, activeTabId })
   }
 
-  private remember(owner: string, layout: ConversationLayout): void {
-    this.#cache.delete(owner)
-    this.#cache.set(owner, structuredClone(layout))
-    while (this.#cache.size > MAX_CACHED_SESSIONS) this.#cache.delete(this.#cache.keys().next().value!)
-  }
-
-  /** Called only by api-session/removed; files remain recoverable. */
-  archive(owner: string): void {
-    this.#cache.delete(owner)
-    const directory = join(this.root, 'removed-conversation-workbenches')
-    mkdirSync(directory, { recursive: true })
-    const path = this.pathFor(owner)
-    const stem = `${hashConversationId(owner)}-${Date.now()}`
-    if (existsSync(path)) renameSync(path, join(directory, `${stem}.json`))
-    if (existsSync(`${path}.v1.bak`)) renameSync(`${path}.v1.bak`, join(directory, `${stem}.v1.bak`))
+  /** 升级前留一份原文件：回滚只需把它放回原位。 */
+  #backupVersion(path: string, version: number): void {
+    const backup = `${path}.v${version}.bak`
+    if (!existsSync(path) || existsSync(backup)) return
+    try {
+      const previous = JSON.parse(readFileSync(path, 'utf8')) as { version?: number }
+      if (previous.version === version) copyFileSync(path, backup)
+    } catch { if (!existsSync(`${path}.corrupt.bak`)) copyFileSync(path, `${path}.corrupt.bak`) }
   }
 }

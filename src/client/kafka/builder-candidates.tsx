@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { SearchSelect, type SearchSelectFieldProps } from '../workspace/parts/controls/search-select.tsx'
 
@@ -11,6 +11,9 @@ export function KafkaNameInput({ bridge, connection, category, value, onChange, 
   const [loading, setLoading] = useState(false), [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null), sequence = useRef(0)
   const cache = useRef(new Map<string, { items: string[]; nextCursor?: string }>())
+  const cacheOwner = useRef('')
+  const owner = `${connection.id}\0${connection.generation || ''}\0${category}`
+  if (cacheOwner.current !== owner) { cacheOwner.current = owner; cache.current.clear() }
   const load = async (append = false, refresh = false) => {
     pending.current?.abort()
     const serial = ++sequence.current, controller = new AbortController()
@@ -44,30 +47,37 @@ export function KafkaNameInput({ bridge, connection, category, value, onChange, 
     onOpen={() => setOpened(true)} onSearch={setSearch} loading={loading} hasMore={!!nextCursor} onMore={() => void load(true)} error={error} onRetry={() => void load(false, true)} />
 }
 
+/** 可输入的分区快捷选中：点击展开候选、输入做本地/服务端模糊过滤、选中直接填充，也允许继续手输。 */
+export function KafkaPartitionInput({ value, onChange, candidates, label, ...inputProps }: { value: string; onChange(value: string): void; candidates: readonly number[]; label: string } & SearchSelectFieldProps) {
+  return <SearchSelect {...inputProps} value={value} onPick={onChange} options={[...new Set(candidates.map(String))]} allowCustom placeholder="选择或输入分区编号" ariaLabel={label} />
+}
+
 export function useKafkaPartitions(bridge: WorkspaceBridge, connection: Connection, topic: string, enabled: boolean) {
-  const [state, setState] = useState<{ topic: string; items: number[]; loading: boolean; error: string }>({ topic: '', items: [], loading: false, error: '' })
-  const [refresh, setRefresh] = useState(0)
   const identity = `${connection.id}\0${connection.generation || ''}`
+  const [state, setState] = useState<{ owner: string; topic: string; items: number[]; loading: boolean; error: string }>({ owner: identity, topic: '', items: [], loading: false, error: '' })
+  const [refresh, setRefresh] = useState(0)
   const owner = useRef(identity); owner.current = identity
   const cache = useRef(new Map<string, number[]>())
+  const cacheOwner = useRef(identity)
+  if (cacheOwner.current !== identity) { cacheOwner.current = identity; cache.current.clear() }
   useEffect(() => {
     if (!enabled || !topic) return
     const controller = new AbortController(), expected = identity
     const cacheKey = `${identity}\0${topic}`, cached = cache.current.get(cacheKey)
-    if (cached && !refresh) { setState({ topic, items: cached, loading: false, error: '' }); return }
-    setState({ topic, items: [], loading: true, error: '' })
+    if (cached && !refresh) { setState({ owner: identity, topic, items: cached, loading: false, error: '' }); return }
+    setState({ owner: identity, topic, items: [], loading: true, error: '' })
     const timer = setTimeout(async () => {
       try {
         if (!connection.live || !bridge.explorer) throw new Error('分区读取不可用，可手工输入。')
         const result = await bridge.explorer(connection, 'read', { ref: `topic:${encodeURIComponent(topic)}`, refresh: !!refresh }, controller.signal) as { partitions?: { partition: number }[]; warning?: string }
         if (controller.signal.aborted || owner.current !== expected) return
-        const items = (result.partitions || []).map(item => item.partition)
+        const items = (result.partitions || []).map(item => item.partition).sort((left, right) => left - right)
         cache.current.set(cacheKey, items)
         if (cache.current.size > 20) cache.current.delete(cache.current.keys().next().value!)
-        setState({ topic, items, loading: false, error: result.warning || '' })
-      } catch (caught) { if (!controller.signal.aborted && owner.current === expected) setState({ topic, items: [], loading: false, error: caught instanceof Error ? caught.message : '分区读取失败。' }) }
+        setState({ owner: identity, topic, items, loading: false, error: result.warning || '' })
+      } catch (caught) { if (!controller.signal.aborted && owner.current === expected) setState({ owner: identity, topic, items: [], loading: false, error: caught instanceof Error ? caught.message : '分区读取失败。' }) }
     }, 250)
     return () => { clearTimeout(timer); controller.abort() }
   }, [topic, enabled, identity, refresh])
-  return { ...(state.topic === topic && enabled ? state : { items: [], loading: false, error: '' }), retry: () => setRefresh(value => value + 1) }
+  return { ...(state.owner === identity && state.topic === topic && enabled ? state : { items: [], loading: false, error: '' }), retry: () => setRefresh(value => value + 1) }
 }

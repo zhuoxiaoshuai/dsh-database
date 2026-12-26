@@ -1,0 +1,22 @@
+{
+  "status": "FAIL",
+  "installedDesktop": "ASAR_NODE_RUNTIME",
+  "installedHarness": "0.3.0-rc.4",
+  "databaseExecution": "ALPHA_CONTROLLED_MAINTENANCE_UNVERIFIED",
+  "realDatabase": "NOT_RUN",
+  "liveDesktopRestart": "NOT_RUN",
+  "checks": [
+    "Uncredentialed plugin HTTP request rejected by real host authentication"
+  ],
+  "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByText('新会话', { exact: true }).last()\u001b[22m\n\u001b[2m    - locator resolved to <span class=\"_0MhEKW_travel\">新会话</span>\u001b[22m\n\u001b[2m  - attempting click action\u001b[22m\n\u001b[2m    2 × waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m      - element is visible, enabled and stable\u001b[22m\n\u001b[2m      - scrolling into view if needed\u001b[22m\n\u001b[2m      - done scrolling\u001b[22m\n\u001b[2m      - <div aria-hidden=\"true\" class=\"YND1Ca_mask\"></div> from <div class=\"YND1Ca_root\" role=\"presentation\">…</div> subtree intercepts pointer events\u001b[22m\n\u001b[2m    - retrying click action\u001b[22m\n\u001b[2m    - waiting 20ms\u001b[22m\n\u001b[2m    2 × waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m      - element is visible, enabled and stable\u001b[22m\n\u001b[2m      - scrolling into view if needed\u001b[22m\n\u001b[2m      - done scrolling\u001b[22m\n\u001b[2m      - <div aria-hidden=\"true\" class=\"YND1Ca_mask\"></div> from <div class=\"YND1Ca_root\" role=\"presentation\">…</div> subtree intercepts pointer events\u001b[22m\n\u001b[2m    - retrying click action\u001b[22m\n\u001b[2m      - waiting 100ms\u001b[22m\n\u001b[2m    39 × waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m       - element is visible, enabled and stable\u001b[22m\n\u001b[2m       - scrolling into view if needed\u001b[22m\n\u001b[2m       - done scrolling\u001b[22m\n\u001b[2m       - <div aria-hidden=\"true\" class=\"YND1Ca_mask\"></div> from <div class=\"YND1Ca_root\" role=\"presentation\">…</div> subtree intercepts pointer events\u001b[22m\n\u001b[2m     - retrying click action\u001b[22m\n\u001b[2m       - waiting 500ms\u001b[22m\n",
+  "stage": "mount conversation sidebar",
+  "diagnostics": {
+    "entryCount": 1,
+    "workspaceCount": 2,
+    "mountedSidebarCount": 2,
+    "sidebarTabs": [],
+    "pageErrors": [],
+    "consoleErrors": [],
+    "serverErrors": []
+  }
+}

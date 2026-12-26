@@ -1,5 +1,4 @@
-import { useNacosBindings, NacosTree } from '../nacos/workspace.tsx'
-import React from 'react'
+import { NacosTree } from '../nacos/workspace.tsx'
 import { nacosSource } from '../../shared/data-sources/nacos.ts'
 import { nacosConnectionForm } from '../workspace/connection/connection-form-nacos.tsx'
 import { nacosHistory } from './nacos-history.tsx'
@@ -31,5 +30,4 @@ const logo = {
 export const nacosModule: ClientSourceModule = {
   id: 'nacos', descriptor: nacosSource, connection: nacosConnectionForm, history: nacosHistory, logo,
   tree: { render: NacosTree },
-  workspace: { mode: 'standard', useBindings: useNacosBindings },
 }

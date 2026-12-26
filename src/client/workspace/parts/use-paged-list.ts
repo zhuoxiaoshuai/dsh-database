@@ -16,6 +16,8 @@ export function usePagedList<T>(load: PagedLoad<T>, identity = '') {
   const [nextCursor, setNextCursor] = useState<string | undefined>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const shownIdentity = useRef(identity)
+  const visible = shownIdentity.current === identity
 
   const run = useCallback(async (mode: 'replace' | 'append', cursor: string | undefined) => {
     const ticket = scope.current.latest('page')
@@ -45,6 +47,7 @@ export function usePagedList<T>(load: PagedLoad<T>, identity = '') {
   const reset = useCallback(() => {
     scope.current.invalidate(identityRef.current)
     nextCursorRef.current = undefined
+    shownIdentity.current = identityRef.current
     setItems([])
     setNextCursor(undefined)
     setError('')
@@ -64,5 +67,5 @@ export function usePagedList<T>(load: PagedLoad<T>, identity = '') {
     scope.current.invalidate(identityRef.current)
   }, [])
 
-  return { items, nextCursor, loading, error, reset, replace, append }
+  return { items: visible ? items : [], nextCursor: visible ? nextCursor : undefined, loading: visible && loading, error: visible ? error : '', reset, replace, append }
 }

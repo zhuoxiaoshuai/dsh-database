@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from 'react'
-import { Annotation, Compartment, EditorState, Transaction, type Extension } from '@codemirror/state'
+import { Annotation, Compartment, EditorSelection, EditorState, Transaction, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
 export type EditorHostSetup<Props> = (current: MutableRefObject<Props>) => { extensions: Extension[]; dispose?(): void }
@@ -27,16 +27,20 @@ export function useEditorHost<Props extends { value: string; disabled?: boolean 
     const instance = view.current
     if (!instance || instance.state.doc.toString() === props.value) return
     const oldLen = instance.state.doc.length
-    const main = instance.state.selection.main
+    const oldSelection = instance.state.selection
+    const main = oldSelection.main
     const atEnd = main.head === oldLen
     const clamp = (offset: number) => Math.max(0, Math.min(offset, props.value.length))
+    const selection = oldSelection.ranges.length > 1
+      ? EditorSelection.create(oldSelection.ranges.map(range => EditorSelection.range(clamp(range.anchor), clamp(range.head))), oldSelection.mainIndex)
+      : {
+        anchor: atEnd && main.anchor === oldLen ? props.value.length : clamp(main.anchor),
+        head: atEnd ? props.value.length : clamp(main.head),
+      }
     instance.dispatch({
       annotations: [externalTextSync.of(true), Transaction.addToHistory.of(false)],
       changes: { from: 0, to: oldLen, insert: props.value },
-      selection: {
-        anchor: atEnd && main.anchor === oldLen ? props.value.length : clamp(main.anchor),
-        head: atEnd ? props.value.length : clamp(main.head),
-      },
+      selection,
     })
   }, [props.value])
   useEffect(() => {

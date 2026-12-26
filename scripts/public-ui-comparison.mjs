@@ -1,7 +1,7 @@
+import { launchBrowser } from './lib/browser.mjs'
 import {createServer} from 'node:http'
 import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
-import {chromium} from 'playwright'
 
 // Replay saved bundles: the before bundle must never be rebuilt from current source.
 const out=resolve('artifacts/ui/public-components')
@@ -17,7 +17,7 @@ const server=createServer(async(req,res)=>{
   res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/${stage}/fixture.css"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app"></div><script type="module" src="/${stage}/fixture.js"></script></body></html>`)
 })
 await new Promise(done=>server.listen(0,'127.0.0.1',done))
-const browser=await chromium.launch({channel:'msedge',headless:true})
+const browser=await launchBrowser({headless:true})
 try{
   for(const stage of ['before','after']){
     const dir=resolve(out,'comparison',stage);await mkdir(dir,{recursive:true})

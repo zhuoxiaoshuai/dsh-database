@@ -1,7 +1,7 @@
-import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { launchBrowser } from './lib/browser.mjs'
+import { startFixtureServer } from './lib/fixture-server.mjs'
+
 import { resolve } from 'node:path'
-import { chromium } from 'playwright'
 import { build } from 'esbuild'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -17,7 +17,7 @@ await build({
       import React, { useState } from 'react'
       import { createRoot } from 'react-dom/client'
       import { SqlRunWorkspace } from './src/client/sql-run-workspace.tsx'
-      import { QueryResultFrame } from './src/client/workspace/source/query-result-frame.tsx'
+      import { QueryResultFrame } from './src/client/workspace/parts/layout/query-result-frame.tsx'
       import { QueryResultGrid } from './src/client/query-result-grid.tsx'
       import './src/client/style.css'
 
@@ -49,6 +49,7 @@ await build({
             sql={sql}
             onChange={setSql}
             onRun={() => {}}
+            resultKey="fixture-run-1"
             resultOpen={resultOpen}
             onResultOpenChange={setResultOpen}
             editorRatio={ratio}
@@ -92,20 +93,9 @@ await build({
 })
 await writeFile(resolve(outdir, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"><style>html,body,#app{height:100%;margin:0}</style></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>')
 
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://localhost').pathname === '/' ? '/index.html' : new URL(request.url, 'http://localhost').pathname
-  try {
-    const body = await readFile(resolve(outdir, `.${path}`))
-    response.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html' })
-    response.end(body)
-  } catch {
-    response.writeHead(404)
-    response.end()
-  }
-})
-await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
+const server = await startFixtureServer(outdir)
 const url = `http://127.0.0.1:${server.address().port}/`
-const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const browser = await launchBrowser({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1200, height: 720 } })
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
@@ -131,8 +121,9 @@ try {
   const rail = await gutter.boundingBox()
   await gutter.dispatchEvent('pointerdown', { pointerId: 1, button: 0, clientX: rail.x + 20, clientY: rail.y + rail.height / 2 })
   await page.evaluate(({ x, y }) => {
-    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, button: 0, clientX: x, clientY: y }))
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, button: 0, clientX: x, clientY: y }))
+    // 拖拽中的 pointermove 必须带 buttons，否则按 Pointer Events 语义等于"已松开"
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, button: 0, buttons: 1, clientX: x, clientY: y }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, button: 0, buttons: 0, clientX: x, clientY: y }))
   }, { x: rail.x + 20, y: rail.y + 70 })
   const after = (await editor.boundingBox()).height
   const draggedRatio = await page.locator('#fixture-ratio').textContent()
@@ -147,6 +138,8 @@ try {
   assert.ok(await grid.evaluate(node => node.scrollTop > 0))
   await page.getByRole('button', { name: '收起字段详情' }).click()
 
+  // 紧凑视图（分隔条高度 < 420）没有 .db-pane-gutter-y，收起/展开结果按钮只在分栏布局存在，回到分栏视口验证折叠往返
+  await page.setViewportSize({ width: 768, height: 600 })
   await page.getByRole('button', { name: '收起结果' }).click()
   assert.ok(await page.getByLabel('SQL 编辑器').isVisible())
   await page.getByRole('button', { name: '展开结果' }).click()
@@ -157,8 +150,10 @@ try {
   const body = page.locator('.db-query-result-body')
   assert.ok((await body.boundingBox()).height > 0)
   const messageBody = await body.boundingBox()
-  const messageFoot = await page.locator('.db-query-result-foot').boundingBox()
-  assert.ok(Math.abs((messageBody.y + messageBody.height) - messageFoot.y) <= 1, 'message content must fill the result track above its footer')
+  // 底栏只在结果网格存在；消息页不渲染轨道，正文直接填满结果卡剩余高度。
+  assert.equal(await page.locator('.db-query-result-foot').count(), 0, 'message pane must not keep the grid footer')
+  const frame = await page.locator('.db-query-result-frame').boundingBox()
+  assert.ok(Math.abs((messageBody.y + messageBody.height) - (frame.y + frame.height)) <= 1, 'message content must fill the result track')
 
   for (const width of [420, 768, 1200]) {
     await page.setViewportSize({ width, height: 600 })

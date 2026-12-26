@@ -1,5 +1,5 @@
+import { launchBrowser } from './lib/browser.mjs'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -15,7 +15,7 @@ const connection={id:'fixture',name:'Explicit UI fixture',generation:'fixture',d
 let enabled=false; window.requests=[];
 const metadata={columns:[{name:'id',type:'bigint',key:'PRI'},{name:'note',type:'varchar(80)'}],indexes:{status:'actual',values:[]},constraints:{status:'actual',values:[]},definition:{status:'actual',values:[{ddl:'CREATE TABLE fixture (id BIGINT PRIMARY KEY)'}]}};
 const rows={columns:['id','note'],rows:[['1','original']],elapsedMs:1,truncated:false};
-const capability={id:'cap',source:'table',schema:'business',table:'records',canEnable:true,canInsert:true,canUpdate:true,canDelete:true,reason:'',primaryKeys:['id'],resultPrimaryKeys:['id'],identityColumns:[],columns:[{resultColumn:'id',sourceColumn:'id',editable:false},{resultColumn:'note',sourceColumn:'note',editable:true}]};
+const capability={id:'cap',source:'table',schema:'business',table:'records',canEnable:true,canInsert:true,canUpdate:true,canDelete:true,reason:'',primaryKeys:['id'],resultPrimaryKeys:['id'],identityColumns:[],insertColumns:['id','note'],updateColumns:['note'],columns:[{resultColumn:'id',sourceColumn:'id',editable:false},{resultColumn:'note',sourceColumn:'note',editable:true}]};
 const bridge={mode:'preview',connections:[connection],tables:()=>[],execute:async()=>rows,
 catalog:async(_,input)=>{await new Promise(r=>setTimeout(r,80));return {collectedAt:new Date().toISOString(),source:'Explicit UI fixture',...(input.kind==='schemas'?{items:[{name:'business'}]}:input.kind==='tables'?{items:[{name:'records'}]}:input.kind==='table'?metadata:{summary:{objects:1}})}},
 browse:async()=>({...rows,generatedSql:'SELECT id,note FROM records',warning:'Explicit UI fixture'}),
@@ -36,13 +36,11 @@ await new Promise(r => server.listen(0, '127.0.0.1', r))
 let browser, page
 const report = { status: 'RUNNING', scope: 'Explicit component fixture; no database or installed-host claims', checks: [] }
 try {
-  browser = await chromium.launch({ executablePath: process.env.DSH_TEST_BROWSER || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+  browser = await launchBrowser({  headless: true })
   page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.goto(`http://127.0.0.1:${server.address().port}`)
   await page.getByRole('cell', { name: 'original', exact: true }).waitFor()
-  await page.getByRole('button', { name: '开启维护', exact: true }).click()
-  await page.getByRole('button', { name: '关闭维护', exact: true }).waitFor()
   await page.getByRole('cell', { name: 'original', exact: true }).dblclick()
   const input = page.getByLabel('编辑 note', { exact: true })
   await input.fill('edited'); await input.press('End'); await input.press('!')

@@ -1,3 +1,4 @@
+import { installedApi } from './lib/installed-api.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { randomUUID, randomBytes } from 'node:crypto'
@@ -9,6 +10,7 @@ import { installedDdl } from './installed-ddl.mjs'
 import { installedAi } from './installed-ai.mjs'
 import { installedSqlText } from './installed-sql-text.mjs'
 import { dismissHarnessOnboarding } from './harness-onboarding.mjs'
+import { openDatabaseWorkbench } from './lib/host-workbench.mjs'
 import { existingTestContainer, requiredTestSecret, reuseTestEnvironment } from './existing-test-environment.mjs'
 const exec = promisify(execFile)
 const docker = async (args, env) => (await exec('docker', args, { env: env || process.env, windowsHide: true, timeout: 30000, maxBuffer: 1048576 })).stdout.trim()
@@ -60,7 +62,7 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     }
     stage = 'installed connection and API'
     const input = { name: `${dialect} installed acceptance`, dialect, host: '127.0.0.1', port, database: dialect === 'mysql' ? schema : service, username: dialect === 'mysql' ? 'root' : schema, password, oracleMode: 'service', environment: 'test' }
-    const api = body => page.evaluate(async ({ sessionId, body }) => { const response = await fetch('/plugins/database/connections?conversationId=' + encodeURIComponent(sessionId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: response.status, body: await response.json() } }, { sessionId, body })
+    const api = installedApi(page, sessionId)
     const connected = await api({ action: 'connect', input }); assert.equal(connected.status, 200); const connection = connected.body
     removePluginConnection = () => api({ action: 'remove', id: connection.id })
     assert.ok(connection.generation)
@@ -121,7 +123,7 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     await page.reload()
     await dismissHarnessOnboarding(page)
     await page.locator('[data-sidebar-right-session]:not([hidden])').first().waitFor({ state: 'attached', timeout: 20000 })
-    if (!await page.locator('.db-object-home').isVisible()) await page.getByRole('button', { name: '打开数据库工作台', exact: true }).first().click()
+    if (!await page.locator('.db-object-home').isVisible().catch(() => false)) await openDatabaseWorkbench(page)
     await page.locator('.db-object-home').waitFor({ timeout: 20000 })
     await page.locator('.db-object-list').getByText(table, { exact: true }).waitFor({ timeout: 20000 })
     await page.locator('.db-object-list').getByText(table, { exact: true }).click()
@@ -173,7 +175,6 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     assert.equal(readBack, 'other session', 'Independent session must see the concurrent update unchanged')
     await page.getByRole('tab', { name: `${schema}.${table}`, exact: true }).click()
     await page.getByRole('button', { name: '数据', exact: true }).click()
-    await page.locator('.db-object-tab').getByRole('button', { name: '开启维护', exact: true }).click()
     await installedDdl({ page, dialect, schema, db, maintenance, call, run })
     const replacement = await api({ action: 'update', id: connection.id, input }); assert.equal(replacement.status, 200); assert.notEqual(replacement.body.generation, connection.generation)
     assert.equal((await call('query', { schema, sql: 'SELECT id FROM records' })).status, 400)
@@ -181,13 +182,6 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     return `${dialect}: installed tgz host API and UI verified catalog, object home open table, columns pane, SQL tab execute, exact numbers, JSON cell preview, AI execution tab, stale generation, connection edit/delete, DML insert/update/delete/conflict rollback/single-use approval, DDL create/add/index/comment/partial failure/truncate/drop${dialect === 'mysql' ? '/lock wait' : ''}, 420/768/1200 screenshots; ${reuse ? 'existing test instance, isolated run namespace' : 'disposable fixture only'}; ${aiCheck}; ${textCheck}`
   } catch (error) {
     error.acceptanceStage = `${dialect}: ${stage}`
-    if (stage === 'installed maintenance API and UI') error.acceptanceDebug = await page.evaluate(() => {
-      const button = [...document.querySelectorAll('.db-object-tab .db-maintenance-toggle')].find(node => node.textContent?.includes('开启维护'))
-      if (!button) return { button: 'missing' }
-      const rect = button.getBoundingClientRect(), parent = button.closest('.db-query-result-actions')
-      const atCenter = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-      return { button: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, parent: parent ? { scrollLeft: parent.scrollLeft, scrollWidth: parent.scrollWidth, clientWidth: parent.clientWidth } : null, atCenter: atCenter?.className || atCenter?.tagName }
-    }).catch(() => null)
     throw error
   } finally {
     await removePluginConnection?.().catch(() => {})

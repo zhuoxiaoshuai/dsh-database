@@ -1,8 +1,10 @@
 export type { KafkaPartition as KafkaPartitionRow } from '../../shared/kafka-inspection.ts'
 import type { KafkaPartition as KafkaPartitionRow } from '../../shared/kafka-inspection.ts'
 
-export function kafkaPeekCommand(topic: string, partition: number): string {
-  return `PEEK ${JSON.stringify(topic)} PARTITION ${partition} FROM LATEST LIMIT 20`
+/** PEEK 命令草稿：缺省从末尾读取 20 条；从积压/消息位置回读时传 fromOffset 与 limit。 */
+export function kafkaPeekCommand(topic: string, partition: number, options: { fromOffset?: string | number; limit?: number } = {}): string {
+  const from = options.fromOffset === undefined ? 'LATEST' : `OFFSET ${options.fromOffset}`
+  return `PEEK ${JSON.stringify(topic)} PARTITION ${partition} FROM ${from} LIMIT ${options.limit ?? 20}`
 }
 
 export function kafkaInternalTopic(name: string): boolean {

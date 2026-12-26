@@ -24,9 +24,10 @@ SQL 目录控制移至 SQL 模块；公共树仅负责连接行与来源子树�
 - 实时事件、直接响应和断线恢复共用完整执行身份归属函数：连接、generation、规范化目标、文档修订、完整文档内容及 initiator。选区文本只描述实际执行内容，不能通过字符串包含判断归属。旧历史缺少身份时仅供查看。
 - 普通 SQL 结果与维护能力绑定发起时快照。换目标或重连使旧能力失效；原结果可只读查看，原草稿冻结。回执按 stepIndex 关联预览，影响行数以 steps 为准，不受预览数量预算影响。锁定读等禁止规则遍历嵌套 AST。
 
-- SQL 浏览器共编入口与 Host 内部更新分开：HTTP shared-query-run 只允许人工身份；shared-query-update 只允许 sql/schema 和 user/format。AI/system 来源及记录字段仅由可信内部服务更新。格式化对照 Host 当前文档和真实方言验证，保持控制权。文本、目标、控制权和执行均须携带当前 revision；旧 action 同样拒绝缺失修订。
+- SQL 浏览器共编入口与 Host 内部更新分开：HTTP 入口只保留 `execution-document-run` / `execution-document-update` 等新协议（旧 shared-query-* 入口已删除），均校验 generation 与 revision 并拒绝未知字段；AI/system 来源及记录字段仅由可信内部服务更新。格式化对照 Host 当前文档和真实方言验证，保持控制权。
 
-- 公共客户端组件位于 `src/client/workspace/`。MySQL、Oracle、Redis、Kafka 均以 standard 模式提供 `useBindings()`，由公共 `StandardSourceMount` 创建 `SourceWorkspace`；不支持整页 render／wrap。
+- 公共客户端页签模型位于 `src/client/workspace/`：`WorkbenchShell` 持有唯一 `useWorkspaceNavigation` 页签结构 store，`TabHost` 按 `tab.id` 为每个页签挂载独立 `TabSlot`。数据源模块只提供连接能力（树、表单、历史、对象/查询/AI/资源页渲染组件），不接管整页工作台；命令型与多页签能力由 `TabRenderer` 按 `kind + family` 直接分派。
+- 页签只保存 `connectionId` 与业务参数，不保存连接对象、bridge 或缓存快照；结构 store 只存轻量元数据，草稿、保存句柄、结果内存与用量在页签 runtime。页签按 id 解析当前连接与 generation 通道，连接修改/断开不卸载页签、不清草稿。
 - 编辑器通过不透明 `editorContext` 获得专属补全缓存。`executionContext`、`executionContextKey`、`executionContextLabel` 分别承担 Host 目标数据、客户端比较和可见目标说明；公共工作台不解释 DB、Topic 等字段。
 - 文档文本与规范化上下文共同参与 revision。一次原子更新最多增加一次修订；相同目标不增加；上下文单独变化保持控制权。切换目标取消旧作用域，保存失败保留草稿并提供重试。
 - 标准文档的控制权变更与自动保存共用同一客户端队列。Host 控制响应即使因后来输入不能替换草稿，仍推进本地保存修订基准；交还期间的新输入在后续保存前恢复 Host 人工控制。卸载或作用域失效后不发送排队的控制权请求。四源均使用 ExecutionDocument；SQL 的 SharedQuery 仅是兼容投影。
@@ -44,31 +45,31 @@ SQL 目录控制移至 SQL 模块；公共树仅负责连接行与来源子树�
 
 工作区快照和 execution-wait 的可选 storage 字段分别报告 executionHistory 与 workspace 降级。客户端在既有共享订阅中显示非阻塞提示。execution-persistence-retry 不接受内容、路径或身份，只把 ExecutionStore 最新内存快照通过原写链落盘，并返回实际 saved 结果；并发合并，失败重新启用 1/5/30 秒有界重试。工作区文档保存仍由文档队列重试。缺失 storage 字段表示未报告，不能宣称正常。
 
-database_import_connections 登记四源配置，Kafka 包括 brokers、tls、saslMechanism 与 username；不登录且拒绝非空密码、私钥或 CA 正文。响应保留 created/skipped 外框并按来源投影。
+`db_import` 登记四源配置，Kafka 包括 brokers、tls、saslMechanism 与 username；不登录且拒绝非空密码、私钥或 CA 正文。响应保留 created/skipped 外框并按来源投影。
 
 ## 当前模式与接入入口
 
 | 数据源 | 客户端 | Host 执行 | 专属能力 |
 |---|---|---|---|
-| MySQL | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | SQL、目录、批量、InnoDB 维护、网格编辑 |
-| Oracle | standard（共享 SQL 绑定） | standard-text；目录／浏览／维护专属入口 | Service/SID、SQL、目录、时间类型、维护与恢复 |
-| Redis | standard | standard-text（命令）；专属结构化入口（SCAN／Key） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
-| Kafka | standard | standard-text | Topic/组搜索分页、成员与 Lag、有界 PEEK、消息 JSON/预览导出 |
-| Nacos | standard pages | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写与 SIT AI 局部写 |
+| MySQL | 共享 SQL 客户端页签/命令执行 | standard-text；目录／浏览／维护专属入口 | SQL、目录、批量、InnoDB 维护、网格编辑 |
+| Oracle | 共享 SQL 客户端页签/命令执行 | standard-text；目录／浏览／维护专属入口 | Service/SID、SQL、目录、时间类型、维护与恢复 |
+| Redis | 共享命令台页签/执行组件 | standard-text（命令）；native（SCAN／Key／补全／元数据） | 命令隔离连接、SCAN、Key 编辑、DB 上下文与补全 |
+| Kafka | 共享命令台页签/执行组件 | standard-text | Topic/组搜索分页、成员与 Lag、有界 PEEK、消息 JSON/预览导出 |
+| Nacos | 资源型页签/列表组件 | NacosService 结构化入口；无文本文档 | Namespace、配置/历史/Diff/监听者、服务/实例；人工预览写、SIT AI 局部写、实例上下线（nacos-instance-write） |
 
-standard 复用公共导航、页面容器、状态栏、执行窗口、AI 历史外框和经验列表布局。SQL 保留多查询／对象页签，Redis／Kafka 保持单查询页；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源采用 standard；文本执行按实际能力声明，资源页可不使用 standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
+公共工作台提供统一页签条、`TabHost`/`TabSlot` 页签挂载与保留策略、状态行、右栏、执行结果外框和 AI 历史外框；SQL 保留查询/对象页签，Redis／Kafka 保留命令台页签，Nacos 保留资源页签；四源共编统一使用 ExecutionDocument。Redis 的 SCAN、Key 浏览／编辑和读取工具继续采用专属入口。新增源接入公共页签渲染分派与连接能力结构；文本执行按实际能力声明，资源页可不使用 standard-text；完整施工顺序和静态绑定位置见 [接入指南](data-source-onboarding.md)。
 
 ## 客户端页面绑定
 
-Kafka 的名称缓存由其 `useBindings()` 持有，通过既有 `editorContext` 供三个编辑器使用；公共工作台不读取 Kafka 名称或解释分页命令。列表/详情/消息的大小限制由 `result.mjs` 执行。模块的 `projectLiveResult` 经现有 ConnectionService 发布一次共编结果，AI 工具不另行发布完成事件。元数据取消与 PEEK 生命周期仍归 Kafka 驱动，未新增公共协议层。
+Kafka 的名称缓存按 scoped bridge（连接 id + generation）共享一份，通过 `editorContext` 供同连接三个编辑器/页签使用；公共工作台不读取 Kafka 名称或解释分页命令。列表/详情/消息的大小限制由 `result.mjs` 执行。模块的 `projectLiveResult` 经现有 ConnectionService 发布一次共编结果，AI 工具不另行发布完成事件。元数据取消与 PEEK 生命周期仍归 Kafka 驱动，未新增公共协议层。
 
-- `workspace-navigation.ts` 在公共挂载层维护页签身份、打开、关闭和回退。来源载荷不透明；SQL 通过原 onWorkbench 格式保存草稿，公共层不解释 schema/table。
-- `SourceWorkspace` 使用同一 WorkspaceFrame 创建页签栏、页面容器和状态栏。命令型绑定使用内建查询／AI／经验流程；页面绑定提供 initialItems、initialActive、fallback、describe、content 和显式 keepMounted，不得返回另一套工作台。
-- `src/client/sql/workspace-bindings.tsx` 组合 ObjectHome、ObjectWorkspace、SqlWorkspaceTab、AI 与经验内容。查询页继续使用 SqlRunWorkspace／ExecutionWorkbench，维护与批量状态保留在 SQL 组件。
-- SQL 在工作台绑定层创建一份 useExecutionDocument。编辑器、历史套用、草稿恢复和经验保存共用其内容、目标与顺序队列；SharedQuery 展示类型只做纯投影。历史明确目标优先，缺失时沿用文档目标。queryBus 只处理执行记录、结果归属和跨连接提示，不恢复或修改文档。所有工作台订阅共享每个 bridge 的唯一 long polling；各源不另建恢复队列。
-- 关闭的 SQL 页签草稿缓存属于 SQL 绑定模块，以 bridge 为生命周期边界，按对话和连接隔离；公共 WorkspaceSourceContext 不携带 SQL 缓存。生产 Explorer／Knowledge 直接使用 hostModules，测试注册工厂仅存在于测试辅助目录。
+- `workspace-navigation.ts` 是页签唯一结构 store：`useWorkspaceNavigation` 只保存轻量 `NavigationItem` 元数据与 active，草稿、保存句柄、结果/内存、用量在页签 runtime；关闭即同时删除记录与 runtime。页签只绑定 `connectionId`，不保存连接对象或缓存快照。
+- `tab-host.tsx` 提供 `TabHost`、`TabSlot`、单页签错误边界与页签级可见性/内存/用量 hook（`useTabVisible`/`useTabMemory`/`useTabUsage`）。预算沿用全工作台 20 个挂载项 / 32MB 展示数据；active 与 warm（dirty/pending）不淘汰，超预算时只在后台按 LRU 卸载最久 cold，切回从 runtime 恢复草稿与缓存引用。
+- `src/client/sql/workspace-bindings.tsx` 提供 SQL 页签渲染组件（`SqlObjectListTab`/`SqlObjectTab`/`SqlQueryTab`/`SqlAiTab`）与连接级工具 hook；SQL catalog controller 按连接 id 唯一，`SchemaCache` 全工作台唯一。查询页继续使用 SqlRunWorkspace／ExecutionWorkbench，维护与批量状态保留在 SQL 组件。
+- SQL/pages 的 AI 文档、对象、配置等页签按连接 id + generation 唯一一份 `useExecutionDocument`；页签渲染只消费该控制器。历史明确目标优先，缺失时沿用文档目标。queryBus 只处理执行记录、结果归属和跨连接提示，不恢复或修改文档。所有工作台订阅共享每个 bridge 的唯一 long polling；各源不另建恢复队列。
+- 关闭页签即删除持久化输入中的该页签；仍打开的 SQL 查询页签由顶层 `ConversationLayout` v3 保存，重启只恢复这些页签。公共层不携带 SQL 缓存；生产 Explorer／Knowledge 直接使用 hostModules，测试注册工厂仅存在于测试辅助目录。
 - KnowledgeLibrary 接收展示行、元信息、分析区域和执行内容。SQL 的 useSqlKnowledge 保留每条经验会话、相似分析、版本与变体；SqlTemplateLibrary 是薄兼容入口，不创建第二份草稿状态。
-- 客户端 legacy-sql、ActiveConnectionPane 和 Host legacy-adapter 已移除。旧 HTTP action、SQL 草稿和经验存储格式保留。
+- 旧客户端 SQL 绑定层与旧宿主适配层已移除。旧 HTTP action、SQL 草稿和经验存储格式保留。
 
 ## SQL 已有记录入口的公共生命周期（2026-10-01）
 
@@ -78,7 +79,7 @@ MySQL／Oracle 的 `runSharedQuery()` 与 `explainPlan()` 复用 `runOperation()
 
 request 的 Host 内部 beforeDispatch 在原配额等待结束后同步复核连接、环境、文档修订、文本、Schema 与控制权；onDispatched 只在 postMessage 成功后调用。Worker 接收 Host 设置的可信 lane、授权证明和结构化效果回执；复用原队列。已派发操作允许结束自己的记录，旧请求不能更新后来编辑的文档；已有终态不接受迟到成功结果或成功网格事件。
 
-共编执行、执行计划和 database_catalog 工具已复用公共记录生命周期。本地 AI 工具的迁移见下节。普通 query／manual-query 现在经过 SQL 标准模块，继续零主记录；维护保持专属入口。SQL 的批量、维护确认、事务恢复、经验存储及 HTTP 来源边界保留；SharedQuery 不拥有写入状态或事件。
+共编执行、执行计划和 db_list / db_describe 目录工具已复用公共记录生命周期。本地 AI 工具的迁移见下节。普通 query／manual-query 现在经过 SQL 标准模块，继续零主记录；维护保持专属入口。SQL 的批量、维护确认、事务恢复、经验存储及 HTTP 来源边界保留；SharedQuery 不拥有写入状态或事件。
 
 ### SQL 标准文本接入（2026-10-02）
 
@@ -92,17 +93,17 @@ request 的 Host 内部 beforeDispatch 在原配额等待结束后同步复核�
 
 ## 本地 AI 工具生命周期（2026-10-02）
 
-`database_import_connections`、`database_templates` 的 search/get/save，以及 `database_read_collab` 经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
+`db_import`、`db_templates` 的只读 search/get/libraries/cluster，以及 `db_editor` 的 `scope=current` / `tabs`，经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
 
 公共运行层唯一负责创建／结束记录、取消转发、终态保护、控制器与监听器释放。本地上下文仅提供 executionId、markChecked、markRunning 和 sql/draft 的受限 annotate，不提供 markDispatched。五个分支保留原标题、原因、结论、SQL/草稿、callId/rootCallId、type=tool、historyVisible=false 与 JSON 返回字段；运行状态不会因本地业务开始而伪造数据库派发事件。
 
 本地存储没有可回滚的取消协议。提前取消不进入业务；已进入保存／登记不自动重试、不宣称回滚，完整保存结果继续按原结构返回。ExecutionStore 已产生 cancelled/unknown 时保留该终态，迟到成功不能改写。外部信号在完整本地响应前触发、但尚无终态记录时，明确成功响应沿用原成功语义。本地适配保留超时及断开分类，失败文案使用原文，不影响数据库调用方的分类。
 
-普通 SQL 查询、经验试运行、database_status、database_execute_sql action=read 保持原无记录行为；读取经验／工作台不发布共编结果事件、不改变控制权。验证使用真实工具注册、ConnectionService 与本地临时存储，不等于真实模型验收。
+普通 SQL 查询、经验试运行、db_status、db_editor 保持原无记录行为；读取经验／工作台不发布共编结果事件、不改变控制权。验证使用真实工具注册、ConnectionService 与本地临时存储，不等于真实模型验收。
 
 ## SQL 目录工具外围（2026-10-01）
 
-`database_catalog` 委托 `ConnectionService.executeCatalogTool()` → `sql-catalog-operation.ts` → `runOperation()` → 原 catalog 队列／缓存／Worker。专属适配保留目录 SQL、参数、标题、原因、结论和查询草稿；不创建或结束记录。目录工具每次有效调用创建一条 catalog 记录，保留 callId/rootCallId 和原 historyVisible=false。目录记录当前不会出现在 AI 查询历史列表中，本轮没有改变过滤规则。
+`db_list` / `db_describe` 委托 `ConnectionService.executeCatalogTool()` → `sql-catalog-operation.ts` → `runOperation()` → 原 catalog 队列／缓存／Worker。专属适配保留目录 SQL、参数、标题、原因、结论和查询草稿；不创建或结束记录。目录工具每次有效调用创建一条 catalog 记录，保留 callId/rootCallId 和原 historyVisible=false。目录记录当前不会出现在 AI 查询历史列表中，本轮没有改变过滤规则。
 
 缓存命中仍产生本次工具记录，但没有 dispatched。MySQL 表详情追加的索引请求与表结构共用一条记录，首次 postMessage 成功后才幂等标记一次 dispatched；Oracle 保留原目录组合。每次子请求排队结束后复核会话、连接、generation、取消及原 Schema 访问边界，不新建第二层队列。
 
@@ -118,13 +119,13 @@ Redis 专属适配位于 `src/host/data-sources/redis/execution.ts`。公共外�
 
 ## Redis AI 结构化读取外围（2026-10-01）
 
-`redis_keys`／`redis_value` 由 `executeRedisReadTool()` 进入同一 `runOperation()` 生命周期。`data-sources/redis/read-operation.ts` 只组织 SCAN 与强制 read 的 Key 请求、安全标题和摘要；Worker 仍接收原结构化参数。工具真实身份、callId/rootCallId、记录类型 tool、历史可见性及返回字段保持兼容，内部 executionStatus 不新增到工具输出。
+`redis_keys`／`redis_value` 由 `executeRedisReadTool()` 转交 Redis native 端口，再进入同一 `runOperation()` 生命周期。`data-sources/redis/read-operation.ts` 组织 SCAN 与强制 read 的 Key 请求、安全标题和摘要。Worker 仍接收原结构化参数。工具真实身份、callId/rootCallId、记录类型 tool、历史可见性及返回字段保持原契约。
 
 读取在创建记录时捕获文档与规范化 DB，配额等待后复核控制权、修订、文本、目标及 generation。postMessage 成功后才发布 dispatched；未派发的旧请求被拒绝。读取不改写 AI 文档，也不发布覆盖当前编辑器结果的共编完成事件。
 
 读取沿用公共默认终态：外部取消为 cancelled，错误／ACL 拒绝／超时／连接错误为 failed；ExecutionStore 已产生的 unknown／cancelled 不被迟到完成覆盖。取消只停止本次结果接收，不宣称撤销 Redis 服务端读取，也不关闭共享浏览连接。`summarizeFailure` 是公共外围可选的持久失败摘要接口。取消和结果未知仍用产品文案；失败摘要是数据源原文，不再经过错误脱敏出口。
 
-**Key 补全继续不写执行记录**，这是本轮确认的行为。总览、Key 浏览与写操作仍是专属入口；没有新增后台刷新记录或补全审计。透明 TCP 中继只存在于一次性验收脚本，延迟真实 Redis 回复用于验证取消／断线，不进入产品。
+总览、Key 浏览和编辑、补全、元数据使用同一源端口与原人工配额，执行记录归 AI 只读工具和标准文本命令。透明 TCP 中继位于一次性验收脚本，延迟真实 Redis 回复用于验证取消／断线。
 
 ## 1. 系统定位
 

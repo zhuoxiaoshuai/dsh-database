@@ -1,9 +1,9 @@
 export {
   isBinaryCell,
-  formatDetailValue,
   formatGridCell,
+  formatGridCellDetail,
   formatPreview,
   isBinaryPlaceholder,
   isLongCell,
   looksLikeJson,
-} from '../host/cell-value.mjs'
+} from './cell-format.mjs'

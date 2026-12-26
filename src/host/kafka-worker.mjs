@@ -1,54 +1,42 @@
+import { createSourceRuntime, sourceAdapter,markSourceUnsafe } from './source-runtime.mjs'
 import { connectionFailure } from './connection-failure.mjs'
 import { parentPort } from 'node:worker_threads'
 import { nativeErrorText } from './connect-error.mjs'
 import { normalizeKafkaConfig } from './data-sources/kafka/connection.mjs'
 import { parseKafkaCommand } from './data-sources/kafka/command.mjs'
 import { cachedKafkaInspection, describeKafkaTopicGroups, describeKafkaGroupSummary, describeKafkaCatalog } from './data-sources/kafka/inspection.mjs'
-import { limitKafkaResult, kafkaFailureHealth } from './data-sources/kafka/result.mjs'
-import { openKafka, closeKafka, listKafkaTopics, describeKafkaTopic, peekKafkaPartition, listKafkaGroups, describeKafkaGroup, listKafkaGroupTopics, describeKafkaGroupTopic, produceKafkaMessage, produceKafkaBatch, produceKafkaTombstone, describeKafkaTopicConfig, kafkaTimeOffsets, scanKafkaMessages, createKafkaTopic, setKafkaGroupOffsets } from './data-sources/kafka/driver.mjs'
+import { limitKafkaResult } from './data-sources/kafka/result.mjs'
+import { isKafkaTransientFailure, kafkaTransientMessage, openKafka, closeKafka, listKafkaTopics, describeKafkaTopic, peekKafkaPartition, listKafkaGroups, describeKafkaGroup, listKafkaGroupTopics, describeKafkaGroupTopic, describeKafkaTopicOwners, produceKafkaMessage, produceKafkaBatch, produceKafkaTombstone, describeKafkaTopicConfig, kafkaTimeOffsets, scanKafkaMessages, createKafkaTopic, createKafkaPartitions, deleteKafkaTopic, createKafkaAcls, setKafkaGroupOffsets } from './data-sources/kafka/driver.mjs'
 
-const writeActions = new Set(['kafka-produce', 'kafka-produce-batch', 'kafka-tombstone', 'kafka-create-topic', 'kafka-set-group-offsets'])
+const writeActions = new Set(['kafka-produce', 'kafka-produce-batch', 'kafka-tombstone', 'kafka-create-topic',
+  'kafka-create-partitions', 'kafka-delete-topic', 'kafka-create-acls', 'kafka-set-group-offsets'])
 
 parentPort.once('message', async ({ input, testOnly }) => {
   const started = Date.now()
   let credentials
-  const safeError = error => nativeErrorText(error, 'Kafka 请求失败。')
+  const safeError = error => isKafkaTransientFailure(error) ? kafkaTransientMessage(error) : nativeErrorText(error, 'Kafka 请求失败。')
   let runtime
-  const inflight = new Map()
   try {
     credentials = normalizeKafkaConfig(input)
     input.password = ''; input.caPem = ''
-    runtime = await openKafka(credentials)
+    const initialize = async () => {runtime = await openKafka(credentials)}
     if (testOnly) {
+      await initialize()
       await closeKafka(runtime)
       parentPort.postMessage({ ok: true, ready: true, result: { version: runtime.version, database: '', elapsedMs: Date.now() - started } })
       return
     }
-    let health = 'ready', probing = false
-    const heartbeat = setInterval(async () => {
-      if (health !== 'ready' || inflight.size || probing) return
-      probing = true
-      const current = runtime
-      const deadline = setTimeout(() => { health = 'degraded'; parentPort.postMessage({health,category:'network'}); setImmediate(() => process.exit(1)) }, 10_000)
-      try {await current.admin.listTopics()}
-      catch (error) {const category = connectionFailure(error); if (runtime === current && ['network','authentication','configuration'].includes(category)) {health = 'degraded'; parentPort.postMessage({health,category})}}
-      finally {clearTimeout(deadline); probing = false}
-    },30_000)
-    heartbeat.unref()
-    parentPort.on('close', () => { clearInterval(heartbeat); void closeKafka(runtime) })
-    parentPort.on('message', async message => {
-      if (message.cancel && message.requestId) { inflight.get(message.requestId)?.abort(); return }
-      if (!message.requestId) return
-      const controller = new AbortController()
-      inflight.set(message.requestId, controller)
+    const execute = async (message, context) => {
+      const {controller}=context
       try {
         let result
         if (message.action === 'reconnect' || message.action === 'revive') {
           const fresh = await openKafka(credentials)
           if (controller.signal.aborted) { await closeKafka(fresh); throw Object.assign(new Error('请求已取消。'), { cancelled: true }) }
-          await closeKafka(runtime)
+          await closeKafka(runtime,{adminOnly:true})
+          fresh.channels=runtime.channels
           runtime = fresh
-          health = 'ready'
+          requestRuntime.report('admin','ready',undefined,(requestRuntime.resources.get('admin')?.epoch || 0)+1)
           result = { version: fresh.version, database: '', health: 'ready' }
         } else if (message.action === 'kafka-topics' || message.action === 'kafka-groups') {
           let input = message.input || {}
@@ -66,6 +54,12 @@ parentPort.once('message', async ({ input, testOnly }) => {
           if (operation.kind !== 'topic-groups') throw new Error('TOPIC_GROUPS 命令必需。')
           result = await cachedKafkaInspection(runtime, JSON.stringify(['topic-groups', operation.topic, operation.cursor || '0']), input.refresh, controller.signal,
             () => describeKafkaTopicGroups(runtime, operation.topic, operation, controller.signal))
+        }
+        else if (message.action === 'kafka-topic-owners') {
+          const topic = typeof message.input?.topic === 'string' ? message.input.topic : ''
+          if (!topic) throw new Error('TOPIC_OWNERS 需要 Topic。')
+          result = await cachedKafkaInspection(runtime, JSON.stringify(['topic-owners', topic]), message.input?.refresh, controller.signal,
+            () => describeKafkaTopicOwners(runtime, topic, controller.signal))
         }
         else if (message.action === 'kafka-group') {
           const input = message.input || {}
@@ -94,7 +88,9 @@ parentPort.once('message', async ({ input, testOnly }) => {
           if (operation.kind !== 'produce') throw Object.assign(new Error('PRODUCE 命令必需。'), { effect: 'none' })
           result = await produceKafkaMessage(runtime, operation, controller.signal)
         } else if (message.action === 'kafka-produce-batch' || message.action === 'kafka-tombstone'
-          || message.action === 'kafka-create-topic' || message.action === 'kafka-set-group-offsets') {
+          || message.action === 'kafka-create-topic' || message.action === 'kafka-create-partitions'
+          || message.action === 'kafka-delete-topic' || message.action === 'kafka-create-acls'
+          || message.action === 'kafka-set-group-offsets') {
           const operation = parseKafkaCommand(message.input?.text)
           const expected = message.action.slice('kafka-'.length)
           if (operation.kind !== expected) throw Object.assign(new Error('Kafka 写命令与操作不匹配。'), { effect: 'none' })
@@ -102,6 +98,9 @@ parentPort.once('message', async ({ input, testOnly }) => {
             progress => parentPort.postMessage({ requestId: message.requestId, progress }))
             : operation.kind === 'tombstone' ? await produceKafkaTombstone(runtime, operation, controller.signal)
             : operation.kind === 'create-topic' ? await createKafkaTopic(runtime, operation, controller.signal)
+            : operation.kind === 'create-partitions' ? await createKafkaPartitions(runtime, operation, controller.signal)
+            : operation.kind === 'delete-topic' ? await deleteKafkaTopic(runtime, operation, controller.signal)
+            : operation.kind === 'create-acls' ? await createKafkaAcls(runtime, operation, controller.signal)
             : await setKafkaGroupOffsets(runtime, operation, controller.signal)
         } else if (message.action === 'kafka-topic-config' || message.action === 'kafka-time-offsets' || message.action === 'kafka-scan') {
           const operation = parseKafkaCommand(message.input?.text)
@@ -110,19 +109,29 @@ parentPort.once('message', async ({ input, testOnly }) => {
             : operation.kind === 'time-offsets' ? await kafkaTimeOffsets(runtime, operation, controller.signal)
             : await scanKafkaMessages(runtime, operation, controller.signal)
         } else throw new Error('此 Kafka 操作尚未开放。')
-        if (controller.signal.aborted && !writeActions.has(message.action)) parentPort.postMessage({ requestId: message.requestId, cancelled: true, error: 'Kafka 读取已取消。' })
-        else parentPort.postMessage({ requestId: message.requestId, result: limitKafkaResult(result), health })
+        if (controller.signal.aborted && !writeActions.has(message.action)) return { cancelled: true, error: 'Kafka 读取已取消。' }
+        else return { result: limitKafkaResult(result) }
       } catch (error) {
         const category = connectionFailure(error)
-        if (['network','authentication','configuration'].includes(category)) health = 'degraded'
-        parentPort.postMessage({ requestId: message.requestId, cancelled: controller.signal.aborted, error: safeError(error),
-          health: kafkaFailureHealth(error) || health, connectionCategory: category, ...(writeActions.has(message.action) ? { effect: error?.effect || 'none' } : {}) })
-        if (error?.recycleWorker) {
-          setImmediate(() => process.exit(1))
+        if (['network','authentication','configuration'].includes(category) && (error?.resourceId === 'admin' || (!writeActions.has(message.action) && !['kafka-peek','kafka-scan'].includes(message.action)))) {requestRuntime.report('admin','degraded',error,context.resources.get('admin')?.epoch ?? context.resourceEpoch)}
+        const reply = { cancelled: controller.signal.aborted, error: safeError(error),
+          connectionCategory: category, ...(writeActions.has(message.action) ? { effect: error?.effect || 'none' } : {}) }
+        if (error?.recycleWorker) markSourceUnsafe(controller.signal)
+        return reply
+      }
+    }
+    const requestRuntime = createSourceRuntime({deferEvents:true,port:parentPort,
+      resourceFor: message => writeActions.has(message.action) ? `producer:${message.requestId}` : ['kafka-peek','kafka-scan'].includes(message.action) ? `consumer:${message.requestId}` : 'admin',
+      adapter:sourceAdapter(execute,{initialize:async ({report})=>{await initialize();report('admin','ready')},close:()=>closeKafka(runtime),cancel:async (_id,context)=>{
+        if ((context.resourceId === 'admin' || context.nativeResources.has('admin')) && (context.resources.get('admin')?.epoch ?? context.resourceEpoch)===(requestRuntime.resources.get('admin')?.epoch || 0)) {
+          requestRuntime.report('admin','degraded',{category:'network'})
+          await closeKafka(runtime,{adminOnly:true})
         }
-      } finally { inflight.delete(message.requestId) }
+      }}),
     })
-    parentPort.postMessage({ ok: true, ready: true, result: { version: runtime.version, database: '', elapsedMs: Date.now() - started, health: 'ready' } })
+    await requestRuntime.start()
+    parentPort.postMessage({ ok: true, ready: true, result: { version: runtime.version, database: '', elapsedMs: Date.now() - started, runtimeProtocol:2,health: 'ready', resources:[...requestRuntime.resources.values()] } })
+    requestRuntime.activate()
   } catch (error) {
     await closeKafka(runtime)
     parentPort.postMessage({ ok: false, ready: false, category: connectionFailure(error), error: safeError(error) })

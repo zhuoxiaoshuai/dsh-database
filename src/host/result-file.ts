@@ -1,0 +1,275 @@
+/**
+ * AI 大结果文件写入器：把已脱敏的查询结果序列化为 CSV 写入会话工作区，
+ * 并清理超过保留数量的旧文件。所有失败均以结果对象返回，绝不抛异常。
+ */
+
+/** 结果文件固定目录（相对会话工作区）。 */
+const RESULT_DIR = '.dsh/database-results'
+/** 默认最多保留的结果文件数量。 */
+const DEFAULT_MAX_FILES = 20
+/** executionId 允许的字符集；同时禁止 `.`/`..` 以免路径穿越。 */
+const EXECUTION_ID = /^[A-Za-z0-9._-]+$/
+/** 脱敏单元格在 CSV 中的固定明文标记。 */
+const REDACTED = '[REDACTED]'
+/** 表格软件会把这些字符开头的字符串单元格当作公式执行（CWE-1236）。 */
+const FORMULA_LEADING = /^[=+\-@\t\r]/
+/** 前置空白后再判断公式起始字符，防止 ` =1+1` 之类的绕过。 */
+const FORMULA_LEADING_AFTER_WHITESPACE = /^[=+\-@]/
+/** 公式中和前缀：英文单引号让表格软件按文本处理。 */
+const FORMULA_GUARD = "'"
+/** UTF-8 BOM：与前端手工导出一致，避免 Excel 直接打开中文乱码。 */
+const UTF8_BOM = '\uFEFF'
+/** BOM 在 UTF-8 下的固定字节数；体积阈值估算必须与落盘内容同口径。 */
+const UTF8_BOM_BYTES = 3
+
+/** 已脱敏单元格，落盘时写为固定标记，原文不得出现。 */
+export interface MaskedCell {
+  masked: true
+  type: string
+  length?: number
+  empty?: boolean
+}
+
+/** 结果单元格：标量、null、脱敏对象，或任意可 JSON 序列化的对象/数组。 */
+export type ResultCell = string | number | boolean | null | MaskedCell | object
+
+/** 写入器使用的最小目标接口，宿主 FsTarget 结构兼容。 */
+export interface ResultFileTarget {
+  targetKey: unknown
+  displayPath: string
+}
+
+/** 写入器使用的最小元数据接口。 */
+export interface ResultFileStat {
+  type: 'file' | 'directory' | 'other'
+  version?: unknown
+  size?: number
+  /** 修改时间（毫秒）；宿主未暴露时清理排序退回版本 token。 */
+  mtimeMs?: number
+}
+
+/** 写入器使用的最小目录项接口。 */
+export interface ResultFileDirEntry {
+  name: string
+  type: 'file' | 'directory' | 'other'
+  target: ResultFileTarget
+  version?: unknown
+  size?: number
+}
+
+/**
+ * 结构化最小文件系统接口：宿主 `ctx.fs` 可直接传入，测试可用假实现。
+ * 参数保持方法签名，以兼容具体 FileSystem 类的额外可选参数。
+ */
+export interface ResultFileFs {
+  resolve(path: string, opts?: { cwd?: string }): Promise<ResultFileTarget>
+  contains(parent: ResultFileTarget, child: ResultFileTarget): boolean
+  listDir(target: ResultFileTarget): Promise<ResultFileDirEntry[]>
+  stat(target: ResultFileTarget): Promise<ResultFileStat | undefined>
+  writeText(target: ResultFileTarget, content: string): Promise<unknown>
+  deleteFile(target: ResultFileTarget): Promise<unknown>
+}
+
+export interface ResultFileInput {
+  /** 宿主文件系统服务；缺失时降级。 */
+  fs?: ResultFileFs
+  /** 会话工作区绝对路径。 */
+  cwd?: string
+  executionId: string
+  columns: string[]
+  rows: readonly (readonly ResultCell[])[]
+  /** 最多保留的 .csv 文件数，默认 20。 */
+  maxFiles?: number
+}
+
+export type ResultFileFailureReason =
+  | 'fs-unavailable'
+  | 'cwd-unavailable'
+  | 'invalid-execution-id'
+  | 'path-escape'
+  | 'write-failed'
+
+export interface ResultFileSuccess {
+  ok: true
+  path: string
+  format: 'csv'
+  rowCount: number
+  bytes: number
+}
+
+export interface ResultFileFailure {
+  ok: false
+  reason: ResultFileFailureReason
+  message?: string
+}
+
+export type ResultFileOutcome = ResultFileSuccess | ResultFileFailure
+
+function failure(reason: ResultFileFailureReason, message?: string): ResultFileFailure {
+  return { ok: false, reason, ...(message ? { message } : {}) }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isMasked(value: ResultCell): value is MaskedCell {
+  return typeof value === 'object' && value !== null && (value as { masked?: unknown }).masked === true
+}
+
+/** 中和 CSV 公式注入：仅字符串单元格加前缀，数字/布尔/null/masked 不受影响。 */
+function guardFormula(value: string): string {
+  const leading = FORMULA_LEADING.test(value) || FORMULA_LEADING_AFTER_WHITESPACE.test(value.trimStart())
+  return leading ? `${FORMULA_GUARD}${value}` : value
+}
+
+function serializeCell(value: ResultCell): string {
+  if (value === null) return ''
+  if (isMasked(value)) return REDACTED
+  if (typeof value === 'string') return guardFormula(value)
+  if (typeof value === 'number') return String(value)
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    // 循环引用等无法序列化的对象退化为空单元格，避免整次写入失败。
+    return ''
+  }
+}
+
+function escapeField(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+}
+
+/** 序列化为 CSV；行用 '\n' 连接，并前置 UTF-8 BOM 保证 Excel 正确识别中文。 */
+function buildCsv(columns: readonly string[], rows: readonly (readonly ResultCell[])[]): string {
+  const lines = [columns.map(escapeField).join(',')]
+  for (const row of rows) {
+    lines.push(columns.map((_, index) => escapeField(serializeCell(row[index] ?? null))).join(','))
+  }
+  return `${UTF8_BOM}${lines.join('\n')}`
+}
+
+/**
+ * 判断 CSV 落盘体积是否超过给定字节数：与 buildCsv 同口径逐格累加，
+ * 超限即提前返回，避免为估算再完整拼接一次大字符串。
+ * 初始字节数含表头行与 BOM 的 3 字节——漏加会让阈值判定比实际落盘少 3 字节。
+ */
+export function resultCsvExceedsBytes(
+  columns: readonly string[],
+  rows: readonly (readonly ResultCell[])[],
+  limit: number,
+): boolean {
+  let bytes = byteLength(columns.map(escapeField).join(',')) + UTF8_BOM_BYTES
+  if (bytes > limit) return true
+  for (const row of rows) {
+    bytes += 1 // buildCsv 用 '\n' 连接各行
+    for (let index = 0; index < columns.length; index += 1) {
+      if (index > 0) bytes += 1 // 字段间逗号
+      bytes += byteLength(escapeField(serializeCell(row[index] ?? null)))
+      if (bytes > limit) return true
+    }
+  }
+  return bytes > limit
+}
+
+const TEXT_ENCODER = new TextEncoder()
+
+function byteLength(content: string): number {
+  return TEXT_ENCODER.encode(content).length
+}
+
+function validExecutionId(value: unknown): value is string {
+  return typeof value === 'string' && EXECUTION_ID.test(value) && value !== '.' && value !== '..'
+}
+
+function normalizeMaxFiles(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_MAX_FILES
+  const whole = Math.floor(value)
+  return whole >= 1 ? whole : 1
+}
+
+interface CleanupCandidate {
+  name: string
+  target: ResultFileTarget
+  mtimeMs?: number
+  version: string
+}
+
+/** 越旧越靠前；缺少修改时间时用版本 token 兜底，最后按文件名保证确定性。 */
+function compareRecency(left: CleanupCandidate, right: CleanupCandidate): number {
+  if (left.mtimeMs !== undefined || right.mtimeMs !== undefined) {
+    if (left.mtimeMs === undefined) return -1
+    if (right.mtimeMs === undefined) return 1
+    if (left.mtimeMs !== right.mtimeMs) return left.mtimeMs - right.mtimeMs
+  }
+  if (left.version !== right.version) return left.version < right.version ? -1 : 1
+  return left.name < right.name ? -1 : left.name > right.name ? 1 : 0
+}
+
+/** 清理超出保留数量的最旧 .csv；任何失败都被忽略，不影响写入结果。 */
+async function cleanupResults(
+  fs: ResultFileFs,
+  directory: ResultFileTarget,
+  keepName: string,
+  maxFiles: number,
+): Promise<void> {
+  try {
+    const entries = await fs.listDir(directory)
+    const csvEntries = entries.filter(entry => entry.type === 'file' && entry.name.endsWith('.csv'))
+    const excess = csvEntries.length - maxFiles
+    if (excess <= 0) return
+    const candidates: CleanupCandidate[] = []
+    for (const entry of csvEntries) {
+      if (entry.name === keepName) continue
+      const info = await fs.stat(entry.target).catch(() => undefined)
+      candidates.push({
+        name: entry.name,
+        target: entry.target,
+        ...(typeof info?.mtimeMs === 'number' ? { mtimeMs: info.mtimeMs } : {}),
+        version: info?.version === undefined ? '' : String(info.version),
+      })
+    }
+    candidates.sort(compareRecency)
+    for (const candidate of candidates.slice(0, Math.min(excess, candidates.length))) {
+      await fs.deleteFile(candidate.target).catch(() => undefined)
+    }
+  } catch {
+    // 清理是尽力而为，失败不影响已写入的结果文件。
+  }
+}
+
+async function write(input: ResultFileInput): Promise<ResultFileOutcome> {
+  const fs = input.fs
+  if (!fs) return failure('fs-unavailable')
+  const cwd = input.cwd
+  if (typeof cwd !== 'string' || cwd.length === 0) return failure('cwd-unavailable')
+  if (!validExecutionId(input.executionId)) return failure('invalid-execution-id')
+
+  const name = `${input.executionId}.csv`
+  const relativePath = `${RESULT_DIR}/${name}`
+
+  const cwdTarget = await fs.resolve(cwd)
+  const directory = await fs.resolve(RESULT_DIR, { cwd })
+  const file = await fs.resolve(relativePath, { cwd })
+  if (!fs.contains(cwdTarget, directory) || !fs.contains(cwdTarget, file)) return failure('path-escape')
+
+  const content = buildCsv(input.columns, input.rows) // 已含 BOM
+  await fs.writeText(file, content)
+  await cleanupResults(fs, directory, name, normalizeMaxFiles(input.maxFiles))
+
+  // bytes 直接量 content（含 BOM），不要再额外 +3，避免重复计算。
+  return { ok: true, path: relativePath, format: 'csv', rowCount: input.rows.length, bytes: byteLength(content) }
+}
+
+/**
+ * 把结果写入 `<cwd>/.dsh/database-results/<executionId>.csv`。
+ * 路径越界、fs/cwd 不可用与写入失败都以失败结果返回，绝不抛异常。
+ */
+export async function writeResultFile(input: ResultFileInput): Promise<ResultFileOutcome> {
+  try {
+    return await write(input)
+  } catch (error) {
+    return failure('write-failed', errorText(error))
+  }
+}

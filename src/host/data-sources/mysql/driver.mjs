@@ -1,12 +1,55 @@
+import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { mysqlConnectionConfig } from './connection.mjs'
+import { retryPdTimeout } from './transient.mjs'
 import { formatMysqlValue, mysqlBinaryField } from '../../cell-value.mjs'
 import { writeDriverError } from '../sql-write-error.mjs'
-import { nativeErrorText } from '../../connect-error.mjs'
+import { nativeDriverError, nativeErrorText } from '../../connect-error.mjs'
+import { appendManualRow, MANUAL_READ_MAX_BYTES, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
+import { splitMysqlManualScript } from '../manual-script.mjs'
 
-const quote = value => '`' + String(value).replaceAll('`', '``') + '`'
-const driverErrorFields = ['code', 'errno', 'sqlState', 'errorNum', 'fatal']
+import { mysqlQuote } from './sql-shared.mjs'
+export { MANUAL_TRUNCATED_MESSAGE }
+/** 单条只读语句才走流式；多语句保持原有逐条缓冲语义。 */
+const MANUAL_READ_STATEMENT = /^\s*(?:\(\s*)?(select|with|table|values|show|describe|desc|explain)\b/i
+/**
+ * 数据库报错直接保留原文；只有完全拿不到错误文本时才用兜底。
+ * 是否判为未知只看错误形态，不再因为脚本里可能有分号而改写。
+ */
+function manualDriverError(error) {
+  return writeDriverError(error, nativeErrorText(error, '数据库没有返回错误说明。'))
+}
+function isSingleManualRead(statement) {
+  if (typeof statement !== 'string') return false
+  let trimmed = statement.trim()
+  while (trimmed) {
+    if (trimmed.startsWith('--') || trimmed.startsWith('#')) {
+      const newline = trimmed.search(/[\r\n]/)
+      if (newline < 0) return false
+      trimmed = trimmed.slice(newline + 1).trim()
+    } else if (trimmed.startsWith('/*') && !trimmed.startsWith('/*!') && !trimmed.startsWith('/*M!')) {
+      const end = trimmed.indexOf('*/')
+      if (end < 0) return false
+      trimmed = trimmed.slice(end + 2).trim()
+    } else break
+  }
+  trimmed = trimmed.replace(/;\s*$/, '')
+  if (!trimmed || trimmed.includes(';')) return false
+  return MANUAL_READ_STATEMENT.test(trimmed)
+}
 const connectionState = new WeakMap()
+const selectedSchemas = new WeakMap()
+// MySQL 协议把库名放在 ColumnDefinition 的 schema 段，mysql2 不同版本分别以 field.schema / field.db 暴露，
+// 两个都认；orgTable / orgName 是「原始表名 / 原始字段名」，别名查询下才是写 SQL 该用的名字。
+const columnOrigins = fields => ({
+  dialect: 'mysql',
+  columns: fields.map(field => {
+    const schema = field.schema || field.db
+    return schema && field.orgTable && field.orgName
+      ? { schema, table: field.orgTable, column: field.orgName }
+      : null
+  }),
+})
 
 export function trackMysqlConnection(connection) {
   const core = connection.connection || connection
@@ -31,24 +74,15 @@ function watchConnection(connection, listener) {
   return () => state.listeners.delete(listener)
 }
 
-function nativeDriverError(error) {
-  const next = new Error(nativeErrorText(error, '数据库没有返回错误说明。'))
-  if (error && typeof error === 'object') {
-    for (const key of driverErrorFields) if (error[key] != null) next[key] = error[key]
-  }
-  return next
-}
-
 export const sql = Object.freeze({
   id: 'mysql',
-  quote,
+  ...sqlDriverCapabilities('mysql'),
+  quote: mysqlQuote,
   bindPlaceholder: () => '?',
   limitClause: (limit, offset = 0) => `LIMIT ${limit} OFFSET ${offset}`,
   equality: (left, placeholder, column) => /char/i.test(column?.type || '') ? `BINARY ${left} <=> BINARY ${placeholder}` : `${left} <=> ${placeholder}`,
   columnTypePattern: /^(?:TINYINT|SMALLINT|MEDIUMINT|INT|INTEGER|BIGINT|DECIMAL(?:\(\d{1,2}(?:,\d{1,2})?\))?|NUMERIC(?:\(\d{1,2}(?:,\d{1,2})?\))?|FLOAT|DOUBLE|BOOLEAN|DATE|DATETIME(?:\([0-6]\))?|TIMESTAMP(?:\([0-6]\))?|TIME|CHAR\(\d{1,5}\)|VARCHAR\(\d{1,5}\)|TEXT|MEDIUMTEXT|LONGTEXT|JSON|BLOB)$/,
   identityClause: ' AUTO_INCREMENT',
-  inlineColumnComment: true,
-  supportsColumnComment: false,
   writableObjectStatement: (schema, name) => ({ sql: 'SELECT TABLE_TYPE AS type FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=? LIMIT 1', params: [schema, name] }),
   maxIdentifierBytes: 64,
   escapeLiteral: (value, sqlMode = '') => sqlMode.split(',').includes('NO_BACKSLASH_ESCAPES') ? value : value.replaceAll('\\', '\\\\'),
@@ -56,6 +90,10 @@ export const sql = Object.freeze({
   renameTable: (target, next) => `RENAME TABLE ${target} TO ${next}`,
   commentTable: (target, literal) => `ALTER TABLE ${target} COMMENT = ${literal}`,
   columnDefinition: definition => 'COLUMN ' + definition,
+  alterColumn: (target, columnDefinition, _column) => `ALTER TABLE ${target} MODIFY ${columnDefinition}`,
+  renameColumn: (target, identifier, next) => `ALTER TABLE ${target} RENAME COLUMN ${identifier} TO ${next}`,
+  // MySQL 的字段注释只能内联在列定义里，独立语句入口必须明确拒绝。
+  commentColumn: () => { throw new Error('该方言不支持独立的字段注释语句，请通过修改字段保存完整定义。') },
   indexName: identifier => identifier,
   dropIndex: (target, identifier) => `DROP INDEX ${identifier} ON ${target}`,
   dropConstraint: (target, identifier, clause) => `ALTER TABLE ${target} DROP ${clause(identifier)}`,
@@ -71,12 +109,15 @@ async function openPromise(credentials, options = {}) {
 
 async function openCallback(credentials, options = {}) {
   const mysql = (await import('mysql2')).default
-  return trackMysqlConnection(mysql.createConnection(mysqlConnectionConfig(credentials, options)))
+  const db=trackMysqlConnection(mysql.createConnection(mysqlConnectionConfig(credentials,options)))
+  try{await new Promise((resolve,reject)=>db.connect(error=>error?reject(error):resolve()))}catch(error){db.destroy();throw error}
+  return db
 }
 
 export const mysqlDialect = Object.freeze({
   id: 'mysql',
   sql,
+  splitManualScript: splitMysqlManualScript,
   watchConnection,
   explainMessage: 'EXPLAIN 执行计划 · 只读会话 · 未发送 AI',
   openCatalog(credentials, options = {}) {
@@ -96,13 +137,15 @@ export const mysqlDialect = Object.freeze({
       supportBigNumbers: true,
       bigNumberStrings: true,
       dateStrings: true,
+      // 仅结构维护连接允许一次发送多条由本插件编译的 DML；手动 SQL 连接保持原样。
+      multipleStatements: true,
       ...options,
     })
   },
   async openQuery(credentials, options = {}) {
     const db = await openCallback(credentials, {
       database: options.schema || credentials.database || undefined,
-      multipleStatements: false,
+      multipleStatements: options.manual === true,
       connectTimeout: DRIVER_TIMEOUTS.queryConnect,
       supportBigNumbers: true,
       bigNumberStrings: true,
@@ -110,42 +153,97 @@ export const mysqlDialect = Object.freeze({
       dateStrings: true,
       rowsAsArray: options.rowsAsArray !== false,
     })
+    if (options.manual) return db
     try {
-      if (options.probe !== false) await db.promise().query({ sql: 'SELECT 1', timeout: DRIVER_TIMEOUTS.connectProbe })
-      try { await db.promise().query({ sql: 'SET SESSION MAX_EXECUTION_TIME=' + DRIVER_TIMEOUTS.query, timeout: DRIVER_TIMEOUTS.connectProbe }) } catch (error) { if (error?.fatal || /TIMEOUT|PROTOCOL|ECONN/.test(error?.code || '')) throw error /* compatible servers may not support it */ }
+      // 服务端上限必须严格小于驱动侧 25s，让慢查询以 ER_QUERY_TIMEOUT 明确收尾，而不是先抛驱动的 Query inactivity timeout。
+      try { await db.promise().query({ sql: 'SET SESSION MAX_EXECUTION_TIME=' + DRIVER_TIMEOUTS.queryServer, timeout: DRIVER_TIMEOUTS.connectProbe }) } catch (error) { if (error?.fatal || /TIMEOUT|PROTOCOL|ECONN/.test(error?.code || '')) throw error /* compatible servers may not support it */ }
       return db
     } catch (error) { db.destroy(); throw error }
   },
   async probe(connection, credentials) {
-    const [[row]] = await connection.query({ sql: 'SELECT VERSION() AS version, DATABASE() AS db', timeout: DRIVER_TIMEOUTS.connectProbe })
+    // TiDB 建连探测也可能撞上 PD 抖动；重试一次，避免把可用的库判成连不上。
+    const [[row]] = await retryPdTimeout(() => connection.query({ sql: 'SELECT VERSION() AS version, DATABASE() AS db', timeout: DRIVER_TIMEOUTS.connectProbe }))
     return {
       version: String(row.version || '').slice(0, 120),
       database: String(row.db || '').slice(0, 128),
       identity: JSON.stringify(['plugin', credentials.username]),
     }
   },
+  async ping(connection) {
+    const promise = typeof connection.promise === 'function' ? connection.promise() : connection
+    await promise.query({ sql: 'SELECT 1', timeout: DRIVER_TIMEOUTS.connectProbe })
+  },
+  /** 人工 SQL 的连接是回调式 mysql2 连接：commit() 返回 Query 而非 Promise，公共收尾必须走 promise 包装。 */
+  commit(connection) {
+    return (typeof connection.promise === 'function' ? connection.promise() : connection).commit()
+  },
   async prepareReadonly(connection, schema) {
     const promise = connection.promise()
-    await promise.query('USE ' + quote(schema))
+    if(selectedSchemas.get(connection)!==schema){await promise.query('USE '+mysqlQuote(schema));selectedSchemas.set(connection,schema)}
     await promise.query('SET TRANSACTION READ ONLY')
     await promise.beginTransaction()
+  },
+  async prepareManual(connection, schema) {
+    if (schema) await connection.promise().query('USE ' + mysqlQuote(schema))
+  },
+  async executeManual(connection, statement, params, context = {}) {
+    // 单条只读语句走流式：整包缓冲会把 select * 大表的结果复制两遍，直接打爆 worker 堆（ERR_WORKER_OUT_OF_MEMORY）。
+    if (isSingleManualRead(statement)) {
+      try {
+        const fetched = await this.runSelect(connection, statement, params, Infinity, appendManualRow, { ...context, wireLimit: MANUAL_READ_MAX_BYTES + 1024 * 1024 })
+        return {
+          columns: fetched.columns, binaryColumns: fetched.binaryColumns, rows: fetched.rows, truncated: fetched.truncated,
+          sqlSource: fetched.sqlSource, ...(fetched.affectedRows === undefined ? {} : { affectedRows: fetched.affectedRows }),
+          ...(fetched.truncated ? { warning: MANUAL_TRUNCATED_MESSAGE } : {}),
+        }
+      } catch (error) {
+        throw manualDriverError(error)
+      }
+    }
+    try {
+      const [raw, metadata] = await connection.promise().query({ sql: statement, rowsAsArray: true }, params)
+      const normalize = (rows, fields) => Array.isArray(fields)
+        ? { columns: fields.map(field => field.name), sqlSource: columnOrigins(fields), binaryColumns: fields.flatMap((field, index) => mysqlBinaryField(field) ? [index] : []),
+            rows: rows.map(row => row.map((value, index) => formatMysqlValue(value, fields[index]))), truncated: false }
+        : { columns: [], binaryColumns: [], rows: [], affectedRows: Number(rows?.affectedRows ?? 0), truncated: false }
+      if (Array.isArray(metadata) && (metadata.some(Array.isArray) || metadata.some(field => field == null))) {
+        const batch = raw.map((rows, index) => ({ ...normalize(rows, metadata[index]), elapsedMs: 0 }))
+        return { ...batch.at(-1), batch }
+      }
+      return normalize(raw, metadata)
+    } catch (error) {
+      throw manualDriverError(error)
+    }
+  },
+  cancelManual(connection) {
+    // mysql2.destroy() marks a graceful close and skips rejecting the active command.
+    connection?.stream.destroy(Object.assign(new Error('执行已取消。'), { code: 'QUERY_CANCELLED' }))
   },
   async reset(connection) {
     await connection.promise().rollback()
   },
-  async runSelect(connection, statement, params, limit, appendRow) {
+  async runSelect(connection, statement, params, limit, appendRow, context = {}) {
     return new Promise((resolve, reject) => {
-      let columns = [], fields = [], binaryColumns = [], rows = [], bytes = 0, truncated = false, done = false
+      let columns = [], fields = [], binaryColumns = [], rows = [], bytes = 0, truncated = false, done = false, okResult
       const finish = error => {
         if (done) return
         done = true
         try { connection.stream.off('data', wire) } catch { /* ignore */ }
-        error ? reject(error) : resolve({ columns, binaryColumns, rows, truncated })
+        signal?.removeEventListener('abort', onAbort)
+        error ? reject(error) : resolve({ columns, binaryColumns, rows, truncated, sqlSource: columnOrigins(fields),
+          ...(okResult && !columns.length ? { affectedRows: Number(okResult.affectedRows ?? 0) } : {}) })
       }
+      // 取消必须能落地：驱动销毁套接字后 mysql2 的流式查询不保证回 'error'，这里显式收口。
+      const signal = context.signal
+      const onAbort = () => finish(Object.assign(new Error('执行已取消。'), { cancelled: true }))
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (signal?.aborted) { onAbort(); return }
+      // 人工读取按字节预算截断，传输上限必须高于该预算，否则会先报错而不是给出可读的截断结果。
+      const wireLimit = Number(context.wireLimit) > 0 ? Number(context.wireLimit) : 2 * 1024 * 1024
       let wireBytes = 0
       const wire = chunk => {
         wireBytes += chunk.length
-        if (wireBytes > 2 * 1024 * 1024) finish(new Error('响应超过传输上限，请选择更少字段或缩小查询范围。'))
+        if (wireBytes > wireLimit) finish(Object.assign(new Error('响应超过传输上限，请选择更少字段或缩小查询范围。'), { sessionUncertain: true }))
       }
       connection.stream.prependListener('data', wire)
       const query = connection.query({ sql: statement, timeout: DRIVER_TIMEOUTS.query, rowsAsArray: true }, params)
@@ -153,10 +251,12 @@ export const mysqlDialect = Object.freeze({
         fields = metadata
         columns = fields.map(field => field.name)
         binaryColumns = fields.flatMap((field, index) => mysqlBinaryField(field) ? [index] : [])
-        if (columns.length > 500 || Buffer.byteLength(JSON.stringify(columns)) > 8192) finish(new Error('结果字段过多或过长。'))
+        if (columns.length > 500 || Buffer.byteLength(JSON.stringify(columns)) > 8192) finish(Object.assign(new Error('结果字段过多或过长。'), { sessionUncertain: true }))
       })
       query.on('result', row => {
         if (done) return
+        // 非结果集回执（OkPacket，如 CTE 里的写入）：只记录影响行数，不当成数据行映射。
+        if (!Array.isArray(row)) { okResult = row; return }
         const next = appendRow(rows, bytes, limit, row.map((value, index) => formatMysqlValue(value, fields[index])))
         rows = next.rows
         bytes = next.bytes
@@ -172,17 +272,17 @@ export const mysqlDialect = Object.freeze({
     try {
       const [rows, fields] = await connection.promise().query({ sql: statement, timeout: DRIVER_TIMEOUTS.query, rowsAsArray: true })
       const result = { columns: fields.map(field => field.name), binaryColumns: fields.flatMap((field, index) => mysqlBinaryField(field) ? [index] : []), rows: rows.map(row => row.map((value, index) => formatMysqlValue(value, fields[index]))) }
-      if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024) throw new Error('结果超过 1 MiB，请缩小查询范围。')
+      if (Buffer.byteLength(JSON.stringify(result)) > 1024 * 1024) throw Object.assign(new Error('结果超过 1 MiB，请缩小查询范围。'), { sessionUncertain: true })
       return result
     } catch (error) {
-      throw nativeDriverError(error)
+      throw Object.assign(nativeDriverError(error), error?.sessionUncertain ? { sessionUncertain: true } : {})
     }
   },
   async executeShow(connection, statement) {
     return this.executeExplain(connection, statement)
   },
   async prepareWrite(connection, schema) {
-    await connection.promise().query({ sql: 'USE ' + quote(schema), timeout: DRIVER_TIMEOUTS.write })
+    if(selectedSchemas.get(connection)!==schema){await connection.promise().query({sql:'USE '+mysqlQuote(schema),timeout:DRIVER_TIMEOUTS.write});selectedSchemas.set(connection,schema)}
     await connection.promise().query({ sql: 'SET SESSION innodb_lock_wait_timeout=10, SESSION lock_wait_timeout=10', timeout: DRIVER_TIMEOUTS.write })
   },
   async verifyWritableTargets(connection, targets, assertWritableTargets) {
