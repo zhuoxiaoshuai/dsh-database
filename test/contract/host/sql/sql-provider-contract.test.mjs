@@ -84,15 +84,15 @@ test('registry rejects invalid binding limits and mismatched static declarations
   }
   for (const [id, area, key, value] of [
     ['mysql', 'sql', 'identifierCase', 'lower'],
-    ['oracle', 'sql', 'supportsBatchInsert', true],
-    ['oracle', 'sql', 'batchParameterLimit', 65535],
+    ['oracle', 'sql', 'supportsBatchInsert', false],
+    ['oracle', 'sql', 'batchParameterLimit', 32766],
     ['mysql', 'sql', 'inlineColumnComment', false],
     ['sqlite', 'sql', 'supportsColumnComment', true],
     ['mysql', 'capabilities', 'showIndex', false],
     ['mysql', 'capabilities', 'columnComment', true],
     ['mysql', 'capabilities', 'dataMaintenance', false],
     ['mysql', 'capabilities', 'structureMaintenance', false],
-    ['oracle', 'capabilities', 'batchInsert', false],
+    ['oracle', 'capabilities', 'batchInsert', 'disabled'],
   ]) {
     const provider = cloneProvider(id)
     const capabilities = area === 'sql' ? provider.driver.sql : provider.capabilities

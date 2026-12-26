@@ -1,5 +1,4 @@
 import { waitForCondition } from '../../support/wait-for.mjs'
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Worker } from 'node:worker_threads'
@@ -9,7 +8,7 @@ import { join } from 'node:path'
 import { ConnectionService } from '../../../src/host/connection-service.ts'
 import { SchemaCache } from '../../../src/client/schema/schema-cache.ts'
 import { ExecutionStore } from '../../../src/host/execution-store.ts'
-import { registerAiTools } from '../../../src/host/ai-tools.ts'
+import { prepareCatalogTool } from '../../../src/host/sql-catalog-operation.ts'
 import { temporaryDirectory } from '../../support/temp-dir.mjs'
 import { connectionInput } from '../../support/connection.mjs'
 async function fixture(t, dialect = 'mysql') {
@@ -23,14 +22,13 @@ async function fixture(t, dialect = 'mysql') {
     () => { worker = new Worker(new URL('../../fixtures/sql-catalog-worker.mjs', import.meta.url), { workerData: { marker } }); return worker })
   t.after(async () => { await service.dispose(); await executions.dispose() })
   const connection = await service.open(connectionInput({ dialect }), false)
-  const tools = new Map(), events = []
+  const events = []
   const emit = executions.emitWorkbench.bind(executions)
   executions.emitWorkbench = (owner, event) => { events.push(event); emit(owner, event) }
-  registerAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, owner => valid && owner === 'owner')
   const dispatched = () => existsSync(marker) ? readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []
-  const run = async (args = {}, signal) => JSON.parse(await tools.get('database_catalog').execute(JSON.parse(JSON.stringify({ connectionId: connection.id, generation: connection.generation,
-    kind: 'tables', schema: 'app', ...args })), { agent: { session: { id: 'owner' } }, signal, callId: 'catalog-call', rootCallId: 'catalog-root' }))
-  return { service, executions, connection, run, tools, events, dispatched, controllers, worker: () => worker,
+  const run = async (args = {}, signal) => service.executeCatalogTool('owner', connection.id, connection.generation,
+    JSON.parse(JSON.stringify({ kind: 'tables', schema: 'app', ...args })), signal, 'catalog-call', 'catalog-root')
+  return { service, executions, connection, run, events, dispatched, controllers, worker: () => worker,
     release: () => worker.postMessage({ fixtureRelease: true }), invalidate: () => { valid = false } }
 }
 const waitFor = check => waitForCondition(check, { timeoutMs: 5000, message: 'sql-catalog-lifecycle fixture deadline' })
@@ -180,4 +178,31 @@ test('invalid tool kind and missing table are rejected before a catalog record',
   await assert.rejects(f.run({ kind: 'indexes' }), /kind/)
   await assert.rejects(f.run({ kind: 'table', table: undefined }), /table/)
   assert.equal(f.executions.list('owner').length, 0); assert.equal(f.dispatched().length, 0)
+})
+
+test('stale catalog snapshot never claims zero matches and keeps refresh plus pagination', async () => {
+  const tool = prepareCatalogTool({ id: 'conn-1', name: 'fixture', dialect: 'mysql' }, { kind: 'tables', schema: 'app', search: 'orders', offset: 100 })
+  const outcome = await tool.read(
+    async () => ({ items: [], more: false, stale: true, source: 'cache', collectedAt: '2026-12-12T00:00:00.000Z' }),
+    () => undefined,
+  )
+  assert.equal(outcome.status, 'succeeded')
+  assert.equal(outcome.value.stale, true)
+  assert.match(outcome.conclusion, /快照|过期|无法确认/)
+  assert.doesNotMatch(outcome.conclusion, /未找到匹配的表/)
+  assert.equal(outcome.value.next[0].args.refresh, true)
+  assert.equal(outcome.value.next[0].args.offset, 100)
+})
+
+test('catalog list pagination stops when cursor does not advance and reports incomplete', async () => {
+  const tool = prepareCatalogTool({ id: 'conn-1', name: 'fixture', dialect: 'mysql' }, { kind: 'schemas', offset: 0 })
+  const outcome = await tool.read(
+    async () => ({ items: [], more: true, source: 'live', collectedAt: '2026-12-12T00:00:00.000Z' }),
+    () => undefined,
+  )
+  assert.equal(outcome.status, 'succeeded')
+  assert.equal(outcome.value.more, true)
+  assert.equal(outcome.value.incomplete, true)
+  assert.deepEqual(outcome.value.next, [], '不能生成同 offset 的续页建议')
+  assert.match(outcome.conclusion, /未前进|不完整/)
 })

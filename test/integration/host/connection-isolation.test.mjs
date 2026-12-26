@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { ConnectionService } from '../../../src/host/connection-service.ts'
+import { SavedDatabaseConnections } from '../../../src/host/saved-connections.ts'
 import { memoryPasswordProtector } from '../../support/memory-password-protector.ts'
 import { temporaryDirectory } from '../../support/temp-dir.mjs'
 import { connectionInput } from '../../support/connection.mjs'
@@ -59,6 +60,81 @@ test('same connection update is reserved before the first await', async t => {
   await pending
 })
 
+test('new connection is written directly into the requested folder without a follow-up move', async t => {
+  const { service, gates } = setup(t)
+  service.organizeWorkspace({ folders: [{ id: 'f1', name: '目标组' }], connections: [] })
+  const structureBefore = service.snapshot().structureRevision
+  gates.set('slow-in-folder', [])
+  const accepted = await service.startConnectionWait(connectionInput({ name: 'slow-in-folder' }), 'op-slow-folder', undefined, 20, 'f1')
+  assert.equal(accepted.connection, undefined, '等待窗口内未完成时只回受理回执')
+  const pending = service.list().find(row => row.name === 'slow-in-folder')
+  assert.equal(pending?.folderId, 'f1', '连接仍在握手中时，快照里就已位于目标文件夹')
+  assert.equal(service.snapshot().structureRevision, structureBefore + 1, '目标文件夹归位不产生第二次结构修订')
+  await service.cancelConnection(accepted.connectionId, 'op-slow-folder')
+  gates.get('slow-in-folder').forEach(release => release())
+  await tick()
+  const fast = await service.startConnectionWait(connectionInput({ name: 'fast-in-folder' }), 'op-fast-folder', undefined, 1000, 'f1')
+  assert.equal(fast.connection?.folderId, 'f1', '建连回执直接携带目标文件夹')
+  assert.equal(service.list().find(row => row.name === 'fast-in-folder')?.folderId, 'f1')
+  const structureAfterFast = service.snapshot().structureRevision
+  assert.equal(structureAfterFast, structureBefore + 2, '每个新连接只做一次结构提交')
+  assert.throws(() => service.startConnection(connectionInput({ name: 'missing-folder' }), 'op-missing-folder', undefined, 'missing'), /目标文件夹不存在/)
+  assert.equal(service.list().some(row => row.name === 'missing-folder'), false, '无效文件夹不留下根目录残留行')
+  const edited = await service.update(fast.connectionId, connectionInput({ name: 'fast-in-folder-renamed' }))
+  assert.equal(edited.folderId, 'f1', '编辑连接保留原文件夹归类')
+})
+
+for (const changedEndpoint of [false, true]) {
+  const mode = changedEndpoint ? 'replacement handshake' : 'online edit'
+  test(mode + ' preserves omitted rules and clears explicit empty rules without losing folder or schema filters', async t => {
+    const { service } = setup(t)
+    const rules = {
+      redactionRules: [{ column: 'phone', action: 'mask' }],
+      tableLocks: [{ table: 'orders', action: 'readonly' }],
+      tableNotes: [{ table: 'orders', summary: 'Order history' }],
+    }
+    service.organizeWorkspace({ folders: [{ id: 'f1', name: 'Test' }], connections: [] })
+    const first = await service.open(connectionInput({ ...rules, rememberPassword: true }), false, undefined, undefined, 'f1')
+    service.saveVisibleSchemas(first.id, ['app'])
+    const revision = service.snapshot().structureRevision
+    const edit = (name, patch) => service.update(first.id, connectionInput({
+      name, password: '', rememberPassword: true, useSavedPassword: true,
+      ...(changedEndpoint ? { host: name + '.test' } : {}), ...patch,
+    }))
+
+    const retained = await edit('retained')
+    const cleared = await edit('cleared', { redactionRules: [], tableLocks: [], tableNotes: [] })
+
+    assert.equal(retained.generation !== first.generation, changedEndpoint)
+    assert.equal(cleared.generation !== retained.generation, changedEndpoint)
+    for (const key of Object.keys(rules)) {
+      assert.deepEqual(retained.settings[key], rules[key])
+      assert.deepEqual(cleared.settings[key], [])
+    }
+    assert.equal(cleared.folderId, 'f1')
+    assert.deepEqual(cleared.workbench.visibleSchemas, ['app'])
+    assert.equal(cleared.hasPassword, true)
+    assert.equal(service.snapshot().structureRevision, revision)
+  })
+}
+
+test('failed profile deletion leaves the saved row, live worker and revisions intact', async t => {
+  const { service, workers } = setup(t)
+  const first = await service.open(connectionInput(), false)
+  const before = service.snapshot()
+  const save = t.mock.method(SavedDatabaseConnections.prototype, 'save', () => { throw new Error('config store unavailable') })
+
+  await assert.rejects(service.remove(first.id), /config store unavailable/)
+
+  assert.equal(save.mock.callCount(), 1)
+  const after = service.snapshot()
+  assert.equal(after.connections[0].id, first.id)
+  assert.equal(after.connections[0].live, true)
+  assert.equal(after.revision, before.revision)
+  assert.equal(after.structureRevision, before.structureRevision)
+  assert.equal(workers[0].terminated, false)
+})
+
 test('simultaneous reads atomically reserve the per connection quota', async t => {
   const { service, workers } = setup(t)
   const first = await service.open(connectionInput(), false)
@@ -97,6 +173,48 @@ test('background start is idempotent and independent of another slow handshake',
   const row = service.list().find(row => row.id === started.connectionId)
   assert.equal(row.live, false)
   assert.equal(row.lifecycle.status, 'cancelled')
+})
+
+test('offline identity remains consistent across views while the other connection stays live', async t => {
+  const { service } = setup(t)
+  const first = await service.open(connectionInput({ name: 'first' }), false)
+  const other = await service.open(connectionInput({ name: 'other' }), false)
+
+  await service.disconnect(first.id)
+
+  for (const rows of [service.refs(), service.list(), service.snapshot().connections]) {
+    const offline = rows.find(row => row.id === first.id)
+    const online = rows.find(row => row.id === other.id)
+    assert.equal(offline.live, false)
+    assert.equal(offline.generation, first.generation)
+    assert.equal(online.live, true)
+    assert.equal(online.generation, other.generation)
+  }
+  assert.equal(service.state(first.id).connection.generation, first.generation)
+  await assert.rejects(service.catalog(first.id, first.generation, { kind: 'schemas' }), /连接载体已断开/)
+})
+
+test('a pending edit keeps the serving generation until the candidate succeeds', async t => {
+  const { service, gates } = setup(t)
+  const original = await service.open(connectionInput(), false)
+  gates.set('candidate', [])
+  const pending = service.update(original.id, connectionInput({ name: 'candidate' }))
+  await tick()
+
+  const during = service.state(original.id)
+  assert.equal(during.connection.lifecycle.status, 'running')
+  assert.equal(during.connection.generation, original.generation)
+  assert.equal(service.refs()[0].generation, original.generation)
+
+  gates.get('candidate').forEach(release => release())
+  const updated = await pending
+  const after = service.snapshot()
+  assert.notEqual(updated.generation, original.generation)
+  assert.equal(after.connections[0].generation, updated.generation)
+  assert.equal(service.refs()[0].generation, updated.generation)
+  assert.equal(after.connections[0].lifecycle.status, 'succeeded')
+  assert.equal(after.structureRevision, during.structureRevision)
+  assert.ok(after.revision > during.revision)
 })
 
 test('status read cannot reconnect an explicitly disconnected remembered profile', async t => {
@@ -406,6 +524,19 @@ test('offline AI login reconnects with saved credentials without approval', asyn
   assert.equal(workers.length,2)
 })
 
+test('AI reconnect without saved password attempts login and reports the actual missing credential', async t => {
+  const {service}=setup(t)
+  const original=await service.open(connectionInput({rememberPassword:false}),false)
+  await service.disconnect(original.id)
+  await assert.rejects(service.ensureAiConnection(original.id), error => {
+    assert.match(error.message, /未保存密码，无法自动连接/)
+    assert.match(error.message, /记住密码/)
+    assert.doesNotMatch(error.message, /请先在数据库工作台输入密码登录/)
+    return true
+  })
+  assert.equal(service.list()[0].live, false)
+})
+
 test('AI caller cancellation stops waiting on a shared recovery without cancelling it', async t => {
   const {service,workers,gates}=setup(t)
   const original=await service.open(connectionInput({rememberPassword:true}),false)
@@ -431,7 +562,7 @@ test('local recovery does not commit unchanged configuration', async t => {
   const {service,workers}=setup(t)
   const original=await service.open(connectionInput(),false)
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000})
-  service.commitConnections=()=>{throw new Error('config store unavailable')}
+  const save = t.mock.method(SavedDatabaseConnections.prototype, 'save', () => { throw new Error('config store unavailable') })
   workers[0].emit('message',{resource:{id:'catalog',epoch:1,state:'degraded',category:'network'}})
   t.mock.timers.tick(service.list()[0].lifecycle.nextRetryAt-Date.now())
   await tick()
@@ -442,6 +573,7 @@ test('local recovery does not commit unchanged configuration', async t => {
   await tick()
   assert.equal(service.list()[0].generation,original.generation)
   assert.equal(service.list()[0].health,'ready')
+  assert.equal(save.mock.callCount(), 0)
 })
 
 test('dispose joins the cooperative close of a replaced worker', async t => {

@@ -27,6 +27,7 @@ export const mockHostModule = {
   explorer: { id: 'mock-source', nativeActions: ['mock-read'], list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item', title: '对象 item', kind: 'item', hasChildren: false }], complete: true }), read: async transport => transport.request('mock-read', { text: 'READ item' }) },
   knowledge: { id: 'mock-source', dispatch(store, connectionId, body) {
     if (body.action === 'knowledge-search') return { items: store.searchKnowledge('mock-source', connectionId, body.query) }
+    if (body.action === 'knowledge-tidy-get') return { tidy: null }
     if (body.action === 'knowledge-publish') return store.publishKnowledge({ ...body, sourceId: 'mock-source', connectionId })
     if (body.action === 'knowledge-archive') return store.archiveKnowledge('mock-source', body.id, connectionId, body.archiveGuard)
     throw new Error('模拟源经验操作无效。')

@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clientWorkspaceDescriptor, supportedAllDataSources, supportedSqlDataSources } from '../../../src/shared/data-sources/registry.ts'
 import { hostModules, getSourceRuntime } from '../../../src/host/data-sources/modules.ts'
-import { sourceAiModules } from '../../../src/host/data-sources/ai-modules.ts'
 import { CONNECTION_API_ACTIONS } from '../../../src/shared/database-actions.ts'
 import { getSqlDataSource, registeredDataSources as registeredSqlDataSources } from '../../../src/host/data-sources/sql-registry.mjs'
 import { getRedisDataSource, registeredRedisDataSources } from '../../../src/host/data-sources/redis-registry.mjs'
@@ -19,15 +18,13 @@ const redisSourceIds = supportedAllDataSources.filter(id => clientWorkspaceDescr
 const sources = [...supportedSqlDataSources.map(id => [id, () => getSqlDataSource(id)]),
   ...redisSourceIds.map(id => [id, () => getRedisDataSource(id)])]
 
-function assertRegistryConsistency({ modules = hostModules, ai = sourceAiModules, sqlIds = registeredSqlDataSources(), redisIds = registeredRedisDataSources() } = {}) {
+function assertRegistryConsistency({ modules = hostModules, sqlIds = registeredSqlDataSources(), redisIds = registeredRedisDataSources() } = {}) {
   assert.deepEqual(modules.ids(), supportedAllDataSources, 'Shared / Host 来源 ID')
-  assert.deepEqual(ai.ids(), supportedAllDataSources, 'Shared / AI 来源 ID 与注册顺序')
   assert.deepEqual(sqlIds, supportedSqlDataSources, 'Shared / SQL Provider 来源 ID')
   assert.deepEqual(redisIds, redisSourceIds, 'Shared / Redis Provider 来源 ID')
   for (const id of supportedAllDataSources) {
     const family = clientWorkspaceDescriptor(id).family
     assert.equal(modules.get(id).family, family, `${id} Host 家族`)
-    if (family === 'sql') assert.equal(ai.get(id).key, 'sql', `${id} SQL 工具组`)
   }
   for (const [id, getProvider] of sources) {
     const provider = getProvider()
@@ -41,14 +38,13 @@ function assertRegistryConsistency({ modules = hostModules, ai = sourceAiModules
   }
 }
 
-test('Shared, Host, AI and isolated Provider registries agree on IDs, families and runtime metadata', () => {
+test('Shared, Host and isolated Provider registries agree on IDs, families and runtime metadata', () => {
   assertRegistryConsistency()
   for (const id of ['kafka', 'nacos']) assert.throws(() => getSqlDataSource(id), /不是 SQL 数据源/, `${id} 不应进入 SQL 注册表`)
 })
 
 test('registry consistency detects a missing source, wrong family, or missing Worker action', () => {
   assert.throws(() => assertRegistryConsistency({ sqlIds: registeredSqlDataSources().slice(1) }), /SQL Provider 来源 ID/)
-  assert.throws(() => assertRegistryConsistency({ ai: { ...sourceAiModules, ids: () => sourceAiModules.ids().slice(1) } }), /AI 来源 ID/)
   const overrideRedis = patch => ({ ...hostModules, get: id => id === 'redis' ? { ...hostModules.get(id), ...patch } : hostModules.get(id) })
   assert.throws(() => assertRegistryConsistency({ modules: overrideRedis({ family: 'sql' }) }), /redis Host 家族/)
   const runtime = hostModules.get('redis').runtime
@@ -77,6 +73,11 @@ test('host module and provider registry reference the same runtime declaration',
   }
 })
 
+test('worker sharing is opt-in and only Redis currently declares it', () => {
+  const shared = hostModules.ids().filter(id => getSourceRuntime(id).sharedWorker === true)
+  assert.deepEqual(shared, ['redis'])
+})
+
 test('shared runtime-contract accepts registered runtimes and rejects malformed declarations', () => {
   for (const [id, getProvider] of sources) {
     const runtime = getProvider().runtime
@@ -85,6 +86,7 @@ test('shared runtime-contract accepts registered runtimes and rejects malformed 
   const base = getSqlDataSource('mysql').runtime
   const invalidCases = [
     { ...base, workerEntry: 'bad-entry.mjs' },
+    { ...base, sharedWorker: 'true' },
     { ...base, requiresPassword: 'yes' },
     { ...base, actions: [] },
     { ...base, documentKind: 'desktop' },

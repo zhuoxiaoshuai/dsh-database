@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
@@ -43,21 +43,25 @@ async function assertPortRebindable(port) {
 }
 
 export function registerStartupCleanupCases(cases) {
-  for (const fixture of cases) test(`startup failure in ${fixture.name} closes acquired resources`, async t => {
-    const directory = temporaryDirectory(t, 'dsh-startup-cleanup-')
-    const marker = join(directory, 'resources.jsonl')
-    const outcome = await run(fixture.script, fixture.failure, marker)
+  // Each case owns its own temp directory, port and stub-only child process;
+  // run six at a time so the 15s per-child limit is not spent in waves.
+  describe('browser startup cleanup', { concurrency: 6 }, () => {
+    for (const fixture of cases) test(`startup failure in ${fixture.name} closes acquired resources`, async t => {
+      const directory = temporaryDirectory(t, 'dsh-startup-cleanup-')
+      const marker = join(directory, 'resources.jsonl')
+      const outcome = await run(fixture.script, fixture.failure, marker)
 
-    assert.equal(outcome.signal, null, `child did not exit normally:\n${outcome.stderr}`)
-    assert.ok(outcome.elapsed < 15_000, `child exceeded the 15s exit limit: ${outcome.elapsed}ms`)
-    assert.notEqual(outcome.code, 0, 'the injected startup failure must remain observable')
-    assert.match(fixture.failureInStdout ? outcome.stdout : outcome.stderr, new RegExp(`B-28 mock ${fixture.failure} failure`))
+      assert.equal(outcome.signal, null, `child did not exit normally:\n${outcome.stderr}`)
+      assert.ok(outcome.elapsed < 15_000, `child exceeded the 15s exit limit: ${outcome.elapsed}ms`)
+      assert.notEqual(outcome.code, 0, 'the injected startup failure must remain observable')
+      assert.match(fixture.failureInStdout ? outcome.stdout : outcome.stderr, new RegExp(`B-28 mock ${fixture.failure} failure`))
 
-    const events = readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-    assert.deepEqual(events.filter(event => event.event !== 'listening').map(event => event.event), fixture.closes)
-    const listening = events.filter(event => event.event === 'listening')
-    assert.equal(listening.length, 1, 'the test server must have bound before the injected failure')
-    assert.equal(typeof listening[0].port, 'number')
-    await assertPortRebindable(listening[0].port)
+      const events = readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+      assert.deepEqual(events.filter(event => event.event !== 'listening').map(event => event.event), fixture.closes)
+      const listening = events.filter(event => event.event === 'listening')
+      assert.equal(listening.length, 1, 'the test server must have bound before the injected failure')
+      assert.equal(typeof listening[0].port, 'number')
+      await assertPortRebindable(listening[0].port)
+    })
   })
 }

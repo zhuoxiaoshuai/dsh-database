@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { Worker } from 'node:worker_threads'
 import { DEFAULT_QUERY_PAGE_SIZE } from '../../../src/shared/limits.ts'
@@ -6,6 +6,7 @@ import { connectionWorkerEntry, connectionWorkerInputs, spawnHostWorker } from '
 
 const loader = new URL('../../fixtures/connection-native-loader.mjs', import.meta.url).href
 
+describe('connection worker browse', { concurrency: 5 }, () => {
 test('published Oracle maintenance factory applies all required session settings once', async t => {
   const worker = new Worker(new URL('../../fixtures/connection-driver-runner.mjs', import.meta.url), { execArgv: ['--import', loader] })
   const statements = []
@@ -62,4 +63,5 @@ test('a blocked catalog owner does not block browse and cancelling its waiter le
   assert.equal(owner.cancelled, true)
   assert.ok(fixture.messages.some(message => message.resource?.id === 'catalog' && message.resource.state === 'retired'))
   assert.ok(!fixture.messages.some(message => message.resource?.id === 'catalog' && message.resource.state === 'degraded'))
+})
 })

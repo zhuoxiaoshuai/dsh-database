@@ -1,3 +1,23 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Worker } from 'node:worker_threads'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { OWNER, createControlledService, createSurface, connectionOf, createMixedWorksetSurface, traceInvocation, mixedWorksetFixture } from '../../support/ai-harness.mjs'
+import { temporaryDirectory } from '../../support/temp-dir.mjs'
+import { connectionInput } from '../../support/connection.mjs'
+import { withEnv } from '../../support/with-env.mjs'
+import { ConnectionService } from '../../../src/host/connection-service.ts'
+import { ExecutionStore } from '../../../src/host/execution-store.ts'
+import { registerV2CandidateTools } from '../../../src/host/ai-tools-v2.ts'
+import { WorksetPreparer } from '../../../src/host/workset-prepare.ts'
+import { createWriteApprover } from '../../../src/host/write-approval.ts'
+import { nacosModule } from '../../../src/host/data-sources/nacos/module.ts'
+import { waitForCondition } from '../../support/wait-for.mjs'
+
+// ---- ai-v2-gate-business.test.mjs ----
+{
 /**
  * 门禁五 · 真实业务层组合测试（C 层，永久门禁）。
  *
@@ -10,22 +30,6 @@
  * 审批用真实 `createWriteApprover`。v1 的 `ai-v2-approval-chain.test.mjs` 保持原样，
  * 这里补的是 v2 注册链——不能用 v1 审批通过反推 v2 也通过。
  */
-import test from 'node:test'
-import assert from 'node:assert/strict'
-import { Worker } from 'node:worker_threads'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { OWNER, createControlledService, createSurface, connectionOf } from '../../support/ai-harness.mjs'
-import { temporaryDirectory } from '../../support/temp-dir.mjs'
-import { connectionInput } from '../../support/connection.mjs'
-import { withEnv } from '../../support/with-env.mjs'
-import { ConnectionService } from '../../../src/host/connection-service.ts'
-import { ExecutionStore } from '../../../src/host/execution-store.ts'
-import { registerV2CandidateTools } from '../../../src/host/ai-tools-v2.ts'
-import { WorksetPreparer } from '../../../src/host/workset-prepare.ts'
-import { createWriteApprover } from '../../../src/host/write-approval.ts'
-import { nacosModule } from '../../../src/host/data-sources/nacos/module.ts'
 
 function deferred() {
   let resolve
@@ -368,3 +372,358 @@ test('should dispatch the same object to the real worker once when the foregroun
   assert.equal(serviceCalls, 3, '服务层：参照 1 次 + 预热 1 次 + 前台 1 次')
   assert.equal(workerCatalogs() - racing, perRead, '同代次同对象只真实派发一次')
 })
+}
+
+// ---- ai-v2-gate-dispatch-guard.test.mjs ----
+{
+/**
+ * 门禁五 · 派发前方案复核贯穿全部入口（永久门禁）。
+ *
+ * 与 `ai-v2-gate-async` 的分工：那边证明「等待期间变化后不再派发」，
+ * 这里证明 Redis 命令、Redis 读取、SQL 目录读取、表结构第二段请求也走同一条复核。
+ *
+ * 验收口径是**Worker 实际收到的业务请求数**（fixture 的 marker 文件），
+ * 不是 AI 工具入口调用次数：入口返回成功与否不能证明命令没发出去。
+ */
+
+const WORKERS = {
+  text: new URL('../../fixtures/sql-operation-worker.mjs', import.meta.url),
+  catalog: new URL('../../fixtures/sql-catalog-worker.mjs', import.meta.url),
+  redis: new URL('../../fixtures/redis-queue-worker.mjs', import.meta.url),
+  kafka: new URL('../../fixtures/kafka-queue-worker.mjs', import.meta.url),
+}
+
+const CONNECTIONS = {
+  text: () => connectionInput({ dialect: 'mysql' }),
+  catalog: () => connectionInput({ dialect: 'mysql' }),
+  redis: () => connectionInput({ dialect: 'redis', database: '4', port: 6379, environment: 'sit' }),
+  kafka: () => ({ dialect: 'kafka', name: 'fixture', brokers: ['127.0.0.1:9092'], tls: false, saslMechanism: 'none', environment: 'sit' }),
+}
+
+const FAMILY = { text: 'sql', catalog: 'sql', redis: 'redis', kafka: 'kafka' }
+
+/** 真实链路：真实 ConnectionService + 真实 Worker，方案是唯一替身。 */
+async function chain(t, kind) {
+  const directory = temporaryDirectory(t, `dispatch-guard-${kind}-`)
+  const marker = join(directory, 'dispatch.jsonl')
+  const store = new ExecutionStore(directory)
+  const workers = []
+  const service = new ConnectionService(() => true, directory, undefined, undefined, store, undefined, () => {
+    const worker = new Worker(WORKERS[kind], { workerData: { marker } })
+    workers.push(worker)
+    return worker
+  })
+  t.after(async () => {
+    await service.dispose()
+    await store.dispose()
+    for (const worker of workers) try { worker.terminate() } catch { /* 已退出 */ }
+  })
+  const connection = await service.open(CONNECTIONS[kind](), false)
+  const document = service.getExecutionDocument(connection.id, connection.generation)
+  service.controlExecutionDocument(connection.id, 'ai', undefined, connection.generation, document.revision)
+  const plan = {
+    sessionId: OWNER,
+    revision: 3,
+    targets: [{ id: connection.id, name: connection.name, family: FAMILY[kind], ...(kind === 'text' ? { schema: 'app' } : {}) }],
+    limits: { readRows: 200 },
+  }
+  const surface = createSurface({ service, executions: store, extras: [registerV2CandidateTools], plans: { [OWNER]: plan } })
+  /** Worker 实际收到的业务请求（fixture 只在收到真实业务请求时写 marker）。 */
+  const workerCalls = () => existsSync(marker)
+    ? readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+    : []
+  const release = () => { for (const worker of workers) try { worker.postMessage({ fixtureRelease: true }) } catch { /* 旧代次已退出 */ } }
+  return { service, surface, connection, plan, workerCalls, release, marker }
+}
+
+const waitFor = check => waitForCondition(check, { timeoutMs: 5000, message: 'worker marker deadline' })
+
+/* ------------------------------------------------------------------ *
+ * 表结构第二段请求（列 → 索引）
+ * ------------------------------------------------------------------ */
+
+test('should not send the index request when the plan changes after the columns were read', async t => {
+  // Arrange：worker 收到第一段（table/列）后挂住，等它被记录再从外部换版。
+  const { service, surface, plan, connection, workerCalls, release } = await chain(t, 'catalog')
+
+  // Act
+  const pending = surface.invoke('db_describe', { kind: 'table', name: 'BLOCK', schema: 'app', detail: 'full', connectionId: connection.id })
+  await waitFor(() => workerCalls().length >= 1)
+  plan.revision += 1
+  release()
+  const receipt = await pending
+
+  // Assert：第一段已经发出（无法撤回），第二段必须被复核拦下。
+  assert.equal(receipt.ok, false, JSON.stringify(receipt))
+  assert.equal(receipt.code, 'PLAN_CHANGED', JSON.stringify(receipt))
+  const calls = workerCalls()
+  assert.equal(calls.length, 1, `换版后不得再发第二段请求：${JSON.stringify(calls.map(call => call.input?.kind))}`)
+  assert.equal(calls[0].input?.kind, 'table', '第一段只能是列读取')
+})
+
+/* ------------------------------------------------------------------ *
+ * 正常路径
+ * ------------------------------------------------------------------ */
+
+test('should dispatch exactly once when the plan stays the same', async t => {
+  // Arrange
+  const { service, surface, connection, workerCalls } = await chain(t, 'redis')
+
+  // Act
+  const receipt = await surface.invoke('db_execute', { kind: 'redis', command: 'SET a b', connectionId: connection.id })
+
+  // Assert
+  assert.notEqual(receipt.ok, false, JSON.stringify(receipt))
+  assert.equal(workerCalls().length, 1, '方案未变化时必须正常派发一次')
+})
+
+test('should behave as before without a workset plan', async t => {
+  // Arrange：没有任何方案（v1 行为）。
+  const directory = temporaryDirectory(t, 'dispatch-guard-noplan-')
+  const marker = join(directory, 'dispatch.jsonl')
+  const store = new ExecutionStore(directory)
+  const workers = []
+  const service = new ConnectionService(() => true, directory, undefined, undefined, store, undefined, () => {
+    const worker = new Worker(WORKERS.redis, { workerData: { marker } })
+    workers.push(worker)
+    return worker
+  })
+  t.after(async () => {
+    await service.dispose()
+    await store.dispose()
+    for (const worker of workers) try { worker.terminate() } catch { /* 已退出 */ }
+  })
+  const connection = await service.open(connectionInput({ dialect: 'redis', database: '4', port: 6379, environment: 'sit' }), false)
+  const surface = createSurface({ service, executions: store, extras: [registerV2CandidateTools] })
+
+  // Act
+  const receipt = await surface.invoke('db_execute', { kind: 'redis', command: 'SET a b', connectionId: connection.id })
+
+  // Assert
+  assert.notEqual(receipt.ok, false, JSON.stringify(receipt))
+  const calls = existsSync(marker) ? readFileSync(marker, 'utf8').trim().split('\n').filter(Boolean) : []
+  assert.equal(calls.length, 1, '无方案时保持原行为：正常派发一次')
+})
+}
+
+// ---- ai-v2-gate-dispatch.test.mjs ----
+{
+/**
+ * 门禁二 · 工作集派发一致性（永久门禁）。
+ *
+ * 目标：统一混合工作集（SQL/Redis/Kafka/Nacos）下，每条受测调用都要留下完整事实：
+ * 原始请求、方案 revision、解析后的 connectionId、实际 generation、默认参数、有效上限、
+ * 登录次数、审批次数、文档更新次数、业务派发次数、实际请求参数、最终回执。
+ *
+ * 全部走真实候选注册 + 受控服务：目标解析、方案收窄、登录、审批、统一回执都是真实现，
+ * 只有 ConnectionService 是替身，因此「实际派发参数」是实测而非推断。
+ */
+
+/** 一次受测调用的期望事实：只写与「是否落到正确目标与参数」有关的字段。 */
+const CASES = [
+  {
+    id: 'D01',
+    tool: 'db_read',
+    args: { kind: 'table', name: 'orders', target: '订单数据库', environment: 'sit' },
+    expect: {
+      connectionId: 'sql-a', generation: 'gen-sql-a', effectiveCap: 50, effectiveLimit: 50,
+      actual: { method: 'runSharedQuery', schema: 'order_db', limit: 50 },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D02',
+    tool: 'db_read',
+    args: { kind: 'table', name: 'orders', target: '订单数据库', environment: 'uat' },
+    expect: {
+      connectionId: 'sql-b', generation: 'gen-sql-b', effectiveCap: 50, effectiveLimit: 50,
+      actual: { method: 'runSharedQuery', schema: 'order_uat', limit: 50 },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D03',
+    tool: 'db_list',
+    args: { kind: 'table', target: '订单数据库', environment: 'sit' },
+    expect: {
+      connectionId: 'sql-a', generation: 'gen-sql-a',
+      actual: { method: 'executeCatalogTool', input: { kind: 'tables', schema: 'order_db', offset: 0 } },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D04',
+    tool: 'db_describe',
+    args: { kind: 'table', name: 'orders', target: '订单数据库', environment: 'sit' },
+    expect: {
+      connectionId: 'sql-a', generation: 'gen-sql-a',
+      actual: { method: 'executeCatalogTool', input: { kind: 'table', schema: 'order_db', table: 'orders' } },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D05',
+    tool: 'db_read',
+    args: { kind: 'key', name: 'order:1' },
+    expect: {
+      connectionId: 'redis-a', generation: 'gen-redis-a',
+      actual: { method: 'executeRedisReadTool', operation: 'redis_value', input: { operation: 'read', key: 'order:1', cursor: '0' } },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D06',
+    tool: 'db_list',
+    args: { kind: 'key' },
+    expect: {
+      connectionId: 'redis-a', generation: 'gen-redis-a',
+      actual: { method: 'executeRedisReadTool', operation: 'redis_keys', input: { cursor: '0', match: '*' } },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D07',
+    tool: 'db_read',
+    args: { kind: 'topic', name: 'order-events', partition: 0, from: 'BEGINNING' },
+    expect: {
+      connectionId: 'kafka-a', generation: 'gen-kafka-a', effectiveLimit: 20,
+      actual: { method: 'executeText', text: 'PEEK "order-events" PARTITION 0 FROM BEGINNING LIMIT 20' },
+      logins: 0, approvals: 0, documents: 1, business: 2,
+    },
+  },
+  {
+    id: 'D08',
+    tool: 'db_read',
+    args: { kind: 'config', name: 'app.yaml' },
+    expect: {
+      connectionId: 'nacos-a', generation: 'gen-nacos-a',
+      actual: { method: 'sourceNative', action: 'nacos-config', input: { namespaceId: 'dev', group: 'ORDER_GROUP', dataId: 'app.yaml' } },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+  {
+    id: 'D09',
+    tool: 'db_execute',
+    args: { kind: 'redis', command: 'GET order:1', connectionId: 'redis-a' },
+    expect: {
+      connectionId: 'redis-a', generation: 'gen-redis-a',
+      actual: { method: 'executeText', text: 'GET order:1' },
+      logins: 0, approvals: 1, documents: 1, business: 2,
+    },
+  },
+  {
+    id: 'D10',
+    tool: 'kafka_produce',
+    args: { topic: 'order-events', value: 'v', connectionId: 'kafka-a' },
+    expect: {
+      connectionId: 'kafka-a', generation: 'gen-kafka-a',
+      actual: { method: 'executeText', text: 'PRODUCE {"topic":"order-events","value":"v"}' },
+      logins: 0, approvals: 1, documents: 1, business: 2,
+    },
+  },
+  {
+    id: 'D11',
+    tool: 'nacos_config_write',
+    args: { action: 'preview', kind: 'create', namespaceId: 'public', group: 'G', dataId: 'app', content: 'a=1', connectionId: 'nacos-a' },
+    expect: {
+      connectionId: 'nacos-a', generation: 'gen-nacos-a',
+      actual: { method: 'sourceNative', action: 'nacos-preview', input: { namespaceId: 'public', group: 'G', dataId: 'app', kind: 'create', content: 'a=1' } },
+      logins: 0, approvals: 0, documents: 0, business: 1,
+    },
+  },
+]
+
+function fixtureSurface() {
+  const approvals = []
+  const built = createMixedWorksetSurface({ approvals: () => async request => { approvals.push(request) } })
+  return { ...built, approvals }
+}
+
+/** 逐字段核对：期望值是「实际字段的子集」，避免把无关字段（如 offset 的包装）当契约。 */
+function assertSubset(actual, expected, label) {
+  for (const [key, value] of Object.entries(expected)) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      assertSubset(actual?.[key], value, `${label}.${key}`)
+      continue
+    }
+    assert.deepEqual(actual?.[key], value, `${label}.${key} 与期望不符`)
+  }
+}
+
+test('should dispatch every workset case to the resolved target with plan defaults applied', async () => {
+  for (const row of CASES) {
+    // Arrange
+    const { control, surface, plan, approvals } = fixtureSurface()
+    const revision = plan.revision
+
+    // Act
+    const trace = await traceInvocation({ surface, control, plan, tool: row.tool, args: row.args, approvals })
+
+    // Assert：原始请求与方案快照必须原样留痕。
+    assert.deepEqual(trace.request, { tool: row.tool, args: row.args }, `${row.id} 原始请求未留痕`)
+    assert.equal(trace.revision, revision, `${row.id} 记录的不是当前方案 revision`)
+    assert.equal(trace.connectionId, row.expect.connectionId, `${row.id} 解析到了错误的目标`)
+    assert.equal(trace.generation, row.expect.generation, `${row.id} 使用的不是实际 generation`)
+    assertSubset(trace.actual, row.expect.actual, `${row.id} 实际请求参数`)
+    assert.equal(trace.logins, row.expect.logins, `${row.id} 登录次数`)
+    assert.equal(trace.approvals, row.expect.approvals, `${row.id} 审批次数`)
+    assert.equal(trace.documentUpdates, row.expect.documents, `${row.id} 文档更新次数`)
+    assert.equal(trace.businessCount, row.expect.business, `${row.id} 业务派发次数`)
+    assert.notEqual(trace.receipt.ok, false, `${row.id} 回执失败：${JSON.stringify(trace.receipt)}`)
+    // 有效上限必须存在且不越过来源上限，且所有派发都落在同一目标上。
+    if (row.expect.effectiveCap !== undefined) assert.equal(trace.effectiveCap, row.expect.effectiveCap, `${row.id} 有效上限`)
+    if (row.expect.effectiveLimit !== undefined) assert.equal(trace.effectiveLimit, row.expect.effectiveLimit, `${row.id} 有效行数`)
+    for (const call of trace.dispatched) {
+      if (call.connectionId !== undefined) assert.equal(call.connectionId, row.expect.connectionId, `${row.id} 有派发落到别的连接`)
+    }
+  }
+})
+
+test('should report the applied limit only where the source actually limits rows', async () => {
+  const { control, surface, plan, approvals } = fixtureSurface()
+
+  const sql = await traceInvocation({ surface, control, plan, tool: 'db_read', args: { kind: 'table', name: 'orders', target: '订单数据库', environment: 'sit' }, approvals })
+  const redis = await traceInvocation({ surface, control, plan, tool: 'db_read', args: { kind: 'key', name: 'order:1' }, approvals })
+  const kafka = await traceInvocation({ surface, control, plan, tool: 'db_read', args: { kind: 'topic', name: 'order-events', partition: 0, from: 'BEGINNING' }, approvals })
+  const nacos = await traceInvocation({ surface, control, plan, tool: 'db_read', args: { kind: 'config', name: 'app.yaml' }, approvals })
+
+  assert.deepEqual(sql.receipt.applied, { requestedLimit: null, effectiveLimit: 50, limitCap: 50, reason: 'WORKSET_LIMIT' })
+  assert.equal(redis.receipt.applied, undefined, 'Redis 没有 limit 语义，不得回 applied')
+  assert.equal(nacos.receipt.applied, undefined, 'Nacos 没有 limit 语义，不得回 applied')
+  // Kafka 仍沿用来源分页语义（complete/hasMore/next），但必须声明实际条数与上限。
+  assert.deepEqual(kafka.receipt.applied, { requestedLimit: null, effectiveLimit: 20, limitCap: 50, reason: 'WORKSET_LIMIT' })
+  assert.equal(kafka.effectiveLimit, 20, 'Kafka 的实际条数只能从 PEEK 文本核对')
+})
+
+test('should keep independent dispatch semantics when no workset plan exists', async () => {
+  // Arrange：同样的连接表，但不挂方案提供器。
+  const fixture = mixedWorksetFixture()
+  const control = createControlledService({ connections: fixture.connections })
+  const surface = createSurface({ service: control.service, extras: [registerV2CandidateTools], v1: false })
+
+  // Act
+  const trace = await traceInvocation({ surface, control, tool: 'db_read', args: { kind: 'table', name: 'orders', connectionId: 'sql-a' } })
+
+  // Assert
+  assert.equal(trace.revision, undefined, '无方案时不得记录 revision')
+  assert.equal(trace.connectionId, 'sql-a')
+  assert.equal(trace.receipt.applied, undefined, '无方案不得追加工作集字段')
+  assert.equal(trace.actual.schema, 'order_db', '无方案时 schema 回到连接默认库')
+  assert.equal(trace.actual.limit, 500, '无方案时用来源默认值')
+  assert.equal(trace.businessCount, 1)
+  assert.equal(trace.logins, 0)
+})
+
+test('should keep the plan from restricting the source family', async () => {
+  // Arrange：方案条目只有一个 fields 记录，本地同时有 SQL 与 Redis 连接。
+  const { control, surface, plan, approvals } = fixtureSurface()
+
+  // Act：请求 Redis Key（方案字段是为 SQL/Nacos 写的）
+  const trace = await traceInvocation({ surface, control, plan, tool: 'db_read', args: { kind: 'key', name: 'order:1' }, approvals })
+
+  // Assert：方案不限定连接与来源，Redis 读取照常派发。
+  assert.notEqual(trace.receipt.ok, false, JSON.stringify(trace.receipt))
+  assert.equal(trace.connectionId, 'redis-a')
+  assert.equal(trace.businessCount, 1)
+})
+}

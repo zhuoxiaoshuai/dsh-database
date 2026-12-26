@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { aiToolFailure, aiToolResult } from '../../../src/host/ai-tool-contract.ts'
 import { classifySqlError, guessTableFromSql } from '../../../src/host/sql-error-taxonomy.ts'
 
-const failure = (error, args = {}) => JSON.parse(aiToolFailure('database_execute_sql', error, args))
+const failure = (error, args = {}) => JSON.parse(aiToolFailure('db_execute', error, { ...args, ...(typeof args.sql === 'string' ? { command: args.sql } : {}) }))
 const sqlError = (message, extra = {}) => Object.assign(new Error(message), extra)
 
 test('驱动回错误码时执行回执标为「已到库、被库拒绝」', () => {
@@ -63,7 +63,7 @@ test('宿主从 worker 回执还原的真实错误形状仍能判成「已到库
   assert.equal(parsed.sqlState, '42S22')
   assert.equal(parsed.attempt.sent, true)
   assert.equal(parsed.attempt.layer, 'upstream')
-  assert.equal(parsed.next[0].tool, 'database_catalog')
+  assert.equal(parsed.next[0].tool, 'db_describe')
 })
 
 test('写操作结果未知（effect=unknown 且带 databaseCode）判为「已发、结果未知」，防重复提交', () => {
@@ -83,20 +83,20 @@ test('SQLSTATE 08006 判为「没发出去」，带上 sqlState 也不能算 ups
   assert.equal(parsed.category, 'disconnected')
   assert.equal(parsed.attempt.sent, false)
   assert.equal(parsed.attempt.layer, 'transport')
-  assert.equal(parsed.next[0].tool, 'database_status')
+  assert.equal(parsed.next[0].tool, 'db_status')
   assert.equal(parsed.sqlState, '08006')
 })
 
 test('家族自回的 ok:false（多语句部分失败）也带执行回执', () => {
   const record = JSON.stringify({ ok: false, error: '第 2 条语句失败', steps: [{ status: 'succeeded' }, { status: 'failed' }] })
-  const parsed = JSON.parse(aiToolResult('database_execute_sql', { sql: 'update t set a=1; update t set b=2' }, record))
+  const parsed = JSON.parse(aiToolResult('db_execute', { command: 'update t set a=1; update t set b=2' }, record))
   assert.equal(parsed.attempt.sent, true)
   assert.equal(parsed.attempt.layer, 'transport')
 })
 
 test('SCHEMA_REQUIRED 在派发前被拦下，回执标 validate 而不是「已发」', () => {
   const record = JSON.stringify({ ok: false, code: 'SCHEMA_REQUIRED', error: '请先选择 schema' })
-  const parsed = JSON.parse(aiToolResult('database_execute_sql', { sql: 'select * from t' }, record))
+  const parsed = JSON.parse(aiToolResult('db_execute', { command: 'select * from t' }, record))
   assert.equal(parsed.attempt.sent, false)
   assert.equal(parsed.attempt.layer, 'validate')
 })
@@ -111,10 +111,10 @@ test('1054 归为缺列，并直接指向表结构', () => {
   assert.equal(parsed.cause, 'missing-column')
   assert.equal(parsed.retryable, false)
   assert.equal(parsed.errno, 1054)
-  assert.equal(parsed.next[0].tool, 'database_catalog')
+  assert.equal(parsed.next[0].tool, 'db_describe')
   assert.equal(parsed.next[0].args.kind, 'table')
   assert.equal(parsed.next[0].args.schema, 'nl_risk')
-  assert.equal(parsed.next[0].args.table, 'apply_record')
+  assert.equal(parsed.next[0].args.name, 'apply_record')
 })
 
 test('1146 归为缺表，指向表清单而不是连接状态', () => {
@@ -123,8 +123,8 @@ test('1146 归为缺表，指向表清单而不是连接状态', () => {
     sql: 'select 1 from nl_risk.apply_record',
   })
   assert.equal(parsed.cause, 'missing-table')
-  assert.equal(parsed.next[0].tool, 'database_catalog')
-  assert.equal(parsed.next[0].args.kind, 'tables')
+  assert.equal(parsed.next[0].tool, 'db_list')
+  assert.equal(parsed.next[0].args.kind, 'table')
   assert.equal(parsed.next[0].args.search, 'apply_record')
 })
 
@@ -132,7 +132,7 @@ test('1045 归为权限问题，明确说重试无效', () => {
   const parsed = failure(sqlError('Access denied for user', { errno: 1045 }))
   assert.equal(parsed.category, 'permission-denied')
   assert.equal(parsed.retryable, false)
-  assert.equal(parsed.next[0].tool, 'database_status')
+  assert.equal(parsed.next[0].tool, 'db_status')
   assert.match(parsed.next[0].note, /重试同一条一定还是失败/)
 })
 
@@ -141,17 +141,17 @@ test('语句超时先回看执行记录，不重放写命令', () => {
   assert.equal(parsed.category, 'timeout')
   // 建议是「先回看、不要重放」：信封必须同步标不可重试，否则与 next 自相矛盾。
   assert.equal(parsed.retryable, false)
-  assert.equal(parsed.next[0].tool, 'database_history')
+  assert.equal(parsed.next[0].tool, 'db_history')
   assert.equal(parsed.next[0].args.taskId, 'task-1')
 })
 
 test('查询超时按原行数收窄，不放大原请求', () => {
   const timeout = () => sqlError('Query inactivity timeout', { code: 'PROTOCOL_SEQUENCE_TIMEOUT' })
-  const narrowed = JSON.parse(aiToolFailure('database_query', timeout(), { sql: 'select 1', limit: 10 }))
+  const narrowed = JSON.parse(aiToolFailure('db_read', timeout(), { kind: 'table', command: 'select 1', limit: 10 }))
   assert.equal(narrowed.next[0].args.limit, 10)
-  const capped = JSON.parse(aiToolFailure('database_query', timeout(), { sql: 'select 1' }))
+  const capped = JSON.parse(aiToolFailure('db_read', timeout(), { kind: 'table', command: 'select 1' }))
   assert.equal(capped.next[0].args.limit, 200)
-  const oversized = JSON.parse(aiToolFailure('database_query', timeout(), { sql: 'select 1', limit: 5000 }))
+  const oversized = JSON.parse(aiToolFailure('db_read', timeout(), { kind: 'table', command: 'select 1', limit: 5000 }))
   assert.equal(oversized.next[0].args.limit, 200)
 })
 
@@ -175,6 +175,17 @@ test('连接类 code 仍走原有分类', () => {
   assert.equal(parsed.category, 'connection-changed')
 })
 
+test('未保存密码导致无法自动连接时归类为 no-password，并提示勾选记住密码', () => {
+  const parsed = failure(sqlError('未保存密码，无法自动连接；请在工作台重新登录并勾选「记住密码」。'), {
+    sql: 'select 1',
+  })
+  assert.equal(parsed.category, 'no-password')
+  assert.equal(parsed.retryable, false)
+  assert.equal(parsed.attempt.sent, false)
+  assert.match(parsed.next[0].note, /记住密码/)
+  assert.doesNotMatch(parsed.next[0].note, /请用户先在数据库工作台输入密码登录/)
+})
+
 test('从 SQL 里抽表名用于定向建议', () => {
   assert.equal(guessTableFromSql('select * from `db`.`tbl`'), 'tbl')
   assert.equal(guessTableFromSql('insert into t values (1)'), 't')
@@ -192,7 +203,7 @@ test('既有 ok:false 形状经总闸补齐信封且不丢原始字段', () => {
     steps: [{ index: 1 }],
     statements: [{ sql: 'insert into t values (1)' }],
   })
-  const out = JSON.parse(aiToolResult('database_execute_sql', { sql: 'insert into t values (1)' }, input))
+  const out = JSON.parse(aiToolResult('db_execute', { command: 'insert into t values (1)' }, input))
   assert.equal(out.ok, false)
   assert.equal(out.category, 'execution-failed')
   assert.equal(out.code, 'execution-failed')
@@ -207,16 +218,16 @@ test('既有 ok:false 形状经总闸补齐信封且不丢原始字段', () => {
 
 test('软失败补齐字段，且不被误标为截断', () => {
   const input = JSON.stringify({ ok: false, error: '必须提供 schema 后再执行。' })
-  const out = JSON.parse(aiToolResult('database_execute_sql', {}, input))
+  const out = JSON.parse(aiToolResult('db_execute', {}, input))
   assert.equal(out.category, 'validation')
   assert.equal(out.code, 'validation')
   assert.ok(Array.isArray(out.next))
-  assert.deepEqual(out.resultMeta, { tool: 'database_execute_sql', truncated: false, reasons: [] })
+  assert.deepEqual(out.resultMeta, { tool: 'db_execute', truncated: false, reasons: [] })
 })
 
 test('成功回包不受总闸影响', () => {
   const input = JSON.stringify({ ok: true, columns: ['a'], rows: [[1]] })
-  const out = JSON.parse(aiToolResult('database_execute_sql', {}, input))
+  const out = JSON.parse(aiToolResult('db_execute', {}, input))
   assert.equal(out.category, undefined)
   assert.equal(out.message, undefined)
   assert.deepEqual(out.rows, [[1]])

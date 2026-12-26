@@ -137,6 +137,62 @@ test('should 原样保留字符串 offset 并给出下一位点 when 读 Kafka �
   assert.equal(receipt.next[0].args.connectionId, 'kafka-a')
 })
 
+test('should 派发前按名称规范化 Topic when 读 Kafka 携带首尾空格', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [kafkaConnection()],
+    textOutcome: () => ({ kind: 'peek', messages: [], complete: true, elapsedMs: 1 }),
+  })
+
+  const receipt = await surface.invoke('db_read', { kind: 'topic', name: ' order-events ', partition: 0, from: 'LATEST' })
+
+  assert.notEqual(receipt.ok, false, JSON.stringify(receipt))
+  const sent = business().filter(record => record.method === 'executeText')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].text, 'PEEK "order-events" PARTITION 0 FROM LATEST LIMIT 20')
+})
+
+test('should 登录前按原始名称校验 Topic when 名称含首尾空格且超长', async () => {
+  const { control, surface, business } = surfaceOf({
+    connections: [kafkaConnection({ live: false, generation: undefined })],
+  })
+
+  const receipt = await surface.invoke('db_read', { kind: 'topic', name: ` ${'a'.repeat(249)} `, partition: 0, from: 'LATEST' })
+
+  assert.equal(receipt.ok, false)
+  assert.equal(receipt.code, 'INVALID_ARGUMENTS')
+  assert.equal(control.state.logins, 0)
+  assert.deepEqual(business(), [])
+})
+
+test('should 登录前拒绝空白 Topic 名称 when 目标离线', async () => {
+  const { control, surface, business } = surfaceOf({
+    connections: [kafkaConnection({ live: false, generation: undefined })],
+  })
+
+  const receipt = await surface.invoke('db_read', { kind: 'topic', name: '   ', partition: 0, from: 'LATEST' })
+
+  assert.equal(receipt.ok, false)
+  assert.equal(receipt.code, 'MISSING_ARGUMENT')
+  assert.deepEqual(receipt.missing, ['name'])
+  assert.equal(receipt.target.connectionId, 'kafka-a')
+  assert.equal(control.state.logins, 0)
+  assert.deepEqual(business(), [])
+})
+
+test('should 保留有效 limit 到 Kafka 续页建议 when 还有后续消息', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [kafkaConnection()],
+    textOutcome: () => ({ kind: 'peek', messages: [{ offset: '9' }], complete: false, elapsedMs: 1 }),
+  })
+
+  const receipt = await surface.invoke('db_read', { kind: 'topic', name: 'order-events', partition: 0, from: 'OFFSET', offset: '9', limit: 5 })
+
+  const sent = business().filter(record => record.method === 'executeText')
+  assert.equal(sent[0].text, 'PEEK "order-events" PARTITION 0 FROM OFFSET 9 LIMIT 5')
+  assert.equal(receipt.next[0].args.limit, 5)
+  assert.equal(receipt.next[0].args.offset, '10')
+})
+
 test('should 按 total 给出下一页 when Nacos 配置列表第一页未取完', async () => {
   const { surface, business } = surfaceOf({
     connections: [nacosConnection()],
@@ -172,6 +228,105 @@ test('should 带 historyId 读历史版本 when 指定 Nacos config_version', as
   assert.equal(call.action, 'nacos-history')
   assert.equal(call.input.historyId, '123')
   assert.equal(call.input.dataId, 'orders.yaml')
+})
+
+test('should 把空 namespaceId 当作 public when 列配置和读配置', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [nacosConnection()],
+    nacosResult: { items: [], total: 0, pageNo: 1, md5: 'm', content: 'a: 1' },
+  })
+
+  const listed = await surface.invoke('db_list', { kind: 'config', namespaceId: '' })
+  assert.notEqual(listed.ok, false, JSON.stringify(listed))
+  const read = await surface.invoke('db_read', { kind: 'config', namespaceId: '', group: 'G', name: 'a.yaml' })
+  assert.notEqual(read.ok, false, JSON.stringify(read))
+
+  assert.equal(business()[0].action, 'nacos-configs')
+  assert.equal(business()[0].input.namespaceId, '')
+  assert.equal(business()[1].action, 'nacos-config')
+  assert.equal(business()[1].input.namespaceId, '')
+})
+
+test('should 规范化读取定位字段空白 when 读配置和历史版本', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [nacosConnection()],
+    nacosResult: { dataId: 'orders.yaml', md5: 'md5-1', content: 'a: 1' },
+  })
+
+  const config = await surface.invoke('db_read', { kind: 'config', name: ' orders.yaml ', namespaceId: ' public ', group: ' G ' })
+  assert.equal(config.name, 'orders.yaml')
+  assert.deepEqual(business()[0].input, { namespaceId: 'public', group: 'G', dataId: 'orders.yaml' })
+
+  const history = await surface.invoke('db_read', {
+    kind: 'config_version', name: ' orders.yaml ', namespaceId: ' public ', group: ' G ', historyId: ' 123 ',
+  })
+  assert.equal(history.name, 'orders.yaml')
+  assert.equal(history.historyId, '123')
+  assert.deepEqual(business()[1].input, { namespaceId: 'public', group: 'G', dataId: 'orders.yaml', historyId: '123' })
+})
+
+test('should 只 trim namespaceId when 列配置保留过滤字段原样', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [nacosConnection()],
+    nacosResult: { items: [{ dataId: 'D' }], total: 0, pageNo: 2 },
+  })
+
+  const receipt = await surface.invoke('db_list', {
+    kind: 'config', namespaceId: ' public ', group: ' G ', dataId: ' D ', pageNo: 2, pageSize: 10,
+  })
+
+  assert.notEqual(receipt.ok, false, JSON.stringify(receipt))
+  assert.equal(business()[0].action, 'nacos-configs')
+  assert.deepEqual(business()[0].input, { namespaceId: 'public', group: ' G ', dataId: ' D ', pageNo: 2, pageSize: 10 })
+})
+
+test('should 保留服务列表过滤参数并推进下一页 when Nacos 服务列表未取完', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [nacosConnection()],
+    nacosResult: { items: [{ serviceName: 'S1' }], total: 5, pageNo: 2, pageSize: 2 },
+  })
+
+  const receipt = await surface.invoke('db_list', {
+    kind: 'service', namespaceId: ' public ', group: ' G ', serviceName: ' S ', pageNo: 2, pageSize: 2,
+  })
+
+  assert.notEqual(receipt.ok, false, JSON.stringify(receipt))
+  assert.equal(receipt.total, 5)
+  assert.equal(business()[0].action, 'nacos-services')
+  assert.deepEqual(business()[0].input, { namespaceId: 'public', group: ' G ', serviceName: ' S ', pageNo: 2, pageSize: 2 })
+  const next = receipt.next[0]
+  assert.equal(next.tool, 'db_list')
+  assert.equal(next.args.kind, 'service')
+  assert.equal(next.args.namespaceId, 'public')
+  assert.equal(next.args.group, ' G ')
+  assert.equal(next.args.serviceName, ' S ')
+  assert.equal(next.args.pageNo, 3)
+  assert.equal(next.args.pageSize, 2)
+  assert.equal(next.args.connectionId, 'nacos-a')
+})
+
+test('should 规范化配置详情并保留服务集群原样 when 读取 Nacos 详情', async () => {
+  const { surface, business } = surfaceOf({
+    connections: [nacosConnection()],
+    nacosResult: { instances: { count: 0, list: [] } },
+  })
+
+  const config = await surface.invoke('db_describe', { kind: 'config', name: ' D ', namespaceId: ' public ', group: ' G ' })
+  assert.notEqual(config.ok, false, JSON.stringify(config))
+  assert.equal(config.name, 'D')
+  assert.equal(config.detail, 'listeners')
+  assert.equal(business()[0].action, 'nacos-listeners')
+  assert.deepEqual(business()[0].input, { namespaceId: 'public', group: 'G', dataId: 'D' })
+
+  const service = await surface.invoke('db_describe', {
+    kind: 'service', name: 'DEFAULT.service', namespaceId: ' public ', group: ' G ', clusterName: ' C ', pageNo: 2, pageSize: 10,
+  })
+  assert.notEqual(service.ok, false, JSON.stringify(service))
+  assert.equal(service.name, 'DEFAULT.service')
+  assert.equal(business()[1].action, 'nacos-service')
+  assert.deepEqual(business()[1].input, {
+    namespaceId: 'public', group: 'G', serviceName: 'DEFAULT.service', clusterName: ' C ', pageNo: 2, pageSize: 10, includeInstances: true,
+  })
 })
 
 test('should 拒绝跨家族 kind 且零派发零登录 when 目标家族与 kind 不一致', async () => {
@@ -324,6 +479,35 @@ test('should 原样保留首尾空格 when 读 Redis Key', async () => {
   assert.equal(business()[0].input.key, ' user:1 ', 'Key 不得被 trim 成另一个键')
 })
 
+test('should 原样保留纯空格 Key when 读 Redis Key', async () => {
+  const { surface, business } = surfaceOf({
+    redisResult: { key: ' ', keyType: 'string', ttl: -1, more: false },
+  })
+
+  const receipt = await surface.invoke('db_read', { kind: 'key', name: ' ' })
+
+  assert.equal(receipt.key, ' ', '纯空格是合法 Key，不能按缺参处理')
+  assert.equal(business()[0].input.key, ' ')
+})
+
+test('should 在读 Redis Key 前动态复核逻辑 DB when 期间 DB 变化', async () => {
+  const { control, surface, business } = surfaceOf({
+    connections: [redisConnection({ database: '2' })],
+    redisResult: { key: 'q', keyType: 'list', ttl: -1, more: true, rows: [{ id: '1', cells: { index: '0', value: 'a' } }] },
+  })
+  const first = await surface.invoke('db_read', { kind: 'key', name: 'q' })
+  assert.equal(first.database, '2')
+  assert.equal(first.next[0].args.database, '2')
+
+  control.state.documents.set('redis-a', { text: '', controller: 'ai', revision: 1, context: { database: 1 } })
+  const second = await surface.invoke('db_read', first.next[0].args)
+
+  assert.equal(second.code, 'RESOURCE_SCOPE_CHANGED')
+  assert.equal(second.expectedDatabase, '2')
+  assert.equal(second.currentDatabase, 1)
+  assert.equal(business().filter(record => record.method === 'executeRedisReadTool').length, 1, 'DB 变化后不得再次派发')
+})
+
 test('should 不需要 namespaceId 就能列命名空间 when kind=namespace', async () => {
   const { surface, business } = surfaceOf({
     connections: [nacosConnection()],
@@ -377,15 +561,6 @@ test('should 在登录前拒绝非法分页 when 目标离线', async () => {
   assert.equal(pageSize.code, 'INVALID_ARGUMENTS')
   assert.equal(nacos.control.state.logins, 0)
   assert.deepEqual(nacos.business(), [])
-})
-
-test('should 按 rows 条数推进 v1 Redis 分页 when 回执给的是 rows', async () => {
-  const { surface } = surfaceOf({
-    redisResult: { key: 'queue', keyType: 'list', ttl: -1, more: true, rows: [{ id: '1', cells: { index: '0' } }, { id: '2', cells: { index: '1' } }] },
-  })
-  const receipt = await surface.invoke('redis_key', { action: 'read', key: 'queue' })
-  assert.equal(receipt.more, true)
-  assert.equal(receipt.next[0].args.offset, 2, 'v1 兜底也必须按 rows 推进，不能原地重读')
 })
 
 test('should 在登录前拒绝关联查询混入 search when 目标离线', async () => {
@@ -555,11 +730,4 @@ test('should 达到单次行数上限时不再建议原参数重跑 when db_read
   assert.equal(receipt.truncated, true)
   assert.deepEqual(receipt.next, [], '不能用同一参数重跑')
   assert.match(String(receipt.guidance), /收窄/)
-})
-
-test('should 保留 v1 对照入口 when 注册 v2 候选', () => {
-  const { surface } = surfaceOf()
-  for (const name of ['redis_key', 'redis_execute', 'kafka_topics', 'kafka_peek', 'nacos_config', 'nacos_config_write']) {
-    assert.ok(surface.tools.has(name), `${name} 的 v1 入口应保留`)
-  }
 })

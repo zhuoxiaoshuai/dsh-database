@@ -15,6 +15,9 @@ type FixtureContext = {
   connections?: readonly Connection[]
   onPick?(id: string): void | boolean | Promise<void | boolean>
   onWorkbench?(id: string, patch: ConnectionWorkbench): void
+  tabs?: PersistedWorkbenchTab[]
+  activeTabId?: string
+  onSaveTabs?(input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }): void
   [key: string]: unknown
 }
 
@@ -59,8 +62,9 @@ export function StandardSourceMount({ module, context }: { module: ClientSourceM
       bridge={context.host}
       connection={connection}
       connections={[...connections]}
-      tabs={legacy}
-      activeTabId={legacy ? activeTabId : undefined}
+      tabs={context.tabs ?? legacy}
+      activeTabId={context.tabs ? context.activeTabId : legacy ? activeTabId : undefined}
+      onSaveTabs={context.onSaveTabs}
       onPick={context.onPick || (() => {})}
       onAdd={() => {}}
       onEdit={() => {}}

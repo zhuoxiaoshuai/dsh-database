@@ -1,7 +1,130 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWriteApprover, writeDenied, WRITE_APPROVAL_SQL_MAX_CHARS, WRITE_APPROVAL_PARAMS_MAX_CHARS } from '../../../src/host/write-approval.ts'
+import { createWriteApprover, WRITE_APPROVAL_MAX_ANCESTOR_DEPTH, writeDenied, WRITE_APPROVAL_SQL_MAX_CHARS, WRITE_APPROVAL_PARAMS_MAX_CHARS } from '../../../src/host/write-approval.ts'
 
+// ---- write-approval-routing.test.mjs ----
+{
+const intent = {
+  action: '执行 UPDATE',
+  target: 'SIT · users',
+  environment: 'sit',
+  sql: 'UPDATE users SET name = ? WHERE id = ?',
+  params: ['张三', '1001'],
+}
+
+/** 造一个带 session.header 的完整 agent（注册表里保存的形状）。 */
+function sessionAgent(id, { origin, parentSession } = {}) {
+  return { id, session: { id, header: { origin, parentSession } } }
+}
+
+/** 假注册表：只实现被测代码需要的 get。 */
+function registryOf(...agents) {
+  const byId = new Map(agents.map(agent => [agent.id, agent]))
+  return { get: id => byId.get(id), list: () => [...byId.values()] }
+}
+
+/** 假 ctx：get('agents') 返回假注册表，approval 记录收到的请求。 */
+function contextWith({ registry, decide = async () => 'allowed-once' } = {}) {
+  const seen = []
+  const ctx = {
+    get(name, strict) {
+      if (name === 'agents' && strict === false) return registry
+      return undefined
+    },
+    approval: { async request(req) { seen.push(req); return decide(req) } },
+  }
+  return { ctx, seen }
+}
+
+test('should route a subagent write approval to the nearest non-subagent ancestor when the caller is a subagent', async () => {
+  const main = sessionAgent('main')
+  const middle = sessionAgent('middle', { origin: 'subagent', parentSession: 'main' })
+  const leaf = sessionAgent('leaf', { origin: 'subagent', parentSession: 'middle' })
+  const { ctx, seen } = contextWith({ registry: registryOf(main, middle, leaf) })
+  const approve = createWriteApprover(ctx, { agent: { session: { id: 'leaf' } } }, { enabled: true, toolName: 'db_execute' })
+
+  await approve(intent)
+
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].agent, main, '审批必须落在最近的非子代理祖先上')
+  assert.match(seen[0].reason, /由子任务发起（当前子会话：leaf）/)
+})
+
+test('should fall back to the current agent when the parent session is missing from the registry', async () => {
+  const leaf = sessionAgent('leaf', { origin: 'subagent', parentSession: 'destroyed' })
+  const { ctx, seen } = contextWith({ registry: registryOf(leaf) })
+  const approve = createWriteApprover(ctx, { agent: { session: { id: 'leaf' } } }, { enabled: true, toolName: 'db_execute' })
+
+  await approve(intent)
+
+  assert.equal(seen[0].agent, leaf, '祖先缺失时回退当前子代理')
+  assert.doesNotMatch(seen[0].reason, /由子任务发起/, '没有发生上溯就不标注子任务')
+})
+
+test('should use the execution agent when the agent registry is unavailable', async () => {
+  const executionAgent = { session: { id: 'solo' } }
+  const { ctx, seen } = contextWith({})
+  const approve = createWriteApprover(ctx, { agent: executionAgent }, { enabled: true, toolName: 'db_execute' })
+
+  await approve(intent)
+
+  assert.equal(seen[0].agent, executionAgent)
+  assert.doesNotMatch(seen[0].reason, /由子任务发起/)
+})
+
+test('should fail closed with POLICY_DENIED and skip execution when no approver exists', async () => {
+  let executed = false
+  const ctx = { get: () => undefined }
+  const approve = createWriteApprover(ctx, { agent: { session: { id: 'sub' } } }, { enabled: true, toolName: 'db_execute' })
+
+  await assert.rejects(async () => {
+    await approve(intent)
+    executed = true
+  }, error => {
+    assert.equal(error.code, 'POLICY_DENIED')
+    assert.equal(error.effect, 'none')
+    assert.match(error.message, /没有可用的审批方/)
+    return true
+  })
+  assert.equal(executed, false, '没有审批方时不得继续执行写入')
+})
+
+test('should refuse the write when the target answerer rejects or cancels', async () => {
+  for (const verdict of ['rejected', 'cancelled']) {
+    const main = sessionAgent('main')
+    const sub = sessionAgent('sub', { origin: 'subagent', parentSession: 'main' })
+    const { ctx } = contextWith({ registry: registryOf(main, sub), decide: async () => verdict })
+    const approve = createWriteApprover(ctx, { agent: { session: { id: 'sub' } } }, { enabled: true, toolName: 'db_execute' })
+
+    await assert.rejects(() => approve(intent), error => {
+      assert.equal(error.code, 'POLICY_DENIED')
+      assert.equal(error.effect, 'none')
+      assert.match(error.message, verdict === 'rejected' ? /拒绝/ : /取消/)
+      return true
+    })
+  }
+})
+
+test('should stop ascending after the depth cap and fall back to the current subagent', async () => {
+  const limit = WRITE_APPROVAL_MAX_ANCESTOR_DEPTH
+  // 构造 limit + 1 个连续子代理，主会话位于第 limit + 1 跳，超出上限不可达。
+  const subs = Array.from({ length: limit + 1 }, (_, index) => sessionAgent(`sub-${index}`, {
+    origin: 'subagent',
+    parentSession: index === limit ? 'main' : `sub-${index + 1}`,
+  }))
+  const main = sessionAgent('main')
+  const { ctx, seen } = contextWith({ registry: registryOf(main, ...subs) })
+  const approve = createWriteApprover(ctx, { agent: { session: { id: 'sub-0' } } }, { enabled: true, toolName: 'db_execute' })
+
+  await approve(intent)
+
+  assert.equal(seen[0].agent, subs[0], '超过深度上限后回退当前子代理，不能继续上溯')
+  assert.doesNotMatch(seen[0].reason, /由子任务发起/)
+})
+}
+
+// ---- write-approval.test.mjs ----
+{
 const intent = { action: '执行 UPDATE', target: 'SIT · users', detail: 'update users set name=1' }
 
 /** 假审计 sink：同步记录事件快照，返回成功；用于断言写入了什么、没写入什么。 */
@@ -17,16 +140,16 @@ function auditSink() {
 }
 
 test('the switch stays off by default: no approver, no prompt', () => {
-  assert.equal(createWriteApprover({}, {}, { enabled: false, toolName: 'database_execute_sql' }), undefined)
+  assert.equal(createWriteApprover({}, {}, { enabled: false, toolName: 'db_execute' }), undefined)
 })
 
 test('an approved write returns quietly and passes the reason to the answerer', async () => {
   const seen = []
   const ctx = { approval: { async request(req) { seen.push(req); return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, { agent: { id: 'a' } }, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, { agent: { id: 'a' } }, { enabled: true, toolName: 'db_execute' })
   await approve(intent)
   assert.equal(seen.length, 1)
-  assert.equal(seen[0].toolName, 'database_execute_sql')
+  assert.equal(seen[0].toolName, 'db_execute')
   assert.match(seen[0].reason, /执行 UPDATE/)
   assert.match(seen[0].reason, /SIT · users/)
   assert.match(seen[0].reason, /update users set name=1/)
@@ -34,7 +157,7 @@ test('an approved write returns quietly and passes the reason to the answerer', 
 
 test('a rejected write fails closed with the receipt markers that say "never sent"', async () => {
   const ctx = { approval: { async request() { return 'rejected' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute' })
   await assert.rejects(() => approve(intent), (error) => {
     assert.match(error.message, /拒绝/)
     assert.match(error.message, /未执行/)
@@ -49,14 +172,14 @@ test('a rejected write fails closed with the receipt markers that say "never sen
 
 test('a cancelled write is reported as cancelled, not as a failure', async () => {
   const ctx = { approval: { async request() { return 'cancelled' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute' })
   await assert.rejects(() => approve(intent), /取消.*未执行/)
 })
 
 test('the approval text shows connection, environment, target, full SQL, params and risk', async () => {
   const seen = []
   const ctx = { approval: { async request(req) { seen.push(req); return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute' })
   await approve({
     action: '执行写语句',
     target: 'SIT · schema app',
@@ -81,7 +204,7 @@ test('the approval text shows connection, environment, target, full SQL, params 
 test('an overlong SQL keeps the leading text and is marked as truncated within the limit', async () => {
   const seen = []
   const ctx = { approval: { async request(req) { seen.push(req); return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute' })
   const sql = `UPDATE records SET name = '${'x'.repeat(WRITE_APPROVAL_SQL_MAX_CHARS * 2)}'`
   await approve({ action: '执行写语句', target: 'SIT · schema app', sql, params: [], risk: ['UPDATE 会修改数据'] })
   const reason = seen[0].reason
@@ -95,7 +218,7 @@ test('an overlong SQL keeps the leading text and is marked as truncated within t
 test('an overlong parameter list is clipped and marked as truncated', async () => {
   const seen = []
   const ctx = { approval: { async request(req) { seen.push(req); return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute' })
   await approve({
     action: '执行写语句', target: 'SIT · schema app', sql: 'INSERT INTO records VALUES (?)',
     params: Array.from({ length: 200 }, (_, index) => `value-${index}`),
@@ -109,7 +232,7 @@ test('an overlong parameter list is clipped and marked as truncated', async () =
 })
 
 test('without an approver the write is refused instead of silently allowed', async () => {
-  const approve = createWriteApprover({}, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover({}, {}, { enabled: true, toolName: 'db_execute' })
   await assert.rejects(() => approve(intent), /没有可用的审批方/)
 })
 
@@ -123,7 +246,7 @@ test('writeDenied carries the same shape for every family', () => {
 test('should append a pending event when approval is requested', async () => {
   const audit = auditSink()
   const ctx = { approval: { async request() { return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql', audit })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute', audit })
 
   await approve(intent)
 
@@ -138,7 +261,7 @@ test('should append a pending event when approval is requested', async () => {
 test('should append an allowed event when the approver returns allowed-once', async () => {
   const audit = auditSink()
   const ctx = { approval: { async request() { return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql', audit })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute', audit })
 
   await approve(intent)
 
@@ -149,7 +272,7 @@ test('should append an allowed event when the approver returns allowed-once', as
 test('should append a denied event with reason rejected when the user rejects', async () => {
   const audit = auditSink()
   const ctx = { approval: { async request() { return 'rejected' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql', audit })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute', audit })
 
   await assert.rejects(() => approve(intent), (error) => {
     assert.equal(error.code, 'POLICY_DENIED', '原错误形状必须保持不变')
@@ -162,7 +285,7 @@ test('should append a denied event with reason rejected when the user rejects', 
 
 test('should append a no-approver denial when no approver is available', async () => {
   const audit = auditSink()
-  const approve = createWriteApprover({}, {}, { enabled: true, toolName: 'database_execute_sql', audit })
+  const approve = createWriteApprover({}, {}, { enabled: true, toolName: 'db_execute', audit })
 
   await assert.rejects(() => approve(intent), /没有可用的审批方/)
 
@@ -174,12 +297,12 @@ test('should append a no-approver denial when no approver is available', async (
 
 test('should not audit anything when no sink is provided', async () => {
   const ctx = { approval: { async request() { return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute' })
 
   await assert.doesNotReject(() => approve(intent), '未传 audit 时批准流程保持原样')
 
   const rejectCtx = { approval: { async request() { return 'rejected' } } }
-  const rejectApprove = createWriteApprover(rejectCtx, {}, { enabled: true, toolName: 'database_execute_sql' })
+  const rejectApprove = createWriteApprover(rejectCtx, {}, { enabled: true, toolName: 'db_execute' })
   await assert.rejects(() => rejectApprove(intent), (error) => {
     assert.equal(error.code, 'POLICY_DENIED')
     return true
@@ -189,7 +312,7 @@ test('should not audit anything when no sink is provided', async () => {
 test('should never leak sql or params into audit events', async () => {
   const audit = auditSink()
   const ctx = { approval: { async request() { return 'allowed-once' } } }
-  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'database_execute_sql', audit })
+  const approve = createWriteApprover(ctx, {}, { enabled: true, toolName: 'db_execute', audit })
   const sql = 'UPDATE app.orders SET state = ? WHERE id = ?'
   const params = ['paid', '1001']
 
@@ -205,3 +328,4 @@ test('should never leak sql or params into audit events', async () => {
     assert.ok(!text.includes('敏感细节'), '审计事件不得包含 detail')
   }
 })
+}

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { SqlTemplateStore } from '../../../src/host/sql-template-store.ts'
 import { temporaryDirectory } from '../../support/temp-dir.mjs'
 
+// 容量测试只关心落盘与重启加载上限；跳过 500 条后台补解析，避免为容量断言同步解析历史 SQL。
+
 for (const count of [49, 50, 51, 100]) test(`knowledge restart preserves ${count} published items and pending batches`, t => {
   const directory = temporaryDirectory(t, 'knowledge-capacity-')
   const store = new SqlTemplateStore(directory)
@@ -29,7 +31,7 @@ test('merge refuses to write past the capacity the loader enforces', async t => 
   let filled = 2
   while (filled < 500) {
     const batch = Math.min(20, 500 - filled)
-    await store.ingestUnpublished(Array.from({ length: batch }, (_, index) => `SELECT id, note FROM audit_${filled + index}`), 'mysql')
+    await store.ingestUnpublished(Array.from({ length: batch }, (_, index) => `SELECT id, note FROM audit_${filled + index}`), 'mysql', { enrich: false })
     filled += batch
   }
   await store.whenIdle()
@@ -44,7 +46,7 @@ test('ingesting unpublished SQL stops at the capacity the loader enforces', asyn
   const store = new SqlTemplateStore(directory)
   // 遗留连接迁移按连接各来一次（每次最多 20 条），累计不能把库写成重启后打不开。
   for (let round = 0; round < 30; round += 1) {
-    await store.ingestUnpublished(Array.from({ length: 20 }, (_, index) => `SELECT id FROM migrate_${round}_${index}`), 'mysql')
+    await store.ingestUnpublished(Array.from({ length: 20 }, (_, index) => `SELECT id FROM migrate_${round}_${index}`), 'mysql', { enrich: false })
   }
   await store.whenIdle()
   assert.equal(store.ensure().templates.length, 500)

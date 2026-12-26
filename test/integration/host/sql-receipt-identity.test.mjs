@@ -60,7 +60,7 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} AI verification pres
   assert.equal(f.store.latestDisplay(f.connection.id).executionId, explicit.executionId)
 })
 
-for (const dialect of ['mysql', 'oracle']) test(`${dialect} document core and compatibility execution do not read history projections`, async t => {
+for (const dialect of ['mysql', 'oracle']) test(`${dialect} document core execution does not read history projections`, async t => {
   const f = await fixture(t, dialect), document = f.edit('SELECT id FROM records')
   f.service.getSharedQuery = () => { throw new Error('compatibility projection reached core') }
   const response = await f.api({ action: 'execution-document-run', revision: document.revision })
@@ -70,18 +70,16 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} document core and co
     generation: f.connection.generation, context: { schema: 'app' }, queryRevision: document.revision,
     documentText: document.text, executedSql: response.body.executedSql, initiator: 'user',
   })
-  const legacy = await f.api({ action: 'shared-query-run', revision: document.revision, sql: document.text, schema: 'app' })
-  assert.equal(legacy.status, 200)
-  assert.deepEqual(legacy.body.identity, response.body.identity)
 })
 
-for (const action of ['execution-document-run', 'shared-query-run']) test(`${action} rejects missing revisions, old generations and AI-controlled browser execution`, async t => {
+test('execution-document-run rejects missing revisions, old generations and AI-controlled browser execution', async t => {
+  const action = 'execution-document-run'
   const f = await fixture(t), document = f.edit('SELECT id FROM records')
   for (const change of [{ revision: undefined }, { generation: 'old', revision: document.revision }, { revision: document.revision - 1 }]) {
     assert.notEqual((await f.api({ action, ...change })).status, 200)
   }
   const controlled = f.service.controlExecutionDocument(f.connection.id, 'ai', 'return-ai', f.connection.generation, document.revision)
-  assert.notEqual((await f.api({ action, revision: controlled.revision, initiator: 'ai' })).status, 200)
+  assert.notEqual((await f.api({ action, revision: controlled.revision })).status, 200)
   assert.equal(f.sent().length, 0)
 })
 

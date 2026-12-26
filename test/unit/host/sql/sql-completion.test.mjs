@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { analyzeContext, buildCompletion, enumerateStatements, isInsideCommentOrLiteral, locateCompletionStatement, locateStatement, matchSuggestion, opensTableSlot, resolveScope, shouldOfferCompletions } from '../../../../src/client/sql/completion/engine.ts'
+import { MATCH_TIER } from '../../../../src/shared/search-match.mjs'
 
 const suggestionsOf = input => buildCompletion(input).suggestions
 const matches = (query, item) => matchSuggestion(query, item).score > 0
@@ -181,7 +182,7 @@ test('FROM partial token still completes tables', () => {
   assert.ok(!suggestions.some(item => item.kind === 'keyword'))
 })
 
-test('SELECT list offers FROM keyword and table-opening keywords insert a trailing space', () => {
+test('SELECT list offers FROM keyword and table-opening keywords expose bare keyword text', () => {
   const sql = 'SELECT * '
   const suggestions = suggestionsOf({
     context: analyzeContext(sql, sql.length),
@@ -192,7 +193,7 @@ test('SELECT list offers FROM keyword and table-opening keywords insert a traili
   })
   const from = suggestions.find(item => item.label === 'FROM')
   assert.ok(from)
-  assert.equal(from.insert, 'FROM ')
+  assert.equal(from.insert, 'FROM')
   assert.ok(matches('f', from))
   assert.ok(matches('fr', from))
   assert.ok(!suggestions.some(item => item.label === 'WHERE'))
@@ -211,9 +212,124 @@ test('INSERT and UPDATE keywords also open a table slot', () => {
     columnsOf: name => columns[name],
   }).find(item => item.label === 'INTO')
   assert.ok(insert)
-  assert.equal(insert.insert, 'INTO ')
+  assert.equal(insert.insert, 'INTO')
   const updateSql = 'UPDATE '
   assert.equal(analyzeContext(updateSql, updateSql.length).type, 'table')
+})
+
+test('JOIN table candidates carry collision-free aliases and ON scaffold flags', () => {
+  const joinSql = 'SELECT * FROM user u JOIN '
+  const joinAt = joinSql.length
+  const joinSuggestions = suggestionsOf({
+    context: analyzeContext(joinSql, joinAt),
+    scope: resolveScope(joinSql, 'mysql', joinAt),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  })
+  const order = joinSuggestions.find(item => item.label === 'order_info')
+  assert.equal(order?.insert, 'order_info')
+  assert.equal(order?.alias, 'oi')
+  assert.equal(order?.joinOn, true)
+  const selfJoin = joinSuggestions.find(item => item.label === 'user')
+  assert.equal(selfJoin?.alias, 'u2')
+  const view = joinSuggestions.find(item => item.label === 'v_user')
+  assert.equal(view?.alias, 'vu')
+
+  const fromSuggestions = suggestionsOf({
+    context: analyzeContext('SELECT * FROM ', 'SELECT * FROM '.length),
+    scope: resolveScope('SELECT * FROM '),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  })
+  assert.equal(fromSuggestions.find(item => item.label === 'user')?.alias, undefined)
+
+  const crossSql = 'SELECT * FROM user CROSS JOIN '
+  const cross = suggestionsOf({
+    context: analyzeContext(crossSql, crossSql.length),
+    scope: resolveScope(crossSql),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  }).find(item => item.label === 'order_info')
+  assert.equal(cross?.alias, 'oi')
+  assert.equal(cross?.joinOn, undefined)
+
+  const naturalSql = 'SELECT * FROM user NATURAL LEFT JOIN '
+  const natural = suggestionsOf({
+    context: analyzeContext(naturalSql, naturalSql.length),
+    scope: resolveScope(naturalSql),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  }).find(item => item.label === 'order_info')
+  assert.equal(natural?.alias, 'oi')
+  assert.equal(natural?.joinOn, undefined)
+})
+
+test('table aliases avoid reserved words and fall back for non-ASCII names', () => {
+  const sql = 'SELECT * FROM user JOIN '
+  const suggestions = suggestionsOf({
+    context: analyzeContext(sql, sql.length),
+    scope: resolveScope(sql),
+    schema: 'biz',
+    tables: [{ name: 'address_street', kind: 'table' }, { name: '用户资料', kind: 'table' }, { name: 'orders', kind: 'table' }],
+    columnsOf: () => [],
+  })
+  assert.equal(suggestions.find(item => item.label === 'address_street')?.alias, 'as2')
+  assert.equal(suggestions.find(item => item.label === '用户资料')?.alias, 't1')
+  assert.equal(suggestions.find(item => item.label === 'orders')?.alias, 'o')
+})
+
+test('AS and ORDER BY direction keywords are offered in their writing contexts', () => {
+  const selectSql = 'SELECT id '
+  const select = suggestionsOf({
+    context: analyzeContext(selectSql, selectSql.length),
+    scope: resolveScope(selectSql),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  })
+  assert.ok(select.some(item => item.label === 'AS' && item.insert === 'AS'))
+  const orderSql = 'SELECT id FROM user ORDER BY id '
+  const order = suggestionsOf({
+    context: analyzeContext(orderSql, orderSql.length),
+    scope: resolveScope(orderSql),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  })
+  assert.ok(order.some(item => item.label === 'ASC' && item.insert === 'ASC'))
+  assert.ok(order.some(item => item.label === 'DESC' && item.insert === 'DESC'))
+})
+
+test('SELECT aliases complete in ORDER BY, GROUP BY and HAVING but not WHERE', () => {
+  const suggest = (sql, offset = sql.length) => suggestionsOf({
+    context: analyzeContext(sql, offset),
+    scope: resolveScope(sql, 'mysql', offset),
+    schema: 'biz',
+    tables,
+    columnsOf: name => columns[name],
+  })
+  const group = suggest('SELECT COUNT(*) AS cnt FROM user GROUP BY c')
+  assert.ok(group.some(item => item.label === 'cnt' && item.insert === 'cnt' && item.detail === 'SELECT 别名'))
+  assert.ok(!group.some(item => item.label === 'COUNT'))
+
+  const implicit = suggest('SELECT COUNT(*) cnt FROM user ORDER BY c')
+  assert.ok(implicit.some(item => item.label === 'cnt'))
+
+  const having = suggest('SELECT id AS uid FROM user GROUP BY id HAVING u')
+  assert.ok(having.some(item => item.label === 'uid'))
+
+  const order = suggest('SELECT id FROM user ORDER BY id DESC, i')
+  assert.ok(order.some(item => item.label === 'id' && item.insert === 'id'))
+
+  const where = suggest('SELECT id AS uid FROM user WHERE u')
+  assert.ok(!where.some(item => item.label === 'uid'))
+
+  const star = suggest('SELECT * FROM user ORDER BY u')
+  assert.ok(!star.some(item => item.label === 'COUNT'))
 })
 
 test('multi-word keywords match on any word', () => {
@@ -718,6 +834,39 @@ test('derived star and CTE column lists project columns', () => {
   assert.ok(suggestAt(aliased, 'WITH c AS (SELECT id AS user_id FROM user) SELECT '.length).some(item => item.insert === 'user_id'))
 })
 
+test('matchSuggestion exposes match tiers and keeps comment hits below name hits', () => {
+  const base = { kind: 'table', boost: 80 }
+  assert.equal(matchSuggestion('user', { ...base, label: 'user', insert: 'user' }).tier, MATCH_TIER.EXACT)
+  assert.equal(matchSuggestion('us', { ...base, label: 'user', insert: 'user' }).tier, MATCH_TIER.PREFIX)
+  assert.equal(matchSuggestion('ser', { ...base, label: 'user', insert: 'user' }).tier, MATCH_TIER.CONTAINS)
+  assert.equal(matchSuggestion('usr', { ...base, label: 'user', insert: 'user' }).tier, MATCH_TIER.SUBSEQUENCE)
+  const comment = matchSuggestion('客户', { ...base, label: '用户', insert: '用户', comment: '客户资料' })
+  assert.equal(comment.score > 0, true)
+  assert.equal(comment.tier, MATCH_TIER.COMMENT)
+})
+
+test('catalog columns carry a resolved table origin across aliases and skip derived projections', () => {
+  const aliased = suggestAt('SELECT u.i FROM user u', 'SELECT u.i'.length)
+  const byAlias = aliased.find(item => item.label === 'id')
+  assert.deepEqual(byAlias?.origin, { table: 'user' })
+
+  const unqualified = suggestAt('SELECT i FROM user u JOIN order_info o ON u.id = o.id', 'SELECT i'.length)
+  assert.deepEqual(unqualified.find(item => item.insert === 'u.id')?.origin, { table: 'user' })
+  assert.deepEqual(unqualified.find(item => item.insert === 'o.id')?.origin, { table: 'order_info' })
+
+  const foreign = suggestionsOf({
+    context: analyzeContext('SELECT \nFROM other.user', 'SELECT '.length),
+    scope: resolveScope('SELECT \nFROM other.user'),
+    schema: 'biz',
+    tables,
+    columnsOf: (name, database) => database === 'other' && name === 'user' ? [{ name: 'remote_id', type: 'int' }] : undefined,
+  }).find(item => item.label === 'remote_id')
+  assert.deepEqual(foreign?.origin, { database: 'other', table: 'user' })
+
+  const derived = suggestAt('SELECT \nFROM (SELECT * FROM user) t', 'SELECT '.length).find(item => item.label === 'id')
+  assert.equal(derived?.origin, undefined)
+})
+
 test('FROM other.table completes columns from that schema', () => {
   const sql = 'SELECT \nFROM other.user'
   const suggestions = suggestionsOf({
@@ -738,3 +887,41 @@ test('FROM other.table completes columns from that schema', () => {
   })
   assert.deepEqual(qualified.map(item => item.label), ['remote_id'])
 })
+
+test('qualified completion selects the alias before matching identical table names', () => {
+  const sql = 'SELECT b. FROM biz.user a JOIN other.user b ON a.id=b.id'
+  const pos = sql.indexOf('.') + 1
+  const result = suggestionsOf({
+    context: analyzeContext(sql, pos), scope: resolveScope(sql, 'mysql', pos), schema: 'biz', tables,
+    columnsOf: (_, database) => [{ name: database === 'other' ? 'staff_id' : 'user_id' }],
+  })
+  assert.deepEqual(result.map(item => item.label), ['staff_id'])
+})
+
+for (const [projection, expected] of [['COUNT(*) cnt', ['cnt']], ['o.*', ['id', 'username']]]) {
+  test(`derived projection ${projection} exposes its output columns`, () => {
+    const sql = `SELECT x. FROM (SELECT ${projection} FROM user o) x`
+    assert.deepEqual(suggestAt(sql, 'SELECT x.'.length).map(item => item.label), expected)
+  })
+}
+
+test('plain JOIN after CROSS JOIN still inserts ON', () => {
+  const sql = 'SELECT * FROM user u CROSS JOIN v_user v JOIN '
+  assert.equal(analyzeContext(sql, sql.length).autoOn, true)
+})
+
+for (const [inner, expected] of [
+  ['orders u', 'order_id'],
+  ['other.user U', 'staff_id'],
+  ['orders o', 'user_id'],
+]) {
+  test(`correlated subquery with ${inner} resolves u in the nearest scope`, () => {
+    const sql = `SELECT * FROM user u WHERE EXISTS (SELECT u. FROM ${inner})`
+    const pos = sql.indexOf('u.') + 2
+    const result = suggestionsOf({
+      context: analyzeContext(sql, pos), scope: resolveScope(sql, 'mysql', pos), schema: 'biz', tables,
+      columnsOf: (table, database) => [{ name: database === 'other' ? 'staff_id' : table === 'orders' ? 'order_id' : 'user_id' }],
+    })
+    assert.deepEqual(result.map(item => item.label), [expected])
+  })
+}

@@ -18,14 +18,13 @@ test('Windows installer preserves tarball paths through a real cmd shim', { skip
   writeFileSync(recorder, 'console.log(JSON.stringify(process.argv.slice(2)))')
   writeFileSync(join(directory, 'dsh.cmd'), `@"${process.execPath}" "${recorder}" %*\r\n`)
   const launchUrl = new URL('../../../src/launch.ts', import.meta.url).href
-  for (const tarball of [join(directory, '中文 空格', 'dsh-db-suite.tgz'), join(directory, '100% & ! ^ (安装)', 'dsh-db-suite.tgz')]) {
-    const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e',
-      `import {installDshPlugin} from ${JSON.stringify(launchUrl)}; await installDshPlugin(['web','desktop'], process.env.TEST_INSTALL_TGZ)`],
-      { encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${directory};${process.env.PATH}`, TEST_INSTALL_TGZ: tarball } })
-    assert.equal(child.status, 0, child.stderr || child.error?.message)
-    const received = child.stdout.trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
-    assert.deepEqual(received, ['web', 'desktop'].map(profile => ['plugin', '--profile', profile, 'add', tarball]))
-  }
+  const tarballs = [join(directory, '中文 空格', 'dsh-db-suite.tgz'), join(directory, '100% & ! ^ (安装)', 'dsh-db-suite.tgz')]
+  const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e',
+    `import {installDshPlugin} from ${JSON.stringify(launchUrl)}; for (const tarball of JSON.parse(process.env.TEST_INSTALL_TGZ)) await installDshPlugin(['web','desktop'], tarball)`],
+    { encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${directory};${process.env.PATH}`, TEST_INSTALL_TGZ: JSON.stringify(tarballs) } })
+  assert.equal(child.status, 0, child.stderr || child.error?.message)
+  const received = child.stdout.trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
+  assert.deepEqual(received, tarballs.flatMap(tarball => ['web', 'desktop'].map(profile => ['plugin', '--profile', profile, 'add', tarball])))
 })
 
 test('installer rejects paths that can break command quoting', async () => {

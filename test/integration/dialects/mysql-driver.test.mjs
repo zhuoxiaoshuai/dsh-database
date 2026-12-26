@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createDmlPlan } from '../../../src/host/dml-plan.mjs'
 import { mysqlDialect, trackMysqlConnection } from '../../../src/host/data-sources/mysql/driver.mjs'
+import { executeDmlBatch } from '../../../src/host/data-sources/mysql/maintenance.mjs'
 import { mysqlConnectionConfig } from '../../../src/host/data-sources/mysql/connection.mjs'
 import { formatMysqlValue, isBinaryCell } from '../../../src/host/cell-value.mjs'
 import { clipResultPreview } from '../../../src/shared/execution.ts'
@@ -18,6 +19,64 @@ const loss = conn => { conn.emit('error', Object.assign(new Error('closed'), { c
 test('Host grid maintenance rejects binary text writes independently of client flags', () => {
   const metadata = { columns: [{ name: 'id', type: 'INT', key: 'PRI' }, { name: 'data', type: 'BLOB' }] }
   for (const kind of ['insert', 'update']) assert.throws(() => createDmlPlan('mysql', 'app', 'records', { kind, values: { data: '中文' }, original: { id: '1' } }, metadata), /二进制/)
+})
+
+test('MySQL executeDmlBatch submits all statements once and returns per-statement affected rows', async () => {
+  const calls = []
+  const db = {
+    query: async (sql, params) => {
+      calls.push({ sql, params })
+      if (sql.includes('@@SESSION.sql_mode')) return [[{ mode: 'STRICT_TRANS_TABLES' }], []]
+      return [[{ affectedRows: 1 }, { affectedRows: 2 }], []]
+    },
+    execute: async () => { throw new Error('unexpected prepared execution') },
+  }
+  const statements = [
+    { sql: 'UPDATE `app`.`user` SET `name`=? WHERE `id`=?', params: ['Bob', '1'] },
+    { sql: 'INSERT INTO `app`.`user` (`id`, `name`) VALUES (?, ?), (?, ?)', params: ['2', 'Ada', '3', 'C'] },
+  ]
+  assert.deepEqual(await executeDmlBatch(db, statements), [1, 2])
+  const batchCalls = calls.filter(call => !call.sql.includes('@@SESSION.sql_mode'))
+  assert.equal(batchCalls.length, 1)
+  assert.equal(batchCalls[0].sql, statements.map(statement => statement.sql).join(';\n'))
+  assert.deepEqual(batchCalls[0].params, ['Bob', '1', '2', 'Ada', '3', 'C'])
+})
+
+test('MySQL executeDmlBatch falls back to prepared statements under NO_BACKSLASH_ESCAPES', async () => {
+  const calls = []
+  const db = {
+    query: async sql => {
+      calls.push(['query', sql])
+      return [[{ mode: 'STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES' }], []]
+    },
+    execute: async (sql, params) => {
+      calls.push(['execute', sql, params])
+      return [{ affectedRows: 1 }, []]
+    },
+  }
+  const statements = [
+    { sql: 'UPDATE `app`.`user` SET `name`=? WHERE `id`=?', params: ['Bob', '1'] },
+    { sql: 'DELETE FROM `app`.`user` WHERE `id`=?', params: ['2'] },
+  ]
+  assert.deepEqual(await executeDmlBatch(db, statements), [1, 1])
+  assert.deepEqual(calls.filter(call => call[0] === 'execute'), [
+    ['execute', statements[0].sql, statements[0].params],
+    ['execute', statements[1].sql, statements[1].params],
+  ])
+  assert.equal(calls.filter(call => call[0] === 'query').length, 1)
+})
+
+test('MySQL executeDmlBatch refuses a mismatched multi-statement result count', async () => {
+  const db = {
+    query: async sql => sql.includes('@@SESSION.sql_mode')
+      ? [[{ mode: 'STRICT_TRANS_TABLES' }], []]
+      : [[{ affectedRows: 1 }], []],
+    execute: async () => { throw new Error('unexpected prepared execution') },
+  }
+  await assert.rejects(executeDmlBatch(db, [
+    { sql: 'UPDATE `app`.`user` SET `name`=? WHERE `id`=?', params: ['Bob', '1'] },
+    { sql: 'DELETE FROM `app`.`user` WHERE `id`=?', params: ['2'] },
+  ]), /结果数量异常/)
 })
 
 test('real MySQL row conversion preserves readable bytes, JSON digits, BIT and geometry with binary metadata', async () => {

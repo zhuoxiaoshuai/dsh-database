@@ -13,15 +13,18 @@ for (const dialect of ['mysql', 'oracle']) test(`${dialect} browser spoofing is 
     await connectionApi(f.service, f.executions, 'owner', req, response)
     return response
   }
-  const before = f.service.getSharedQuery(f.connection.id)
+  const before = f.service.getExecutionDocument(f.connection.id)
+  const docFields = { id: f.connection.id, generation: f.connection.generation, revision: before.revision, text: 'SELECT forged' }
+  for (const source of ['ai', 'system', '', null]) {
+    assert.equal((await api({ action: 'execution-document-update', ...docFields, source })).status, 400)
+  }
+  for (const field of ['controller', 'controllerReason', 'lastExecutionId', 'lastRun', 'other', 'patch', 'sql']) {
+    assert.equal((await api({ action: 'execution-document-update', ...docFields, [field]: 'forged' })).status, 400)
+  }
   for (const initiator of ['ai', 'system', null]) {
-    assert.equal((await api({ action: 'shared-query-run', id: f.connection.id, generation: f.connection.generation, schema: 'app', sql: 'SELECT 1', initiator })).status, 400)
+    assert.equal((await api({ action: 'execution-document-run', id: f.connection.id, generation: f.connection.generation, revision: before.revision, initiator })).status, 400)
   }
-  for (const source of ['ai', 'system']) {
-    assert.equal((await api({ action: 'shared-query-update', id: f.connection.id, source, patch: { sql: 'SELECT forged' } })).status, 400)
-  }
-  assert.equal((await api({ action: 'shared-query-update', id: f.connection.id, patch: { sql: 'SELECT forged', controller: 'ai' } })).status, 400)
-  assert.deepEqual(f.service.getSharedQuery(f.connection.id), before)
+  assert.deepEqual(f.service.getExecutionDocument(f.connection.id), before)
   assert.equal(f.executions.list('owner').length, 0)
   assert.equal(f.dispatched().length, 0)
 })
@@ -34,11 +37,12 @@ test('trusted system document updates remain available behind the browser bounda
   const lastRun = { executionId: 'trusted-result', sql: 'SELECT 1', schema: 'app' }
   const next = f.service.updateSharedQuery(f.connection.id, { lastExecutionId: 'trusted-result', lastRun }, 'system', f.service.getExecutionDocument(f.connection.id).revision)
   assert.equal(next.lastExecutionId, undefined, 'result ownership must be derived from actual execution records')
-  assert.throws(() => f.service.updateSharedQueryFromBrowser(f.connection.id, { source: 'system', patch: { sql: 'SELECT 2' } }))
-  assert.throws(() => f.service.updateSharedQueryFromBrowser(f.connection.id, { patch: { sql: 'SELECT 2', lastExecutionId: 'forged' } }))
-  assert.equal(f.service.getSharedQuery(f.connection.id).sql, 'SELECT 1')
+  assert.throws(() => f.service.updateExecutionDocumentFromBrowser(f.connection.id, { source: 'system', text: 'SELECT 2' }))
+  assert.throws(() => f.service.updateExecutionDocumentFromBrowser(f.connection.id, { text: 'SELECT 2', lastExecutionId: 'forged' }))
+  assert.equal(f.service.getExecutionDocument(f.connection.id).text, 'SELECT 1')
   await f.service.disconnect(f.connection.id)
-  assert.equal(f.service.updateSharedQueryFromBrowser(f.connection.id, { patch: { sql: 'SELECT 3' }, revision: next.revision }).sql, 'SELECT 3')
+  const offline = f.service.updateExecutionDocumentFromBrowser(f.connection.id, { text: 'SELECT 3', revision: next.revision })
+  assert.equal(offline.text, 'SELECT 3')
   assert.equal(f.executions.list('owner').length, 0)
 })
 

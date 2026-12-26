@@ -1,12 +1,163 @@
-import {KnowledgeService} from '../../../src/host/knowledge-service.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeSqlExperience } from '../../../src/host/sql-template-normalizer.ts'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
 import { SqlTemplateStore } from '../../../src/host/sql-template-store.ts'
 import { temporaryDirectory } from '../../support/temp-dir.mjs'
-import { writeFileSync, readFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { KnowledgeService } from '../../../src/host/knowledge-service.ts'
+import { normalizeSqlExperience } from '../../../src/host/sql-template-normalizer.ts'
 
+// ---- sql-template-schema.test.mjs ----
+{
+const CONN = '33333333-3333-4333-8333-333333333333'
+
+function open(t) {
+  const directory = temporaryDirectory(t, 'sql-template-schema-')
+  return { directory, templates: new SqlTemplateStore(directory) }
+}
+
+test('publish records the library so the tree can group by database', async t => {
+  const { templates } = open(t)
+  const saved = await templates.publish({
+    sql: 'SELECT id FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'app', title: '订单查询', titleSource: 'user', action: 'create',
+  })
+  assert.equal(saved.schema, 'app')
+  const [row] = templates.searchSummaries('', 'mysql', CONN)
+  assert.equal(row.schema, 'app')
+})
+
+test('a new version keeps its original library when saved from another one', async t => {
+  const { templates } = open(t)
+  const saved = await templates.publish({
+    sql: 'SELECT id FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'app', title: '订单查询', titleSource: 'user', action: 'create',
+  })
+  const next = await templates.publish({
+    sql: 'SELECT id, status FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'report', targetId: saved.id, action: 'newVersion', title: '订单查询', titleSource: 'user',
+  })
+  assert.equal(next.schema, 'app')
+})
+
+test('legacy entries without a library stay unassigned instead of guessing one', async t => {
+  const directory = temporaryDirectory(t, 'sql-template-legacy-')
+  const first = new SqlTemplateStore(directory)
+  const saved = await first.publish({
+    sql: 'SELECT id FROM legacy_orders', dialect: 'mysql', connectionId: CONN,
+    title: '旧查询', titleSource: 'user', action: 'create',
+  })
+  assert.equal(saved.schema, undefined)
+  const file = join(directory, 'knowledge.json')
+  const data = JSON.parse(readFileSync(file, 'utf8'))
+  for (const item of data.templates) delete item.schema
+  writeFileSync(file, JSON.stringify(data))
+  const reopened = new SqlTemplateStore(directory)
+  const [row] = reopened.searchSummaries('', 'mysql', CONN)
+  assert.equal(row.schema, undefined)
+  assert.equal(row.title, '旧查询')
+})
+
+test('saving a legacy entry again backfills the library it was saved from', async t => {
+  const { templates } = open(t)
+  const saved = await templates.publish({
+    sql: 'SELECT id FROM legacy_orders', dialect: 'mysql', connectionId: CONN,
+    title: '旧查询', titleSource: 'user', action: 'create',
+  })
+  assert.equal(saved.schema, undefined)
+  const next = await templates.publish({
+    sql: 'SELECT id FROM legacy_orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'report', targetId: saved.id, action: 'newVersion', title: '旧查询', titleSource: 'user',
+  })
+  assert.equal(next.schema, 'report')
+})
+
+test('re-saving an identical legacy entry through create backfills the library', async t => {
+  const { templates } = open(t)
+  const saved = await templates.publish({
+    sql: 'SELECT id FROM legacy_orders', dialect: 'mysql', connectionId: CONN,
+    title: '旧查询', titleSource: 'user', action: 'create',
+  })
+  assert.equal(saved.schema, undefined)
+  const next = await templates.publish({
+    sql: 'SELECT id FROM legacy_orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'report', title: '旧查询', titleSource: 'user', action: 'create',
+  })
+  assert.equal(next.id, saved.id)
+  assert.equal(next.schema, 'report')
+})
+
+test('re-saving an assigned entry through create keeps its original library', async t => {
+  const { templates } = open(t)
+  const saved = await templates.publish({
+    sql: 'SELECT id FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'app', title: '订单查询', titleSource: 'user', action: 'create',
+  })
+  const next = await templates.publish({
+    sql: 'SELECT id FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'report', title: '订单查询', titleSource: 'user', action: 'create',
+  })
+  assert.equal(next.id, saved.id)
+  assert.equal(next.schema, 'app', '已有归属不随保存页签漂移')
+})
+
+test('re-saving a merged source backfills the merged result library and keeps it stable', async t => {
+  const { templates } = open(t)
+  const target = await templates.publish({
+    sql: 'SELECT id FROM orders', dialect: 'mysql', connectionId: CONN,
+    title: '订单查询', titleSource: 'user', action: 'create',
+  })
+  const source = await templates.publish({
+    sql: 'SELECT id, status FROM orders', dialect: 'mysql', connectionId: CONN,
+    title: '订单状态', titleSource: 'user', action: 'create',
+  })
+  const merged = await templates.merge({
+    targetId: target.id, sourceIds: [source.id], sql: 'SELECT id, status FROM orders',
+    connectionId: CONN, dialect: 'mysql', keepTarget: true,
+  })
+  assert.equal(merged.id, target.id)
+  const next = await templates.publish({
+    sql: 'SELECT id, status FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'report', title: '订单状态', titleSource: 'user', action: 'create',
+  })
+  assert.equal(next.id, target.id, '合并来源再次保存必须回到合并结果，不新建第二条')
+  assert.equal(next.schema, 'report')
+  const drifted = await templates.publish({
+    sql: 'SELECT id, status FROM orders', dialect: 'mysql', connectionId: CONN,
+    schema: 'other', title: '订单状态', titleSource: 'user', action: 'create',
+  })
+  assert.equal(drifted.schema, 'report', '已有归属不随保存页签漂移')
+})
+
+test('query title dedupe is scoped to connection and library', async t => {
+  const { templates } = open(t)
+  const OTHER_CONN = '44444444-4444-4444-8444-444444444444'
+  const base = { dialect: 'mysql', connectionId: CONN, titleSource: 'user', action: 'create' }
+  const app = await templates.publish({ ...base, schema: 'app', sql: 'SELECT id FROM app_orders', title: '订单查询' })
+  const report = await templates.publish({ ...base, schema: 'report', sql: 'SELECT id FROM report_orders', title: '订单查询' })
+  const appDup = await templates.publish({ ...base, schema: 'app', sql: 'SELECT id FROM app_refunds', title: '订单查询' })
+  const other = await templates.publish({ ...base, connectionId: OTHER_CONN, schema: 'app', sql: 'SELECT id FROM other_orders', title: '订单查询' })
+  assert.equal(app.title, '订单查询')
+  assert.equal(report.title, '订单查询', '不同库允许同名')
+  assert.equal(appDup.title, '订单查询 2', '同一连接同一库内重名仍追加序号')
+  assert.equal(other.title, '订单查询', '不同连接允许同名')
+
+  // 保存弹窗预览与落盘一致：只有同库重名才显示序号。
+  await templates.publish({ ...base, schema: 'app', sql: 'SELECT id FROM invoices', title: '查询 invoices', titleSource: 'auto' })
+  await templates.whenIdle()
+  assert.equal((await templates.preview('SELECT id, name FROM invoices', 'mysql', CONN, 'app')).generatedTitle, '查询 invoices 2')
+  assert.equal((await templates.preview('SELECT id, name FROM invoices', 'mysql', CONN, 'report')).generatedTitle, '查询 invoices')
+
+  // 改名同样只在同一连接、同一库内避让。
+  const ops = await templates.publish({ ...base, schema: 'ops', sql: 'SELECT id FROM ops_orders', title: '待改名' })
+  assert.equal(templates.renameTemplate({ id: ops.id, connectionId: CONN, dialect: 'mysql', title: '订单查询' }).title, '订单查询')
+  const appRename = await templates.publish({ ...base, schema: 'app', sql: 'SELECT id FROM app_tasks', title: '待改名' })
+  assert.equal(templates.renameTemplate({ id: appRename.id, connectionId: CONN, dialect: 'mysql', title: '订单查询' }).title, '订单查询 3')
+})
+}
+
+// ---- sql-template-store.test.mjs ----
+{
 function store(t) {
   const directory = temporaryDirectory(t, 'sql-templates-')
   const templates = new SqlTemplateStore(directory)
@@ -315,3 +466,4 @@ test('archived templates disappear from search but remain in store', async t => 
   assert.ok(row?.archived)
   await assert.rejects(async()=>new KnowledgeService(templates).dispatch('mysql', CONN_A, { action: 'template-get', id: created.id }), /不存在|归档|不属于/)
 })
+}

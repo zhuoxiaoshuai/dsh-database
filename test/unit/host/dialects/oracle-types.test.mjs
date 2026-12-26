@@ -1,24 +1,111 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { ORACLE_TEMPORAL_SESSION_SQL } from '../../../../src/host/data-sources/oracle/temporal.mjs'
+import { canonicalizeOracleTemporal, classifyOracleTemporal, normalizeOracleFetchedString, oracleTemporalExpression } from '../../../../src/shared/oracle-temporal.mjs'
+import { createDmlPlan } from '../../../../src/host/dml-plan.mjs'
+import { buildBrowse } from '../../../../src/host/browse.mjs'
 import oracle from 'oracledb'
-import {createHash} from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { oracleType, validateOracleType, oracleInterval } from '../../../../src/shared/oracle-types.mjs'
 import { ORACLE_TYPE_MATRIX } from '../../../support/oracle-type-matrix.mjs'
-import {encodeOracleScalar,bindOracleValue,hydrateOracleBinds,digestOracleObject} from '../../../../src/host/data-sources/oracle/values.mjs'
-import {OracleValueResources} from '../../../../src/host/data-sources/oracle/resources.mjs'
-import {createDmlPlan} from '../../../../src/host/dml-plan.mjs'
-import {createDdlPlan} from '../../../../src/host/ddl-plan.mjs'
-import {buildBrowse} from '../../../../src/host/browse.mjs'
-import {clipResultPreview} from '../../../../src/shared/execution.ts'
-import {exportResult} from '../../../../src/shared/workbench.ts'
-import {executeSelect} from '../../../../src/host/query.mjs'
-import {oracleValues} from '../../../../src/host/data-sources/oracle/resources.mjs'
-import {OracleResourceBudget} from '../../../../src/host/oracle-resource-budget.ts'
-import {validateConnection} from '../../../../src/shared/connection-input.ts'
-import {createOracleProcess} from '../../../../src/host/oracle-process.ts'
-import {workerExchange} from '../../../../src/host/worker-exchange.ts'
-import {formatInsert} from '../../../../src/client/grid-copy/format.ts'
+import { encodeOracleScalar, bindOracleValue, hydrateOracleBinds, digestOracleObject } from '../../../../src/host/data-sources/oracle/values.mjs'
+import { OracleValueResources, oracleValues } from '../../../../src/host/data-sources/oracle/resources.mjs'
+import { createDdlPlan } from '../../../../src/host/ddl-plan.mjs'
+import { clipResultPreview } from '../../../../src/shared/execution.ts'
+import { exportResult } from '../../../../src/shared/workbench.ts'
+import { executeSelect } from '../../../../src/host/query.mjs'
+import { OracleResourceBudget } from '../../../../src/host/oracle-resource-budget.ts'
+import { validateConnection } from '../../../../src/shared/connection-input.ts'
+import { createOracleProcess } from '../../../../src/host/oracle-process.ts'
+import { workerExchange } from '../../../../src/host/worker-exchange.ts'
+import { formatInsert } from '../../../../src/client/grid-copy/format.ts'
+import { authorize, extractExplainSql, splitStatements } from '../../../../src/host/data-sources/postgresql/policy.mjs'
+import { postgresqlProvider } from '../../../../src/host/data-sources/postgresql/index.mjs'
+import { postgresqlDialect } from '../../../../src/host/data-sources/postgresql/driver.mjs'
+import { statement, tableStatsStatement } from '../../../../src/host/data-sources/postgresql/catalog-statement.mjs'
+import { pgSslConfig, postgresSslMode, validateTarget } from '../../../../src/host/data-sources/postgresql/connection.mjs'
+import { postgresText } from '../../../../src/shared/connection-text.ts'
 
+// ---- oracle-temporal.test.mjs ----
+{
+const dateCol = { name: 'D', type: 'DATE', scale: 0 }
+const ts0 = { name: 'T0', type: 'TIMESTAMP(0)', scale: 0 }
+const ts3 = { name: 'T3', type: 'TIMESTAMP(3)', scale: 3 }
+const ts6 = { name: 'T6', type: 'TIMESTAMP(6)', scale: 6 }
+const tstz = { name: 'TZ', type: 'TIMESTAMP(6) WITH TIME ZONE', scale: 6 }
+const tsltz = { name: 'LTZ', type: 'TIMESTAMP(3) WITH LOCAL TIME ZONE', scale: 3 }
+
+test('Oracle session SQL pins UTC and NLS formats', () => {
+  assert.ok(ORACLE_TEMPORAL_SESSION_SQL.some(sql => /TIME_ZONE = 'UTC'/.test(sql)))
+  assert.ok(ORACLE_TEMPORAL_SESSION_SQL.some(sql => /NLS_DATE_FORMAT/.test(sql)))
+  assert.ok(ORACLE_TEMPORAL_SESSION_SQL.some(sql => /NLS_TIMESTAMP_FORMAT/.test(sql)))
+  assert.ok(ORACLE_TEMPORAL_SESSION_SQL.some(sql => /NLS_TIMESTAMP_TZ_FORMAT/.test(sql)))
+})
+
+test('canonical DATE keeps second precision and rejects extra fraction or offset', () => {
+  assert.equal(canonicalizeOracleTemporal(dateCol, '2024-01-02 03:04:05'), '2024-01-02 03:04:05')
+  assert.equal(canonicalizeOracleTemporal(dateCol, '2024-01-02T03:04:05.000'), '2024-01-02 03:04:05')
+  assert.throws(() => canonicalizeOracleTemporal(dateCol, '2024-01-02 03:04:05.1'), /精度/)
+  assert.throws(() => canonicalizeOracleTemporal(dateCol, '2024-01-02 03:04:05 +08:00'), /DATE/)
+  assert.throws(() => canonicalizeOracleTemporal(dateCol, '2024-02-30 00:00:00'), /无效/)
+})
+
+test('canonical TIMESTAMP keeps column scale 0/3/6', () => {
+  assert.equal(classifyOracleTemporal(ts0).kind, 'timestamp')
+  assert.equal(canonicalizeOracleTemporal(ts0, '2024-01-02 03:04:05'), '2024-01-02 03:04:05')
+  assert.equal(canonicalizeOracleTemporal(ts3, '2024-01-02 03:04:05.12'), '2024-01-02 03:04:05.120')
+  assert.equal(canonicalizeOracleTemporal(ts3, '2024-01-02 03:04:05.123000000'), '2024-01-02 03:04:05.123')
+  assert.equal(canonicalizeOracleTemporal(ts6, '2024-01-02 03:04:05.123456'), '2024-01-02 03:04:05.123456')
+  assert.throws(() => canonicalizeOracleTemporal(ts3, '2024-01-02 03:04:05.1234'), /精度/)
+})
+
+test('canonical TSTZ keeps offset; TSLTZ only accepts UTC', () => {
+  assert.equal(canonicalizeOracleTemporal(tstz, '2024-01-02 03:04:05.123456+08:00'), '2024-01-02 03:04:05.123456 +08:00')
+  assert.equal(canonicalizeOracleTemporal(tstz, '2024-01-02 03:04:05.123456 Z'), '2024-01-02 03:04:05.123456 +00:00')
+  assert.throws(() => canonicalizeOracleTemporal(tstz, '2024-01-02 03:04:05.123456'), /偏移/)
+  assert.equal(canonicalizeOracleTemporal(tsltz, '2024-01-02 03:04:05.12'), '2024-01-02 03:04:05.120')
+  assert.equal(canonicalizeOracleTemporal(tsltz, '2024-01-02 03:04:05.120 +00:00'), '2024-01-02 03:04:05.120')
+  assert.throws(() => canonicalizeOracleTemporal(tsltz, '2024-01-02 03:04:05.120 +08:00'), /UTC/)
+})
+
+test('DML expressions use explicit TO_DATE / TO_TIMESTAMP / TO_TIMESTAMP_TZ', () => {
+  assert.equal(oracleTemporalExpression({ kind: 'date', scale: 0 }, ':1'), "TO_DATE(:1, 'YYYY-MM-DD HH24:MI:SS')")
+  assert.match(oracleTemporalExpression({ kind: 'timestamp', scale: 3 }, ':2'), /TO_TIMESTAMP\(:2, 'YYYY-MM-DD HH24:MI:SS\.FF3'\)/)
+  assert.match(oracleTemporalExpression({ kind: 'tstz', scale: 6 }, ':3'), /TO_TIMESTAMP_TZ\(:3, 'YYYY-MM-DD HH24:MI:SS\.FF6 TZH:TZM'\)/)
+  assert.match(oracleTemporalExpression({ kind: 'tsltz', scale: 3 }, ':4'), /TIMESTAMP WITH LOCAL TIME ZONE/)
+})
+
+test('fetched NLS strings normalize without depending on trailing FF9 zeros', () => {
+  assert.equal(normalizeOracleFetchedString('2024-01-02 03:04:05.123000000'), '2024-01-02 03:04:05.123')
+  assert.equal(normalizeOracleFetchedString('2024-01-02 03:04:05.123000000 +08:00'), '2024-01-02 03:04:05.123 +08:00')
+  assert.equal(normalizeOracleFetchedString('not a date'), 'not a date')
+})
+
+test('browse binds Oracle temporal filters with conversion functions', () => {
+  const metadata = { columns: [{ name: 'ID', type: 'NUMBER' }, ts3] }
+  const plan = buildBrowse('oracle', { schema: 'HR', table: 'EVENTS', page: 0, filters: [{ column: 'T3', operator: 'eq', value: '2024-01-02 03:04:05.12' }] }, metadata)
+  assert.ok(plan.sql.includes('TO_TIMESTAMP(:1'))
+  assert.deepEqual(plan.params, ['2024-01-02 03:04:05.120'])
+  assert.throws(() => buildBrowse('oracle', { schema: 'HR', table: 'EVENTS', page: 0, filters: [{ column: 'T3', operator: 'eq', value: 'nope' }] }, metadata), /时间值无效/)
+})
+
+test('time primary keys and changed temporal columns use canonical binds', () => {
+  const metadata = {
+    columns: [ts6, { name: 'NOTE', type: 'VARCHAR2(40)' }],
+    constraints: { values: [{ constraint_type: 'P', column_name: 'T6', position: 1 }] },
+  }
+  const plan = createDmlPlan('oracle', 'HR', 'EVENTS', {
+    kind: 'update',
+    original: { T6: '2024-01-02 03:04:05.123456', NOTE: 'old' },
+    values: { NOTE: 'new' },
+  }, metadata)
+  assert.match(plan.sql, /TO_TIMESTAMP\(:2, 'YYYY-MM-DD HH24:MI:SS\.FF6'\)/)
+  assert.equal(plan.params[1], '2024-01-02 03:04:05.123456')
+})
+}
+
+// ---- oracle-types.test.mjs ----
+{
 test('Oracle conversion preserves ordinary text, bytes, object decimals and special floats',()=>{
   const text=' 2024-01-02T03:04:05.1200Z '
   assert.equal(encodeOracleScalar(text,{type:'VARCHAR2'}),text)
@@ -233,3 +320,253 @@ test('Oracle SQL clipboard uses source-native temporal, interval, byte and LOB l
   assert.match(sql,/HEXTORAW\('00ff'\)/);assert.match(sql,/TO_DATE/);assert.match(sql,/TO_YMINTERVAL\('-3-02'\)/);assert.match(sql,/TO_CLOB\('a''b'\)/)
   assert.throws(()=>formatInsert('oracle','T',['O'],[['{"N":"1"}']],['HR.OBJ'],'HR'),/复杂类型/)
 })
+}
+
+// ---- postgres-policy.test.mjs ----
+{
+test('should keep a dollar-quoted function body inside one statement when splitting', () => {
+  const sql = 'CREATE FUNCTION f() RETURNS int AS $$ BEGIN; RETURN 1; END $$ LANGUAGE plpgsql;'
+  const parts = splitStatements(sql, 'postgresql')
+  assert.equal(parts.length, 1)
+  assert.match(parts[0], /RETURN 1/)
+  assert.equal(splitStatements('SELECT $$a;b$$; SELECT 2', 'postgresql').length, 2)
+})
+
+test('should collect base tables and skip CTE names when authorizing a select', async () => {
+  const policy = await authorize('WITH recent AS (SELECT 1 AS id) SELECT o.id FROM app.orders o JOIN public.items i ON i.id = o.id', 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'))
+  assert.ok(policy.tables.includes('items'))
+  assert.ok(!policy.tables.includes('recent'))
+})
+
+test('should carry write targets for update statements', async () => {
+  const policy = await authorize('UPDATE app.orders SET note = $1 WHERE id = $2', 'app')
+  assert.equal(policy.kind, 'write')
+  assert.deepEqual(policy.targets, [{ schema: 'app', name: 'orders' }])
+})
+
+test('should not prove forbidden statements safe', async () => {
+  const forbidden = [
+    "COPY app.orders TO '/tmp/x'",
+    "SELECT pg_read_file('/etc/passwd')",
+    'CREATE EXTENSION hstore',
+    'SET ROLE postgres',
+    'DISCARD ALL',
+  ]
+  for (const sql of forbidden) {
+    const policy = await authorize(sql, 'app')
+    assert.equal(policy.kind, 'write', sql)
+    assert.deepEqual(policy.tables, [], sql)
+  }
+})
+
+test('should treat select into a table as a write', async () => {
+  for (const sql of ['SELECT * INTO t2 FROM app.orders', 'SELECT id INTO TEMP t2 FROM app.orders']) {
+    const policy = await authorize(sql, 'app')
+    assert.equal(policy.kind, 'write', sql)
+    assert.deepEqual(policy.tables, [], sql)
+  }
+})
+
+test('should reject data-modifying CTEs instead of proving them read-only', async () => {
+  const statements = [
+    'WITH x AS (INSERT INTO app.orders (id) VALUES (1) RETURNING id) SELECT * FROM x',
+    'WITH x AS (UPDATE app.orders SET note = $1 RETURNING id) SELECT * FROM x',
+    'WITH x AS (DELETE FROM app.orders RETURNING id) SELECT * FROM x',
+  ]
+  for (const sql of statements) {
+    const policy = await authorize(sql, 'app')
+    assert.equal(policy.kind, 'write', sql)
+    assert.deepEqual(policy.tables, [], sql)
+  }
+})
+
+test('should collect base tables inside a read-only CTE body', async () => {
+  const policy = await authorize('WITH recent AS (SELECT id FROM app.orders) SELECT id FROM recent', 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'), JSON.stringify(policy.tables))
+  assert.ok(!policy.tables.includes('recent'))
+})
+
+test('should collect base tables inside a FROM subquery', async () => {
+  const policy = await authorize('SELECT x.id FROM (SELECT id FROM app.orders) x', 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'), JSON.stringify(policy.tables))
+})
+
+test('should keep select into inside literals read-only', async () => {
+  const policy = await authorize("SELECT note FROM app.orders WHERE note = 'into t2'", 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'))
+})
+
+test('should ignore the forbidden keywords when they only appear in literals or comments', async () => {
+  const policy = await authorize("SELECT note FROM app.orders WHERE note = 'COPY pg_read_file' -- DISCARD ALL", 'app')
+  assert.equal(policy.kind, 'select')
+  assert.ok(policy.tables.includes('orders'))
+})
+
+test('should extract the inner statement from EXPLAIN forms', () => {
+  assert.equal(extractExplainSql('EXPLAIN ANALYZE SELECT 1'), 'SELECT 1')
+  assert.equal(extractExplainSql('EXPLAIN (FORMAT JSON, ANALYZE) SELECT 1'), 'SELECT 1')
+  assert.equal(extractExplainSql('EXPLAIN VERBOSE SELECT 1'), 'SELECT 1')
+  assert.equal(extractExplainSql('SELECT 1'), '')
+})
+}
+
+// ---- postgres-sql-hooks.test.mjs ----
+{
+const sql = postgresqlProvider.driver.sql
+
+test('should commit manual scripts through a COMMIT statement', async () => {
+  // pg 的 Client 没有 commit()，收尾提交必须发 COMMIT；否则 host 收尾会抛 TypeError 把成功结果写成「未知」。
+  const calls = []
+  const connection = { query: async text => { calls.push(text); return { rows: [] } } }
+  await postgresqlDialect.commit(connection)
+  assert.deepEqual(calls, ['COMMIT'])
+})
+
+test('should expose PostgreSQL dialect identity and hooks when the provider is loaded', () => {
+  assert.equal(sql.id, 'postgresql')
+  assert.equal(sql.identifierCase, 'lower')
+  assert.equal(sql.quote('a"b'), '"a""b"')
+  assert.equal(sql.bindPlaceholder(3), '$3')
+  assert.equal(sql.limitClause(500, 0), 'LIMIT 500 OFFSET 0')
+  assert.equal(sql.maxIdentifierBytes, 63)
+  assert.equal(sql.inlineColumnComment, false)
+  assert.equal(sql.supportsColumnComment, true)
+  assert.equal(sql.identityClause, ' GENERATED BY DEFAULT AS IDENTITY')
+  assert.equal(sql.createTableSuffix, '')
+})
+
+test('should keep unchanged column attributes when only the type changes', () => {
+  const columnDefinition = 'ignored-by-postgresql'
+  assert.equal(
+    sql.alterColumn('"app"."orders"', columnDefinition, { name: 'note', type: 'TEXT', nullable: false, default: "a'b" }),
+    `ALTER TABLE "app"."orders" ALTER COLUMN "note" TYPE TEXT, ALTER COLUMN "note" SET NOT NULL, ALTER COLUMN "note" SET DEFAULT 'a''b'`,
+  )
+  assert.equal(
+    sql.alterColumn('"app"."orders"', columnDefinition, { name: 'note', type: 'TEXT', nullable: true, default: null }),
+    'ALTER TABLE "app"."orders" ALTER COLUMN "note" TYPE TEXT, ALTER COLUMN "note" DROP NOT NULL, ALTER COLUMN "note" DROP DEFAULT',
+  )
+  // 没有显式给出 nullable/default 时只发 TYPE，避免把「改类型」放大成整列重写。
+  assert.equal(
+    sql.alterColumn('"app"."orders"', columnDefinition, { name: 'note', type: 'VARCHAR(60)' }),
+    'ALTER TABLE "app"."orders" ALTER COLUMN "note" TYPE VARCHAR(60)',
+  )
+})
+
+test('should reject an alter-column call without the structured column', () => {
+  assert.throws(() => sql.alterColumn('"app"."orders"', 'x'), /改列需要目标字段定义/)
+})
+
+test('should emit PostgreSQL DDL statements for comment, index, constraint and analyze', () => {
+  assert.equal(sql.commentColumn('"app"."orders"', '"note"', "'备注'"), `COMMENT ON COLUMN "app"."orders"."note" IS '备注'`)
+  assert.equal(sql.commentTable('"app"."orders"', "'订单'"), `COMMENT ON TABLE "app"."orders" IS '订单'`)
+  assert.equal(sql.renameTable('"app"."orders"', '"orders_v2"'), 'ALTER TABLE "app"."orders" RENAME TO "orders_v2"')
+  assert.equal(sql.indexName('idx_note'), 'idx_note')
+  assert.equal(sql.dropIndex('"app"."orders"', '"idx_note"', '"app"."idx_note"'), 'DROP INDEX "app"."idx_note"')
+  assert.equal(sql.dropConstraint('"app"."orders"', '"orders_pkey"'), 'ALTER TABLE "app"."orders" DROP CONSTRAINT "orders_pkey"')
+  assert.equal(sql.analyzeTable('"app"."orders"'), 'ANALYZE "app"."orders"')
+  assert.equal(sql.columnDefinition('"note" TEXT'), 'COLUMN "note" TEXT')
+})
+
+test('should accept declared PostgreSQL types and reject unknown ones', () => {
+  for (const type of ['TEXT', 'VARCHAR(255)', 'NUMERIC(12,2)', 'TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ', 'JSONB', 'UUID', 'BYTEA', 'BIGSERIAL']) {
+    assert.ok(sql.columnTypePattern.test(type), type)
+  }
+  for (const type of ['MONEY', 'VARCHAR(999999)', 'TEXT[]']) {
+    assert.ok(!sql.columnTypePattern.test(type), type)
+  }
+})
+
+test('should mark bytea as read-only and everything else writable', () => {
+  assert.deepEqual(sql.columnCapabilities({ type: 'bytea' }), { writable: false, sortable: false, reason: '二进制字段只支持查看。' })
+  assert.deepEqual(sql.columnCapabilities({ type: 'text' }), { writable: true, sortable: true })
+})
+
+test('should map sslmode to libpq semantics and require a CA for verify modes', () => {
+  assert.equal(postgresSslMode('require'), 'require')
+  assert.equal(postgresSslMode(' VERIFY-CA '), 'verify-ca')
+  assert.equal(postgresSslMode('junk'), 'disable')
+  assert.equal(postgresSslMode(undefined), 'disable')
+  assert.equal(pgSslConfig({ sslmode: 'disable' }), false)
+  assert.deepEqual(pgSslConfig({ sslmode: 'require' }), { rejectUnauthorized: false })
+  assert.deepEqual(pgSslConfig({ sslmode: 'verify-ca' }, 'CA'), { ca: 'CA', rejectUnauthorized: true })
+  assert.deepEqual(pgSslConfig({ sslmode: 'verify-full', host: 'db.example' }, 'CA'), { ca: 'CA', rejectUnauthorized: true, servername: 'db.example' })
+  assert.throws(() => pgSslConfig({ sslmode: 'verify-full', host: 'db.example' }, ''), /CA/)
+})
+
+test('should refuse a connection without a database', () => {
+  assert.throws(() => validateTarget(''), /必须指定数据库/)
+  assert.throws(() => validateTarget('x'.repeat(129)), /数据库名无效/)
+  assert.doesNotThrow(() => validateTarget('app'))
+})
+
+test('should build catalog statements with bound parameters when kinds are supported', () => {
+  const schemas = statement({ kind: 'schemas' })
+  assert.match(schemas.sql, /pg_namespace/)
+  assert.deepEqual(schemas.params, [])
+
+  const tables = statement({ kind: 'tables', schema: 'app' })
+  assert.match(tables.sql, /pg_class/)
+  assert.deepEqual(tables.params, ['app'])
+
+  const columns = statement({ kind: 'columns', schema: 'app', table: 'orders' })
+  assert.match(columns.sql, /pg_attribute/)
+  assert.deepEqual(columns.params, ['app', 'orders'])
+  // conkey 是 smallint[]：写成 ANY((SELECT conkey …)) 会被当成逐行比较，PG 报 smallint = smallint[]。
+  assert.doesNotMatch(columns.sql, /ANY\s*\(\s*\(\s*SELECT/i, '数组比较不能写成 ANY((SELECT …))')
+  assert.match(columns.sql, /a\.attnum = ANY\(p\.conkey\)/)
+
+  const indexes = statement({ kind: 'indexes', schema: 'app', table: 'orders' })
+  assert.match(indexes.sql, /pg_index/)
+
+  const constraints = statement({ kind: 'constraints', schema: 'app', table: 'orders' })
+  assert.match(constraints.sql, /pg_constraint/)
+
+  const storage = statement({ kind: 'storage', schema: 'app', table: 'orders' })
+  assert.match(storage.sql, /pg_total_relation_size/)
+
+  assert.throws(() => statement({ kind: 'nope', schema: 'app' }), /不支持的目录操作/)
+  assert.throws(() => statement({ kind: 'tables', schema: '' }), /对象名称无效/)
+})
+
+test('should bind the table list as a single array parameter for table stats', () => {
+  const request = tableStatsStatement({ schema: 'app', tables: ['a', 'b'] })
+  assert.deepEqual(request.params, ['app', ['a', 'b']])
+  assert.throws(() => tableStatsStatement({ schema: 'app', tables: [] }), /缺少统计表名/)
+})
+
+test('should declare maintenance capabilities that match the implemented hooks', () => {
+  assert.equal(postgresqlProvider.capabilities.showIndex, false)
+  assert.equal(postgresqlProvider.capabilities.showStatement, false)
+  assert.equal(postgresqlProvider.capabilities.dataMaintenance, true)
+  assert.equal(postgresqlProvider.capabilities.structureMaintenance, true)
+  assert.equal(postgresqlProvider.recovery.discardOnCancel, true)
+})
+
+test('should parse a PostgreSQL URI or psql command into connection fields', () => {
+  const parsed = postgresText.parse('postgresql://app:s3cret@db.internal:6543/appdb')
+  assert.equal(parsed.dialect, 'postgresql')
+  assert.equal(parsed.fields.host, 'db.internal')
+  assert.equal(parsed.fields.port, 6543)
+  assert.equal(parsed.fields.username, 'app')
+  assert.equal(parsed.fields.password, 's3cret')
+  assert.equal(parsed.fields.database, 'appdb')
+
+  assert.equal(postgresText.parse('postgres://app@db.internal/appdb').fields.port, 5432)
+
+  const cli = postgresText.parse('psql -h db.internal -p 5432 -U app -d appdb')
+  assert.equal(cli.fields.host, 'db.internal')
+  assert.equal(cli.fields.username, 'app')
+  assert.equal(cli.fields.database, 'appdb')
+  assert.deepEqual(cli.missing, ['密码'])
+
+  // sslmode 在白名单内映射到字段；白名单外的查询参数仍明确拒绝。
+  assert.equal(postgresText.parse('postgresql://app@db.internal/appdb?sslmode=require').fields.sslmode, 'require')
+  assert.throws(() => postgresText.parse('postgresql://app@db.internal/appdb?sslrootcert=x'), /不支持的连接参数/)
+  assert.throws(() => postgresText.parse('mysql -h db.internal'), /不匹配/)
+})
+}

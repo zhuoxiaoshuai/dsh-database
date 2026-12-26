@@ -2,8 +2,7 @@
  * AI 工具基线调用助手（仅测试用，不进入产品包）。
  *
  * 两个层次：
- * 1. `createSurface()` 走**真实注册包装层**：`aiToolRegistration` + 各源真实模块
- *    （sql/redis/kafka/nacos），因此 settle、统一失败信封、截断提升、目标解析、
+ * 1. `createSurface()` 走**真实注册包装层**：`aiToolRegistration` + v2 工具注册，因此 settle、统一失败信封、截断提升、目标解析、
  *    登录与代次校验全部是真实现；只把 ConnectionService 换成受控服务，
  *    以便逐次记录「实际目标、派发参数、派发次数」。
  * 2. `createRealHost()` 走**真实 ConnectionService + 受控 Worker**：至少一条路径
@@ -15,7 +14,6 @@
  * - driver：受控 Worker 实际收到的请求（由 Worker 打点文件统计）
  */
 import { aiToolRegistration } from '../../src/host/ai-tool-registration.ts'
-import { sourceAiModules } from '../../src/host/data-sources/ai-modules.ts'
 import { ExecutionStore } from '../../src/host/execution-store.ts'
 import { registerDatabase } from '../../src/host/register.ts'
 import { registerV2CandidateTools } from '../../src/host/ai-tools-v2.ts'
@@ -161,7 +159,7 @@ function emptyTemplates() {
  * `planFor` / `planSource` 用于接**真实**方案提供器与能力探测（`database-workset-plan.ts`）：
  * 传 `plans` 是替身，传 `planFor` 才是生产形状；`planSource` 只影响 db_status 的状态来源。
  */
-export function createSurface({ service, executions, validOwner = id => id === OWNER, owner = OWNER, extras = [], approvals, audit, plans, planFor, planSource, v1 = true } = {}) {
+export function createSurface({ service, executions, validOwner = id => id === OWNER, owner = OWNER, extras = [], approvals, audit, plans, planFor, planSource } = {}) {
   const tools = new Map()
   const routes = new Map()
   const store = executions ?? new ExecutionStore(undefined, 'async')
@@ -181,13 +179,6 @@ export function createSurface({ service, executions, validOwner = id => id === O
   const extraOptions = {
     ...(readPlan === undefined ? {} : { planFor: readPlan }),
     ...(planSource === undefined ? {} : { planSource }),
-  }
-  const seen = new Set()
-  if (v1) for (const id of sourceAiModules.ids()) {
-    const module = sourceAiModules.get(id)
-    if (seen.has(module.key)) continue
-    seen.add(module.key)
-    module.register(ctx, service, store, validOwner, () => [])
   }
   for (const registerExtra of extras) registerExtra(ctx, service, store, validOwner, () => [], extraOptions)
   // 供断言使用的最小执行上下文；owner 决定会话隔离。
@@ -328,7 +319,6 @@ export function createMixedWorksetSurface(options = {}) {
   const surface = createSurface({
     service: control.service,
     extras: [registerV2CandidateTools],
-    v1: false,
     plans: { [OWNER]: fixture.plan },
     ...(options.approvals ? { approvals: options.approvals } : {}),
   })

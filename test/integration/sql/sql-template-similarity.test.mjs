@@ -3,23 +3,30 @@ import assert from 'node:assert/strict'
 import { normalizeSqlExperience } from '../../../src/host/sql-template-normalizer.ts'
 import { similarTemplates } from '../../../src/host/sql-template-similarity.ts'
 
+const normalized = new Map()
+function normalize(sql, dialect) {
+  const key = `${dialect}\0${sql}`
+  if (!normalized.has(key)) normalized.set(key, normalizeSqlExperience(sql, dialect))
+  return normalized.get(key)
+}
+
 test('constant and whitespace differences share a fingerprint', async () => {
-  const a = await normalizeSqlExperience("SELECT id FROM orders WHERE status = 'paid'", 'mysql')
-  const b = await normalizeSqlExperience("select  id  from  orders  where status = 'open'", 'mysql')
+  const a = await normalize("SELECT id FROM orders WHERE status = 'paid'", 'mysql')
+  const b = await normalize("select  id  from  orders  where status = 'open'", 'mysql')
   assert.equal(a.features.parseOk, true)
   assert.equal(a.fingerprint, b.fingerprint)
   assert.match(a.normalizedSql, /:s/)
 })
 
 test('different tables are not treated as duplicates', async () => {
-  const a = await normalizeSqlExperience('SELECT id FROM orders', 'mysql')
-  const b = await normalizeSqlExperience('SELECT id FROM customers', 'mysql')
+  const a = await normalize('SELECT id FROM orders', 'mysql')
+  const b = await normalize('SELECT id FROM customers', 'mysql')
   assert.notEqual(a.fingerprint, b.fingerprint)
 })
 
 test('unparsed sql cannot auto-merge with a parsed template', async () => {
-  const parsed = await normalizeSqlExperience('SELECT id FROM orders', 'mysql')
-  const raw = await normalizeSqlExperience('not a statement !!!', 'mysql')
+  const parsed = await normalize('SELECT id FROM orders', 'mysql')
+  const raw = await normalize('not a statement !!!', 'mysql')
   assert.equal(raw.features.parseOk, false)
   const hits = similarTemplates(raw, [{
     id: 't1', familyId: 'f1', version: 1, title: '查询 orders', summary: '', tags: [],
@@ -34,8 +41,8 @@ test('two SELECTs with nothing in common are not offered as mergeable', async ()
     operation, tables: [], columns: [], conditionColumns: [], joins: [], aggregates: [], groupBy: [], orderBy: [],
     risk: 'readonly', parseOk: false,
   })
-  const raw = await normalizeSqlExperience('SELECT * FORM orders', 'mysql')
-  const other = await normalizeSqlExperience('SELECT id FRM customers', 'mysql')
+  const raw = await normalize('SELECT * FORM orders', 'mysql')
+  const other = await normalize('SELECT id FRM customers', 'mysql')
   assert.equal(raw.features.parseOk, false)
   assert.equal(other.features.parseOk, false)
   const index = {
@@ -48,7 +55,7 @@ test('two SELECTs with nothing in common are not offered as mergeable', async ()
   assert.deepEqual(similarTemplates(raw, [{ ...index, features: emptyFeatures('select') }]), [])
 
   // 解析成功的两条，若表不同且其余特征为空，同样不能靠「同为 select」凑分。
-  const parsed = await normalizeSqlExperience('SELECT id FROM orders', 'mysql')
+  const parsed = await normalize('SELECT id FROM orders', 'mysql')
   const differentTable = {
     ...emptyFeatures('select'), parseOk: true, tables: ['CUSTOMERS'], columns: ['ID'],
   }
@@ -56,8 +63,8 @@ test('two SELECTs with nothing in common are not offered as mergeable', async ()
 })
 
 test('comment-only SQL never matches another comment by empty normalized text', async () => {
-  const a = await normalizeSqlExperience('/* a */', 'mysql')
-  const b = await normalizeSqlExperience('/* b */', 'mysql')
+  const a = await normalize('/* a */', 'mysql')
+  const b = await normalize('/* b */', 'mysql')
   assert.equal(a.normalizedSql, '')
   assert.equal(a.fingerprint, 'raw|')
   const index = {
@@ -79,7 +86,7 @@ const oracleCases = [
 ]
 
 test('Oracle templates parse SELECT/DML features without PostgreSQL fallback', async () => {
-  const join = await normalizeSqlExperience(
+  const join = await normalize(
     "SELECT c.id, COUNT(o.id) FROM customers c LEFT JOIN orders o ON c.id = o.customer_id WHERE c.status = 'open' GROUP BY c.id HAVING COUNT(o.id) > 1 ORDER BY c.id",
     'oracle',
   )
@@ -96,7 +103,7 @@ test('Oracle templates parse SELECT/DML features without PostgreSQL fallback', a
   assert.equal(join.features.risk, 'readonly')
 
   for (const [sql, expect] of oracleCases) {
-    const result = await normalizeSqlExperience(sql, 'oracle')
+    const result = await normalize(sql, 'oracle')
     assert.equal(result.features.parseOk, true, sql)
     assert.equal(result.features.operation, expect.operation, sql)
     assert.equal(result.features.risk, expect.risk, sql)
@@ -107,10 +114,10 @@ test('Oracle templates parse SELECT/DML features without PostgreSQL fallback', a
 })
 
 test('Oracle unquoted names share a fingerprint; quoted names keep their own identity', async () => {
-  const a = await normalizeSqlExperience("SELECT id FROM orders WHERE status = 'paid'", 'oracle')
-  const b = await normalizeSqlExperience("select  id  from  orders  where status = 'open'", 'oracle')
-  const quoted = await normalizeSqlExperience('SELECT "ID" FROM "Orders" WHERE "Status" = :status FETCH FIRST 100 ROWS ONLY', 'oracle')
-  const cte = await normalizeSqlExperience('WITH c AS (SELECT id FROM records) SELECT COUNT(id) FROM c', 'oracle')
+  const a = await normalize("SELECT id FROM orders WHERE status = 'paid'", 'oracle')
+  const b = await normalize("select  id  from  orders  where status = 'open'", 'oracle')
+  const quoted = await normalize('SELECT "ID" FROM "Orders" WHERE "Status" = :status FETCH FIRST 100 ROWS ONLY', 'oracle')
+  const cte = await normalize('WITH c AS (SELECT id FROM records) SELECT COUNT(id) FROM c', 'oracle')
   assert.equal(a.features.parseOk, true)
   assert.equal(a.fingerprint, b.fingerprint)
   assert.deepEqual(a.features.tables, ['ORDERS'])
@@ -123,9 +130,9 @@ test('Oracle unquoted names share a fingerprint; quoted names keep their own ide
 })
 
 test('unreliable Oracle SQL stays unparsed and cannot auto-merge', async () => {
-  const parsed = await normalizeSqlExperience('SELECT id FROM orders', 'oracle')
-  const raw = await normalizeSqlExperience('CREATE TABLE T (ID NUMBER)', 'oracle')
-  const junk = await normalizeSqlExperience('NOT A QUERY', 'oracle')
+  const parsed = await normalize('SELECT id FROM orders', 'oracle')
+  const raw = await normalize('CREATE TABLE T (ID NUMBER)', 'oracle')
+  const junk = await normalize('NOT A QUERY', 'oracle')
   assert.equal(raw.features.parseOk, false)
   assert.equal(junk.features.parseOk, false)
   const hits = similarTemplates(raw, [{
@@ -147,13 +154,13 @@ test('Oracle template merge follows the same object set as query policy for read
   ]
   for (const sql of readable) {
     const policy = await authorizeStatement('oracle', sql, 'BUSINESS')
-    const template = await normalizeSqlExperience(sql, 'oracle')
+    const template = await normalize(sql, 'oracle')
     assert.equal(template.features.parseOk, true, sql)
     assert.deepEqual([...template.features.tables].sort(), [...policy.tables].sort(), sql)
     assert.equal(template.features.risk, policy.kind === 'select' ? 'readonly' : 'dml', sql)
   }
-  const paid = await normalizeSqlExperience("INSERT INTO orders (id, status) VALUES (1, 'paid')", 'oracle')
-  const open = await normalizeSqlExperience("INSERT INTO orders (id, status) VALUES (2, 'open')", 'oracle')
+  const paid = await normalize("INSERT INTO orders (id, status) VALUES (1, 'paid')", 'oracle')
+  const open = await normalize("INSERT INTO orders (id, status) VALUES (2, 'open')", 'oracle')
   assert.equal(paid.fingerprint, open.fingerprint)
   const hits = similarTemplates(open, [{
     id: 't1', familyId: 'f1', version: 1, title: '新增 orders', summary: '', tags: [],
@@ -164,14 +171,14 @@ test('Oracle template merge follows the same object set as query policy for read
 })
 
 test('multi-statement SQL is parsed per statement and does not use the failure sentence as summary', async () => {
-  const batch = await normalizeSqlExperience('SELECT a; SELECT b', 'mysql')
+  const batch = await normalize('SELECT a; SELECT b', 'mysql')
   assert.equal(batch.features.parseOk, true)
   assert.doesNotMatch(batch.suggestedSummary, /未能完整解析/)
-  const partial = await normalizeSqlExperience('SELECT id FROM orders; NOT A QUERY', 'mysql')
+  const partial = await normalize('SELECT id FROM orders; NOT A QUERY', 'mysql')
   assert.equal(partial.features.parseOk, false)
   assert.ok(partial.features.tables.includes('orders'))
   assert.equal(partial.suggestedSummary, '')
-  const single = await normalizeSqlExperience('SELECT id FROM orders', 'mysql')
+  const single = await normalize('SELECT id FROM orders', 'mysql')
   assert.equal(single.features.parseOk, true)
   assert.match(single.suggestedSummary, /orders/i)
 })
@@ -183,8 +190,8 @@ test('and/or and negation are never treated as identical', async () => {
     ['SELECT id FROM orders WHERE a IN (1, 2)', 'SELECT id FROM orders WHERE a NOT IN (1, 2)'],
   ]
   for (const [left, right] of pairs) {
-    const a = await normalizeSqlExperience(left, 'mysql')
-    const b = await normalizeSqlExperience(right, 'mysql')
+    const a = await normalize(left, 'mysql')
+    const b = await normalize(right, 'mysql')
     assert.notEqual(a.normalizedSql, b.normalizedSql, `${left} / ${right}`)
   }
 })

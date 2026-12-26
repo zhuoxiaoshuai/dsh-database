@@ -12,6 +12,8 @@ test('actual SQL Worker survives mysql2 idle socket loss and Host revive keeps t
   const server = mysql.createServer(), sockets = [], protocolErrors = []
   let manualDispatched
   const manualStarted = new Promise(resolve => { manualDispatched = resolve })
+  // An explicit limit preserves the controlled query after manual SELECT pagination.
+  const heldQuery = 'SELECT 99 LIMIT 1 /* held open */'
   server.on('connection', conn => {
     sockets.push(conn)
     conn.on('error', error => protocolErrors.push(error.message))
@@ -19,7 +21,7 @@ test('actual SQL Worker survives mysql2 idle socket loss and Host revive keeps t
       statusFlags: 2, characterSet: 45, capabilityFlags: 0x8208,
       authCallback(_auth, done) { done(null); conn.sequenceId = 0 } })
     const respond = sql => {
-      if (sql === 'SELECT 99 /* held open */') { manualDispatched(); return }
+      if (sql === heldQuery) { manualDispatched(); return }
       conn.sequenceId = 1
       const names = /SELECT VERSION\(\)/i.test(sql) ? ['version', 'db'] : /information_schema.schemata/i.test(sql) ? ['name'] : ['value']
       if (/^SELECT/i.test(sql)) {
@@ -51,7 +53,7 @@ test('actual SQL Worker survives mysql2 idle socket loss and Host revive keeps t
   const fetched = await service.request(opened.id, opened.generation, 'manual-query', { schema: 'app', sql: 'SELECT 1' })
   assert.deepEqual(fetched.rows, [['1']]); assert.deepEqual(fetched.binaryColumns, [])
   const cancel = new AbortController()
-  const run = executeManualSql({ sql: 'SELECT 99 /* held open */' }, {
+  const run = executeManualSql({ sql: heldQuery }, {
     dialect: 'mysql', host: '127.0.0.1', port: server._server.address().port, username: 'fixture',
   }, cancel.signal)
   const rejected = assert.rejects(run, error => error.cancelled === true)

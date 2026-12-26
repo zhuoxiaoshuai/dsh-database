@@ -1,16 +1,26 @@
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from '../../../test/support/ob-workflow-fixture.mjs'
 import { ExecutionStore } from '../../../src/host/execution-store.ts'
 
+describe('OceanBase workflow', { concurrency: 4 }, () => {
 test('real Host/Worker/Java workflow browses, queries, explains and performs controlled grid writes', async t => {
   const f = await fixture(t)
   assert.equal(f.c.dialect, 'oceanbase-oracle')
   const schemas = await f.request('catalog', { kind: 'schemas' })
   assert.equal(schemas.items[0].name, 'APP')
   const metadata = await f.request('catalog', { kind: 'table', schema: 'APP', table: 'OB_FIXTURE' })
+  assert.equal(metadata.detailScope, 'keys')
   assert.deepEqual(metadata.primaryKeys, ['ID'])
   assert.equal(metadata.columns[0].extra, '')
+  const skeleton = await f.request('catalog', { kind: 'table', schema: 'APP', table: 'OB_FIXTURE', detailScope: 'preview' })
+  assert.equal(skeleton.preview, true)
+  assert.equal(skeleton.detailScope, 'preview')
+  assert.deepEqual(skeleton.primaryKeys, ['ID'])
+  assert.equal(skeleton.columns[0].name, 'ID')
+  assert.equal(skeleton.columns[0].extra, '')
+  assert.equal(skeleton.indexes, undefined)
+  assert.equal(skeleton.constraints, undefined)
   const result = await f.service.executeText({ owner: 'owner', connectionId: f.c.id, generation: f.c.generation, text: 'SELECT * FROM OB_FIXTURE', initiator: 'user', context: { schema: 'APP' } })
   assert.equal(result.rows[0][1], '中文')
   const plan = await f.request('manual-query', { sql: 'EXPLAIN SELECT * FROM OB_FIXTURE', schema: 'APP' })
@@ -27,6 +37,28 @@ test('real Host/Worker/Java workflow browses, queries, explains and performs con
   await f.request('manual-query', { schema: 'APP', sql: "UPDATE OB_FIXTURE SET NAME='x' WHERE ID=1" })
   const second = await f.request('manual-query', { schema: 'APP', sql: "UPDATE OB_FIXTURE SET NAME='y' WHERE ID=1" })
   assert.equal(second.affectedRows, 1)
+})
+
+test('OB worker runs DESC, SHOW CREATE TABLE and definition DDL through real boundaries', async t => {
+  const f = await fixture(t)
+  const desc = await f.request('query', { sql: 'DESC APP.OB_FIXTURE', schema: 'APP' })
+  assert.equal(desc.columns[0], 'FIELD')
+  assert.equal(desc.rows[0][0], 'ID')
+  const manualDesc = await f.request('manual-query', { sql: 'DESC APP.OB_FIXTURE', schema: 'APP' })
+  assert.equal(manualDesc.rows[0][0], 'ID')
+  const show = await f.request('query', { sql: 'SHOW CREATE TABLE APP.OB_FIXTURE', schema: 'APP' })
+  assert.equal(show.columns[1], 'CREATE TABLE')
+  assert.match(show.rows[0][1], /CREATE TABLE "OB_FIXTURE"/)
+  const manualShow = await f.request('manual-query', { sql: 'SHOW CREATE TABLE APP.OB_FIXTURE', schema: 'APP' })
+  assert.match(manualShow.rows[0][1], /CREATE TABLE "OB_FIXTURE"/)
+  const definition = await f.request('catalog', { kind: 'table', schema: 'APP', table: 'OB_FIXTURE', detailScope: 'definition' })
+  assert.equal(definition.definition.status, 'actual')
+  assert.match(definition.definition.values[0].ddl, /CREATE TABLE "OB_FIXTURE"/)
+  assert.equal(definition.columns, undefined)
+  const alter = await f.request('query', { sql: 'ALTER SESSION SET ob_query_timeout = 30000000', schema: 'APP' })
+  assert.equal(alter.affectedRows, 0)
+  const stats = await f.request('query', { sql: "CALL DBMS_STATS.GATHER_TABLE_STATS('SYS','ALL_VIRTUAL_CORE_ALL_TABLE')", schema: 'APP' })
+  assert.equal(stats.affectedRows, 0)
 })
 
 test('ordinary write, forbidden batches and concurrent read cancellation follow real worker boundaries', async t => {
@@ -74,4 +106,5 @@ test('grid commit receipt loss remains unknown and approval cannot be replayed',
   const outcome = await request({ kind: 'execute', id: preview.id, confirmed: true })
   assert.equal(outcome.status, 'unknown')
   await assert.rejects(request({ kind: 'execute', id: preview.id, confirmed: true }), /审批|失效/)
+})
 })

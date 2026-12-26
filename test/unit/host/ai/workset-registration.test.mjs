@@ -25,6 +25,7 @@ function effectHost() {
       if (name === 'worksetEntries') return worksetEntries
       return ctx[name]
     },
+    provide() { return () => {} },
     webServer: {
       register(route) {
         routes.set(route.path, route)

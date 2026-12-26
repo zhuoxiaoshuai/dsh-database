@@ -25,7 +25,8 @@ test('real Java initialization resolves schema and reports each 900 stage',async
  const input=connectionInput({dialect:'oceanbase-oracle',host:'localhost',port:2883,tenant:'test',cluster:'Chaos_ENV:1667309712',username:'APP',database:''})
  const c=await service.open(input,false)
  assert.equal(c.database,'APP');assert.equal(c.settings.database,'');assert.equal(c.settings.cluster,input.cluster)
- for(const [username,stage] of [['FAIL_LOGIN','jdbc-login'],['FAIL_CURRENT_SCHEMA','schema'],['FAIL_SELECT 1','probe'],['FAIL_NLS_NUMERIC_CHARACTERS','session'],['FAIL_TIME_ZONE','session'],['FAIL_NLS_DATE_FORMAT','session'],['FAIL_NLS_TIMESTAMP_FORMAT','session'],['FAIL_NLS_TIMESTAMP_TZ_FORMAT','session'],['FAIL_SHOW','mode']]) {
-  await assert.rejects(service.open({...input,username},true),e=>e.stage===stage && e.vendorCode===900 && e.sqlState==='42000' && !e.message.includes('secret'))
+ const failures=[['FAIL_LOGIN','jdbc-login'],['FAIL_CURRENT_SCHEMA','schema'],['FAIL_SELECT 1','probe'],['FAIL_NLS_NUMERIC_CHARACTERS','session'],['FAIL_TIME_ZONE','session'],['FAIL_NLS_DATE_FORMAT','session'],['FAIL_NLS_TIMESTAMP_FORMAT','session'],['FAIL_NLS_TIMESTAMP_TZ_FORMAT','session'],['FAIL_SHOW','mode']]
+ for(let i=0;i<failures.length;i+=3){
+  await Promise.all(failures.slice(i,i+3).map(([username,stage])=>assert.rejects(service.open({...input,username},true),e=>e.stage===stage && e.vendorCode===900 && e.sqlState==='42000' && !e.message.includes('secret'))))
  }
 })

@@ -1,10 +1,8 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getRedisDataSource } from '../../support/runtime-providers.mjs'
 import { ConnectionService } from '../../../src/host/connection-service.ts'
 import { SavedDatabaseConnections } from '../../../src/host/saved-connections.ts'
-import { registerRedisAiTools } from '../../../src/host/redis-ai-tools.ts'
 import { redisPreparedInput } from '../../../src/host/redis-request.ts'
 import { redisExecution } from '../../../src/host/data-sources/redis/execution.ts'
 import { prepareRedisReadOperation } from '../../../src/host/data-sources/redis/read-operation.ts'
@@ -12,7 +10,14 @@ import { EXECUTION_API_ACTIONS } from '../../../src/shared/database-actions.ts'
 import { temporaryDirectory } from '../../support/temp-dir.mjs'
 import { connectionInput } from '../../support/connection.mjs'
 import { withEnv } from '../../support/with-env.mjs'
+import { Worker } from 'node:worker_threads'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ExecutionStore } from '../../../src/host/execution-store.ts'
+import { waitForRedisMarker } from '../../support/redis-target-fixture.mjs'
 
+// ---- redis-target-adapter.test.mjs ----
+{
 const home = { host: '127.0.0.1', port: 6379, database: '4', redisMode: 'standalone' }
 
 test('Redis structured adapter rejects unsupported and mutating operations', () => {
@@ -68,38 +73,6 @@ test('shared query confirm is gone and redis context is not a user edit', async 
   assert.throws(() => cluster.patchExecutionDocumentContext('redis-cluster', '1', undefined, cluster.getExecutionDocument('redis-cluster').revision), /DB 0/)
 })
 
-test('Redis tools return live connections when the handle is missing, stale, or ambiguous', async () => {
-  const tools = new Map()
-  const connections = [
-    { id: 'r1', dialect: 'redis', generation: 'g1', live: true, name: 'one', environment: 'sit', database: '0', version: '' },
-    { id: 'r2', dialect: 'redis', generation: 'g2', live: true, name: 'two', environment: 'sit', database: '0', version: '' },
-  ]
-  const service = {
-    list: () => connections,
-
-    getExecutionDocument: () => ({ controller: 'ai', revision: 1, text: '' }),
-    executeRedisReadTool: async (_session, id, generation) => ({ id, generation, keys: [] }),
-  }
-  registerRedisAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, service, {}, id => id === 'owner')
-  const execution = { agent: { session: { id: 'owner' } }, callId: 'c', rootCallId: 'r', signal: new AbortController().signal }
-  assert.match(tools.get('redis_status').description, /缓存/)
-  const listed = JSON.parse(await tools.get('redis_status').execute({}, execution))
-  assert.equal(listed.next[0].tool, 'redis_key')
-  assert.equal(listed.next[0].args.action, 'scan')
-  assert.equal(listed.next[0].args.connectionId, 'r1')
-  const ambiguous = JSON.parse(await tools.get('redis_key').execute({ action: 'scan' }, execution))
-  assert.equal(ambiguous.ok, false)
-  assert.equal(ambiguous.connections.length, 2)
-  assert.match(ambiguous.help, /redis_status/)
-  const stale = JSON.parse(await tools.get('redis_key').execute({ action: 'read', connectionId: 'r1', generation: 'old', key: 'k' }, execution))
-  assert.equal(stale.ok, false)
-  assert.equal(stale.connections.find(item => item.connectionId === 'r1').generation, 'g1')
-  connections.pop()
-  const omitted = JSON.parse(await tools.get('redis_key').execute({ action: 'scan' }, execution))
-  assert.equal(omitted.id, 'r1')
-  assert.equal(omitted.generation, 'g1')
-})
-
 test('Redis definite error remains failed and module authorization preserves environment/blacklist rules', t => {
   const prepared = redisExecution.prepareText('CONFIG GET secret', { database: '0' })
   assert.equal(prepared.classifyResult({ failed: true }), 'failed')
@@ -119,21 +92,39 @@ test('readOnly lock refuses Redis write commands and keeps read commands', () =>
   assert.equal(redisExecution.authorize(read, 'user', binding).queue, 'manual')
 })
 
-test('Redis AI write tool refuses a readOnly connection without dispatching', async () => {
-  const tools = new Map()
-  const connections = [{ id: 'r1', dialect: 'redis', generation: 'g1', live: true, name: 'one', environment: 'sit', database: '0', version: '', readOnly: true }]
-  let dispatched = 0
-  const service = {
-    list: () => connections,
-    getExecutionDocument: () => ({ controller: 'ai', revision: 1, text: '' }),
-    updateExecutionDocument: () => { throw new Error('readOnly 连接不应改写执行文档') },
-    executeText: async () => { dispatched += 1; return {} },
-    executeRedisReadTool: async () => ({ keys: [] }),
+}
+
+// ---- redis-target-interruption.test.mjs ----
+{
+for (const failure of ['HANG', 'TIMEOUT', 'EXIT']) test(`Redis dispatched ${failure} is unknown, sent once and never replayed`, { timeout: 20000 }, async t => {
+  const directory = temporaryDirectory(t, 'redis-interruption-')
+  const marker = join(directory, 'dispatch.jsonl')
+  const executions = new ExecutionStore(directory)
+  let worker
+  const service = new ConnectionService({
+    sessionValid: () => true, storageDirectory: directory, executions, resourceCleanupGraceMs: 120,
+    workerFactory: () => { worker = new Worker(new URL('../../fixtures/redis-queue-worker.mjs', import.meta.url), { workerData: { marker } }); return worker },
+  })
+  t.after(() => service.dispose())
+  const connection = await service.open(connectionInput({ dialect: 'redis', database: '0', port: 6379 }), false)
+  const controller = new AbortController()
+  const events = []
+  const emit = executions.emitWorkbench.bind(executions)
+  executions.emitWorkbench = (owner, event) => { events.push(event); emit(owner, event) }
+  const document = service.updateExecutionDocument(connection.id, failure, 'user', service.getExecutionDocument(connection.id).revision, connection.generation)
+  const pending = service.executeText({ owner: 'owner', connectionId: connection.id, generation: connection.generation, text: failure, signal: controller.signal, initiator: 'user', queryRevision: document.revision, context: document.context })
+  const rejected = assert.rejects(pending)
+  await waitForRedisMarker(marker, { worker })
+  if (failure === 'HANG') controller.abort()
+  await rejected
+  assert.equal(executions.list('owner')[0].status, 'unknown')
+  const finished = events.filter(event => event.type === 'EXECUTION_FINISHED')
+  if (failure === 'EXIT') assert.equal(finished.length, 0, 'retired worker cannot install a current result; its history remains unknown')
+  else {
+    assert.equal(finished.length, 1)
+    assert.equal(finished[0].status, 'unknown')
+    assert.equal(finished[0].sourceResult.executionStatus, 'unknown')
   }
-  registerRedisAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, service, {}, id => id === 'owner')
-  const execution = { agent: { session: { id: 'owner' } }, callId: 'c', rootCallId: 'r', signal: new AbortController().signal }
-  await assert.rejects(tools.get('redis_execute').execute({ connectionId: 'r1', generation: 'g1', command: 'SET key value' }, execution), /只读锁/)
-  assert.equal(dispatched, 0)
-  await tools.get('redis_key').execute({ action: 'scan', connectionId: 'r1', generation: 'g1' }, execution)
-  assert.equal(dispatched, 0)
+  assert.equal(readFileSync(marker, 'utf8').trim().split('\n').length, 1)
 })
+}

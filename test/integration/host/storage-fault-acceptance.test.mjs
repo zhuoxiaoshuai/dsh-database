@@ -6,10 +6,11 @@ import { resolve } from 'node:path'
 
 const script = resolve('scripts/storage-fault-acceptance.mjs')
 const hangingChild = resolve('test/fixtures/storage-fault-hang-child.mjs')
+const deadlineMs = 300
 
 test('storage fault acceptance bounds missing ready and leaves no child', { timeout: 20000 }, async t => {
   const child = spawn(process.execPath, ['--experimental-strip-types', script], {
-    env: { ...process.env, DSH_STORAGE_FAULT_CHILD: hangingChild },
+    env: { ...process.env, DSH_STORAGE_FAULT_CHILD: hangingChild, DSH_STORAGE_FAULT_DEADLINE_MS: String(deadlineMs) },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -30,7 +31,7 @@ test('storage fault acceptance bounds missing ready and leaves no child', { time
   assert.equal(outcome.signal, null)
   const report = JSON.parse(stdout.trim())
   assert.equal(report.status, 'FAIL')
-  assert.match(report.error, /did not send durable ready within 5000ms/)
+  assert.match(report.error, new RegExp(`did not send durable ready within ${deadlineMs}ms`))
   const pid = Number(report.error.match(/pid=(\d+)/)?.[1])
   assert.ok(Number.isInteger(pid) && pid > 0)
   assert.throws(() => process.kill(pid, 0), 'the hanging fixture child must be terminated')

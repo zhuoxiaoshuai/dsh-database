@@ -41,6 +41,63 @@ test('partial index sections are resolved cache entries instead of endless loadi
   assert.deepEqual(calls, ['indexes'])
 })
 
+test('OB Oracle table load publishes DESC skeleton before full dictionary detail', async () => {
+  const calls = []
+  let finishFull
+  const cache = new SchemaCache(async (_connection, input) => {
+    calls.push({ ...input })
+    if (input.detailScope === 'preview') return {
+      columns: [{ name: 'ID', type: 'NUMBER(38)', nullable: 'N', key: 'PRI', defaultValue: null, extra: '' }],
+      primaryKeys: ['ID'], detailScope: 'preview', preview: true, collectedAt: '', source: 'DESC',
+    }
+    if (input.detailScope === 'keys') return { detailScope: 'keys', columns: [{ name: 'ID' }], primaryKeys: ['ID'], collectedAt: '', source: 'dict' }
+    return await new Promise(resolve => { finishFull = resolve })
+  })
+  const c = { id: 'ob-preview', generation: 'g', dialect: 'oceanbase-oracle' }
+  const loading = cache.loadTable(c, 'APP', 'T')
+  for (let i = 0; i < 100 && !cache.detailSnapshot(c, 'APP', 'T'); i += 1) await new Promise(resolve => setTimeout(resolve, 1))
+  const skeleton = cache.detailSnapshot(c, 'APP', 'T')
+  assert.equal(skeleton?.preview, true)
+  assert.equal(skeleton.columns[0].type, 'NUMBER(38)')
+  assert.equal(cache.detailStatus(c, 'APP', 'T')?.status, 'loading')
+  assert.deepEqual(calls.map(call => call.detailScope), ['preview', undefined])
+  finishFull({ columns: [{ name: 'ID', type: 'NUMBER', comment: '主键', extra: '' }], indexes: { status: 'actual', values: [] }, constraints: { status: 'actual', values: [] }, collectedAt: '', source: 'dict' })
+  const full = await loading
+  assert.equal(full.detailScope, undefined)
+  assert.equal(cache.detailSnapshot(c, 'APP', 'T').columns[0].comment, '主键')
+  assert.equal(cache.detailStatus(c, 'APP', 'T')?.status, 'ready')
+  const refreshing = cache.loadTable(c, 'APP', 'T', { refresh: true })
+  for (let i = 0; i < 100 && calls.length < 3; i += 1) await new Promise(resolve => setTimeout(resolve, 1))
+  assert.deepEqual(calls.map(call => call.detailScope), ['preview', undefined, undefined])
+  finishFull({ columns: [{ name: 'ID', type: 'NUMBER', comment: '刷新后', extra: '' }], indexes: { status: 'actual', values: [] }, constraints: { status: 'actual', values: [] }, collectedAt: '', source: 'dict' })
+  assert.equal((await refreshing).columns[0].comment, '刷新后')
+  const beforeKeys = calls.length
+  await cache.loadTable(c, 'APP', 'KEYS', { detailScope: 'keys' })
+  assert.deepEqual(calls.slice(beforeKeys).map(call => call.detailScope), ['keys'])
+})
+
+test('OB Oracle keeps DESC skeleton when full detail fails and skips preview when DESC fails', async () => {
+  const failing = new SchemaCache(async (_connection, input) => {
+    if (input.detailScope === 'preview') return { columns: [{ name: 'ID', type: 'NUMBER(38)', extra: '' }], primaryKeys: ['ID'], detailScope: 'preview', preview: true, collectedAt: '', source: 'DESC' }
+    throw new Error('user_tab_cols timeout')
+  })
+  const c = { id: 'ob-preview-fallback', generation: 'g', dialect: 'oceanbase-oracle' }
+  await assert.rejects(failing.loadTable(c, 'APP', 'T'), /timeout/)
+  const kept = failing.detailSnapshot(c, 'APP', 'T')
+  assert.equal(kept?.preview, true)
+  assert.equal(kept.columns[0].type, 'NUMBER(38)')
+  assert.equal(failing.detailStatus(c, 'APP', 'T')?.status, 'error')
+  const scopes = []
+  const fallback = new SchemaCache(async (_connection, input) => {
+    scopes.push(input.detailScope)
+    if (input.detailScope === 'preview') throw new Error('DESC unsupported')
+    return { columns: [{ name: 'ID', type: 'NUMBER', extra: '' }], indexes: { status: 'actual', values: [] }, constraints: { status: 'actual', values: [] }, collectedAt: '', source: 'dict' }
+  })
+  const result = await fallback.loadTable(c, 'APP', 'T2')
+  assert.equal(result.columns[0].type, 'NUMBER')
+  assert.deepEqual(scopes, ['preview', undefined])
+})
+
 test('every shared waiter cancels independently, including the initiator', async () => {
   let finish, nativeSignal
   const cache = new SchemaCache(async (_c, _i, signal) => {nativeSignal=signal;return await new Promise(resolve=>{finish=resolve})})
@@ -114,6 +171,33 @@ test('index-only data is not a complete columns or table cache hit', async () =>
   assert.equal((await cache.loadTable(c,'app','t')).columns[0].name,'actual')
   // 补全走整表详情后，树/对象页直接复用同一份缓存，不再补发 table 请求。
   assert.deepEqual(calls,['indexes','table'])
+})
+
+test('columns-only full detail cannot satisfy keys scope, and keys scope cannot masquerade as full detail', async () => {
+  const calls=[]
+  const cache=new SchemaCache(async (_c,input)=>{
+    calls.push(input.detailScope)
+    if(input.detailScope==='keys'){
+      return {
+        detailScope:'keys',columns:[{name:'id'}],
+        indexes:{status:'actual',values:[{name:'ix_id',unique:false,type:'BTREE',columns:['id']}]},
+        constraints:{status:'actual',values:[]},primaryKeys:['id'],collectedAt:'',source:'mysql keys',
+      }
+    }
+    return {
+      columns:[{name:'id'}],indexes:{status:'omitted',values:[]},constraints:{status:'omitted',values:[]},
+      collectedAt:'',source:'mysql full columns',
+    }
+  })
+  const c={id:'scope-upgrade',generation:'g',dialect:'mysql'}
+  await cache.loadTable(c,'app','t')
+  const keys=await cache.loadTable(c,'app','t',{detailScope:'keys'})
+  assert.equal(keys.indexes.status,'actual')
+  assert.equal(keys.indexes.values.length,1)
+  const full=await cache.loadTable(c,'app','t')
+  assert.equal(full.indexes.status,'omitted')
+  await cache.loadTable(c,'app','t')
+  assert.deepEqual(calls,[undefined,'keys',undefined])
 })
 
 test('completion, tree and object page share one table metadata request', async () => {
@@ -335,7 +419,11 @@ test('prefetchColumns shares in-flight work and honors concurrency', async () =>
   await cache.loadTables(connection, 'biz')
   cache.prefetchColumns(connection, 'biz', ['a', 'b', 'c', 'd', 'a'])
   cache.prefetchColumns(connection, 'biz', ['b', 'e'])
-  await new Promise(resolve => setTimeout(resolve, 200))
+  const deadline = Date.now() + 5000
+  while (started < 5 || !cache.columnsSnapshot(connection, 'biz', 'e')) {
+    assert.ok(Date.now() < deadline, 'prefetch should complete within the deadline')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
   assert.ok(max <= 2)
   assert.equal(started, 5)
   assert.ok(cache.columnsSnapshot(connection, 'biz', 'e'))
@@ -565,6 +653,21 @@ test('stats distinguish loading, unknown and real zero', async () => {
   assert.equal(cache.statsSnapshot(connection, 'biz', 't0').estimatedRows, 0)
   assert.equal(cache.statsSnapshot(connection, 'biz', 't1'), undefined)
   assert.equal(cache.statsStatus(connection, 'biz', 't1').status, 'ready')
+})
+
+test('stats unavailable reason is retained instead of silently rendered as unknown', async () => {
+  const catalog = async () => ({ items: [], more: false, collectedAt: '', source: 'test' })
+  const tableStats = async () => ({ items: [], collectedAt: '', source: '统计不可用 · 权限不足' })
+  const cache = new SchemaCache(catalog, { tableStats, emitCoalesceMs: 0 })
+  const connection = { id: 'stats-notice', generation: 'g', dialect: 'mysql', name: 'n', environment: 'sit', database: 'biz', version: '8' }
+  cache.loadTableStats(connection, 'biz', ['t0'])
+  for (let attempt = 0; attempt < 100 && cache.statsStatus(connection, 'biz', 't0')?.status !== 'ready'; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  const state = cache.statsStatus(connection, 'biz', 't0')
+  assert.equal(state.status, 'ready')
+  assert.equal(state.value, undefined)
+  assert.equal(state.notice, '统计不可用 · 权限不足')
 })
 
 test('stats batch at 100 and halve after an oversized reply', async () => {
@@ -923,6 +1026,64 @@ test('stop-cancelled stats pump cannot release the slot a newer batch is holding
   await waitFor(() => batches.length === 3)
   assert.deepEqual(batches[2], ['y0'])
   releases[2]()
+  cache.cancelPending()
+})
+
+test('cancelPending drops queued viewport stats before they reach the stats channel', async () => {
+  let calls = 0
+  const cache = new SchemaCache(async () => ({ items: [], more: false, collectedAt: '', source: 'test' }), {
+    emitCoalesceMs: 0,
+    tableStats: async () => {
+      calls += 1
+      return { items: [], collectedAt: '', source: 'test' }
+    },
+  })
+  const connection = { id: 'lane-cancel', generation: 'g', dialect: 'mysql' }
+  cache.prioritizeTableStats(connection, 'biz', ['t'])
+  cache.cancelPending()
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.equal(calls, 0, 'cancelled viewport lane must not issue a stats request')
+  cache.prioritizeTableStats(connection, 'biz', ['t'])
+  await waitFor(() => calls === 1, 1000)
+  assert.equal(calls, 1, 'a new viewport lane still schedules normally after cancel')
+  cache.cancelPending()
+})
+
+test('retiring a generation clears pending viewport stats lanes', async () => {
+  let calls = 0
+  const cache = new SchemaCache(async () => ({ items: [], more: false, collectedAt: '', source: 'test' }), {
+    emitCoalesceMs: 0,
+    tableStats: async () => {
+      calls += 1
+      return { items: [], collectedAt: '', source: 'test' }
+    },
+  })
+  const connection = { id: 'lane-retire', generation: 'g1', dialect: 'mysql' }
+  cache.prioritizeTableStats(connection, 'biz', ['t'])
+  cache.invalidateConnection(connection)
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.equal(calls, 0, 'retired viewport lane must not issue a stats request')
+  assert.equal(cache.statsStatus(connection, 'biz', 't'), undefined, 'retired lane must not resurrect loading stats')
+  cache.cancelPending()
+})
+
+test('metadata cache keeps the most recently used tables within its limit', async () => {
+  const calls = []
+  const cache = new SchemaCache(async (_connection, input) => {
+    calls.push(input.kind)
+    return { columns: [{ name: 'id' }], indexes: { status: 'actual', values: [] }, constraints: { status: 'actual', values: [] }, collectedAt: '', source: 'test' }
+  }, { emitCoalesceMs: 0, metadataCacheLimit: 2 })
+  const connection = { id: 'metadata-limit', generation: 'g', dialect: 'mysql' }
+  await cache.loadTable(connection, 'app', 't1')
+  await cache.loadTable(connection, 'app', 't2')
+  assert.ok(cache.detailSnapshot(connection, 'app', 't1'), 'reading t1 marks it recently used')
+  await cache.loadTable(connection, 'app', 't3')
+  assert.equal(cache.detailSnapshot(connection, 'app', 't2'), undefined, 'least recently used table metadata is evicted')
+  assert.ok(cache.detailSnapshot(connection, 'app', 't1'))
+  assert.ok(cache.detailSnapshot(connection, 'app', 't3'))
+  const before = calls.length
+  await cache.loadTable(connection, 'app', 't2')
+  assert.equal(calls.length, before + 1, 'evicted metadata reloads from the catalog')
   cache.cancelPending()
 })
 

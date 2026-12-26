@@ -181,3 +181,21 @@ for (const ambiguous of [false, true]) test(`legacy migration preserves ${ambigu
   assert.equal(disk.version, 3)
   assert.ok(new SqlTemplateStore(directory).ensure().templates.every(x => x.lineageId))
 })
+
+test('SQL workspace tabs survive a storage round trip across the old field limit', async t => {
+  const { ConnectionService } = await import('../../../src/host/connection-service.ts')
+  const dir = temporaryDirectory(t, 'tab-roundtrip-')
+  const open = () => new ConnectionService(() => true, dir)
+  const tabs = [32768, 32769, 40024].map((length, i) => ({
+    id: 'q' + i, name: 'test', sql: 'SELECT 1 /*' + 'x'.repeat(length - 24) + '*/; SELECT 2;',
+    target: { connectionId: 'a', schema: 'test' },
+  }))
+  const service = open()
+  try { service.saveWorkbenchTabs({ tabs }) } finally { await service.dispose() }
+  const reopened = open()
+  try {
+    const saved = reopened.snapshot().tabs
+    assert.deepEqual(saved.map(row => row.sql.length), [32768, 32769, 40024])
+    assert.deepEqual(saved.map(row => row.sql), tabs.map(row => row.sql))
+  } finally { await reopened.dispose() }
+})

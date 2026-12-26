@@ -324,6 +324,14 @@ const REAL_DISPATCH_CASES = [
     mutate: plan => { plan.revision += 1 },
   },
   {
+    title: 'SQL catalog fanout: plan change while waiting keeps the worker untouched',
+    kind: 'catalog',
+    holdMethod: 'executeCatalogTool',
+    tool: 'db_list',
+    args: () => ({ kind: 'table', search: 'orders', target: 'auto' }),
+    mutate: plan => { plan.revision += 1 },
+  },
+  {
     title: 'SQL query: plan change while waiting for dispatch keeps the worker untouched',
     kind: 'sql',
     holdMethod: 'executeText',

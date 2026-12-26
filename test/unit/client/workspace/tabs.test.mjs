@@ -1,18 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  closeFallbackId,
-  connectionDefaultTabs,
-  correctActiveTab,
-  mergeDefaultTabs,
-  selectSqlInsertTarget,
-  selectStripTabs,
-  selectTabEvictions,
-  tabConnectionId,
-} from '../../../../src/client/workspace/source/navigation-policy.ts'
+import { clearOriginsFor, newTabBackRuntime, setTabOrigin } from '../../../../src/client/workspace/source/tab-history.ts'
+import { tabCloseMode, closeFallbackId, connectionDefaultTabs, correctActiveTab, mergeDefaultTabs, selectSqlInsertTarget, selectStripTabs, selectTabEvictions, tabConnectionId } from '../../../../src/client/workspace/source/navigation-policy.ts'
 import { OBJECT_LIST_TAB_ID, ensureHomeTab, patchHomeList, readHomeList } from '../../../../src/client/workspace/source/object-list.ts'
-import { createHookRuntime, loadTsxModule } from '../../../../test/support/tsx-harness.mjs'
+import { createHookRuntime, loadTsxModule } from '../../../support/tsx-harness.mjs'
 
+// ---- tab-history.test.mjs ----
+{
+test('tab history origin drives availability and is cleared with removed tabs', () => {
+  const runtime = newTabBackRuntime()
+  setTabOrigin(runtime, { tabId: 'source', label: '来源页' })
+  assert.deepEqual(runtime.origin, { tabId: 'source', label: '来源页' })
+  const other = newTabBackRuntime()
+  setTabOrigin(other, { tabId: 'gone' })
+  const affected = clearOriginsFor(new Map([['a', { back: runtime }], ['b', { back: other }]]), new Set(['gone']))
+  assert.deepEqual(affected, ['b'])
+  assert.equal(other.origin, undefined)
+  assert.equal(runtime.origin?.tabId, 'source')
+})
+
+}
+
+// ---- tabs.test.mjs ----
+{
 async function loadNavigation() {
   const policy = await import('../../../../src/client/workspace/source/navigation-policy.ts')
   const history = await import('../../../../src/client/workspace/source/tab-history.ts')
@@ -35,8 +45,10 @@ test('active and warm tabs are never evicted; only hidden cold tabs follow LRU',
   const evicted = selectTabEvictions({ tabs, activeId: 'd', mountedIds, usage, touched, maxMounted: 2, maxBytes: 1000 })
   assert.equal(evicted.length, 2, '先淘汰最久 cold')
   assert.ok(!evicted.includes('d') && !evicted.includes('warm') && !evicted.includes('a'), 'active/warm/dirty 不可淘汰')
-  const withHandle = selectTabEvictions({ tabs, activeId: 'd', mountedIds, usage, touched, warmIds: new Set(['b']), maxMounted: 2, maxBytes: 1000 })
-  assert.ok(!withHandle.includes('b'), '有保存句柄的页签按 warm 钉住')
+  const saving = new Map(usage).set('b', [{ bytes: 0, pending: true, dirty: false }])
+  const whileSaving = selectTabEvictions({ tabs, activeId: 'd', mountedIds, usage: saving, touched, maxMounted: 2, maxBytes: 1000 })
+  assert.ok(!whileSaving.includes('b'), '保存进行中不可淘汰')
+  assert.ok(evicted.includes('b'), '空闲后允许淘汰')
   assert.ok(evicted.includes('b') || evicted.includes('c'), '只淘汰 cold')
   assert.deepEqual(selectTabEvictions({ tabs, activeId: 'warm', mountedIds, usage, touched, maxMounted: 1, maxBytes: 10 }), ['b', 'c', 'd'], '像素预算也触发淘汰且不碰 warm')
 })
@@ -130,6 +142,16 @@ test('drafts, result memory and save handles live in runtime; writing drafts doe
   offBudget()
 })
 
+test('save handler cleanup after close does not recreate a runtime', async () => {
+  const { runtime, useWorkspaceNavigation } = await loadNavigation()
+  const nav = runtime.render(useWorkspaceNavigation)
+  nav.open({ id: 'closed', kind: 'sql' })
+  nav.registerSaveHandle('closed', async () => true)
+  nav.close('closed')
+  nav.registerSaveHandle('closed', undefined)
+  assert.equal(nav.runtimeMap.current.has('closed'), false)
+})
+
 test('close removes record, runtime, draft, save handle and result memory outright', async () => {
   const { runtime, useWorkspaceNavigation } = await loadNavigation()
   let nav = runtime.render(useWorkspaceNavigation)
@@ -163,4 +185,19 @@ test('a closed AI tab is not restored by later ensure calls', async () => {
   nav.close('ai:k1')
   nav = runtime.render(useWorkspaceNavigation)
   assert.ok(!nav.tabs.some(tab => tab.id === 'ai:k1'), '关闭的 AI 页签不得被 ensure 合并补回')
+})
+}
+
+for (const [label, tab, draft, canSave, expected] of [
+  ['empty SQL', { kind: 'sql' }, '   ', false, 'close'],
+  ['nonempty SQL', { kind: 'sql' }, 'select 1', false, 'discard'],
+  ['clean binding', { kind: 'sql', binding: {} }, 'select 1', true, 'close'],
+  ['missing handler', { kind: 'sql', binding: {}, dirty: true }, 'select 1', false, 'discard'],
+  ['grid draft', { kind: 'sql', gridDirty: true }, '', false, 'grid'],
+  ['grid plus query', { kind: 'sql', binding: {}, dirty: true, gridDirty: true }, 'sql', true, 'grid'],
+  ['bound command', { kind: 'query', binding: {}, dirty: true }, 'ping', true, 'save'],
+  ['Nacos history', { kind: 'history', dirty: true }, '', false, 'discard'],
+  ['object edits', { kind: 'object', dirty: true }, '', false, 'guard'],
+]) test('close policy for ' + label, () => {
+  assert.equal(tabCloseMode(tab, draft, canSave), expected)
 })

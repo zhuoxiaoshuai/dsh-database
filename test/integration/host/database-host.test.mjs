@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { pathToFileURL } from 'node:url'
-import { registerDatabase, tryRegisterDatabase, WindowTokenStore } from '../../../src/host/register.ts'
+import { registerDatabase, tryRegisterDatabase } from '../../../src/host/register.ts'
+import { WindowTokenStore } from '../../../src/host/window-routes.ts'
 import { connectionApi } from '../../../src/host/connection-api.ts'
 import { temporaryDirectory } from '../../support/temp-dir.mjs'
 import { connectionInput } from '../../support/connection.mjs'
@@ -218,32 +219,33 @@ test('database host validates explicit conversation ownership and AI status expo
   assert.equal(anonymous.status, 200)
   const tooLong = await invoke(route, { owner: 'x'.repeat(161) })
   assert.equal(tooLong.status, 404)
-  const status = JSON.parse(await tools.get('database_status').execute({}, { agent: { session: { id: 'conversation-a' } } }))
+  const status = JSON.parse(await tools.get('db_status').execute({}, { agent: { session: { id: 'conversation-a' } } }))
   assert.equal(status.stage, 'ready')
   // 源码直跑拿不到构建期注入的版本号，回落 'dev'；打包产物才会是真实版本
   assert.equal(status.pluginVersion, 'dev')
-  assert.equal(status.templates.published, 0)
-  assert.ok(Array.isArray(status.connections))
-  assert.equal(status.note, undefined)
-  assert.match(status.help, /action=read/)
+  assert.ok(Array.isArray(status.targets))
+  assert.equal(status.targets.length, 0)
+  assert.ok(Array.isArray(status.capabilities.tools))
   assert.equal(JSON.stringify(status).includes('password'), false)
   assert.equal(tools.has('database_list_connections'), false)
   assert.equal(tools.has('database_query_readonly'), false)
-  assert.ok(tools.has('database_catalog'))
-  assert.ok(tools.has('database_execute_sql'))
-  assert.ok(tools.has('database_templates'))
-  assert.ok(tools.has('database_import_connections'))
+  assert.equal(tools.has('database_catalog'), false)
+  assert.equal(tools.has('database_execute_sql'), false)
+  assert.ok(tools.has('db_list'))
+  assert.ok(tools.has('db_execute'))
+  assert.ok(tools.has('db_templates'))
+  assert.ok(tools.has('db_import'))
 })
 
 test('AI import connections skips duplicates and does not accept passwords', async t => {
   const { routes, tools } = fixture(t)
-  const rejected = JSON.parse(await tools.get('database_import_connections').execute({
+  const rejected = JSON.parse(await tools.get('db_import').execute({
     connections: [{ name: 'x', dialect: 'mysql', host: 'db.test', port: 3306, username: 'reader', password: 'should-ignore' }],
   }, { agent: { session: { id: 'conversation-a' } } }))
   assert.equal(rejected.ok, false)
   assert.equal(rejected.category, 'validation')
   assert.match(rejected.message, /password/)
-  const imported = JSON.parse(await tools.get('database_import_connections').execute({
+  const imported = JSON.parse(await tools.get('db_import').execute({
     connections: [
       { name: 'from-navicat', dialect: 'mysql', host: 'db.test', port: 3306, username: 'reader' },
       { name: 'from-navicat-2', dialect: 'mysql', host: 'db.test', port: 3306, username: 'reader' },
@@ -273,15 +275,17 @@ test('AI import connections skips duplicates and does not accept passwords', asy
 
 test('AI import always registers connections as unset and refuses a caller-supplied environment', async t => {
   const { tools } = fixture(t)
-  const imported = JSON.parse(await tools.get('database_import_connections').execute({
+  const imported = JSON.parse(await tools.get('db_import').execute({
     connections: [{ name: 'kafka-default', dialect: 'kafka', brokers: ['kafka.test:9092'] }],
   }, { agent: { session: { id: 'conversation-a' } } }))
   assert.equal(imported.created[0].environment, 'unset')
-  const rejected = JSON.parse(await tools.get('database_import_connections').execute({
+  const rejected = JSON.parse(await tools.get('db_import').execute({
     connections: [{ name: 'kafka-uat', dialect: 'kafka', brokers: ['kafka-uat.test:9092'], environment: 'uat' }],
   }, { agent: { session: { id: 'conversation-a' } } }))
-  assert.equal(rejected.created.length, 0)
-  assert.equal(rejected.errors[0].field, 'environment')
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.category, 'validation')
+  assert.match(String(rejected.error), /environment/)
+  assert.equal(rejected.created, undefined)
 })
 
 test('workbench action persists visibleSchemas across snapshot reload', async t => {
@@ -451,9 +455,7 @@ test('cancelled reads close the response without a 400 when the client switches 
 
 test('database workset tools are taken from the database registration', t => {
   const { tools, registration } = fixture(t)
-  assert.ok(registration.worksetTools.includes('database_execute_sql'))
-  assert.ok(!registration.worksetTools.includes('database_status'))
-  assert.deepEqual(registration.worksetTools, [...tools.values()]
-    .filter(tool => Object.hasOwn(tool.parameters.properties ?? {}, 'connectionId'))
-    .map(tool => tool.name))
+  assert.deepEqual([...registration.worksetTools].sort(), [...tools.keys()].sort())
+  assert.ok(registration.worksetTools.includes('db_status'))
+  assert.ok(registration.worksetTools.includes('db_execute'))
 })

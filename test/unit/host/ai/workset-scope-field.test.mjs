@@ -10,7 +10,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { worksetFieldsFor } from '../../../../src/index.ts'
-import { assembleWorksetTree } from '../../../../src/host/register.ts'
+import { assembleWorksetTree } from '../../../../src/host/workset-tree.ts'
 
 const connection = (overrides = {}) => ({
   id: 'conn-1',

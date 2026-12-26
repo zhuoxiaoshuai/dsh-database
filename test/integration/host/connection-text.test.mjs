@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mysqlText,oracleText,redisText,obText,postgresText,sqlserverText,kafkaText,nacosText,applyConnectionText,formatConnectionText} from '../../../src/shared/connection-text.ts'
-import {sameLogin} from '../../../src/host/connection-service-support.ts'
+import {mysqlText,oracleText,redisText,obText,obMysqlText,postgresText,sqlserverText,kafkaText,nacosText,applyConnectionText,formatConnectionText,connectionImportMessage,connectionImportError} from '../../../src/shared/connection-text.ts'
+import {sameLogin} from '../../../src/host/connection-settings.ts'
 import { connectionInput } from '../../support/connection.mjs'
 test('source parsers preserve connection meaning',()=>{
  assert.equal(mysqlText.parse('mysql -h db -u app -p"a b" name').fields.password,'a b')
@@ -16,6 +16,56 @@ test('source parsers preserve connection meaning',()=>{
  assert.equal(redisText.parse('redis-cli -h db -p6380 --user a -a "x & y" -n2').fields.password,'x & y')
  assert.equal(redisText.parse('redis-cli -u redis://db/3').fields.database,'3')
  assert.equal(obText.parse('obclient -hdb -ua@t#C:123 -p').fields.cluster,'C:123')
+})
+test('postgres jdbc urls map sslmode and reject unknown parameters',()=>{
+ const pg=postgresText.parse('jdbc:postgresql://app:p%40ss@pg.test:5433/appdb?sslmode=require&connectTimeout=15&ApplicationName=demo').fields
+ assert.equal(pg.host,'pg.test')
+ assert.equal(pg.port,5433)
+ assert.equal(pg.username,'app')
+ assert.equal(pg.password,'p@ss')
+ assert.equal(pg.database,'appdb')
+ assert.equal(pg.sslmode,'require')
+ assert.equal(postgresText.parse('postgresql://pg.test/appdb?sslmode=verify-full').fields.sslmode,'verify-full')
+ for(const t of ['jdbc:postgresql://pg.test/appdb?sslmode=prefer','jdbc:postgresql://pg.test/appdb?bogus=1','jdbc:postgresql://pg.test/appdb?sslmode=require&sslmode=disable'])assert.throws(()=>postgresText.parse(t))
+})
+test('mysql jdbc urls accept non-tls options and reject tls or unknown keys',()=>{
+ const mysql=mysqlText.parse('jdbc:mysql://db:3307/name?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf-8&useInformationSchema=true').fields
+ assert.equal(mysql.host,'db')
+ assert.equal(mysql.port,3307)
+ assert.equal(mysql.database,'name')
+ assert.equal(mysqlText.parse('jdbc:mysql://db/name?sslMode=DISABLED').fields.database,'name')
+ for(const t of ['jdbc:mysql://db/name?useSSL=true','jdbc:mysql://db/name?sslMode=REQUIRED','jdbc:mysql://db/name?sslMode=PREFERRED','jdbc:mysql://db/name?bogus=1','jdbc:mysql://db/name?useSSL=false&useSSL=false'])assert.throws(()=>mysqlText.parse(t))
+})
+test('oceanbase accepts odc mysql command form with tenant identity',()=>{
+ const ob=obMysqlText.parse("mysql -h ob.test -P2883 -u app@t1#c1 -p'p%ss' -D app").fields
+ assert.equal(ob.host,'ob.test')
+ assert.equal(ob.port,2883)
+ assert.equal(ob.username,'app')
+ assert.equal(ob.tenant,'t1')
+ assert.equal(ob.cluster,'c1')
+ assert.equal(ob.password,'p%ss')
+ assert.equal(ob.database,'app')
+ assert.equal(obText.parse('mysql -h ob.test -u app@t1 -p').fields.tenant,'t1')
+ assert.throws(()=>obText.parse('mysql -h ob.test -u app -p'))
+})
+test('oceanbase jdbc urls split tenant and cluster with a parameter whitelist',()=>{
+ const jdbc=obText.parse('jdbc:oceanbase://ob.test:2883/APP?user=app%40t1%23c1&password=p%40ss&useSSL=false&useUnicode=true&characterEncoding=utf-8&pool=false').fields
+ assert.equal(jdbc.host,'ob.test')
+ assert.equal(jdbc.port,2883)
+ assert.equal(jdbc.username,'app')
+ assert.equal(jdbc.tenant,'t1')
+ assert.equal(jdbc.cluster,'c1')
+ assert.equal(jdbc.password,'p@ss')
+ assert.equal(jdbc.database,'APP')
+ const bare=obMysqlText.parse('jdbc:oceanbase://ob.test/app?user=app@t1').fields
+ assert.equal(bare.port,2881)
+ assert.equal(bare.cluster,'')
+ for(const t of ['jdbc:oceanbase://ob.test/app?user=app@t1&useSSL=true','jdbc:oceanbase://ob.test/app?user=app@t1&bogus=1','jdbc:oceanbase://ob.test/app?password=x'])assert.throws(()=>obText.parse(t))
+})
+test('jdbc apply carries sslmode into postgres connection fields',()=>{
+ const base=connectionInput({dialect:'postgresql'})
+ const applied=applyConnectionText(base,base,postgresText.parse('jdbc:postgresql://app@pg.test/appdb?sslmode=verify-ca'))
+ assert.equal(applied.sslmode,'verify-ca')
 })
 test('parsers reject ambiguity, unsupported settings and wrong sources',()=>{
  for(const t of ['mysql -hdb --ssl','mysql -hdb -P1 -P2','mysql -hdb a b','mysql -hdb ; echo x','mysql -hdb | echo x','mysql://db/name?ssl=true','mysql://db/name#frag','redis-cli -hdb'])assert.throws(()=>mysqlText.parse(t))
@@ -61,21 +111,23 @@ test('saved settings export commands that parse back to the same target',()=>{
  assert.equal(oracleText.parse(sid).fields.oracleMode,'sid')
 })
 test('saved settings shell-quote arguments without changing connection meaning',()=>{
- for(const [overrides,importer] of [
+ const cases=[
   [{dialect:'mysql',username:"o'reilly",database:'app db'},mysqlText],
   [{dialect:'mysql',username:'a b"$;&|<>`\\c',database:"d'rop;$(x)"},mysqlText],
   [{dialect:'redis',database:'0',redisMode:'standalone'},redisText],
   [{dialect:'oracle',username:"o'reilly",oracleMode:'service'},oracleText],
   [{dialect:'postgresql',port:5432,username:"o'reilly",sslmode:'disable'},postgresText],
   [{dialect:'oceanbase-oracle',username:"o'reilly",tenant:"t'1",database:'APP'},obText],
- ]){
+ ]
+ const commands=cases.map(([overrides])=>formatConnectionText(connectionInput({...overrides,host:'db.test'})))
+ for(const command of commands) assert.ok(command)
+ // 校验只走 stdin：Windows 上 bash 常解析到 WSL 启动器（system32\bash.exe），
+ // 它把 `-n -c <script>` 的 argc 用空格重拼成一条命令行再交给 Linux bash，
+ // 脚本里混排的单双引号与反引号会在二次拼接中被破坏（假报引号错位）。
+ // 所有命令合并成一次 bash -n，避免每条命令都冷启动一次 WSL。
+ execFileSync('bash',['-n'],{input:commands.join('\n')})
+ for(const [[overrides,importer],text] of cases.map((item,index)=>[item,commands[index]])){
   const settings=connectionInput({...overrides,host:'db.test'})
-  const text=formatConnectionText(settings)
-  assert.ok(text,settings.dialect)
-  // 校验只走 stdin：Windows 上 bash 常解析到 WSL 启动器（system32\bash.exe），
-  // 它把 `-n -c <script>` 的 argc 用空格重拼成一条命令行再交给 Linux bash，
-  // 脚本里混排的单双引号与反引号会在二次拼接中被破坏（假报引号错位）。
-  execFileSync('bash',['-n'],{input:text})
   const parsed=importer.parse(text).fields
   assert.equal(parsed.host,settings.host)
   if(settings.dialect!=='redis')assert.equal(parsed.username,settings.username)
@@ -139,6 +191,36 @@ test('connection identity rejects changed params while CA flags stay outside ide
  for(const change of [{host:'other'},{username:'other'},{database:'other'}])assert.equal(sameLogin(saved,{...saved,...change}),false)
  assert.equal(sameLogin(saved,{...saved,caPem:'new'}),true)
  }
+})
+test('obclient commands fill mysql and oracle fields while ignoring tenant and cluster',()=>{
+ const mysql=mysqlText.parse('obclient -h ob.test -P2883 -u app@t1#c1 -psecret -D appdb')
+ assert.equal(mysql.fields.host,'ob.test')
+ assert.equal(mysql.fields.port,2883)
+ assert.equal(mysql.fields.username,'app')
+ assert.equal(mysql.fields.password,'secret')
+ assert.equal(mysql.fields.database,'appdb')
+ assert.equal('tenant' in mysql.fields,false)
+ assert.equal(mysql.notice,'obclient 的租户与集群已忽略。')
+ assert.deepEqual(connectionImportMessage(mysql),{text:'已填入连接信息。obclient 的租户与集群已忽略。',tone:'warn'})
+ const ora=oracleText.parse('obclient -h ob.test -P2883 -u app@t1 -ppass -D ORCLPDB1')
+ assert.equal(ora.fields.oracleMode,'service')
+ assert.equal(ora.fields.database,'ORCLPDB1')
+ assert.equal(ora.fields.username,'app')
+ assert.equal(ora.fields.password,'pass')
+ assert.equal(ora.notice,'obclient 的租户与集群已忽略。')
+ const plain=mysqlText.parse('mysql -h db.test -u app -ppass -D appdb')
+ assert.deepEqual(connectionImportMessage(plain),{text:'已填入连接信息。',tone:'ok'})
+ const missing=mysqlText.parse('mysql -u app -p')
+ assert.equal(connectionImportMessage(missing).text,'请补充：主机、密码')
+})
+test('mysql URI accepts explicit tls=false and rejects enabling tls or cross-dialect commands',()=>{
+ assert.equal(mysqlText.parse('jdbc:mysql://db/name?tls=false').fields.host,'db')
+ assert.equal(mysqlText.parse('jdbc:mysql://db/name?ssl-mode=DISABLED').fields.database,'name')
+ assert.throws(()=>mysqlText.parse('jdbc:mysql://db/name?tls=true'),/MySQL TLS/)
+ assert.throws(()=>mysqlText.parse('jdbc:mysql://db/name?ssl-mode=REQUIRED'),/MySQL TLS/)
+ assert.throws(()=>mysqlText.parse('postgresql://pg.test/appdb'),/请切换数据源/)
+ const error=connectionImportError(new Error('第一行错误\n    at stack'))
+ assert.equal(error,'第一行错误')
 })
 
 import {SavedDatabaseConnections} from '../../../src/host/saved-connections.ts'

@@ -1,7 +1,6 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { registerAiTools } from '../../../src/host/ai-tools.ts'
+import { registerV2CandidateTools } from '../../../src/host/ai-tools-v2.ts'
 import { hostModules } from '../../../src/host/data-sources/modules.ts'
 import { connectionInput } from '../../support/connection.mjs'
 import { createSqlOperationFixture, occupySqlOperation, runSqlOperation, waitForSqlOperation } from '../../support/sql-operation-fixture.mjs'
@@ -152,10 +151,10 @@ test('a dispatched result can finish its record without updating a later SQL dra
 for (const change of ['takeover', 'text', 'schema', 'cancel']) test(`actual SQL tool queued ${change} uses one lifecycle and keeps call IDs`, async t => {
   const f = await createSqlOperationFixture(t)
   const tools = new Map()
-  registerAiTools({ defineTool, tools: { register(tool) { tools.set(tool.name, tool) } } }, f.service, f.executions, id => id === 'owner')
+  registerV2CandidateTools({ tools: { register(tool) { tools.set(tool.name, tool) } } }, f.service, f.executions, id => id === 'owner')
   const lock = await occupySqlOperation(f), external = new AbortController()
-  const pending = tools.get('database_execute_sql').execute({ connectionId: f.connection.id, generation: f.connection.generation,
-    schema: 'app', sql: 'SELECT id FROM records', purpose: 'result' },
+  const pending = tools.get('db_execute').execute({ connectionId: f.connection.id, generation: f.connection.generation,
+    schema: 'app', command: 'SELECT id FROM records' },
     { agent: { session: { id: 'owner' } }, callId: 'real-call', rootCallId: 'real-root', signal: external.signal })
   const rejected = assert.rejects(pending)
   await waitForSqlOperation(() => f.executions.list('owner').some(r => r.events.some(e => e.kind === 'check-passed')))

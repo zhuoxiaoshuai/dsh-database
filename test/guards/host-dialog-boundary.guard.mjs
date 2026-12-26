@@ -53,7 +53,7 @@ test('H4 焦点落到宿主时插件不再抢回', () => {
 
 test('H1/H2 遮罩只覆盖工作台，面板不可见时不渲染弹框', () => {
   assert.match(dialogFrame, /className="db-modal-backdrop" style=\{scope\?\?undefined\}/, '遮罩矩形由工作台矩形驱动')
-  assert.match(dialogFrame, /useDialog\(ref,dismiss,shown\)/, '面板不可见时键盘栈要让位')
+  assert.match(dialogFrame, /useDialog\(ref,dismiss,shown,undefined,owner\)/, '面板不可见时键盘栈要让位，并把真实 owner 显式传给 useDialog')
   assert.match(dialogFrame, /shown&&host\?createPortal\(overlay,host\):null/, '面板不可见时不渲染弹框（portal 不会跟着面板隐藏）')
   assert.match(dialogFrame, /if\(!isRendered\(node\)\)\{setShown\(false\);return\}/, '面板隐藏要立刻收起')
   assert.match(css, /\.db-modal-backdrop\{position:fixed;inset:0;background:var\(--db-backdrop\);pointer-events:auto\}/,

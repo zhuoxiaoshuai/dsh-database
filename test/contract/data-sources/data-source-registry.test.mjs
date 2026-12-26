@@ -4,17 +4,26 @@ import { createDataSourceRegistry, getDataSource, getRedisDataSource, registered
 import { createHostModuleRegistry, hostModules, getSourceRuntime } from '../../../src/host/data-sources/modules.ts'
 import { getSqlDataSource as getSqlRuntimeProvider, registeredDataSources as registeredSqlRuntimeProviders } from '../../../src/host/data-sources/sql-registry.mjs'
 import { getRedisDataSource as getRedisRuntimeProvider } from '../../../src/host/data-sources/redis-registry.mjs'
-import { clientWorkspaceDescriptor, supportedAllDataSources, isSqlDataSourceId } from '../../../src/shared/data-sources/registry.ts'
+import { clientWorkspaceDescriptor, supportedAllDataSources, isSqlDataSourceId, createClientSourceRegistry } from '../../../src/shared/data-sources/registry.ts'
+import { mysqlRuntime } from '../../../src/host/data-sources/mysql/runtime.mjs'
 import * as mysqlRuntimeModule from '../../../src/host/data-sources/mysql/runtime.mjs'
 import * as oracleRuntimeModule from '../../../src/host/data-sources/oracle/runtime.mjs'
 import * as redisRuntimeModule from '../../../src/host/data-sources/redis/runtime.mjs'
+import { normalizeKafkaConfig, kafkaFingerprint, kafkaWorkerConfig } from '../../../src/host/data-sources/kafka/connection.mjs'
+import { normalizeLegacyStoredSettings } from '../../../src/host/data-sources/stored-config.ts'
+import { connectionInput } from '../../support/connection.mjs'
+import { mockHostModule } from '../../fixtures/source-module-host.ts'
+import { createKnowledgePolicyRegistry } from '../../../src/host/knowledge-policy-registry.ts'
+import { createClientModuleRegistry } from '../../../src/client/data-sources/registry-core.ts'
 
+// ---- data-source-registry.test.mjs ----
+{
 test('SQL static capability projections retain dialect values and intentional omissions', () => {
   const dialects = {
     mysql: ['preserve', true, 65535, true, true, false, true],
     'oceanbase-mysql': ['preserve', true, 65535, false, true, false, true],
-    oracle: ['upper', false, undefined, true, false, true, false],
-    'oceanbase-oracle': ['upper', false, undefined, false, false, true, false],
+    oracle: ['upper', true, 65535, true, false, true, false],
+    'oceanbase-oracle': ['upper', true, 65535, false, false, true, false],
     sqlite: ['preserve', true, 32766, true, true, false, false],
     sqlserver: ['preserve', true, 2000, true, true, true, false],
     postgresql: ['lower', true, 65535, true, false, true, false],
@@ -125,7 +134,7 @@ test('connection runtime selection and credential rules belong to the registered
     assert.equal(typeof client.connectionExtras, 'function')
     assert.equal(typeof client.connectionFingerprintSuffix, 'function')
   }
-  assert.deepEqual(mysql.actions, ['catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance'])
+  assert.deepEqual(mysql.actions, ['catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance', 'sql-dump'])
   assert.deepEqual(redis.actions, ['redis-command', 'redis-scan', 'redis-key-suggest', 'redis-key', 'redis-metadata'])
   assert.deepEqual(kafka.actions, ['kafka-topics', 'kafka-describe', 'kafka-peek', 'kafka-groups', 'kafka-group', 'kafka-topic-groups', 'kafka-topic-owners', 'kafka-produce',
     'kafka-topic-config', 'kafka-time-offsets', 'kafka-scan', 'kafka-produce-batch', 'kafka-tombstone', 'kafka-create-topic',
@@ -174,3 +183,111 @@ test('provider exports keep driver and runtime boundaries between distinct sourc
   assert.notEqual(byId.get('oceanbase-mysql').driver, byId.get('mysql').driver)
   assert.notEqual(byId.get('oceanbase-mysql').runtime, byId.get('mysql').runtime)
 })
+}
+
+// ---- source-connection-config.test.mjs ----
+{
+test('legacy SQL settings without locks or notes stay loadable with the old shape', () => {
+  const input = connectionInput()
+  const stored = normalizeLegacyStoredSettings({ ...input, password: '' })
+  assert.equal(stored.host, input.host)
+  assert.equal(stored.port, input.port)
+  assert.equal(stored.database, input.database)
+  assert.equal('tableLocks' in stored, false)
+  assert.equal('tableNotes' in stored, false)
+})
+
+test('Kafka brokers are bounded, canonical and part of the identity', () => {
+  const input = normalizeKafkaConfig({ brokers: ['B.example:9092', 'b.example:9092', '[::1]:9093'], saslMechanism: 'none' })
+  assert.deepEqual(input.brokers, ['[::1]:9093', 'b.example:9092'])
+  assert.equal(kafkaFingerprint({ ...input, brokers: [...input.brokers].reverse() }), kafkaFingerprint(input))
+  assert.throws(() => normalizeKafkaConfig({ brokers: [] }), /Broker/)
+  assert.throws(() => normalizeKafkaConfig({ brokers: ['a:0'] }), /Broker/)
+  assert.throws(() => normalizeKafkaConfig({ brokers: ['a:9092'], saslMechanism: 'oauth' }), /认证机制/)
+})
+
+test('Kafka readOnly lock survives normalization only when explicitly enabled', () => {
+  const base = { brokers: ['a:9092'], saslMechanism: 'none' }
+  assert.equal('readOnly' in normalizeKafkaConfig(base), false)
+  assert.equal(normalizeKafkaConfig({ ...base, readOnly: true }).readOnly, true)
+})
+
+test('Kafka PLAIN may omit TLS and credentials never enter fingerprint', () => {
+  const plaintext = normalizeKafkaConfig({ brokers: ['a:9092'], saslMechanism: 'plain', username: 'u', password: 'secret' })
+  assert.equal(plaintext.tls, false)
+  const plainWorker = kafkaWorkerConfig(plaintext)
+  assert.equal(plainWorker.sasl.mechanism, 'plain')
+  assert.equal(plainWorker.ssl, undefined)
+  const config = normalizeKafkaConfig({ brokers: ['a:9092'], tls: true, saslMechanism: 'plain', username: 'u', password: 'secret' })
+  const changed = { ...config, password: 'different' }
+  assert.equal(kafkaFingerprint(config), kafkaFingerprint(changed))
+  const worker = kafkaWorkerConfig(config)
+  assert.equal(worker.sasl.password, 'secret')
+  assert.equal(worker.ssl.rejectUnauthorized, true)
+  assert.equal(worker.allowAutoTopicCreation, false)
+})
+}
+
+// ---- source-module-contract.test.mjs ----
+{
+test('registries validate isolated source contracts; full workflow uses source-module UI acceptance', async () => {
+  const ids = ['mock-source']
+  const client = createClientSourceRegistry([{
+    id: 'mock-source', displayName: 'Mock', connection: {
+      validateConnectionTarget: database => { if (!database) throw new Error('target required') },
+      connectionExtras: () => ({}), connectionFingerprintSuffix: () => ['mock'],
+    },
+  }], ids)
+  const host = createHostModuleRegistry([{ ...mockHostModule, explorer: { id: 'mock-source', list: async () => ({ sourceId: 'mock-source', nodes: [{ ref: 'item:1', title: 'Item', kind: 'item', hasChildren: false }], complete: true }), read: mockHostModule.explorer.read }, knowledge: { id: 'mock-source', dispatch: (_store, connectionId, body) => ({ connectionId, text: body.text }) } }], ids)
+  const modules = createClientModuleRegistry([{
+    id: 'mock-source', descriptor: { id: 'mock-source' }, connection: { id: 'mock-source',createInput(){},showCredentials(){},fields:input=>input.database },
+    history: { id: 'mock-source', renderText: record => record.text,
+      resultEnvelope: (_record, payload) => ({ sourceId: 'mock-source', kind: 'document', status: 'succeeded', truncated: false, payload }),
+      renderResult: envelope => envelope.payload.value },
+  }], ids)
+  const knowledgePolicy = createKnowledgePolicyRegistry([{ id: 'mock-source', analyze: text => ({ fingerprint: `mock:${text}`, operation: 'READ', risk: 'readonly', semantic: false }) }], ids)
+
+  client.get('mock-source').connection.validateConnectionTarget('database')
+  assert.equal(modules.get('mock-source').connection.fields({ database: 'database' }), 'database')
+  const page = await host.get('mock-source').explorer.list({}, {})
+  assert.equal((await host.get('mock-source').explorer.read({request: async () => ({value:1})}, { ref: page.nodes[0].ref })).value, 1)
+  const history = modules.get('mock-source').history
+  const envelope = history.resultEnvelope({}, { value: 1 })
+  assert.equal(history.renderResult(envelope), 1)
+  assert.deepEqual(host.get('mock-source').knowledge.dispatch({}, 'connection-1', { text: 'READ item' }), { connectionId: 'connection-1', text: 'READ item' })
+  assert.equal(knowledgePolicy.get('mock-source').analyze('READ item').fingerprint, 'mock:READ item')
+  for (const registry of [client, host, modules, knowledgePolicy]) assert.throws(() => registry.get('unknown'), /不支持/)
+})
+
+test('combined modules reject incomplete capabilities and unknown IDs', () => {
+  const clientModule = { id: 'mysql', descriptor: { id: 'mysql' }, connection: { id: 'mysql',createInput(){},showCredentials(){},fields(){} },
+    history: { id: 'mysql', renderText() {}, resultEnvelope() {}, renderResult() {} } }
+  const client = createClientModuleRegistry([clientModule], ['mysql'])
+  assert.equal(client.get('mysql'), clientModule)
+  assert.throws(() => client.get('unknown'), /不支持/)
+  assert.equal(createClientModuleRegistry([{ ...clientModule, history: undefined }], ['mysql']).get('mysql').history, undefined)
+  assert.throws(() => createClientModuleRegistry([{ ...clientModule, history: {} }], ['mysql']), /不完整/)
+  assert.throws(() => createClientModuleRegistry([{ ...clientModule, tree: { render: 'bad' } }], ['mysql']), /不完整/)
+  assert.throws(() => createClientModuleRegistry([clientModule, clientModule], ['mysql']), /重复/)
+  const hostModule = { id: 'mysql', runtime: mysqlRuntime, connection: { validate() {}, fingerprint() {}, normalizeStoredSettings() {} },
+    explorer: { list() {}, read() {} }, knowledge: { dispatch() {} },
+    execution: { mode: 'standard-text', prepareText() {}, normalizeContext() {}, authorize() {} } }
+  assert.throws(()=>createClientModuleRegistry([{...clientModule,tree:{}}],['mysql']),/不完整/)
+  assert.throws(()=>createHostModuleRegistry([{...hostModule,runtime:{id:'mysql'}}],['mysql']),/不完整/)
+  const host = createHostModuleRegistry([hostModule], ['mysql'])
+  assert.equal(host.get('mysql'), hostModule)
+  assert.throws(() => host.get('unknown'), /不支持/)
+  assert.equal(createHostModuleRegistry([{ ...hostModule, knowledge: undefined }], ['mysql']).get('mysql').knowledge, undefined)
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, knowledge: {} }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, native: {} }], ['mysql']), /不完整/)
+  const nativeExplorer = { ...hostModule.explorer, nativeActions: ['missing'] }
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, explorer: nativeExplorer, native: () => ({}) }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, explorer: { ...nativeExplorer, nativeActions: ['catalog'] } }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([{ ...hostModule, connection: { ...hostModule.connection, normalizeStoredSettings: undefined } }], ['mysql']), /不完整/)
+  const standard = { ...hostModule, execution: { mode: 'standard-text', prepareText() {}, normalizeContext() {}, authorize() {} } }
+  assert.equal(createHostModuleRegistry([standard], ['mysql']).get('mysql'), standard)
+  for (const missing of ['prepareText', 'normalizeContext', 'authorize']) assert.throws(() => createHostModuleRegistry([{ ...standard, execution: { ...standard.execution, [missing]: undefined } }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([{ ...standard, execution: { mode: 'legacy-adapter' } }], ['mysql']), /不完整/)
+  assert.throws(() => createHostModuleRegistry([standard, standard], ['mysql']), /重复/)
+})
+}

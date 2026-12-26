@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  sourceFingerprint, sha256RawText, navicatChanges, navicatLoginChanged, normalizeSourceConnection,
+  sha256RawText, navicatChanges, navicatLoginChanged,
   folderPathOf, reconcileImportConnections, reconcileSyncNavicat, reconcileNavicatScan,
-  reconcileImportQueries, applyOrganize, applyMove,
+  reconcileImportQueries, applyOrganize, applyMove, previewImportConnections,
 } from '../../../src/host/connection-import.ts'
+import { sourceFingerprint, normalizeSourceConnection } from '../../../src/host/connection-settings.ts'
 import { connectionInput } from '../../support/connection.mjs'
 /** 与落盘形状一致的 settings：去掉凭据字段。 */
 function settings(overrides = {}) {
@@ -237,4 +238,62 @@ test('should 列出字段差异与登录变更 when 对比 Navicat', () => {
   assert.equal(navicatLoginChanged(a, b), true)
   const same = normalizeSourceConnection(connectionInput({ password: '', host: '1.1.1.1', username: 'root', database: '' }), { passwordOptional: true })
   assert.equal(navicatLoginChanged(a, same), false)
+})
+
+test('should 保留新增数据源字段 when 批量导入连接', () => {
+  const result = reconcileImportConnections([
+    { name: 'pg', dialect: 'postgresql', host: 'pg.test', port: 5432, database: 'app', username: 'u', sslmode: 'require' },
+    { name: 'mssql', dialect: 'sqlserver', host: 'ms.test', port: 1433, database: 'master', username: 'u', instanceName: 'SQLEXPRESS', authentication: 'ntlm', domain: 'CORP', encrypt: false, trustServerCertificate: true },
+    { name: 'ora', dialect: 'oracle', host: 'ora.test', port: 1521, database: 'ORCL', username: 'scott', oracleMode: 'sid' },
+    { name: 'nacos', dialect: 'nacos', host: 'nacos.test', port: 8848, database: 'dev', username: 'nacos', protocol: 'https', contextPath: '/cfg' },
+  ], rowsOf())
+  const byName = Object.fromEntries(result.created.map(item => [item.settings.name, item.settings]))
+  assert.equal(byName.pg.sslmode, 'require')
+  assert.deepEqual([byName.mssql.instanceName, byName.mssql.authentication, byName.mssql.domain, byName.mssql.encrypt, byName.mssql.trustServerCertificate], ['SQLEXPRESS', 'ntlm', 'CORP', false, true])
+  assert.equal(byName.ora.oracleMode, 'sid')
+  assert.deepEqual([byName.nacos.database, byName.nacos.protocol, byName.nacos.contextPath], ['dev', 'https', '/cfg'])
+})
+
+test('should 拒绝令牌与私钥类凭据 when 批量导入连接', () => {
+  const result = reconcileImportConnections([
+    { name: 'token', dialect: 'mysql', host: 'a.test', port: 3306, username: 'u', accessToken: 'secret' },
+    { name: 'key', dialect: 'mysql', host: 'b.test', port: 3306, username: 'u', privateKey: 'secret' },
+    { name: 'jaas', dialect: 'kafka', brokers: ['k.test:9092'], saslJaasConfig: 'secret' },
+  ], rowsOf())
+  assert.equal(result.created.length, 0)
+  assert.deepEqual(result.skipped.map(item => item.reason), ['invalid', 'invalid', 'invalid'])
+})
+
+test('should 标记冲突而不覆盖 when 同端点不同命名空间', () => {
+  const rows = rowsOf(row('n1', { dialect: 'nacos', host: 'nacos.test', port: 8848, database: 'dev', username: 'nacos' }))
+  const items = [
+    { name: 'same', dialect: 'nacos', host: 'nacos.test', port: 8848, database: 'dev', username: 'nacos' },
+    { name: 'other', dialect: 'nacos', host: 'nacos.test', port: 8848, database: 'prod', username: 'nacos' },
+  ]
+  const preview = previewImportConnections(items, rows)
+  assert.deepEqual(preview.map(item => item.status), ['existing', 'conflict'])
+  assert.match(preview[1].message, /库/)
+  assert.equal(rows.size, 1, '预览不修改已有连接')
+  const result = reconcileImportConnections(items, rows)
+  assert.equal(result.created.length, 0)
+  assert.deepEqual(result.skipped.map(item => item.reason), ['duplicate', 'conflict'])
+})
+
+test('should 预览与提交逐项一致 when 混合批次含上限与批内冲突', () => {
+  const existing = rowsOf(row('m1', { host: 'dup.test', username: 'root', database: 'app' }))
+  const items = [
+    { name: 'new', dialect: 'mysql', host: 'new.test', port: 3306, username: 'root', database: 'app' },
+    { name: 'dup', dialect: 'mysql', host: 'dup.test', port: 3306, username: 'root', database: 'app' },
+    { name: 'batch-conflict', dialect: 'nacos', host: 'nacos.test', port: 8848, database: 'dev' },
+    { name: 'batch-other-ns', dialect: 'nacos', host: 'nacos.test', port: 8848, database: 'prod' },
+    { name: 'bad', dialect: 'mysql', host: 'bad.test', port: 0, username: 'root' },
+  ]
+  const before = JSON.stringify([...existing.entries()])
+  const preview = previewImportConnections(items, existing)
+  assert.deepEqual(preview.map(item => item.status), ['importable', 'existing', 'importable', 'conflict', 'invalid'])
+  assert.equal(JSON.stringify([...existing.entries()]), before)
+  const commit = reconcileImportConnections(items, existing)
+  assert.equal(commit.created.length, 2)
+  assert.deepEqual(commit.skipped.map(item => item.reason), ['duplicate', 'conflict', 'invalid'])
+  assert.deepEqual(commit.skipped.map(item => item.name), ['dup', 'batch-other-ns', 'bad'])
 })

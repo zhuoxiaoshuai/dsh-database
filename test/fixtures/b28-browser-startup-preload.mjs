@@ -1,12 +1,17 @@
 import http from 'node:http'
-import { syncBuiltinESMExports } from 'node:module'
+import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { appendFileSync } from 'node:fs'
-import { chromium } from 'playwright'
 
 const marker = process.env.B28_STARTUP_MARKER
 const failure = process.env.B28_STARTUP_FAILURE
 const record = (event, details = {}) => appendFileSync(marker, `${JSON.stringify({ event, ...details })}\n`)
-const fail = stage => { throw new Error(`B-28 mock ${stage} failure`) }
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'playwright' || specifier === 'esbuild') return { url: new URL('./browser-startup-stubs.mjs', import.meta.url).href, shortCircuit: true }
+    return nextResolve(specifier, context)
+  },
+})
 
 const createServer = http.createServer
 http.createServer = (...args) => {
@@ -39,32 +44,3 @@ http.createServer = (...args) => {
   return server
 }
 syncBuiltinESMExports()
-
-const page = {
-  on() {},
-  setDefaultTimeout() {},
-  async goto() { if (failure === 'navigate') fail('navigate') },
-  async close() { record('page-close') },
-}
-const context = {
-  async newPage() {
-    if (failure === 'newPage') fail('newPage')
-    return page
-  },
-  async close() { record('context-close') },
-}
-const browser = {
-  async newPage() {
-    if (failure === 'newPage') fail('newPage')
-    return page
-  },
-  async newContext() {
-    if (failure === 'newContext') fail('newContext')
-    return context
-  },
-  async close() { record('browser-close') },
-}
-chromium.launch = async () => {
-  if (failure === 'launch') fail('launch')
-  return browser
-}

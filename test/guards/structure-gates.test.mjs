@@ -302,8 +302,9 @@ test('client code never imports the host', () => {
   }
 })
 
-test('package exports keep the three public entries and the locale contract', () => {
+test('package exports keep the public entries and the locale contract', () => {
   // locale 子路径只供宿主 readPluginMeta 读取展示信息，不是运行时入口。
+  // 聊天 preset / 记忆上下文已由 chat-kit 公共装配在运行时注册，不再导出独立子路径。
   assert.deepEqual(Object.keys(JSON.parse(read('package.json')).exports), ['.', './client', './package.json', './locale/*.json'])
 })
 
@@ -340,7 +341,7 @@ test('Nacos structured entry lives on its module port', () => {
 
 test('AI tool path never calls the full workspace snapshot', () => {
   // 读模型准入：snapshot 只给 HTTP/UI，AI 路由与工具体只能 refs()/list()。
-  for (const path of ['src/host/ai-tools.ts', 'src/host/ai-tool-registration.ts']) {
+  for (const path of ['src/host/ai-tool-shared.ts', 'src/host/ai-tool-registration.ts']) {
     assert.equal(/service\.snapshot\s*\(/.test(read(path)), false, `${path} 仍调用 service.snapshot()`)
   }
 })

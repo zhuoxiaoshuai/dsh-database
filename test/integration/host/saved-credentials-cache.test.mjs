@@ -74,8 +74,12 @@ test('Windows DPAPI batch keeps order and round-trips', { skip: process.platform
   const { windowsPasswordProtector } = await import('../../../src/password-protector.ts')
   const plain = JSON.stringify({ id: 'c1', password: 'p@ss' })
   const ciphertext = await windowsPasswordProtector.protect(plain)
-  assert.deepEqual(await windowsPasswordProtector.unprotectBatch?.([ciphertext, ciphertext, ciphertext]), [plain, plain, plain])
-  assert.equal(await windowsPasswordProtector.unprotect(ciphertext), plain)
+  const [batch, single] = await Promise.all([
+    windowsPasswordProtector.unprotectBatch?.([ciphertext, ciphertext, ciphertext]),
+    windowsPasswordProtector.unprotect(ciphertext),
+  ])
+  assert.deepEqual(batch, [plain, plain, plain])
+  assert.equal(single, plain)
 })
 
 test('reopening a saved login reuses ciphertext and never re-encrypts', async t => {

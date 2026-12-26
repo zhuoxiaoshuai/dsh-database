@@ -9,7 +9,10 @@ import { DRIVER_TIMEOUTS } from '../../../../src/host/request-timeouts.mjs'
 import { MaintenanceError } from '../../../../src/host/data-sources/maintenance-error.mjs'
 import { describeMaintenanceFailure } from '../../../../src/host/maintenance.mjs'
 import { canFallbackToShow, isConnectionLostError, isPermissionError } from '../../../../src/host/data-sources/mysql/transient.mjs'
+import { oracleDialect } from '../../../../src/host/data-sources/oracle/driver.mjs'
 
+// ---- tidb-transient.test.mjs ----
+{
 // TiDB 4.0 在 PD 短暂不可用时返回的错误包：语句本身没有执行，重试一次即可成功。
 const pdTimeout = () => Object.assign(new Error('[tikv:9001]PD server timeout'), { code: 'ER_UNKNOWN_ERROR', errno: 9001 })
 const dictionaryFailure = () => Object.assign(new Error("Table 'information_schema.TABLES' doesn't exist"), { code: 'ER_NO_SUCH_TABLE' })
@@ -95,11 +98,11 @@ test('should retry one TiDB PD timeout when probing the connection', async () =>
   assert.equal(db.calls.length, 2)
 })
 
-test('should translate mysql2 statement timeout instead of leaking the driver text', () => {
+test('should keep the raw mysql2 statement timeout text and code', () => {
   const failure = nativeDriverError(Object.assign(new Error('Query inactivity timeout'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }))
   assert.equal(failure.code, 'PROTOCOL_SEQUENCE_TIMEOUT')
-  assert.match(failure.message, /超时/)
-  assert.doesNotMatch(failure.message, /inactivity/i)
+  assert.equal(failure.message, 'Query inactivity timeout')
+  assert.doesNotMatch(failure.message, /数据库在限定时间内没有返回结果/)
 })
 
 test('should classify a persistent PD timeout as a retryable timeout reason for maintenance', () => {
@@ -217,17 +220,18 @@ test('should fall back to the dictionary when the full-schema SHOW TABLE STATUS 
   assert.equal(reply.items[0].comment, '字典注释')
   assert.match(reply.source, /回退/)
   const before = statusCalls
-  await tableStats(db, { schema: 'app', tables: ['t_order'] })
-  assert.equal(statusCalls, before, '超时后熔断 SHOW 统计路径，后续直接走字典')
+  const retry = await tableStats(db, { schema: 'app', tables: ['t_order'] })
+  assert.equal(statusCalls, before + 1, '瞬时超时只降级当前批次，下一批重试 SHOW')
+  assert.match(retry.source, /回退/)
   assert.equal(DRIVER_TIMEOUTS.tableStatsShow, 3500)
 })
 
-test('should mark statistics unknown and stop retrying once the dictionary fallback fails', async () => {
-  // SHOW TABLE STATUS 不可用、字典也失败：统计为空（未知），第二次请求不再碰数据库。
+test('should mark statistics unknown and stop retrying once a deterministic dictionary failure occurs', async () => {
+  // SHOW TABLE STATUS 不可用、字典返回确定性错误：统计为空（未知），第二次请求不再碰数据库。
   const db = scriptDb(sql => {
     if (/^SHOW FULL TABLES/i.test(sql)) return showTablesRows
     if (/^SHOW TABLE STATUS/i.test(sql)) throw Object.assign(new Error('SHOW TABLE STATUS 不支持'), { code: 'ER_NOT_SUPPORTED_YET' })
-    throw statementTimeout()
+    throw dictionaryFailure()
   })
   const first = await tableStats(db, { schema: 'app', tables: ['t_order'] })
   assert.deepEqual(first.items, [])
@@ -239,13 +243,79 @@ test('should mark statistics unknown and stop retrying once the dictionary fallb
   assert.equal(db.calls.length, before, '熔断后不再发请求')
 })
 
-test('should keep a permission failure on statistics visible instead of swallowing it', async () => {
+test('should keep the dictionary path retryable after a statement timeout', async () => {
+  let dictionaryCalls = 0
   const db = scriptDb(sql => {
     if (/^SHOW FULL TABLES/i.test(sql)) return showTablesRows
     if (/^SHOW TABLE STATUS/i.test(sql)) throw Object.assign(new Error('SHOW TABLE STATUS 不支持'), { code: 'ER_NOT_SUPPORTED_YET' })
-    throw permissionFailure()
+    dictionaryCalls += 1
+    if (dictionaryCalls === 1) throw statementTimeout()
+    return [[{ name: 't_order', comment: '重试成功' }]]
   })
-  await assert.rejects(() => tableStats(db, { schema: 'app', tables: ['t_order'] }), /command denied/)
+  const first = await tableStats(db, { schema: 'app', tables: ['t_order'] })
+  assert.deepEqual(first.items, [])
+  assert.match(first.source, /暂不可用/)
+  const second = await tableStats(db, { schema: 'app', tables: ['t_order'] })
+  assert.equal(second.items[0].comment, '重试成功')
+  assert.equal(dictionaryCalls, 2, '语句超时不永久熔断字典')
+})
+
+test('should return unavailable on statistics permission failure without falling back to the dictionary', async () => {
+  let dictionaryCalls = 0
+  const db = scriptDb(sql => {
+    if (/^SHOW FULL TABLES/i.test(sql)) return showTablesRows
+    if (/^SHOW TABLE STATUS/i.test(sql)) throw permissionFailure()
+    dictionaryCalls += 1
+    return [[{ name: 't_order' }]]
+  })
+  const reply = await tableStats(db, { schema: 'app', tables: ['t_order'] })
+  assert.deepEqual(reply.items, [])
+  assert.match(reply.source, /权限/)
+  assert.equal(dictionaryCalls, 0, '权限错误不降级到另一条 SQL 路径')
+})
+
+test('should propagate connection loss during statistics instead of returning empty items', async () => {
+  const lost = Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' })
+  const probeDb = scriptDb(sql => {
+    if (/^SHOW FULL TABLES/i.test(sql)) return showTablesRows
+    throw lost
+  })
+  await assert.rejects(() => tableStats(probeDb, { schema: 'app', tables: ['t_order'] }), error => error === lost)
+
+  const fallbackDb = scriptDb(sql => {
+    if (/^SHOW FULL TABLES/i.test(sql)) return showTablesRows
+    if (/^SHOW TABLE STATUS/i.test(sql)) throw Object.assign(new Error('SHOW TABLE STATUS 不支持'), { code: 'ER_NOT_SUPPORTED_YET' })
+    throw lost
+  })
+  await assert.rejects(() => tableStats(fallbackDb, { schema: 'app', tables: ['t_order'] }), error => error === lost)
+})
+
+test('should keep the table list cache for its ttl and reload on expiry or refresh', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  let listCalls = 0
+  const db = scriptDb(sql => {
+    if (/^SHOW FULL TABLES/i.test(sql)) { listCalls += 1; return showTablesRows }
+    throw new Error(`unexpected SQL: ${sql}`)
+  })
+  const first = await readCatalog(db, { kind: 'tables', schema: 'app' })
+  assert.equal(first.items.length, 1)
+  await readCatalog(db, { kind: 'tables', schema: 'app' })
+  assert.equal(listCalls, 1, 'TTL 内复用表列表缓存')
+  t.mock.timers.setTime(61_000)
+  await readCatalog(db, { kind: 'tables', schema: 'app' })
+  assert.equal(listCalls, 2, 'TTL 到期后重新读取')
+  await readCatalog(db, { kind: 'tables', schema: 'app', refresh: true })
+  assert.equal(listCalls, 3, '显式 refresh 立即失效并重新探测')
+})
+
+test('should propagate connection loss while filling missing statistics fields', async () => {
+  const lost = Object.assign(new Error('Connection lost'), { code: 'ECONNRESET' })
+  const db = scriptDb(sql => {
+    if (/^SHOW FULL TABLES/i.test(sql)) return showTablesRows
+    if (/^SHOW TABLE STATUS/i.test(sql)) return [[statusRow], statusFields.filter(field => field.name !== 'Comment')]
+    throw lost
+  })
+  await assert.rejects(() => tableStats(db, { schema: 'app', tables: ['t_order'] }), error => error === lost)
 })
 
 test('should keep maintenance inspection working when the dictionary is unavailable', async () => {
@@ -278,6 +348,37 @@ test('should use the dictionary for storage only when SHOW TABLE STATUS is unsup
   })
   const result = await readCatalog(db, { kind: 'table', schema: 'app', table: 't_order', detailScope: 'storage' })
   assert.equal(result.storage.values[0].DATA_LENGTH, 1024)
+})
+
+test('should apply the optional metadata budget to MySQL table detail reads', async () => {
+  const timeouts = []
+  const db = { query: async config => { timeouts.push(config.timeout); return indexRows } }
+  const result = await readCatalog(db, { kind: 'table', schema: 'app', table: 't_order', detailScope: 'indexes' })
+  assert.equal(result.indexes.status, 'actual')
+  assert.ok(timeouts.length > 0 && timeouts.every(ms => ms > 0 && ms <= 10_000), '可选详情按 10 秒软预算下发驱动超时')
+})
+
+test('should degrade MySQL optional details when the optional metadata budget is exhausted', async () => {
+  const exhausted = Object.assign(new Error('可选详情读取预算已用完。'), { code: 'METADATA_BUDGET' })
+  const db = scriptDb(() => { throw exhausted })
+  const result = await readCatalog(db, { kind: 'table', schema: 'app', table: 't_order', detailScope: 'indexes' })
+  assert.equal(result.indexes.status, 'unavailable')
+  assert.match(result.indexes.reason, /可选详情/)
+})
+
+test('should shape MySQL keys detail as explicit unavailable sections on permission or budget errors', async () => {
+  const denied = await readCatalog(scriptDb(() => { throw permissionFailure() }), { kind: 'table', schema: 'app', table: 't_order', detailScope: 'keys' })
+  assert.equal(denied.detailScope, 'keys')
+  assert.deepEqual(denied.columns, [])
+  assert.equal(denied.columnsUnavailable?.status, 'unavailable')
+  assert.match(denied.columnsUnavailable.reason, /无权/)
+  assert.equal(denied.indexes.status, 'unavailable')
+  assert.equal(denied.constraints.status, 'unavailable')
+  assert.equal(denied.keys, undefined)
+  const exhaustedError = Object.assign(new Error('可选详情读取预算已用完。'), { code: 'METADATA_BUDGET' })
+  const exhausted = await readCatalog(scriptDb(() => { throw exhaustedError }), { kind: 'table', schema: 'app', table: 't_order', detailScope: 'keys' })
+  assert.equal(exhausted.columnsUnavailable?.status, 'unavailable')
+  assert.match(exhausted.columnsUnavailable.reason, /预算/)
 })
 
 test('should inspect TiDB tables through SHOW only, never information_schema', async () => {
@@ -335,3 +436,16 @@ test('should classify dictionary, permission and connection failures separately'
   assert.equal(isConnectionLostError(Object.assign(new Error('gone away'), { code: 'PROTOCOL_CONNECTION_LOST' })), true)
   assert.equal(canFallbackToShow(Object.assign(new Error('读取已取消。'), { cancelled: true })), false)
 })
+}
+
+// ---- write-rejection.test.mjs ----
+{
+// 行为覆盖用例。
+
+for (const [name, driver, db, code] of [
+  ['mysql', mysqlDialect, { promise: () => ({ query: async () => { throw { code: 'ER_DUP_ENTRY' } } }) }, 'ER_DUP_ENTRY'],
+  ['oracle', oracleDialect, { execute: async () => { throw { errorNum: 1 } } }, 'ORA-00001'],
+]) test(`${name} actual write adapter retains definitive rejection classification`, async () => {
+  await assert.rejects(driver.executeWrite(db, 'INSERT INTO records VALUES (1)'), error => error.effect === 'none' && error.databaseCode === code && error.category === 'database-rejection')
+})
+}
