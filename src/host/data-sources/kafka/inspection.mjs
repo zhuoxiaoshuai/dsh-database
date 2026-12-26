@@ -1,6 +1,6 @@
 import { KAFKA_PAGE_CURSOR_MAX, assertKafkaTopic, assertKafkaGroupId } from './command.mjs'
 import { KAFKA_READ_DEADLINE_MS } from './read-policy.mjs'
-import { describeKafkaGroup, describeKafkaGroupTopic, listKafkaTopics, listKafkaGroups, fetchTopicRanges } from './driver.mjs'
+import { describeKafkaGroup, describeKafkaGroupTopic, listKafkaTopics, listKafkaGroups, fetchTopicRanges, fetchKafkaTopicMetadata, readKafkaTransient } from './driver.mjs'
 import { visibleGroupIds, unionTopicNames, summarizePartitions, groupTopicRows } from './group.mjs'
 import { withKafkaReadScope } from './operation-scope.mjs'
 import { kafkaFailureHealth, limitKafkaResult, interrupted } from './result.mjs'
@@ -53,7 +53,7 @@ export async function describeKafkaCatalog(runtime, kind, input, signal) {
     if (!page[kind].length) return { ...page, metadata, collectedAt: collected() }
     try {
       if (kind === 'topics') {
-        const response = await read(() => runtime.admin.fetchTopicMetadata({ topics: page.topics }))
+        const response = await read(() => fetchKafkaTopicMetadata(runtime, page.topics, signal))
         for (const topic of response.topics || []) {
           const parts = topic.partitions || [], factors = parts.map(part => part.replicas.length)
           const unknown = !parts.length || parts.some(part => !Array.isArray(part.isr))
@@ -62,7 +62,7 @@ export async function describeKafkaCatalog(runtime, kind, input, signal) {
             health: abnormal ? '异常' : unknown ? '未知' : '正常' }
         }
       } else {
-        const response = await read(() => runtime.admin.describeGroups(page.groups))
+        const response = await read(() => readKafkaTransient(() => runtime.admin.describeGroups(page.groups), signal))
         for (const group of response.groups || []) metadata[group.groupId] = group.errorCode ? { state: '不可读', members: null }
           : { state: group.state || '未知', members: group.members?.length ?? 0 }
       }
@@ -82,12 +82,12 @@ export async function describeKafkaTopicGroups(runtime, topic, input = {}, signa
   if (parentSignal?.aborted) cancel()
   signal = controller.signal
   try { return await withKafkaReadScope(signal, async read => {
-    const response = await read(() => runtime.admin.listGroups())
+    const response = await read(() => readKafkaTransient(() => runtime.admin.listGroups(), signal))
     const ids = visibleGroupIds((response.groups || []).map(group => group.groupId))
     const start = Number(raw), candidates = ids.slice(start, start + 100)
     // 水位只读一次：组扫描复用同一份末尾位置，避免每组再发 fetchTopicOffsets 放大请求。
     let ranges = null, rangesError = ''
-    try { ranges = await read(() => fetchTopicRanges(runtime, topic)) }
+    try { ranges = await read(() => fetchTopicRanges(runtime, topic, signal)) }
     catch (error) {
       if (signal?.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error
       rangesError = String(error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : error || '').slice(0, 120)
@@ -102,7 +102,7 @@ export async function describeKafkaTopicGroups(runtime, topic, input = {}, signa
           let group = null, offsets = null
           try { group = await read(() => describeKafkaGroup(runtime, groupId, signal)) }
           catch (error) { if (signal?.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error }
-          try { offsets = await read(() => runtime.admin.fetchOffsets({ groupId, topics: [] })) }
+          try { offsets = await read(() => readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId, topics: [] }), signal)) }
           catch (error) { if (signal?.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error }
           const assigned = group?.members.some(member => (member.assignment[topic] || []).length > 0) || false
           const { parts, committed, errorCount } = topicPartsOf(offsets, topic)
@@ -158,7 +158,7 @@ export async function describeKafkaGroupSummary(runtime, groupId, signal, deadli
     return await withKafkaReadScope(controller.signal, async read => {
       const group = await read(() => describeKafkaGroup(runtime, groupId, controller.signal))
       let offsets = null
-      try { offsets = await read(() => runtime.admin.fetchOffsets({ groupId, topics: [] })) }
+      try { offsets = await read(() => readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId, topics: [] }), controller.signal)) }
       catch (error) { if (controller.signal.aborted || kafkaFailureHealth(error) || interrupted(error)) throw error }
       const names = unionTopicNames(group.members.flatMap(member => Object.keys(member.assignment)), (offsets || []).map(item => item.topic))
       const topics = [], partitionLags = [], allRows = []
@@ -170,7 +170,7 @@ export async function describeKafkaGroupSummary(runtime, groupId, signal, deadli
           const assigned = new Set(assignment.map(row => row.partition)).size
           const { committed, errorCount } = topicPartsOf(offsets, topic)
           let ranges = null
-          try { ranges = await read(() => fetchTopicRanges(runtime, topic)) }
+          try { ranges = await read(() => fetchTopicRanges(runtime, topic, controller.signal)) }
           catch (error) {
             if (controller.signal.aborted || kafkaFailureHealth(error)) throw error
           }

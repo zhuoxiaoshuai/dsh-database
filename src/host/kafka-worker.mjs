@@ -6,7 +6,7 @@ import { normalizeKafkaConfig } from './data-sources/kafka/connection.mjs'
 import { parseKafkaCommand } from './data-sources/kafka/command.mjs'
 import { cachedKafkaInspection, describeKafkaTopicGroups, describeKafkaGroupSummary, describeKafkaCatalog } from './data-sources/kafka/inspection.mjs'
 import { limitKafkaResult } from './data-sources/kafka/result.mjs'
-import { openKafka, closeKafka, listKafkaTopics, describeKafkaTopic, peekKafkaPartition, listKafkaGroups, describeKafkaGroup, listKafkaGroupTopics, describeKafkaGroupTopic, describeKafkaTopicOwners, produceKafkaMessage, produceKafkaBatch, produceKafkaTombstone, describeKafkaTopicConfig, kafkaTimeOffsets, scanKafkaMessages, createKafkaTopic, createKafkaPartitions, deleteKafkaTopic, createKafkaAcls, setKafkaGroupOffsets } from './data-sources/kafka/driver.mjs'
+import { isKafkaTransientFailure, kafkaTransientMessage, openKafka, closeKafka, listKafkaTopics, describeKafkaTopic, peekKafkaPartition, listKafkaGroups, describeKafkaGroup, listKafkaGroupTopics, describeKafkaGroupTopic, describeKafkaTopicOwners, produceKafkaMessage, produceKafkaBatch, produceKafkaTombstone, describeKafkaTopicConfig, kafkaTimeOffsets, scanKafkaMessages, createKafkaTopic, createKafkaPartitions, deleteKafkaTopic, createKafkaAcls, setKafkaGroupOffsets } from './data-sources/kafka/driver.mjs'
 
 const writeActions = new Set(['kafka-produce', 'kafka-produce-batch', 'kafka-tombstone', 'kafka-create-topic',
   'kafka-create-partitions', 'kafka-delete-topic', 'kafka-create-acls', 'kafka-set-group-offsets'])
@@ -14,7 +14,7 @@ const writeActions = new Set(['kafka-produce', 'kafka-produce-batch', 'kafka-tom
 parentPort.once('message', async ({ input, testOnly }) => {
   const started = Date.now()
   let credentials
-  const safeError = error => nativeErrorText(error, 'Kafka 请求失败。')
+  const safeError = error => isKafkaTransientFailure(error) ? kafkaTransientMessage(error) : nativeErrorText(error, 'Kafka 请求失败。')
   let runtime
   try {
     credentials = normalizeKafkaConfig(input)

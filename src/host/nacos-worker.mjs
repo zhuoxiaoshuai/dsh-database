@@ -5,6 +5,7 @@ import { parentPort } from 'node:worker_threads'
 import { NacosHttpClient } from './data-sources/nacos/http-client.mjs'
 import { ConfigurationService } from './data-sources/nacos/configuration-service.mjs'
 import { discoverDatasources } from './data-sources/nacos/datasource-discovery.mjs'
+import { previewConfigDatasources } from './data-sources/nacos/config-preview.mjs'
 import { NamingService } from './data-sources/nacos/naming-service.mjs'
 parentPort.once('message', async ({input, testOnly}) => {
   const started = Date.now()
@@ -37,6 +38,18 @@ parentPort.once('message', async ({input, testOnly}) => {
           result = await discoverDatasources({
             namespaceId: message.input.namespaceId,
             group: message.input.group,
+            ...(message.input.dataIds !== undefined ? { dataIds: message.input.dataIds } : {}),
+            signal,
+            configs: {
+              list: (input, workSignal) => configurations.read('nacos-configs', input, workSignal),
+              read: (input, workSignal) => configurations.read('nacos-config', input, workSignal),
+            },
+          })
+        }
+        else if (message.action === 'nacos-config-preview') {
+          result = await previewConfigDatasources({
+            namespaceId: message.input.namespaceId,
+            targets: message.input.targets,
             signal,
             configs: {
               list: (input, workSignal) => configurations.read('nacos-configs', input, workSignal),

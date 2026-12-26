@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AlertTriangle, Copy, Database, Layers, RefreshCw, Search } from 'lucide-react'
+import { Activity, AlertTriangle, Copy, Database, Eye, Layers, MessageSquareText, RefreshCw, Search, Terminal } from 'lucide-react'
 import type { ExplorerNode, ExplorerPage } from '../../shared/explorer.ts'
 import type { Connection, WorkspaceBridge } from '../../shared/workbench.ts'
 import { DbTable } from '../workspace/parts/layout/db-table.tsx'
@@ -139,11 +139,12 @@ export function KafkaCatalogList({ bridge, connection, mode, refreshToken = 0, a
   }
   const rowMenu = (node: ExplorerNode) => <div className="db-kfk-menu-wrap" ref={menu === node.ref ? menuRef : undefined}>
     <button type="button" className="db-kfk-iconbtn" aria-label={`更多操作 ${node.title}`} aria-expanded={menu === node.ref} onClick={event => { event.stopPropagation(); setMenu(menu === node.ref ? null : node.ref) }}><span aria-hidden="true">···</span></button>
-    {menu === node.ref && <div className="db-kfk-menu" role="menu" onClick={event => event.stopPropagation()}>
-      <button type="button" role="menuitem" onClick={() => open(node)}>{topics ? '查看分区' : '查看成员'}</button>
-      {topics && onUse && <button type="button" role="menuitem" onClick={() => { setMenu(null); onUse(kafkaPeekCommand(node.title, 0)) }}>读取最新消息</button>}
-      {onUse && <button type="button" role="menuitem" onClick={() => { setMenu(null); onUse(topics ? `DESCRIBE ${JSON.stringify(node.title)}` : `GROUP ${JSON.stringify(node.title)} TOPICS`) }}>在命令台查看</button>}
-      <button type="button" role="menuitem" onClick={() => { setMenu(null); void copyName(node.title) }}><Copy size={13} aria-hidden="true"/>复制名称</button>
+    {menu === node.ref && <div className="db-kfk-menu db-menu-card" role="menu" onClick={event => event.stopPropagation()}>
+      <button type="button" role="menuitem" onClick={() => open(node)}><Eye size={14} aria-hidden="true"/>{topics ? '查看分区' : '查看成员'}</button>
+      {topics && onUse && <button type="button" role="menuitem" onClick={() => { setMenu(null); onUse(kafkaPeekCommand(node.title, 0)) }}><MessageSquareText size={14} aria-hidden="true"/>读取最新消息</button>}
+      {onUse && <button type="button" role="menuitem" onClick={() => { setMenu(null); onUse(topics ? `DESCRIBE ${JSON.stringify(node.title)}` : `GROUP ${JSON.stringify(node.title)} TOPICS`) }}><Terminal size={14} aria-hidden="true"/>在命令台查看</button>}
+      <div role="separator" />
+      <button type="button" role="menuitem" onClick={() => { setMenu(null); void copyName(node.title) }}><Copy size={14} aria-hidden="true"/>复制名称</button>
     </div>}
   </div>
 

@@ -3,7 +3,7 @@ import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/liv
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import {ResourceFilter,ResourceFilters} from '../workspace/parts/layout/resource-filters.tsx'
 import {useTabMemory,useTabUsage,useTabVisible} from '../workspace/tab-host.tsx'
-import { TabBackButton, useTabBackLocation } from '../workspace/tab-back.tsx'
+import { TabBackButton } from '../workspace/tab-back.tsx'
 import {Pagination} from '../workspace/parts/layout/pagination.tsx'
 import {useWorkbenchConfirm} from '../workspace/parts/overlay/confirm.tsx'
 import { RefreshCw, Search, WandSparkles } from 'lucide-react'
@@ -22,8 +22,10 @@ import type {NavigationItem, WorkspaceNavigation} from '../workspace/source/work
 import {createRequestScope, type RequestTicket} from '../workspace/parts/request-scope.ts'
 import {ResourceError, ResourceList, ResourceHeading} from '../workspace/parts/layout/resource-list.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
+import {CompareDialog} from '../workspace/parts/layout/compare-dialog.tsx'
 import {useNavigationGuard} from '../workspace/parts/navigation-guard.ts'
-import {ConfigEditor, ConfigDiff, type ConfigEditorHandle} from './config-editor.tsx'
+import {ConfigEditor, ConfigDiff, configLanguage, type ConfigEditorHandle} from './config-editor.tsx'
+import {InstancePanel} from './instance-panel.tsx'
 
 type Target = {namespaceId: string; group: string; dataId?: string; serviceName?: string}
 /** 配置页签内的四个视图：详情与编辑共用一份页面，历史/监听者各自渲染。 */
@@ -145,17 +147,6 @@ function OverviewContents({bridge,connection,root,open,openConfig}: {bridge:Conn
     if(next===feature)return
     setFeature(next);setPage(1);setSearch('');setQuery(current=>current.search?{...current,search:''}:current)
   }
-  useTabBackLocation('nacos-overview:feature', {
-    key: feature,
-    data: { namespaceId, feature },
-    label: feature === 'config' ? '配置管理' : '服务发现',
-  }, data => {
-    const next = data as { namespaceId?: unknown; feature?: unknown } | undefined
-    if (next?.namespaceId !== namespaceId) return false
-    if (next.feature !== 'config' && next.feature !== 'naming') return false
-    switchFeature(next.feature)
-    return true
-  })
   const select = (row:any,kind:Page['kind']) => {
     const group=row.group || row.groupName || 'DEFAULT_GROUP'
     const target={namespaceId,group,dataId:row.dataId,serviceName:row.name || row.serviceName}
@@ -326,7 +317,27 @@ function ConfigPage({bridge,connection,page,readOnly=false,onDirty,onDeleted}: {
         {editor}
       </div>
       : editor}
-    {!readOnly&&preview&&<DialogFrame title={preview.conflict?'远端与草稿差异':'确认配置变更'} busy={busy} size="wide" close={closePreview} footer={<><button className="db-text-button" disabled={busy} onClick={closePreview}>{preview.issues?.length?'返回修改':'取消'}</button>{preview.conflict&&<button className="db-text-button" disabled={busy} onClick={()=>{closePreview();void load(true)}}>丢弃草稿并读取</button>}{!preview.conflict&&<button className="db-primary" disabled={busy||rechecking||unknown||!connection.live||preview.scopeIdentity!==scopeIdentity||!!preview.issues?.length||!preview.previewToken} onClick={()=>void submit()}>确认{preview.kind==='delete'?'删除':'发布'}</button>}</>}><p className="db-config-preview-target">{page.namespaceId || 'public'} / {page.group} / {page.dataId}</p>{error&&<ResourceError message={error}/>}{!!preview.issues?.length&&<p className="db-info-note">草稿格式检查；尚未核对远端版本。</p>}{preview.concurrencyProtection === 'cas' ? <p className="db-info-note">更新使用 CAS 核对审批版本。</p> : preview.concurrencyProtection === 'best-effort' && preview.warning ? <p className="db-warning-note">{preview.warning}</p> : null}{rechecking&&<p className="db-info-note">正在核对修改后的内容…</p>}<ConfigDiff before={preview.before} after={preview.after} type={preview.kind==='delete'?'text':preview.type||type} issues={preview.issues} autoFocus editable={!preview.conflict&&preview.kind!=='delete'} onChange={onPreviewEdit}/></DialogFrame>}
+    {!readOnly&&preview&&(()=>{const diffType=preview.kind==='delete'?'text':preview.type||type;return <CompareDialog
+      title={preview.conflict?'远端与草稿差异':'确认配置变更'}
+      busy={busy}
+      onClose={closePreview}
+      target={<p className="db-config-preview-target">{page.namespaceId || 'public'} / {page.group} / {page.dataId}</p>}
+      footer={<><button className="db-text-button" disabled={busy} onClick={closePreview}>{preview.issues?.length?'返回修改':'取消'}</button>{preview.conflict&&<button className="db-text-button" disabled={busy} onClick={()=>{closePreview();void load(true)}}>丢弃草稿并读取</button>}{!preview.conflict&&<button className="db-primary" disabled={busy||rechecking||unknown||!connection.live||preview.scopeIdentity!==scopeIdentity||!!preview.issues?.length||!preview.previewToken} onClick={()=>void submit()}>确认{preview.kind==='delete'?'删除':'发布'}</button>}</>}
+      before={preview.before}
+      after={preview.after}
+      beforeLabel="变更前 / 历史版本"
+      afterLabel="变更后 / 当前版本"
+      label="配置差异"
+      extensions={[configLanguage(diffType)]}
+      extensionKey={diffType}
+      issues={preview.issues}
+      note={nacosConfigValidationNote(diffType) || undefined}
+      autoFocus
+      editable={!preview.conflict&&preview.kind!=='delete'}
+      onAfterChange={onPreviewEdit}
+    >
+      {error&&<ResourceError message={error}/>}{!!preview.issues?.length&&<p className="db-info-note">草稿格式检查；尚未核对远端版本。</p>}{preview.concurrencyProtection === 'cas' ? <p className="db-info-note">更新使用 CAS 核对审批版本。</p> : preview.concurrencyProtection === 'best-effort' && preview.warning ? <p className="db-warning-note">{preview.warning}</p> : null}{rechecking&&<p className="db-info-note">正在核对修改后的内容…</p>}
+    </CompareDialog>})()}
   </section>
 }
 // 历史列表接口不返回 md5（实测 Nacos 2.5.1 列表为 null，只有版本详情带 md5），
@@ -389,24 +400,11 @@ function wait(ms:number, signal:AbortSignal) {
 }
 function DetailPage({bridge,connection,page,showBack=false}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;showBack?:boolean}) {
   const [pageNo,setPage]=useState(1),[historyId,setHistory]=useState(''),[cluster,setCluster]=useState('DEFAULT'),[showDiff,setDiff]=useState(false)
-  useTabBackLocation('nacos-history:row', page.kind === 'history' ? {
-    key: JSON.stringify([historyId, showDiff]),
-    data: { historyId, diff: showDiff },
-    label: historyId ? (showDiff ? `版本 ${historyId} · 比对` : `版本 ${historyId}`) : '历史列表',
-  } : undefined, data => {
-    if (page.kind !== 'history') return false
-    const next = data as { historyId?: unknown; diff?: unknown } | undefined
-    if (typeof next?.historyId !== 'string' || typeof next.diff !== 'boolean') return false
-    setHistory(next.historyId)
-    setDiff(next.diff)
-    return true
-  })
   const operation=page.kind==='history'?'nacos-history':page.kind==='listeners'?'nacos-listeners':'nacos-service'
   const read=useRead(bridge,connection,operation,{...page,pageNo,pageSize:50,...(historyId?{historyId}:{})})
   useEffect(()=>{if(page.kind==='service'&&read.value?.clusters?.length&&!read.value.clusters.some((c:any)=>c.name===cluster)){setCluster(read.value.clusters[0].name);setPage(1)}},[read.value,cluster,page.kind])
   const instances=useRead(bridge,connection,page.kind==='service'?'nacos-instances':'nacos-config',{...page,clusterName:cluster,pageNo,pageSize:50},(page.kind==='service'&&!!read.value&&(read.value.clusters?.length ? read.value.clusters.some((c:any)=>c.name===cluster) : true))||(page.kind==='history'&&showDiff))
   const value=read.value
-  const {confirm,confirmation}=useWorkbenchConfirm()
   const [instanceError,setInstanceError]=useState(''),[toggling,setToggling]=useState('')
   const [overrides,setOverrides]=useState<Record<string,boolean>>({}),[pendingKey,setPendingKey]=useState(''),[reconcileNote,setReconcileNote]=useState('')
   const busyRef=useRef(false)
@@ -432,18 +430,12 @@ function DetailPage({bridge,connection,page,showBack=false}: {bridge:ConnectionW
       return changed?next:prev
     })
   },[instances.value])
-  // 上下线只切 enabled、不删实例；临时实例由心跳维护，确认框里把这条限制说清楚。
+  // 上下线只切 enabled、不删实例；点击即写一次请求，不弹确认框；临时实例由客户端心跳维护。
   const toggleInstance=async (instance:any)=>{
     if(busyRef.current)return
     const key=instanceKey(instance)
     const enabled=!instance.enabled
     const clusterName=instance.clusterName||'DEFAULT'
-    const ok=await confirm({
-      title:enabled?'上线实例':'下线实例',
-      body:<>{instance.ip}:{instance.port}（{clusterName}）{enabled?'恢复接收流量':'停止接收流量'}。{instance.ephemeral?'临时实例由客户端心跳维护，客户端继续注册时状态可能被覆盖。':'持久实例状态写入注册中心，刷新后可核对。'}</>,
-      confirmLabel:enabled?'上线':'下线',danger:!enabled,
-    })
-    if(!ok||busyRef.current)return
     busyRef.current=true
     reconcileRef.current?.controller.abort();reconcileRef.current=null
     setToggling(key);setInstanceError('');setReconcileNote('');markPending('')
@@ -509,7 +501,8 @@ function DetailPage({bridge,connection,page,showBack=false}: {bridge:ConnectionW
   const compareHistory=(id:any)=>{setHistory(String(id));setDiff(true)}
   // 列表壳的加载文案会挤占表头之上的空间（切换时表体下移约 40px）。这里只用 aria-busy 告知读屏，
   // 表头始终保留、行区加载期间为空，DOM 里不再出现可见的 “正在加载” 文案与 spinner。
-  return <ResourceList title={`${page.group}/${page.dataId||page.serviceName} · ${pageLabels[page.kind]}`} bodyClassName="db-resource-body" header={<><ResourceHeading title={page.dataId||page.serviceName} leading={showBack?<TabBackButton/>:undefined} summary={<InlineMeta items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group}]}/>} actionItems={[{id:'refresh',label:'刷新',onClick:refresh}]}/></>} loading={read.busy} loadingContent={null} error={read.error || (page.kind==='service'?instances.error:'')} paging={page.kind==='history'&&!historyId?<Pagination pageSize={50} page={pageNo} total={value?.total} onPage={setPage}/>:undefined}>
+  const serviceClusters=Array.isArray(value?.clusters)?value.clusters.map((c:any)=>c?.name).filter((name:any):name is string=>typeof name==='string'&&!!name):[]
+  return <ResourceList className={`db-resource-list${page.kind==='service'?' db-nacos-service-detail':''}`} title={`${page.group}/${page.dataId||page.serviceName} · ${pageLabels[page.kind]}`} bodyClassName="db-resource-body" header={<><ResourceHeading title={page.dataId||page.serviceName} leading={showBack?<TabBackButton/>:undefined} summary={<InlineMeta items={[{label:'Namespace',value:page.namespaceId || 'public'},{label:'Group',value:page.group}]}/>} actionItems={[{id:'refresh',label:'刷新',icon:<RefreshCw size={14}/>,busy:!!(read.busy||(page.kind==='service'&&instances.busy)),onClick:refresh}]}/></>} loading={read.busy} loadingContent={null} error={read.error || (page.kind==='service'?instances.error:'')} paging={page.kind==='history'&&!historyId?<Pagination pageSize={50} page={pageNo} total={value?.total} onPage={setPage}/>:undefined}>
     {page.kind==='history'&&<>
       {!!historyId&&<div className="db-resource-actions"><button type="button" className="db-text-button" onClick={()=>{setHistory('');setDiff(false)}}>返回历史列表</button><button type="button" className="db-text-button" aria-pressed={showDiff} onClick={()=>setDiff(v=>!v)}>{showDiff?'查看内容':'与当前配置比对'}</button></div>}
       {historyId
@@ -524,21 +517,11 @@ function DetailPage({bridge,connection,page,showBack=false}: {bridge:ConnectionW
         : <DbTable rows={historyRows} rowKey={(row:any)=>String(row.id)} columns={[{key:'id',title:'版本',width:80,render:(row:any)=><button type="button" className="db-text-button" onClick={()=>openHistory(row.id)}>{row.id}</button>},{key:'lastModifiedTime',title:'修改时间',width:190,render:(row:any)=><span title={row.lastModifiedTime}>{shortHistoryTime(row.lastModifiedTime)}</span>},{key:'srcUser',title:'操作者',width:110,render:(row:any)=>row.srcUser||row.lastModifiedUser||'—'},{key:'md5',title:'MD5',render:(row:any)=>row.md5||historyMd5[String(row.id)]||'—'},{key:'actions',title:'操作',render:(row:any)=><button type="button" className="db-text-button" onClick={()=>compareHistory(row.id)}>与当前比对</button>}]}/>}
     </>}
     {page.kind==='listeners'&&<><div className="db-resource-actions"><span className="db-resource-summary" title={collectStatus==null?undefined:`collectStatus=${collectStatus}`}>采样状态：{collectText}</span><ResourceHelp label="监听采样说明">监听状态是采样结果；空列表不代表配置未生效。</ResourceHelp></div><DbTable rows={listenerEntries} rowKey={row=>row.client} columns={[{key:'client',title:'客户端'},{key:'md5',title:'报告 MD5 / 状态'}]}/>{Object.keys(value?.listeners?.lisentersGroupkeyStatus || {}).length>200&&<p>仅展示前 200 个监听者；接口没有远端分页。</p>}</>}
-    {page.kind==='service'&&<>{confirmation}<div className="db-resource-actions"><ResourceHelp label="健康状态说明">健康状态由注册中心报告，不等同于业务实际可用性。</ResourceHelp><label className="db-resource-inline-field">集群<select aria-label="集群" value={cluster} onChange={e=>{setCluster(e.target.value);setPage(1)}}>{(value?.clusters?.map((c:any)=>c.name)||['DEFAULT']).map((name:string)=><option key={name}>{name}</option>)}</select></label></div>{instanceError&&<p role="alert" className="db-warning-note">{instanceError}</p>}{reconcileNote&&<p className="db-info-note" role="status">{reconcileNote}</p>}<DbTable rows={instanceRows} rowKey={instanceKey} loading={instances.busy} columns={[{key:'ip',title:'IP'},{key:'port',title:'端口'},{key:'clusterName',title:'集群'},{key:'healthy',title:'健康',render:(i:any)=><span className={`db-resource-badge ${i.healthy?'is-ok':'is-warn'}`}>{i.healthy?'健康':'异常'}</span>},{key:'enabled',title:'启用',render:(i:any)=><span className="db-resource-badge">{i.enabled?'已启用':'已停用'}</span>},{key:'weight',title:'权重'},{key:'metadata',title:'Metadata',render:(i:any)=><pre>{JSON.stringify(i.metadata)}</pre>},{key:'actions',title:'操作',render:(i:any)=>{const key=instanceKey(i);const pending=toggling===key||pendingKey===key;return <button type="button" className="db-text-button" disabled={!!toggling||!!pendingKey||!connection.live} onClick={()=>void toggleInstance(i)}>{pending?'处理中…':i.enabled?'下线':'上线'}</button>}}]}/><footer className="db-resource-pagination"><Pagination pageSize={50} page={pageNo} total={instances.value?.count} onPage={setPage}/></footer></>}
+    {page.kind==='service'&&<>{instanceError&&<p role="alert" className="db-warning-note">{instanceError}</p>}{reconcileNote&&<p className="db-info-note" role="status">{reconcileNote}</p>}<InstancePanel service={value} instances={instances.value} rows={instanceRows} clusters={serviceClusters} cluster={cluster} onCluster={name=>{setCluster(name);setPage(1)}} pageNo={pageNo} onPage={setPage} loading={instances.busy} live={!!connection.live} toggling={toggling} pendingKey={pendingKey} onToggle={instance=>void toggleInstance(instance)} onRefresh={refresh}/></>}
   </ResourceList>
 }
 function ConfigResourcePage({bridge,connection,page,onDirty,onDeleted,onKind}: {bridge:ConnectionWorkspaceBridge;connection:Connection;page:Page;onDirty(dirty:boolean):void;onDeleted():void;onKind(kind:ConfigView):void}) {
   const [editorMounted,setEditorMounted]=useState(false)
-  useTabBackLocation('nacos-config:view', {
-    key: page.kind,
-    data: { kind: page.kind },
-    label: page.kind === 'config' ? '编辑' : page.kind === 'history' ? '历史' : page.kind === 'listeners' ? '监听者' : '详情',
-  }, data => {
-    const next = (data as { kind?: unknown } | undefined)?.kind
-    if (next !== 'detail' && next !== 'config' && next !== 'history' && next !== 'listeners') return false
-    onKind(next)
-    return true
-  })
   // 详情与编辑共用同一个 ConfigPage 实例，只切换 readOnly；切走不卸载，草稿和已读内容都保留。
   const configView=page.kind==='config'||page.kind==='detail'
   const showEditor=editorMounted || configView

@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { Activity, AlertTriangle, Hash, Layers, SlidersHorizontal, Users } from 'lucide-react'
+import { Activity, AlertTriangle, Clock, FileText, Hash, Layers, Plus, Send, SlidersHorizontal, Terminal, Users } from 'lucide-react'
 import { useLiveCallbacks, sameDisplayProps } from '../workspace/parts/hooks/live-render.ts'
 import {ResourceStatus} from '../workspace/parts/feedback/resource-status.tsx'
 import {DialogFrame} from '../workspace/parts/overlay/dialog-frame.tsx'
@@ -23,7 +23,7 @@ import { kafkaLowerBound, kafkaStateLabel, kafkaStateTone } from './group-summar
 import { KafkaTableToolbar } from './table-toolbar.tsx'
 import type { CatalogObjectSelection } from '../workspace/workspace-action.ts'
 import { assistNativeInputKeyDown } from '../workspace/parts/controls/native-input-assist.ts'
-import { TabBackButton, useTabBackLocation } from '../workspace/tab-back.tsx'
+import { TabBackButton } from '../workspace/tab-back.tsx'
 
 type Mode = 'topics' | 'groups'
 type TopicDetail = { kind?: string; topic?: string; partitions?: KafkaPartitionRow[] }
@@ -149,18 +149,6 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
   }
   // object 详情页签：固定在传入的 Topic 上，不随左树选中态切换。
   const isObjectTab = !!(topic || group)
-  useTabBackLocation('kafka-object:selection', selected && isObjectTab ? {
-    key: JSON.stringify([selected.ref, selected.kind || '']),
-    data: { ref: selected.ref, title: selected.title, kind: selected.kind, hasChildren: selected.hasChildren, metadata: selected.metadata },
-    label: selected.title,
-  } : undefined, data => {
-    if (!isObjectTab) return false
-    const node = data as ExplorerNode | undefined
-    if (!node || typeof node.ref !== 'string' || typeof node.title !== 'string') return false
-    if (!bridge.explorer || !connection.live) return false
-    void open(node)
-    return true
-  })
   useEffect(() => {
     if (!topic || !active || !connection.live) return
     void open(topicNode(topic))
@@ -297,7 +285,7 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
           onClick={() => {setCreating(false);onUse(`CREATE_TOPIC ${JSON.stringify({ topic: createName.trim(), partitions: createPartitions, replicationFactor: createReplication, cleanupPolicy: createCleanup })}`)}}>填入创建草稿</button></div>
     </DialogFrame>}
     {selected && <>
-      {detailError && <ResourceError message={detailError}/>}
+      {detailError && <ResourceError message={detailError} actions={<button type="button" className="db-text-button" disabled={detailBusy} onClick={() => selected && void open(selected, true)}>重试</button>}/>}
       {(kind === 'relation' || onReturn) && <div className="db-kfk-crumb">
         {isObjectTab && <TabBackButton />}
         {onReturn && <button type="button" className="db-text-button" onClick={onReturn}>返回来源 Topic</button>}
@@ -323,12 +311,13 @@ function KafkaOverviewContents({ bridge, connection, catalog = 'topics', topic, 
           {kind === 'group' && <button type="button" className="db-kfk-btn primary sm" onClick={() => setGroupTab('topics')}>查看分区消费</button>}
           {kind === 'relation' && <button type="button" className="db-kfk-btn primary sm" disabled={!groupTopicDetail} onClick={() => groupTopicDetail && onUse(kafkaPeekCommand(groupTopicDetail.topic, firstRelation?.partition ?? 0, { fromOffset: String(firstRelation?.current ?? '') }))}>读取消息</button>}
           {kind !== 'topic' && <details className="db-kfk-ops"><summary><span aria-hidden="true">···</span><span className="db-kfk-sr">更多 Kafka 操作</span></summary>
-            <div className="db-kfk-menu">
-              <button type="button" className="overflow-item" onClick={showCommand}>查看命令</button>
-              <button type="button" className="overflow-item" onClick={() => onUse(`TOPIC_CONFIG ${JSON.stringify(topicName)}`)}>查看 Topic 配置草稿</button>
-              <button type="button" className="overflow-item" onClick={() => onUse(`TIME_OFFSETS ${JSON.stringify({topic:topicName,timestamp:Date.now()})}`)}>按时间定位草稿</button>
-              {connection.environment === 'sit' && <button type="button" className="overflow-item" onClick={() => onUse(`PRODUCE ${JSON.stringify({topic:topicName,value:''})}`)}>发布单条消息草稿</button>}
-              <button type="button" className="overflow-item" disabled={connection.environment !== 'sit'} onClick={beginCreate}>创建 Topic（仅 SIT）</button>
+            <div className="db-kfk-menu db-menu-card">
+              <button type="button" className="overflow-item" onClick={showCommand}><Terminal size={14} aria-hidden="true"/>查看命令</button>
+              <button type="button" className="overflow-item" onClick={() => onUse(`TOPIC_CONFIG ${JSON.stringify(topicName)}`)}><FileText size={14} aria-hidden="true"/>查看 Topic 配置草稿</button>
+              <button type="button" className="overflow-item" onClick={() => onUse(`TIME_OFFSETS ${JSON.stringify({topic:topicName,timestamp:Date.now()})}`)}><Clock size={14} aria-hidden="true"/>按时间定位草稿</button>
+              <div role="separator" />
+              {connection.environment === 'sit' && <button type="button" className="overflow-item" onClick={() => onUse(`PRODUCE ${JSON.stringify({topic:topicName,value:''})}`)}><Send size={14} aria-hidden="true"/>发布单条消息草稿</button>}
+              <button type="button" className="overflow-item" disabled={connection.environment !== 'sit'} onClick={beginCreate}><Plus size={14} aria-hidden="true"/>创建 Topic（仅 SIT）</button>
             </div>
           </details>}
         </div>

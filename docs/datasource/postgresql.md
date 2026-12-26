@@ -47,11 +47,12 @@
 
 ## 已知限制
 
-1. **大结果内存**：未引入 `pg-cursor`（依赖核验清单外），人工查询结果先在 Worker 内存里落地再按 8 MB 预算截断。超大结果请自带 `LIMIT`。
+1. **大结果内存**：未引入 `pg-cursor`（依赖核验清单外；2026-12-21 已补核验记录 `docs/staging/plans/2026-12-21-pg-cursor-dependency-review.md`，待批准后再实施流式读取），人工查询结果先在 Worker 内存里落地再按 8 MB 预算截断。超大结果请自带 `LIMIT`。
 2. **视图与外部表不开放维护**：网格写入与结构维护只对普通表/分区表开放；视图的写入规则无法在本地完整证明。
 3. **不跨库切换**：切换数据库需要新建连接，界面不提供 database 下拉。
 4. **Kerberos / GSSAPI 不支持**：`pg` 是纯 JS 实现，企业 GSSAPI 认证需要原生 `pg-native`，与当前「纯 JS」前提冲突。
 5. **仅密码认证**：key-pair / 证书登录尚未接入。
+6. **表统计未开放**：`tableStats` 已实现并通过错误契约单测，但缺少真实 PostgreSQL 实例验收（`NOT_RUN`），`TABLE_STATS_DIALECTS` 暂不登记。目录读取已接入公共元数据预算；`keys` / `indexes` / `definition` / `storage` 等可选详情失败时返回 `unavailable`，断连/认证/取消仍上抛。
 
 ## 验收
 

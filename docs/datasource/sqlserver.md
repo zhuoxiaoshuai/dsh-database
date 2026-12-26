@@ -52,13 +52,19 @@
 - 表改名用 `EXEC sp_rename`；删除索引用 `DROP INDEX … ON …`；统计维护用 `UPDATE STATISTICS`。
 - DDL 中断/超时按未知处理，不自动重试。
 
+## 目录、统计与详情
+
+- 目录读取接入公共元数据总预算（20 秒）与可选详情软预算（10 秒）；`indexes` / `definition` / `storage` 等可选详情超时、权限不足或视图不可读时返回 `unavailable`，网络、认证、配置错误与取消仍原样上抛。
+- 表统计实现保留（`sys.dm_db_partition_stats`），但 `TABLE_STATS_DIALECTS` 尚未登记 SQL Server：缺少真实实例验收（`NOT_RUN`），当前对象树不会主动请求表统计。
+- 表统计错误契约：权限不足、DMV 不可读、语句超时返回 `统计不可用` 与空项；取消、网络、认证、配置错误原样抛出，不伪造 0 统计。
+
 ## 已知限制
 
 - 不支持 Windows 集成认证与 Kerberos。
 - 目录只覆盖当前连接库；跨库三段名查询可以手写，但对象树不跨库。
 - `decimal/numeric` 由 `tedious` 以 JS number 读出，超过安全整数范围可能丢精度；关键金额请用字符串/`CAST` 显式控制。
 - 命名实例依赖 SQL Browser（UDP 1434）；网络策略不放行时请改用端口直连。
-- 未做真实实例验收前，`npm run test:sqlserver` 会输出 `NOT_RUN` 并非零退出。
+- 未做真实实例验收前，`npm run test:sqlserver` 会输出 `NOT_RUN` 并非零退出；表统计能力保持关闭直到实连验收通过。
 
 ## 验收
 

@@ -33,11 +33,12 @@
 - **积压 / 已提交位点读取失败**：
   - Host：`describeKafkaGroupTopic` 定向 `OffsetFetch` 失败时回退全量拉取并保留已读位点；`groupTopicRows` / 汇总区分已提交位点不可读、末尾位点不可读与单分区错误，不再把两种情况合并成含糊的 `unreadable`。`describeKafkaTopicGroups` 一次读取末尾水位并在 `topic-groups` 结果里内联每个关联组的 `consumption` 与顶层 `partitionConsumption`（含消费者 host），避免 UI 按组 N+1 请求 `group-topic`。
   - UI：`topic-partitions.tsx` 直接消费聚合结果；`overview.tsx` / `group-detail.tsx` / `inspection-panels.tsx` 分别展示已提交、末尾与积压的未知态与失败原因，单分区失败保留已知值并提供刷新/重试，不伪造 0。
+- **Leader 选举瞬态错误**：Kafka Worker 关闭了 KafkaJS 全局重试（`retry.retries: 0`），分区 Leader 选举期间 `fetchTopicMetadata` / `fetchTopicOffsets` 会立刻抛出 `LEADER_NOT_AVAILABLE`（英文原文直接进入详情错误区）。Host 新增只读瞬态重试 `readKafkaTransient`（100/250/500/1000 ms，最多 4 次重试，写操作不重试，取消后立即停止），统一封装 `fetchKafkaTopicMetadata` / `fetchKafkaTopicOffsets` / `fetchKafkaTopicOffsetsByTimestamp`，覆盖 Topic 详情、目录元数据、列表、分组扫描、消费组反查、水位与 PEEK 预读及 `validateOnly` 检查；重试耗尽后将 `LEADER_NOT_AVAILABLE` / `NOT_LEADER_FOR_PARTITION` / `REPLICA_NOT_AVAILABLE` / `KAFKA_STORAGE_ERROR` 转为中文提示并保留 `type` / `code`，Worker 层 `safeError` 同步兜底，详情错误块提供「重试」按钮。
 
 ## 测试与验收
 
 - 新增集成测试：`test/integration/client/workspace/kafka-query-save.test.mjs`、`kafka-catalog-tree-query.test.mjs`、`kafka-result-actions.test.mjs`、`kafka-catalog-quick-select.test.mjs`（目录页结构、左树/列表单击与双击、快捷选中候选/手输/失败回退、快速创建字段接入）。
-- Host 单测补充：`test/unit/host/kafka/kafka-inspection.test.mjs` 覆盖定向 OffsetFetch 失败回退、末尾读取失败保留已提交位点、`topic-groups` 聚合 `partitionConsumption` 与 hosts；`kafka-group.test.mjs` 同步未知位点标记。
+- Host 单测补充：`test/unit/host/kafka/kafka-inspection.test.mjs` 覆盖定向 OffsetFetch 失败回退、末尾读取失败保留已提交位点、`topic-groups` 聚合 `partitionConsumption` 与 hosts；`kafka-group.test.mjs` 同步未知位点标记。`kafka-policy.test.mjs` / `kafka-ai.test.mjs` 补充 Leader 选举瞬态错误的重试成功、重试上限中文提示、取消不追加 Admin 调用与末尾水位重试恢复。
 - `test/fixtures/kafka-readonly-ui.tsx` 增加有状态知识库 mock（search/get/publish/archive、版本冲突、归档保护）与 `GROUPS` / `GROUP … TOPIC …` 夹具结果，供浏览器验证保存、绑定、查询树、结果操作与抽屉流程。
 - `scripts/verify-modules/m12-kafka.mjs` 已按 v12 视觉契约更新：标题行选择器、单行表格（36/44、不溢出）、组详情内联总积压指标、`db-kfk-lag` 零值标记、快速创建弹层的只读锁定断言；v14 新增 V7–V12：目录页紧凑结构、列表单击/双击、连接行单击/双击、快速创建 Topic/分区快捷选中、详情页头部/页签/正文几何不重叠、快速创建浮层与输入/按钮尺寸，均带变异取证。
 

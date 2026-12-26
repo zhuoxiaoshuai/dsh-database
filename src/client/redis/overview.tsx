@@ -26,6 +26,7 @@ import { buildKeyTree, defaultExpandedFolders, folderKeys, keyFolderPaths, type 
 import { assistNativeInputKeyDown } from '../workspace/parts/controls/native-input-assist.ts'
 import { REDIS_KEY_TYPE_FILTER_OTHER, redisKeyTypeMatches } from './type-model.ts'
 import { TreePick } from '../workspace/tree/tree-pick.tsx'
+import { checkState } from '../selection-model.ts'
 import { detailCard, detailRows, hashFieldTtlChange, nextPage, redisKeyMetaItems, redisLoadedStats, rejectStringSave, rowSubmittable, stringFromDetail, tableColumns, viewKind, type KeyRow, type StringEncoding } from './key-model.ts'
 import { RedisKeyToolbar } from './key-toolbar.tsx'
 import { RedisKeyString } from './key-string.tsx'
@@ -103,12 +104,14 @@ function RedisKeyBranch({ folder, depth, active, onOpen, keyTypes, isExpanded, o
     return <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} pick={keyPick(folder.key)} onSelect={() => onOpen(folder.key!)} />
   }
   const keys = folderKeys(folder)
-  const all = keys.length > 0 && keys.every(key => checkedKeys.has(key))
-  const some = keys.some(key => checkedKeys.has(key))
+  let picked = 0
+  for (const key of keys) if (checkedKeys.has(key)) picked += 1
+  const state = checkState(picked, keys.length)
+  const all = state === 'checked'
   // 默认自动展开到 Key 层（超预算时只展开顶层）；用户折叠过的目录保持折叠。
   // 类型只由图标表达，不再在行尾重复类型名（会和 Key 名粘连）。
   return <SearchTreeNode folder open={isExpanded(folder.path)} onToggle={next => onToggle(folder.path, next)} text={folder.label} depth={depth} icon={icon} trailing={<span className="db-muted">{folder.count}</span>}
-    pick={<TreePick checked={all} indeterminate={some && !all} label={`选择 ${folder.label} 下的 ${keys.length} 个 Key`} onToggle={() => onToggleKeys(keys, !all)} />}>
+    pick={<TreePick checked={all} indeterminate={state === 'mixed'} label={`选择 ${folder.label} 下的 ${keys.length} 个 Key`} onToggle={() => onToggleKeys(keys, !all)} />}>
     {folder.key && <SearchTreeNode text={folder.label} title={displayBytes(folder.key)} depth={depth + 1} selected={active === folder.key} icon={redisKeyIcon(keyTypes, folder.key)} pick={keyPick(folder.key)} onSelect={() => onOpen(folder.key!)} />}
     {folder.children.map(child => <RedisKeyBranch key={child.path} folder={child} depth={depth + 1} active={active} onOpen={onOpen} keyTypes={keyTypes} isExpanded={isExpanded} onToggle={onToggle} checkedKeys={checkedKeys} onToggleKeys={onToggleKeys} />)}
   </SearchTreeNode>

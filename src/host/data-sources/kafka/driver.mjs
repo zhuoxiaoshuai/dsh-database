@@ -26,6 +26,74 @@ function shortError(error) {
   return text.split(/\r?\n/, 1)[0].slice(0, 120)
 }
 
+const KAFKA_TRANSIENT_TYPES = new Set(['LEADER_NOT_AVAILABLE', 'NOT_LEADER_FOR_PARTITION', 'REPLICA_NOT_AVAILABLE', 'KAFKA_STORAGE_ERROR'])
+const KAFKA_TRANSIENT_CODES = new Set([5, 6, 9, 56])
+const KAFKA_RETRY_DELAYS = [100, 250, 500, 1000]
+
+/** KafkaJS 在分区 Leader 选举/副本切换期间会立即抛出协议错误；只读调用允许短重试，写操作不重试。 */
+export function isKafkaTransientFailure(error) {
+  if (!error || typeof error !== 'object') return false
+  if (KAFKA_TRANSIENT_TYPES.has(String(error.type || ''))) return true
+  return error.name === 'KafkaJSProtocolError' && KAFKA_TRANSIENT_CODES.has(Number(error.code))
+}
+
+function waitForKafkaRetry(ms, signal) {
+  return new Promise(resolve => {
+    if (signal?.aborted) { resolve(); return }
+    let timer
+    const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', finish); resolve() }
+    timer = setTimeout(finish, ms)
+    signal?.addEventListener('abort', finish, { once: true })
+  })
+}
+
+export function kafkaTransientMessage(error) {
+  return error?.type === 'REPLICA_NOT_AVAILABLE' ? 'Topic 分区副本暂不可用，请稍后刷新重试。'
+    : error?.type === 'KAFKA_STORAGE_ERROR' ? 'Broker 存储暂时不可用，请稍后刷新重试。'
+    : error?.type === 'NOT_LEADER_FOR_PARTITION' ? 'Topic 分区 Leader 已切换，请稍后刷新重试。'
+    : 'Topic 分区正在选举 Leader 或暂无可用 Leader，请稍后刷新重试。'
+}
+
+function kafkaTransientFailure(error) {
+  const next = new Error(kafkaTransientMessage(error), { cause: error })
+  next.name = 'KafkaTopicUnavailableError'
+  next.type = error?.type
+  next.code = error?.code
+  next.retriable = true
+  return next
+}
+
+function kafkaCancelledError() {
+  const error = new Error('Kafka 读取已取消。')
+  error.name = 'KafkaReadCancelled'
+  return error
+}
+
+export async function readKafkaTransient(action, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    if (signal?.aborted) throw kafkaCancelledError()
+    try { return await action() }
+    catch (error) {
+      if (signal?.aborted || !isKafkaTransientFailure(error)) throw error
+      if (attempt >= KAFKA_RETRY_DELAYS.length) throw kafkaTransientFailure(error)
+      await waitForKafkaRetry(KAFKA_RETRY_DELAYS[attempt], signal)
+      if (signal?.aborted) throw kafkaCancelledError()
+    }
+  }
+}
+
+export function fetchKafkaTopicMetadata(runtime, topics, signal) {
+  return readKafkaTransient(() => runtime.admin.fetchTopicMetadata({ topics }), signal)
+}
+
+export function fetchKafkaTopicOffsets(runtime, topic, signal) {
+  return readKafkaTransient(() => runtime.admin.fetchTopicOffsets(topic), signal)
+}
+
+export function fetchKafkaTopicOffsetsByTimestamp(runtime, topic, timestamp, signal) {
+  return readKafkaTransient(() => runtime.admin.fetchTopicOffsetsByTimestamp(topic, timestamp), signal)
+}
+
 /** 可降级指标：返回失败原因给调用方区分「提交不可读 / 末尾不可读」，连接类失败仍直接抛出。 */
 async function readOptionalReport(read, action) {
   try { return { value: await read(action), error: '' } }
@@ -38,12 +106,12 @@ async function readOptionalReport(read, action) {
 // 同一 runtime 上短时复用 Topic 水位读：Topic 消费聚合与消费组汇总会在同一轮里反复读同一个 Topic。
 const topicRangeCache = new WeakMap()
 const TOPIC_RANGE_TTL_MS = 3000
-export async function fetchTopicRanges(runtime, topic) {
+export async function fetchTopicRanges(runtime, topic, signal) {
   let cache = topicRangeCache.get(runtime)
   if (!cache) { cache = new Map(); topicRangeCache.set(runtime, cache) }
   const hit = cache.get(topic)
   if (hit && Date.now() - hit.time < TOPIC_RANGE_TTL_MS) return structuredClone(hit.value)
-  const value = await runtime.admin.fetchTopicOffsets(topic)
+  const value = await fetchKafkaTopicOffsets(runtime, topic, signal)
   cache.set(topic, { time: Date.now(), value: structuredClone(value) })
   if (cache.size > 64) { const oldest = cache.keys().next().value; cache.delete(oldest) }
   return value
@@ -85,7 +153,7 @@ function wireHeaders(headers) {
 }
 
 async function existingTopic(runtime, topic, signal) {
-  const metadata = await trackSourceOperation(signal,runtime.admin.fetchTopicMetadata({topics:[topic]}),'admin')
+  const metadata = await trackSourceOperation(signal, fetchKafkaTopicMetadata(runtime, [topic], signal), 'admin')
   const found = metadata.topics.find(item => item.name === topic)
   if (!found) throw Object.assign(new Error('Topic 不存在或无权查看。'), { effect: 'none' })
   return found
@@ -157,10 +225,10 @@ export async function produceKafkaBatch(runtime, operation, signal, onReceipt) {
 
 export async function describeKafkaTopicConfig(runtime, topic, signal) {
   return withKafkaReadScope(signal, async read => {
-    await read(() => existingTopic(runtime, topic))
-    const response = await read(() => runtime.admin.describeConfigs({ includeSynonyms: false,
+    await read(() => existingTopic(runtime, topic, signal))
+    const response = await read(() => readKafkaTransient(() => runtime.admin.describeConfigs({ includeSynonyms: false,
       resources: [{ type: ConfigResourceTypes.TOPIC, name: topic,
-        configNames: ['cleanup.policy', 'retention.ms', 'delete.retention.ms', 'min.insync.replicas', 'segment.bytes'] }] }))
+        configNames: ['cleanup.policy', 'retention.ms', 'delete.retention.ms', 'min.insync.replicas', 'segment.bytes'] }] }), signal))
     const resource = response.resources?.find(item => item.resourceName === topic)
     if (!resource || resource.errorCode) throw new Error('Topic 配置不可读。')
     return { kind: 'topic-config', topic, configs: Object.fromEntries((resource.configEntries || [])
@@ -172,8 +240,8 @@ export async function kafkaTimeOffsets(runtime, operation, signal) {
   return withKafkaReadScope(signal, async read => {
     await read(() => existingTopic(runtime, operation.topic))
     const [positions, ranges] = await Promise.all([
-      read(() => runtime.admin.fetchTopicOffsetsByTimestamp(operation.topic, operation.timestamp)),
-      read(() => runtime.admin.fetchTopicOffsets(operation.topic)),
+      read(() => fetchKafkaTopicOffsetsByTimestamp(runtime, operation.topic, operation.timestamp, signal)),
+      read(() => fetchKafkaTopicOffsets(runtime, operation.topic, signal)),
     ])
     return { kind: 'time-offsets', topic: operation.topic, timestamp: operation.timestamp,
       partitions: ranges.map(range => { const found = positions.find(item => item.partition === range.partition)
@@ -245,11 +313,11 @@ export async function produceKafkaTombstone(runtime, operation, signal) {
 
 export async function createKafkaTopic(runtime, operation, signal) {
   if (signal?.aborted) throw Object.assign(new Error('创建已取消。'), { effect: 'none' })
-  const cluster = await runtime.admin.describeCluster()
+  const cluster = await readKafkaTransient(() => runtime.admin.describeCluster(), signal)
   if (operation.replicationFactor > (cluster.brokers || []).length) throw Object.assign(new Error('复制因子超过 Broker 数量。'), { effect: 'none' })
   const config = { topic: operation.topic, numPartitions: operation.partitions, replicationFactor: operation.replicationFactor,
     configEntries: [{ name: 'cleanup.policy', value: operation.cleanupPolicy }] }
-  const validate = await runtime.admin.createTopics({ validateOnly: true, waitForLeaders: false, topics: [config] })
+  const validate = await readKafkaTransient(() => runtime.admin.createTopics({ validateOnly: true, waitForLeaders: false, topics: [config] }), signal)
   if (validate === false) throw Object.assign(new Error('Topic 已存在。'), { effect: 'none' })
   if (signal?.aborted) throw Object.assign(new Error('创建已取消。'), { effect: 'none' })
   let created
@@ -335,14 +403,14 @@ async function mutateKafkaGroupOffsets(runtime, operation, signal) {
     }
   }
   checkCancelled()
-  emptyGroup(await native(runtime.admin.describeGroups([operation.groupId])))
+  emptyGroup(await native(readKafkaTransient(() => runtime.admin.describeGroups([operation.groupId]), signal)))
   checkCancelled()
-  const committed = await native(runtime.admin.fetchOffsets({ groupId: operation.groupId, topics: [operation.topic], resolveOffsets: false }))
+  const committed = await native(readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId: operation.groupId, topics: [operation.topic], resolveOffsets: false }), signal))
   checkCancelled()
   checkExpected(committedRows(committed))
-  const ranges = await native(runtime.admin.fetchTopicOffsets(operation.topic))
+  const ranges = await native(fetchKafkaTopicOffsets(runtime, operation.topic, signal))
   checkCancelled()
-  const times = operation.timestamp === undefined ? null : await native(runtime.admin.fetchTopicOffsetsByTimestamp(operation.topic, operation.timestamp))
+  const times = operation.timestamp === undefined ? null : await native(fetchKafkaTopicOffsetsByTimestamp(runtime, operation.topic, operation.timestamp, signal))
   checkCancelled()
   const targets = {}
   for (const [id, expected] of Object.entries(operation.expected)) {
@@ -355,9 +423,9 @@ async function mutateKafkaGroupOffsets(runtime, operation, signal) {
     targets[id] = target
   }
   // Revalidate immediately before dispatch: both an active member and a stale expected offset block the write.
-  emptyGroup(await native(runtime.admin.describeGroups([operation.groupId])))
+  emptyGroup(await native(readKafkaTransient(() => runtime.admin.describeGroups([operation.groupId]), signal)))
   checkCancelled()
-  const rechecked = await native(runtime.admin.fetchOffsets({ groupId: operation.groupId, topics: [operation.topic], resolveOffsets: false }))
+  const rechecked = await native(readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId: operation.groupId, topics: [operation.topic], resolveOffsets: false }), signal))
   checkExpected(committedRows(rechecked))
   checkCancelled()
   try { await native(runtime.admin.setOffsets({ groupId: operation.groupId, topic: operation.topic,
@@ -376,7 +444,7 @@ async function mutateKafkaGroupOffsets(runtime, operation, signal) {
 
 export async function listKafkaTopics(runtime, input = {}, signal) {
   return withKafkaReadScope(signal, async read => {
-  const topics = (await read(() => runtime.admin.listTopics())).sort()
+  const topics = (await read(() => readKafkaTransient(() => runtime.admin.listTopics(), signal))).sort()
   const search = typeof input.search === 'string' ? input.search.trim().slice(0, 256) : ''
   const filtered = search ? topics.filter(topic => matchSearchFields(search, [topic]).matched) : topics
   return kafkaNamePage(filtered, input.cursor, 'topics', { kind: 'topics', ...(search ? { search: search.toLocaleLowerCase() } : {}) })
@@ -387,7 +455,7 @@ export async function describeKafkaTopic(runtime, topic, signal) {
   assertKafkaTopic(topic)
   return withKafkaReadScope(signal, async read => {
   const found = await read(() => existingTopic(runtime, topic, signal))
-  const offsets = await readOptionalMetric(read, () => runtime.admin.fetchTopicOffsets(topic))
+  const offsets = await readOptionalMetric(read, () => fetchKafkaTopicOffsets(runtime, topic, signal))
   return { kind: 'describe', topic, partitions: found.partitions.map(item => {
     const range = offsets?.find(offset => offset.partition === item.partitionId)
     const health = item.partitionErrorCode ? '分区错误' : item.leader < 0 ? '无 Leader'
@@ -405,7 +473,7 @@ export async function peekKafkaPartition(runtime, operation, signal, deadlineMs 
   let offsets
   try {
     if (scope.reason) throw new Error('读取已取消。')
-    offsets = await scope.race(trackSourceOperation(signal,runtime.admin.fetchTopicOffsets(operation.topic),'admin'))
+    offsets = await scope.race(trackSourceOperation(signal, fetchKafkaTopicOffsets(runtime, operation.topic, signal), 'admin'))
     if (scope.reason) throw new Error(scope.reason === 'deadline' ? 'Kafka 读取超过截止时间。' : '读取已取消。')
   } catch (error) { scope.dispose(); throw error }
   const range = offsets.find(item => item.partition === operation.partition)
@@ -523,7 +591,7 @@ function memberView(member) {
 
 export async function listKafkaGroups(runtime, input = {}, signal) {
   return withKafkaReadScope(signal, async read => {
-  const listed = await read(() => runtime.admin.listGroups())
+  const listed = await read(() => readKafkaTransient(() => runtime.admin.listGroups(), signal))
   const ids = visibleGroupIds((listed.groups || []).map(group => group.groupId))
   const search = typeof input.search === 'string' ? input.search.trim().slice(0, 256) : ''
   const filtered = search ? ids.filter(id => matchSearchFields(search, [id]).matched) : ids
@@ -531,9 +599,9 @@ export async function listKafkaGroups(runtime, input = {}, signal) {
   })
 }
 
-async function readGroup(runtime, groupId, read) {
+async function readGroup(runtime, groupId, read, signal) {
   assertKafkaGroupId(groupId)
-  const described = await read(() => runtime.admin.describeGroups([groupId]))
+  const described = await read(() => readKafkaTransient(() => runtime.admin.describeGroups([groupId]), signal))
   const group = (described.groups || []).find(item => item.groupId === groupId)
   if (!group) throw new Error('消费组不存在或无权查看。')
   if (group.errorCode) throw new Error(`消费组不可读（${group.errorCode}）。`)
@@ -547,14 +615,14 @@ async function readGroup(runtime, groupId, read) {
 }
 
 export async function describeKafkaGroup(runtime, groupId, signal) {
-  return withKafkaReadScope(signal, read => readGroup(runtime, groupId, read))
+  return withKafkaReadScope(signal, read => readGroup(runtime, groupId, read, signal))
 }
 
 export async function listKafkaGroupTopics(runtime, groupId, input = {}, signal) {
   return withKafkaReadScope(signal, async read => {
-  const described = await readGroup(runtime, groupId, read)
+  const described = await readGroup(runtime, groupId, read, signal)
   // Empty topics is encoded as a null OffsetFetch list, so this returns committed topics without reading end offsets.
-  const committed = await readOptionalMetric(read, () => runtime.admin.fetchOffsets({ groupId, topics: [] }))
+  const committed = await readOptionalMetric(read, () => readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId, topics: [] }), signal))
   const assigned = described.members.flatMap(member => Object.keys(member.assignment))
   const committedNames = (committed || []).map(item => item.topic)
   return kafkaNamePage(unionTopicNames(assigned, committedNames), input.cursor, 'topics', { kind: 'group-topics', groupId,
@@ -566,16 +634,16 @@ export async function listKafkaGroupTopics(runtime, groupId, input = {}, signal)
 export async function describeKafkaGroupTopic(runtime, groupId, topic, signal) {
   assertKafkaTopic(topic)
   return withKafkaReadScope(signal, async read => {
-  const described = await readGroup(runtime, groupId, read)
-  const committedResult = await readOptionalReport(read, () => runtime.admin.fetchOffsets({ groupId, topics: [topic] }))
+  const described = await readGroup(runtime, groupId, read, signal)
+  const committedResult = await readOptionalReport(read, () => readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId, topics: [topic] }), signal))
   const committed = committedResult.value
   // 某些 Broker/ACL 只允许不带 topic 过滤查 OffsetFetch；定向读失败时退回一次全量提交读，避免已提交位点整列丢失。
   const fallback = committed === null
-    ? await readOptionalReport(read, () => runtime.admin.fetchOffsets({ groupId, topics: [] }))
+    ? await readOptionalReport(read, () => readKafkaTransient(() => runtime.admin.fetchOffsets({ groupId, topics: [] }), signal))
     : null
   const offsets = committed ?? fallback?.value ?? null
   const committedError = committed !== null ? '' : (fallback?.error || committedResult.error)
-  const rangesResult = await readOptionalReport(read, () => fetchTopicRanges(runtime, topic))
+  const rangesResult = await readOptionalReport(read, () => fetchTopicRanges(runtime, topic, signal))
   const ranges = rangesResult.value
   const ends = ranges === null ? null : (ranges || []).map(range => ({ partition: range.partition, high: range.high, low: range.low }))
   const topicOffsets = (offsets || []).find(item => item.topic === topic)
@@ -620,7 +688,7 @@ const KAFKA_OWNER_GROUP_LIMIT = 400
 export async function describeKafkaTopicOwners(runtime, topic, signal) {
   assertKafkaTopic(topic)
   return withKafkaReadScope(signal, async read => {
-    const listed = await read(() => runtime.admin.listGroups())
+    const listed = await read(() => readKafkaTransient(() => runtime.admin.listGroups(), signal))
     const ids = visibleGroupIds((listed.groups || []).map(group => group.groupId))
     const scanned = ids.slice(0, KAFKA_OWNER_GROUP_LIMIT)
     const owners = []
@@ -629,7 +697,7 @@ export async function describeKafkaTopicOwners(runtime, topic, signal) {
       while (index < scanned.length) {
         const groupId = scanned[index++]
         try {
-          const described = await read(() => runtime.admin.describeGroups([groupId]))
+          const described = await read(() => readKafkaTransient(() => runtime.admin.describeGroups([groupId]), signal))
           for (const group of described.groups || []) {
             if (group.errorCode) throw new Error(`消费组 ${groupId} 不可读。`)
             for (const member of group.members || []) {

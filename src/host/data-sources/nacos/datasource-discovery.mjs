@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isMap, isScalar, isSeq, parseAllDocuments } from 'yaml'
+import { ensureActive } from './request-cancel.mjs'
 
 // 发现过程的硬上限：与 spec 保持一致，避免一次扫描拖垮 Nacos 与宿主。
 const MAX_DATA_IDS = 200
@@ -49,14 +50,14 @@ export function parseJdbcUrl(url) {
     const parsed = parseHostPort(oracleService[1], 1521)
     const database = oracleService[2].replace(/[/;]+$/, '')
     if (!parsed || !database) return undefined
-    return { engine: 'oracle', ...parsed, database }
+    return { engine: 'oracle', ...parsed, database, oracleMode: 'service' }
   }
   const oracleSid = /^jdbc:oracle:(?:thin|oci):@([^/?#\s]+):([^:/?#\s]+)/i.exec(text)
   if (oracleSid) {
     const parsed = parseHostPort(oracleSid[1], 1521)
     const database = oracleSid[2].replace(/[/;]+$/, '')
     if (!parsed || !database) return undefined
-    return { engine: 'oracle', ...parsed, database }
+    return { engine: 'oracle', ...parsed, database, oracleMode: 'sid' }
   }
   return undefined
 }
@@ -212,10 +213,6 @@ const sourceId = source => createHash('sha1')
   .update([source.engine, source.host, source.port, source.database, source.username || ''].join('\0'))
   .digest('hex').slice(0, 14)
 
-function ensureActive(signal) {
-  if (signal?.aborted) throw Object.assign(new Error('Nacos 请求已取消。'), { code: 'cancelled' })
-}
-
 function bumpSkip(reasons, reason) {
   reasons[reason] = (reasons[reason] || 0) + 1
 }
@@ -226,17 +223,23 @@ function bumpSkip(reasons, reason) {
  * 便于测试注入假实现，不依赖真实 Nacos。
  */
 export async function discoverDatasources({
-  configs, namespaceId, group, now = Date.now, signal,
+  configs, namespaceId, group, dataIds: requestedDataIds, now = Date.now, signal,
   maxDataIds = MAX_DATA_IDS, listPageSize = LIST_PAGE_SIZE,
   maxDocumentBytes = MAX_DOCUMENT_BYTES, timeoutMs = SCAN_TIMEOUT_MS,
 } = {}) {
   if (!configs || typeof configs.list !== 'function' || typeof configs.read !== 'function') throw invalid('Nacos 配置读取服务不可用。')
   if (typeof namespaceId !== 'string') throw invalid('请明确提供 Namespace。')
-  if (typeof group !== 'string' || !group) throw invalid('请明确提供 Group。')
+  if (typeof group !== 'string' || !group || group.length > 256 || /[\x00-\x1f]/.test(group)) throw invalid('请明确提供 Group。')
   const deadline = now() + timeoutMs
   const dataIds = []
   let pageNo = 1, truncated = false, knownTotal
-  while (dataIds.length < maxDataIds) {
+  if (requestedDataIds !== undefined) {
+    if (!Array.isArray(requestedDataIds) || requestedDataIds.length > maxDataIds) throw invalid(`单次最多读取 ${maxDataIds} 个 Data ID。`)
+    for (const dataId of requestedDataIds) {
+      if (typeof dataId !== 'string' || !dataId || dataId.length > 256 || /[\x00-\x1f]/.test(dataId)) throw invalid('Data ID 无效。')
+      if (!dataIds.includes(dataId)) dataIds.push(dataId)
+    }
+  } else while (dataIds.length < maxDataIds) {
     ensureActive(signal)
     if (now() >= deadline) { truncated = true; break }
     const page = await configs.list({ namespaceId, group, pageNo, pageSize: listPageSize }, signal)

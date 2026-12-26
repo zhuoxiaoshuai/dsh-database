@@ -1,6 +1,7 @@
 import { obMysqlText } from '../../shared/connection-text.ts'
 import { oceanbaseMysqlSource } from '../../shared/data-sources/oceanbase-mysql.ts'
 import { endpointRow, hostPortConnectionInput } from '../workspace/connection/connection-form-endpoint.tsx'
+import { ConnectionField } from '../workspace/connection/connection-form-ui.tsx'
 import { sqlConnectionPermissionNote } from '../workspace/connection/connection-form-types.ts'
 import { sqlHistory } from './sql-history.tsx'
 import type { ClientSourceModule } from './types.ts'
@@ -17,13 +18,13 @@ export const oceanbaseMysqlModule: ClientSourceModule = {
     showCredentials: () => true,
     endpoint(input, patch) {
       if (input.dialect !== 'oceanbase-mysql') return null
-      return endpointRow(input, patch, <label className="db-form-label db-form-key">租户 · 必填<input required value={input.tenant || ''} maxLength={128} onChange={event => patch({ tenant: event.target.value })} /></label>)
+      return endpointRow(input, patch, <ConnectionField label="租户" className="db-form-key"><input required value={input.tenant || ''} maxLength={128} onChange={event => patch({ tenant: event.target.value })} /></ConnectionField>)
     },
     fields(input, patch) {
       if (input.dialect !== 'oceanbase-mysql') return null
       return <>
-        <label className="db-form-label">集群名 · 可选<input value={input.cluster || ''} maxLength={256} onChange={event => patch({ cluster: event.target.value })}/></label>
-        <label className="db-form-label">默认数据库 · 可选<input value={input.database} placeholder="留空使用租户默认库" maxLength={128} onChange={event => patch({ database: event.target.value })}/></label>
+        <ConnectionField label="集群名" optional><input value={input.cluster || ''} maxLength={256} onChange={event => patch({ cluster: event.target.value })} /></ConnectionField>
+        <ConnectionField label="默认数据库" optional><input value={input.database} placeholder="留空使用租户默认库" maxLength={128} onChange={event => patch({ database: event.target.value })} /></ConnectionField>
       </>
     },
   },
