@@ -37,7 +37,7 @@
 1. 目录镜像 `src/` 域：`unit/{shared,host,client}/`（host 下可有 `dialects/`、`ai/`、`redis/`、`kafka/`、`nacos/`、`sql/`）、`contract/{ai-tools,data-sources,host,boundaries}/`、`integration/{host,sql,dialects,redis,kafka,nacos,ai,client}/`、`guards/`、`support/`、`fixtures/`。
 2. `test/` 顶层只允许：`unit/`、`contract/`、`guards/`、`integration/`、`support/`、`fixtures/`（守卫 R1）。
 3. 文件名 `kebab-case <subject>.test.mjs`；subject 为模块或能力。禁止日期、`B-xx`、`F3-03`、`repair`、`review`、`regressions`、`fix`/`fixes`、`batch`、`cleanup` 等批次词（守卫 R2）。
-4. 同一 subject 多场景用 `describe('<subject>', ...)`；独立契约不强行合并。
+4. 同一 subject 多场景用 `describe('<subject>', ...)`；独立契约不强行合并。为减少 Node 子进程启动与模块冷启动开销，同目录小文件可按性能收口物理合并为单个 `.test.mjs`：源文件内容用 `// ---- <basename> ----` 标记并以 `{ ... }` 块隔离，静态 `import` 提升去重，测试标题、断言与超时保持不变；语义上的独立契约不因物理合并而合并，old→new 映射记录在性能文档。
 5. `test/fixtures/` 保持原位：受控 worker、快照、UI fixture。
 
 ## 4. 标题规范
@@ -132,7 +132,7 @@
 | `npm run test:fast` | 单次 `node --test` 传入 unit + contract + guards 三个 glob |
 | `npm test` | 全量 `test/{unit,contract,guards,integration}/**/*.test.mjs`（不写 `--test-concurrency`，按文件默认并行） |
 
-- 并行口径：Node test runner 每个测试文件独立子进程，并发只跨文件；文件内用例保持串行。`test` / `test:integration` / `test:fast` 不传 `--test-concurrency`，直接走 Node 默认文件级并行（`os.availableParallelism()-1`；本机 20 逻辑核为 19，CI 4 核为 3），不依赖自建 runner 或额外环境变量。本机（2026-12-18，Node v22.23.2，Load ~72%）实测：全量 `npm test` 147.5s → 95.8–99.9s（连续 2 次稳定，3225 用例 / 1 条存量 `structure-gates` 失败）；`test:integration` 127.1s（原 c4）→ 73.1s（c8，1402 pass）；`test:unit` 23.8s → 25.2s（1609 用例，CPU 密集 Oracle parser 受负载波动影响）；`test:fast` 25.65s（1823 用例）；`test:contract` 4.48s；`test:guards` 2.99s。测试文件数 390 → 345（D5 合并碎片 −61、matrix 新增 +1、慢文件拆分 9 旧→22 新 +13）。详细记录见 `docs/plans/test-suite-performance-2026-12-18.md`。
+- 并行口径：Node test runner 每个测试文件独立子进程，并发只跨文件；文件内用例保持串行。`test` / `test:integration` / `test:fast` 不传 `--test-concurrency`，直接走 Node 默认文件级并行（`os.availableParallelism()-1`；本机 20 逻辑核为 19，CI 4 核为 3），不依赖自建 runner 或额外环境变量。本机（2026-12-21，Node v22.23.2，Load ~16–28%）实测：全量 `npm test` 36.12s / 34.99s（连续 2 次，3386 用例 / 0 失败）；`test:integration` 32.96s（1455 用例 / 0 失败）；`test:unit` 11.16s（1717 用例）；`test:fast` 13.06s（1931 用例）；`test:contract` 2.83s（129 用例）；`test:guards` 1.96s（85 用例）；`typecheck` 1.9s。测试文件数 345 → 152（同目录碎片文件物理合并 65 组、−214 文件，新增/拆分后净 −193；unit 52 / contract 12 / guards 8 / integration 80）。作为对照，2026-12-18 在 Load ~72% 下全量为 95.8–99.9s / 345 文件，绝对耗时含负载差异。详细记录与 old→new 映射见 `docs/plans/test-suite-performance-2026-12-18.md` §8。
 
 - CI 保留全量 `check` 作业（`npm run check`），新增 `fast` 作业在 PR 上运行 `npm run test:fast`。
 - 失败必须分类：`product`（产品行为错）/ `test`（测试自身问题）/ `environment`（环境缺失，登记 `NOT_RUN`）。不得用“总数通过”掩盖部分跳过或环境未运行。

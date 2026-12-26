@@ -44,3 +44,7 @@
 - 打包安装：`dsh-db-suite-1.0.22.tgz` → desktop profile，`verify-install` 版本与 sha256 一致（mtime 一项因 pnpm 复用时间戳仍为已知误报）。
 
 新增回归：`test/catalog-refresh-scope.test.mjs`（stale 呈现、`loadedSchemas`、`cascade:false`、详情编辑/查找源码约束、断线收敛展开记录）。
+
+## 2026-12-21 调整
+
+- 在线连接展开时若库/表目录是落盘或换代 stale 快照，UI 会按连接 generation 自动静默刷新一次对应层（连接层与展开的库各一次），刷新成功后不再常驻「显示上次读取的…，可能已过期」；刷新失败才显示错误重试，离线仍复用上次目录时保留 stale 提示。缓存层「不自动重读 stale 快照」的边界不变，自动刷新由 SqlConnectionTree / SchemaTreeNode 展开态触发。

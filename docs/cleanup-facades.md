@@ -49,6 +49,15 @@ D0–D3 的冗余清理删除了根/中间层 re-export 别名、重复注册表
 - **>32768 的 sql 同理不可达**：65536 的文本上限只存在于 `aiDocument.text`；文档 → `sharedQuery` 的投影（`src/host/saved-connections.ts:178`、`connection-service.ts` 的 `getSharedQuery()`）只进 HTTP 响应、不落盘，客户端回写又被 `saveWorkbench` 丢弃。旧 `sharedQuery` 迁进文档走 `legacySharedQueryDocument()`，文本天然 ≤32768，不受文档 65536 上限影响。
 - **context 一侧的差异随文档退役**：`sanitizeSharedQuery` 没有 context 概念（只有顶层 `schema` ≤128），context 约束（≤12 键、键 ≤80、值 ≤256）只属于文档 schema；旧 `sharedQuery` 迁移时 context 由 `legacySharedQueryDocument()` 派生（`schema` 单键），同样不会带入超限 context。
 
+## 2026-12-24 收敛同步
+
+本轮把表操作弹窗与三个小助手的逐字重复收敛到单一实现，行为、文案与 CSS 类名保持不变：
+
+- `src/client/table-maintenance-dialog.ts`：`useTableMaintenanceDialog` 抽出 `TableCommentDialog`／`RenameTableDialog`／`DropTableDialog` 共用的维护模式开启、DDL 预览、执行与 reject 状态机；三者的 UI 与差异行为（自动预览、失败是否清空预览、附加执行字段）保持原样。
+- `formatDuration`／`formatCount` 收敛到 `src/client/sql-file-import.ts`，`SqlDumpDialog` 与 `SqlFileImportDialog` 复用同一实现。
+- `clamp`／`lineStartAt` 收敛到 `src/client/workspace/parts/controls/textarea-edit-utils.ts`，`textarea-dev-edit.ts` 与 `textarea-tab.ts` 复用。
+- Nacos `ensureActive` 收敛到 `src/host/data-sources/nacos/request-cancel.mjs`，`config-preview.mjs` 与 `datasource-discovery.mjs` 复用。
+
 ## 2026-10-23 收敛同步
 
 本轮把下面几处近似重复收敛到单一实现；遇到同类需求先复用这些入口，不要再各写一份。

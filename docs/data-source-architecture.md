@@ -24,7 +24,7 @@ SQL 目录控制移至 SQL 模块；公共树仅负责连接行与来源子树�
 - 实时事件、直接响应和断线恢复共用完整执行身份归属函数：连接、generation、规范化目标、文档修订、完整文档内容及 initiator。选区文本只描述实际执行内容，不能通过字符串包含判断归属。旧历史缺少身份时仅供查看。
 - 普通 SQL 结果与维护能力绑定发起时快照。换目标或重连使旧能力失效；原结果可只读查看，原草稿冻结。回执按 stepIndex 关联预览，影响行数以 steps 为准，不受预览数量预算影响。锁定读等禁止规则遍历嵌套 AST。
 
-- SQL 浏览器共编入口与 Host 内部更新分开：HTTP shared-query-run 只允许人工身份；shared-query-update 只允许 sql/schema 和 user/format。AI/system 来源及记录字段仅由可信内部服务更新。格式化对照 Host 当前文档和真实方言验证，保持控制权。文本、目标、控制权和执行均须携带当前 revision；旧 action 同样拒绝缺失修订。
+- SQL 浏览器共编入口与 Host 内部更新分开：HTTP 入口只保留 `execution-document-run` / `execution-document-update` 等新协议（旧 shared-query-* 入口已删除），均校验 generation 与 revision 并拒绝未知字段；AI/system 来源及记录字段仅由可信内部服务更新。格式化对照 Host 当前文档和真实方言验证，保持控制权。
 
 - 公共客户端页签模型位于 `src/client/workspace/`：`WorkbenchShell` 持有唯一 `useWorkspaceNavigation` 页签结构 store，`TabHost` 按 `tab.id` 为每个页签挂载独立 `TabSlot`。数据源模块只提供连接能力（树、表单、历史、对象/查询/AI/资源页渲染组件），不接管整页工作台；命令型与多页签能力由 `TabRenderer` 按 `kind + family` 直接分派。
 - 页签只保存 `connectionId` 与业务参数，不保存连接对象、bridge 或缓存快照；结构 store 只存轻量元数据，草稿、保存句柄、结果内存与用量在页签 runtime。页签按 id 解析当前连接与 generation 通道，连接修改/断开不卸载页签、不清草稿。
@@ -45,7 +45,7 @@ SQL 目录控制移至 SQL 模块；公共树仅负责连接行与来源子树�
 
 工作区快照和 execution-wait 的可选 storage 字段分别报告 executionHistory 与 workspace 降级。客户端在既有共享订阅中显示非阻塞提示。execution-persistence-retry 不接受内容、路径或身份，只把 ExecutionStore 最新内存快照通过原写链落盘，并返回实际 saved 结果；并发合并，失败重新启用 1/5/30 秒有界重试。工作区文档保存仍由文档队列重试。缺失 storage 字段表示未报告，不能宣称正常。
 
-database_import_connections 登记四源配置，Kafka 包括 brokers、tls、saslMechanism 与 username；不登录且拒绝非空密码、私钥或 CA 正文。响应保留 created/skipped 外框并按来源投影。
+`db_import` 登记四源配置，Kafka 包括 brokers、tls、saslMechanism 与 username；不登录且拒绝非空密码、私钥或 CA 正文。响应保留 created/skipped 外框并按来源投影。
 
 ## 当前模式与接入入口
 
@@ -79,7 +79,7 @@ MySQL／Oracle 的 `runSharedQuery()` 与 `explainPlan()` 复用 `runOperation()
 
 request 的 Host 内部 beforeDispatch 在原配额等待结束后同步复核连接、环境、文档修订、文本、Schema 与控制权；onDispatched 只在 postMessage 成功后调用。Worker 接收 Host 设置的可信 lane、授权证明和结构化效果回执；复用原队列。已派发操作允许结束自己的记录，旧请求不能更新后来编辑的文档；已有终态不接受迟到成功结果或成功网格事件。
 
-共编执行、执行计划和 database_catalog 工具已复用公共记录生命周期。本地 AI 工具的迁移见下节。普通 query／manual-query 现在经过 SQL 标准模块，继续零主记录；维护保持专属入口。SQL 的批量、维护确认、事务恢复、经验存储及 HTTP 来源边界保留；SharedQuery 不拥有写入状态或事件。
+共编执行、执行计划和 db_list / db_describe 目录工具已复用公共记录生命周期。本地 AI 工具的迁移见下节。普通 query／manual-query 现在经过 SQL 标准模块，继续零主记录；维护保持专属入口。SQL 的批量、维护确认、事务恢复、经验存储及 HTTP 来源边界保留；SharedQuery 不拥有写入状态或事件。
 
 ### SQL 标准文本接入（2026-10-02）
 
@@ -93,17 +93,17 @@ request 的 Host 内部 beforeDispatch 在原配额等待结束后同步复核�
 
 ## 本地 AI 工具生命周期（2026-10-02）
 
-`database_import_connections`、`database_templates` 的只读 search/get/libraries/cluster，以及 `database_execute_sql` 的 `action=read scope=tabs`，经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
+`db_import`、`db_templates` 的只读 search/get/libraries/cluster，以及 `db_editor` 的 `scope=current` / `tabs`，经 `local-ai-operation.ts` → `runLocalOperation()`，与 `runOperation()` 共用私有 `runLifecycle()`。连接操作的强类型绑定及公共签名不变；本地操作只要求真实对话身份，可携带已有连接记录，不要求在线、虚构 generation 或 Worker。
 
 公共运行层唯一负责创建／结束记录、取消转发、终态保护、控制器与监听器释放。本地上下文仅提供 executionId、markChecked、markRunning 和 sql/draft 的受限 annotate，不提供 markDispatched。五个分支保留原标题、原因、结论、SQL/草稿、callId/rootCallId、type=tool、historyVisible=false 与 JSON 返回字段；运行状态不会因本地业务开始而伪造数据库派发事件。
 
 本地存储没有可回滚的取消协议。提前取消不进入业务；已进入保存／登记不自动重试、不宣称回滚，完整保存结果继续按原结构返回。ExecutionStore 已产生 cancelled/unknown 时保留该终态，迟到成功不能改写。外部信号在完整本地响应前触发、但尚无终态记录时，明确成功响应沿用原成功语义。本地适配保留超时及断开分类，失败文案使用原文，不影响数据库调用方的分类。
 
-普通 SQL 查询、经验试运行、database_status、database_execute_sql action=read 保持原无记录行为；读取经验／工作台不发布共编结果事件、不改变控制权。验证使用真实工具注册、ConnectionService 与本地临时存储，不等于真实模型验收。
+普通 SQL 查询、经验试运行、db_status、db_editor 保持原无记录行为；读取经验／工作台不发布共编结果事件、不改变控制权。验证使用真实工具注册、ConnectionService 与本地临时存储，不等于真实模型验收。
 
 ## SQL 目录工具外围（2026-10-01）
 
-`database_catalog` 委托 `ConnectionService.executeCatalogTool()` → `sql-catalog-operation.ts` → `runOperation()` → 原 catalog 队列／缓存／Worker。专属适配保留目录 SQL、参数、标题、原因、结论和查询草稿；不创建或结束记录。目录工具每次有效调用创建一条 catalog 记录，保留 callId/rootCallId 和原 historyVisible=false。目录记录当前不会出现在 AI 查询历史列表中，本轮没有改变过滤规则。
+`db_list` / `db_describe` 委托 `ConnectionService.executeCatalogTool()` → `sql-catalog-operation.ts` → `runOperation()` → 原 catalog 队列／缓存／Worker。专属适配保留目录 SQL、参数、标题、原因、结论和查询草稿；不创建或结束记录。目录工具每次有效调用创建一条 catalog 记录，保留 callId/rootCallId 和原 historyVisible=false。目录记录当前不会出现在 AI 查询历史列表中，本轮没有改变过滤规则。
 
 缓存命中仍产生本次工具记录，但没有 dispatched。MySQL 表详情追加的索引请求与表结构共用一条记录，首次 postMessage 成功后才幂等标记一次 dispatched；Oracle 保留原目录组合。每次子请求排队结束后复核会话、连接、generation、取消及原 Schema 访问边界，不新建第二层队列。
 

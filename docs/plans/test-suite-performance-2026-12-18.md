@@ -280,3 +280,132 @@
 - 用户确认直接修复存量 `structure-gates` 红：在 `src/client/kafka/builder-model.ts` 抽出 `needsTopic(kind)` / `needsGroup(kind)`（单一常量源），`builder-model.ts` 校验、`command-builder.tsx`、`quick-create.tsx` 三处改为引用；不改用户可见行为，`KNOWN_DUPLICATES` 仍为空、未加白名单。
 - 验证：`structure-gates.test.mjs` 20/20 通过；`npm run typecheck` 通过；`kafka-builder.test.mjs` 34/34 通过；全量 3225 用例 / 3225 通过 / 0 失败（`duration_ms` 88.4 s）。
 - 因此第 2/3 节中“1 条存量 `structure-gates` 红”已清零，最新全量结果为 0 失败；`docs:check` README 版本漂移仍为预存未改项。
+## 8. 2026-12-21 物理合并碎片测试与慢点并发化（用户反馈「感觉还是很慢」）
+
+### 8.1 背景与目标
+
+- 起点：v3 收尾后 345 个测试文件、全量 `npm test` 95.8–99.9s（2026-12-18，Load ~72%）。profile2 显示 371 个事件文件、sum test 517.6s、wall 89.13s（改动前）。
+- 目标：继续显著压缩全量及分层入口耗时；不丢用例、不改变产品行为、不 commit/push。
+- 主要瓶颈判断：测试文件数过多（366 个 `.test.mjs`），每个文件各自启动 Node 子进程、加载模块并冷启动 Oracle parser；其次是若干真实 Java/固定等待用例串行执行。
+
+### 8.2 本轮优化
+
+1. **物理合并同目录碎片测试文件**：按同目录、同标题语言（中文/英文）、单块 ≤6 文件 / 估算耗时 ≤2200ms / ≤900 行分组，将小文件并入同组最短文件名的 target，测试文件总数 366 → 152（−214）：
+   - `unit` 166 → 52（−114，31 组）
+   - `contract` 28 → 12（−16，6 组）
+   - `integration` 161 → 80（−84，28 组）
+   - `guards` 8 不变
+   - 合并方式：静态 `import` 提升去重（`node:test` default 与 named `test` 视为同一绑定，相对路径规范化后按目标目录重生成），每个源文件剩余 body 包进 `{ ... }` 块隔离局部声明，并加 `// ---- <basename> ----` 标记头；所有测试标题、断言、超时不变。
+   - 65 组 old→new 映射见 8.5；`docs/test-coverage-map.md` 中的旧文件引用已同步替换（0 残留）。
+2. **慢点并发化与等待注入**：
+   - `oceanbase-bridge-core.test.mjs`：15 条桥接测试包入 `describe(..., { concurrency: 4 })`；cancel 并发竞态用例改为在 08003（cancel 早于 execute 进入阻塞）时换新 session 重试，正常路径仍断言 `57014` 且其他 session 存活。
+   - `oceanbase-workflow.test.mjs`：4 条真实 Host/Worker/Java 用例 `concurrency: 4`。
+   - `oceanbase-adaptation.test.mjs`：9 个失败阶段 `service.open` 改为每批 3 个 `Promise.all`。
+   - `connection-worker-browse.test.mjs`：5 条独立 worker 用例 `concurrency: 5`。
+   - `browser-startup-cleanup.mjs`：stub preload 下子进程并发 3 → 6。
+   - `scripts/storage-fault-acceptance.mjs` 增加 `DSH_STORAGE_FAULT_DEADLINE_MS` 覆盖（默认仍 5000），对应测试传 300 并断言 300ms 文案，文件耗时 5.7s → 0.78s。
+   - `sql-template-similarity.test.mjs`：测试内纯函数 `normalize` 结果做 Map 记忆化。
+   - `schema-cache.test.mjs`：`prefetchColumns` 用例固定 `setTimeout(200)` 改为 5s 上限轮询，消除高负载 timer 竞争。
+3. **上一批可注入等待点继续生效**：`knowledge-sql-request.ts` 的 `receiptRecoveryMs`、`sql-template-store.ts` 的 `enrich` 选项、`connection-service*.ts` 的 `resourceCleanupGraceMs`（均为可选参数、默认行为不变）。
+4. **未采用**：`NODE_COMPILE_CACHE` 实验（4 个 Oracle/parser 文件：无缓存 6.49/6.57s，冷缓存 7.02s，热缓存 6.39s）收益过小且引入缓存目录，不接入。
+
+### 8.3 前后实测
+
+| 入口 | 本轮前（v3 / 2026-12-18） | 本轮后（2026-12-21） | 结果 |
+| --- | ---: | ---: | --- |
+| `npm test` 全量 | 95.84s / 99.94s（Load ~72%） | 36.12s / 34.99s | 3386 / 3386 pass，连续稳定（低负载，CPU 约 16–28%，20 逻辑核） |
+| `npm run test:integration` | 73.11s（c8）/ 127.1s（c4 基线） | 32.96s | 1455 / 1455 pass |
+| `npm run test:unit` | 25.21s | 11.16s | 1717 / 1717 pass |
+| `npm run test:contract` | 4.48s | 2.83s | 129 / 129 pass |
+| `npm run test:guards` | 2.99s（含 1 存量 fail） | 1.96s | 85 / 85 pass |
+| `npm run test:fast` | 25.65s | 13.06s | 1931 / 1931 pass |
+| `npm run typecheck` | — | 1.9s | exit 0 |
+| 测试文件数 | 345 | **152** | −193（−55.9%） |
+
+- 说明：优化过程中在 Load ~80% 下全量曾测得 50.17s / 58.4s（仅完成部分慢点优化时）；本轮后两次全量均测得 36.12s / 34.99s。前后负载不同，绝对耗时包含负载差异，但文件数减少 55.9%、分层入口与 sum test 时间下降趋势一致。
+- profile4 全量：wall 35.78s、159 事件文件、sum 317.3s（改动前 profile2 wall 89.13s、371 文件、sum 517.6s）。
+
+### 8.4 失败分类与修复
+
+- **test 层并发竞态（已修复）**：一次单独 `npm run test:integration` 出现 1 条失败 `OceanBase JDBC bridge > cancel is processed while a JDBC statement is blocked; other sessions survive`，断言 `'08003' !== '57014'`。根因：`concurrency: 4` 下多个 Java bridge 进程争用，固定 `setTimeout(150)` 到点时 execute 请求尚未进入阻塞；`ObBridge.dispatch` 的 cancel 控制帧先设置 `s.cancelled = true`，execute 线程随后在 `ob-bridge` 第 147/169 行因 `s.cancelled` 抛 `08003`（Session cancelled）而非 JDBC `57014`（cancelled）。
+  - 修复：仅改测试，不改 `src/`/Java 语义。用例在收到 `08003`（cancel 抢在 execute 启动前）时关闭本次两个 session 并换新 session 重试（等待 150/300/600/1200ms），收到 `57014` 后继续断言第二个 session 可 `SELECT 1`；4 次仍竞争失败则 `assert.fail`。
+  - 复验：该文件连续 2 次 15/15 通过（1.98s / 2.05s）；`npm run test:integration` 1455/1455 通过（32.96s）；全量连续 2 次 3386/3386 通过（36.12s / 34.99s）。
+- **guard 复核**：合并后 `test:guards` 85/85 通过；`test-organization` 8/8 通过（基线仍为空）。
+
+### 8.5 合并映射（65 组，old→new）
+
+路径相对于 `test/`；左列为保留文件，右列为并入的源文件（内容以 `// ---- <basename> ----` 标记与原块隔离）。
+
+| 保留文件（old→new 的 new） | 合并入的源文件（old） |
+| --- | --- |
+| `unit/client/db-table.test.mjs` | `unit/client/catalog-refresh.test.mjs`、`unit/client/chart-geometry.test.mjs`、`unit/client/connection-preview.test.mjs`、`unit/client/connection-tree.test.mjs`、`unit/client/csv-import.test.mjs` |
+| `unit/client/export.test.mjs` | `unit/client/editor-duplicate-shortcut.test.mjs`、`unit/client/editor-input-assist.test.mjs`、`unit/client/editor-interactions.test.mjs`、`unit/client/execute-dml.test.mjs`、`unit/client/grid-column-order.test.mjs` |
+| `unit/client/grid-copy.test.mjs` | `unit/client/grid-search.test.mjs`、`unit/client/host-theme.test.mjs`、`unit/client/kafka-builder.test.mjs`、`unit/client/kafka-dialog-focus.test.mjs`、`unit/client/native-input-assist.test.mjs` |
+| `unit/client/overlay.test.mjs` | `unit/client/object-ddl-pane.test.mjs`、`unit/client/object-list.test.mjs`、`unit/client/query-views.test.mjs`、`unit/client/redis-resource-identity.test.mjs`、`unit/client/redis-result.test.mjs` |
+| `unit/client/redis.test.mjs` | `unit/client/report-html.test.mjs`、`unit/client/sql-pane-layout.test.mjs`、`unit/client/table-definition.test.mjs`、`unit/client/table-structure-draft.test.mjs`、`unit/client/workbench-theme.test.mjs` |
+| `unit/client/estimated-rows.test.mjs` | `unit/client/catalog-indexes.test.mjs`、`unit/client/connection-folders.test.mjs`、`unit/client/connection-outline.test.mjs`、`unit/client/connection-tree-drag.test.mjs`、`unit/client/grid-bulk-fill.test.mjs` |
+| `unit/client/grid-draft.test.mjs` | `unit/client/grid-paste.test.mjs` |
+| `unit/client/workspace/tabs.test.mjs` | `unit/client/workspace/tab-history.test.mjs` |
+| `unit/host/ai/ai-redaction.test.mjs` | `unit/host/ai/ai-executions-ui.test.mjs`、`unit/host/ai/ai-presentation.test.mjs`、`unit/host/ai/ai-query-sync.test.mjs`、`unit/host/ai/ai-result-parse.test.mjs`、`unit/host/ai/ai-result-projection.test.mjs` |
+| `unit/host/ai/fact-adoption.test.mjs` | `unit/host/ai/ai-result-tools.test.mjs`、`unit/host/ai/ai-schema-resolution.test.mjs`、`unit/host/ai/ai-write-audit.test.mjs`、`unit/host/ai/database-workset-plan.test.mjs`、`unit/host/ai/tool-result-truncation.test.mjs` |
+| `unit/host/connect-error.test.mjs` | `unit/host/carrier-termination.test.mjs`、`unit/host/connection-permission.test.mjs`、`unit/host/connection-rules.test.mjs`、`unit/host/connection-scheduler.test.mjs` |
+| `unit/host/knowledge.test.mjs` | `unit/host/database-workbench.test.mjs`、`unit/host/execution-document.test.mjs`、`unit/host/explorer-service.test.mjs`、`unit/host/host-launch.test.mjs`、`unit/host/latest-save.test.mjs` |
+| `unit/host/result-file.test.mjs` | `unit/host/redaction-hot-reload.test.mjs`、`unit/host/redaction-rule-form.test.mjs`、`unit/host/refresh-coordinator.test.mjs`、`unit/host/request-timeouts.test.mjs`、`unit/host/session-manager.test.mjs` |
+| `unit/host/workspace.test.mjs` | `unit/host/source-runtime.test.mjs`、`unit/host/warm-worker-pool.test.mjs`、`unit/host/worker-exchange.test.mjs`、`unit/host/worker-lane.test.mjs`、`unit/host/workspace-structure-scope.test.mjs` |
+| `unit/host/write-approval.test.mjs` | `unit/host/write-approval-routing.test.mjs` |
+| `unit/host/dialects/mysql-policy.test.mjs` | `unit/host/dialects/default-schema.test.mjs`、`unit/host/dialects/oceanbase-mysql-connection.test.mjs`、`unit/host/dialects/oceanbase-mysql-sql-hooks.test.mjs`、`unit/host/dialects/oceanbase-mysql.test.mjs`、`unit/host/dialects/oracle-catalog-columns.test.mjs` |
+| `unit/host/dialects/oracle-types.test.mjs` | `unit/host/dialects/oracle-temporal.test.mjs`、`unit/host/dialects/postgres-policy.test.mjs`、`unit/host/dialects/postgres-sql-hooks.test.mjs` |
+| `unit/host/dialects/sqlserver.test.mjs` | `unit/host/dialects/sqlserver-policy.test.mjs`、`unit/host/dialects/sqlserver-sql-hooks.test.mjs` |
+| `unit/host/dialects/tidb-transient.test.mjs` | `unit/host/dialects/write-rejection.test.mjs` |
+| `unit/host/dialects/oracle-hooks.test.mjs` | `unit/host/dialects/recent-dialects.test.mjs` |
+| `unit/host/kafka/kafka-ai.test.mjs` | `unit/host/kafka/kafka-command.test.mjs`、`unit/host/kafka/kafka-group.test.mjs`、`unit/host/kafka/kafka-inspection.test.mjs`、`unit/host/kafka/kafka-lagd-model.test.mjs`、`unit/host/kafka/kafka-metadata.test.mjs` |
+| `unit/host/kafka/kafka-policy.test.mjs` | `unit/host/kafka/kafka-produce.test.mjs`、`unit/host/kafka/kafka-worker.test.mjs` |
+| `unit/host/nacos/nacos.test.mjs` | `unit/host/nacos/nacos-config-format.test.mjs`、`unit/host/nacos/nacos-config-text-format.test.mjs`、`unit/host/nacos/nacos-datasource-discovery.test.mjs` |
+| `unit/host/redis/redis-bytes.test.mjs` | `unit/host/redis/redis-clients.test.mjs`、`unit/host/redis/redis-completion.test.mjs`、`unit/host/redis/redis-policy.test.mjs` |
+| `unit/host/sql/csv.test.mjs` | `unit/host/sql/catalog-notes.test.mjs`、`unit/host/sql/catalog-tables.test.mjs`、`unit/host/sql/ddl.test.mjs`、`unit/host/sql/dml-insert-rows.test.mjs` |
+| `unit/host/sql/er.test.mjs` | `unit/host/sql/dml-plan.test.mjs`、`unit/host/sql/identifier-case.test.mjs` |
+| `unit/host/sql/manual-sql-schema.test.mjs` | `unit/host/sql/maintenance-capability.test.mjs`、`unit/host/sql/maintenance-preview-rows.test.mjs`、`unit/host/sql/maintenance-transaction.test.mjs` |
+| `unit/host/sql/query-pool.test.mjs` | `unit/host/sql/object-filter.test.mjs`、`unit/host/sql/search-match.test.mjs`、`unit/host/sql/sql-completion-source.test.mjs` |
+| `unit/host/sql/sql-format.test.mjs` | `unit/host/sql/sql-execution.test.mjs`、`unit/host/sql/sql-knowledge.test.mjs`、`unit/host/sql/sql-receipts.test.mjs`、`unit/host/sql/sql-request.test.mjs`、`unit/host/sql/sql-result-shaping.test.mjs` |
+| `unit/host/sql/table-locks.test.mjs` | `unit/host/sql/sql-statement-run.test.mjs`、`unit/host/sql/sql-statement-split.test.mjs`、`unit/host/sql/sql-table-ref.test.mjs`、`unit/host/sql/table-notes.test.mjs`、`unit/host/sql/table-rule-form.test.mjs` |
+| `unit/shared/expect.test.mjs` | `unit/shared/abort-signal.test.mjs`、`unit/shared/kafka-refs.test.mjs`、`unit/shared/sensitive-column.test.mjs`、`unit/shared/shared-text.test.mjs`、`unit/shared/shared-values.test.mjs` |
+| `contract/ai-tools/ai-v2-next-surface.test.mjs` | `contract/ai-tools/ai-tool-credential-boundary.test.mjs`、`contract/ai-tools/error-code-classification.test.mjs` |
+| `contract/boundaries/plugin-meta.test.mjs` | `contract/boundaries/plugin-stability-limits.test.mjs`、`contract/boundaries/runtime-compat.test.mjs` |
+| `contract/data-sources/data-source-registry.test.mjs` | `contract/data-sources/source-connection-config.test.mjs`、`contract/data-sources/source-module-contract.test.mjs` |
+| `contract/host/host-contract.test.mjs` | `contract/host/connection-stability.test.mjs`、`contract/host/document-result-boundary.test.mjs`、`contract/host/execution-state-matrix.test.mjs`、`contract/host/request-scope.test.mjs` |
+| `contract/host/sql/dialect-registry.test.mjs` | `contract/host/sql/query-policy-surface.test.mjs` |
+| `contract/scripts/anchors-gate.test.mjs` | `contract/scripts/kafka-authorization.test.mjs`、`contract/scripts/mutation-ledger.test.mjs`、`contract/scripts/nacos-version.test.mjs`、`contract/scripts/package-files-expansion.test.mjs`、`contract/scripts/standalone-runtime-manifest.test.mjs` |
+| `integration/ai/ai-tool-baseline.test.mjs` | `integration/ai/ai-catalog-fidelity.test.mjs`、`integration/ai/ai-connection-tree-query.test.mjs`、`integration/ai/ai-execution-scope.test.mjs`、`integration/ai/ai-import-boundary.test.mjs`、`integration/ai/ai-target-fidelity.test.mjs` |
+| `integration/ai/ai-tool-surface.test.mjs` | `integration/ai/ai-v2-approval-chain.test.mjs`、`integration/ai/ai-v2-approval-handler.test.mjs`、`integration/ai/ai-v2-aux-tools.test.mjs`、`integration/ai/ai-v2-boundary-cases.test.mjs` |
+| `integration/ai/ai-v2-condition-args.test.mjs` | `integration/ai/ai-v2-candidate-assembly.test.mjs`、`integration/ai/ai-v2-dedicated-login.test.mjs`、`integration/ai/ai-v2-dedicated-precheck.test.mjs` |
+| `integration/ai/ai-v2-gate-async.test.mjs` | `integration/ai/ai-v2-failure-advice.test.mjs` |
+| `integration/ai/ai-v2-gate-business.test.mjs` | `integration/ai/ai-v2-gate-dispatch-guard.test.mjs`、`integration/ai/ai-v2-gate-dispatch.test.mjs` |
+| `integration/ai/ai-v2-gate-next.test.mjs` | `integration/ai/ai-v2-gate-registry.test.mjs`、`integration/ai/ai-v2-kafka-association-pagination.test.mjs`、`integration/ai/ai-v2-login-attribution.test.mjs`、`integration/ai/ai-v2-nacos-service.test.mjs` |
+| `integration/ai/ai-v2-next-gate.test.mjs` | `integration/ai/ai-v2-nacos-write.test.mjs`、`integration/ai/ai-v2-next-executable.test.mjs`、`integration/ai/ai-v2-plan-guard.test.mjs`、`integration/ai/ai-v2-receipt-boundary.test.mjs`、`integration/ai/ai-v2-redis-pagination.test.mjs` |
+| `integration/ai/workset-host-plan.test.mjs` | `integration/ai/ai-v2-template-origin-sources.test.mjs`、`integration/ai/ai-v2-template-origin.test.mjs`、`integration/ai/ai-v2-workset-target.test.mjs`、`integration/ai/workset-capabilities.test.mjs` |
+| `integration/ai/ai-sql-command.test.mjs` | `integration/ai/ai-error-guidance.test.mjs`、`integration/ai/ai-pagination-fidelity.test.mjs`、`integration/ai/ai-v2-approval-race.test.mjs`、`integration/ai/ai-v2-arg-validation.test.mjs`、`integration/ai/ai-v2-connection-metadata.test.mjs` |
+| `integration/ai/ai-v2-low-context.test.mjs` | `integration/ai/ai-v2-fanout-benchmark.test.mjs`、`integration/ai/ai-v2-fanout-search.test.mjs`、`integration/ai/ai-v2-next-contract.test.mjs`、`integration/ai/ai-v2-pagination-semantics.test.mjs` |
+| `integration/ai/ai-v2-sql-contract.test.mjs` | `integration/ai/ai-v2-partial-history.test.mjs`、`integration/ai/ai-v2-prompt-budget.test.mjs`、`integration/ai/ai-v2-receipt-budget.test.mjs`、`integration/ai/ai-v2-target-attribution.test.mjs` |
+| `integration/client/tab-back.test.mjs` | `integration/client/object-list-search.test.mjs`、`integration/client/query-result-frame-keep-body.test.mjs`、`integration/client/tab-host.test.mjs` |
+| `integration/client/workspace/kafka-catalog.test.mjs` | `integration/client/workspace/kafka-catalog-quick-select.test.mjs`、`integration/client/workspace/kafka-catalog-tree-query.test.mjs`、`integration/client/workspace/kafka-query-save.test.mjs`、`integration/client/workspace/kafka-result-actions.test.mjs`、`integration/client/workspace/maintenance-gate.test.mjs` |
+| `integration/client/workspace/tab-usage-count.test.mjs` | `integration/client/workspace/oracle-ref-lifecycle.test.mjs`、`integration/client/workspace/persisted-tabs-persistence.test.mjs`、`integration/client/workspace/sql-execution-busy.test.mjs` |
+| `integration/dialects/oceanbase-bridge-core.test.mjs` | `integration/dialects/oceanbase-bridge-quota.test.mjs` |
+| `integration/dialects/sqlite-write.test.mjs` | `integration/dialects/oracle-connection-isolation.test.mjs`、`integration/dialects/sqlite-driver.test.mjs`、`integration/dialects/sqlite-maintenance.test.mjs`、`integration/dialects/sqlite-picker.test.mjs`、`integration/dialects/sqlite-provider.test.mjs` |
+| `integration/host/audit-log.test.mjs` | `integration/host/connection-operation-isolation.test.mjs`、`integration/host/connection-protect-lifecycle.test.mjs`、`integration/host/connection-read-model.test.mjs`、`integration/host/connection.test.mjs`、`integration/host/conversation-workbench-store.test.mjs` |
+| `integration/host/execution-release.test.mjs` | `integration/host/database-result-file-delivery.test.mjs`、`integration/host/database-saved-connections.test.mjs` |
+| `integration/host/host-crash-guard.test.mjs` | `integration/host/file-target-policy.test.mjs`、`integration/host/knowledge-sql-transport.test.mjs` |
+| `integration/host/knowledge-tidy.test.mjs` | `integration/host/knowledge-store.test.mjs` |
+| `integration/host/sql-document.test.mjs` | `integration/host/operation-runtime.test.mjs`、`integration/host/redaction-rules.test.mjs`、`integration/host/transport-receipt.test.mjs` |
+| `integration/host/navicat-import.test.mjs` | `integration/host/shared-query-document-source.test.mjs`、`integration/host/shared-query-migration.test.mjs` |
+| `integration/kafka/offset-mutation.test.mjs` | `integration/kafka/kafka-lifecycle-publish.test.mjs`、`integration/kafka/kafka-operations.test.mjs`、`integration/kafka/kafka-partial-interruption.test.mjs` |
+| `integration/nacos/nacos.test.mjs` | `integration/nacos/nacos-service.test.mjs` |
+| `integration/redis/redis-target-adapter.test.mjs` | `integration/redis/redis-target-interruption.test.mjs` |
+| `integration/sql/catalog-persist.test.mjs` | `integration/sql/grid-maintenance-preview.test.mjs`、`integration/sql/maintenance-capability-cache.test.mjs`、`integration/sql/maintenance-lifecycle.test.mjs`、`integration/sql/sql-experience-integrity.test.mjs` |
+| `integration/sql/sql-format-host.test.mjs` | `integration/sql/sql-template-merge.test.mjs` |
+| `integration/sql/sql-template-store.test.mjs` | `integration/sql/sql-template-schema.test.mjs` |
+
+### 8.6 未决 / NOT_RUN
+
+- Node 24 环境未在本机复核（当前 Node v22.23.2，20 逻辑核）；CI 4 核默认并发为 3，绝对耗时需以 CI 实测为准。
+- `npm run docs:check` 预存 README 版本漂移仍为历史未改项（非本轮范围）。
+- 未 commit、未 push；工作树保留用户既有开发改动。

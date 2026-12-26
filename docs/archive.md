@@ -14,6 +14,7 @@
 | 2026-12 调研与设计快照 | `catalog-refresh-2026-12-12.md`、`datasource-shortlist-2026-12-10.md`、`dialect-catalog-fixes-2026-12-13.md`、`grid-perf-scrollbar-find-2026-12-17.md`、`nacos-diff-collapse-2026-12-16.md`、`object-list-search-2026-12-17.md`、`query-redesign-2026-12-17.md`、`redis-connect-latency-2026-12-11.md`、`redis-key-tree-expand-2026-12-16.md`、`redis-key-type-icons-2026-12-12.md` | 当时的调研/修复快照，当前实现以代码与对应测试为准；需要追溯时再核对当前源码 |
 | 实施计划旧记录 | `plans/` 下历史计划（`plans/README.md` 与正在推进的 `plans/architecture-optimization*.md` 除外）；新计划默认进 `plans/` 并先在 `plans/README.md` 记录 | 已完成/被后续记录取代的计划保留作追溯，不再作为待办清单 |
 | 接入准备 staging | `staging/plans/2026-12-11-*.md`、`staging/plans/2026-12-12-*.md`、`staging/specs/2026-12-11-*.md`、`staging/specs/2026-12-12-*.md`（20 篇） | 对应数据源接入已完成并落到 `docs/datasource/` 与代码；staging 目录仅作过程取证 |
+| 已退役门禁（2026-12-24） | `docs/anchor-debt.md`、`docs/optimization-baseline-2026-12.md`、`verify-report/anchors-expired-classification.md`、`verify-report/anchors-remediation-lists.md`、`verify-report/mutation-attempts-schema.md` | `.trae` 设计稿/验收文档在 `b74c3a1` 取消跟踪后，`params:check` 与 `anchors:check:ratchet` 在干净克隆不可复现（前者缺输入报错、后者扫描 0 文档假绿），2026-12-24 随 CI 步骤、npm 脚本、门禁脚本与基线一并退役；历史文件留原位作追溯 |
 
 ## 使用规则
 

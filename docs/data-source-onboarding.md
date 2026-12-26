@@ -10,15 +10,23 @@ HTTP 回包缺失、截断或无效时不能推断写入失败。新增来源需
 
 基于 2026-10-03 当前实现。事实优先级为当前代码、当前需求、当前调用链、当前验收；历史计划不能替代这些依据。
 
+## 连接生命周期的分工
+
+新数据源沿用 [公共建连流程](connection-runtime.md)。按以下顺序补齐本源差异。
+
+1. 在 Host 模块的 `connection` 中提供输入校验、连接指纹和已保存配置的读取规则。只有登录身份或保存格式有特殊语义时才实现对应的可选方法。
+2. 在 `runtime` 中声明 Worker 入口、必要资源和传输方式等能力。Worker 默认独占。只有能按 `connectionId` 隔离回执、接管候选连接并单独释放资源的实现才可声明 `sharedWorker: true`。目前只有 Redis 声明，进程传输始终独占。
+3. 在适配器内实现原生连接、执行、取消、恢复、关闭和故障分类。宿主负责排队、操作去重、代次检查、重试时机和资源回收调度。新源接入时用受控 Worker 验证失败、取消和迟到回执，支持共享的实现还要验证断开一个连接不影响另一个。
+
 ## 1. 开始前
 
-浏览器声明不是执行身份或授权证明。现有 SQL 共编接口通过 `sql-browser-request.ts` 和 `updateSharedQueryFromBrowser` 限制可写字段；内部工具仍使用可信服务调用。新增源不得由浏览器指定 ai/system 来源、结果字段或记录元信息。SQL 格式化使用当前 Host SQL 与真实方言验证，不套用到其他命令模型。
+浏览器声明不是执行身份或授权证明。现有 SQL 共编浏览器入口由 `connection-api.ts` 与 `connection-service.ts` 的 `execution-document-*` 固定字段白名单限制，`sql-browser-request.ts` 只保留格式校验；内部工具仍使用可信服务调用。新增源不得由浏览器指定 ai/system 来源、结果字段或记录元信息。SQL 格式化使用当前 Host SQL 与真实方言验证，不套用到其他命令模型。
 
 客户端使用 `standard`；仅声明文本执行能力的来源使用 Host `standard-text`。Nacos 使用资源 pages，不声明文本执行。MySQL／Oracle 通过共享 SQL 客户端绑定和 createSqlTextExecution 分别接入；共编文档统一使用 ExecutionDocument，SQL Worker 和结构化维护保留专属适配。先定义本源真实连接配置、对象、实际需要的执行能力、上下文和结果，再实现差异能力。不要伪造 schema/table/database 等 SQL 字段。
 
 共享类型目前是封闭联合类型，新增源需要显式扩展，并逐项修正类型检查指出的穷尽分支。当前 family 和 descriptor 也按既有类别声明；差异较大的新 family 必须扩展对应类型并验证，不得为了编译把新源伪装成 Kafka。测试 fixture 的类型绕过仅用于隔离验证。
 
-SQL 目录生命周期可参考 `sql-catalog-operation.ts` 与 `ConnectionService.executeCatalogTool()`：结构化读取可以复用 runOperation 而不转换为可执行编辑文本。派发标记只能来自实际 Worker 发送，缓存命中不得伪造 dispatched；同一次工具中的多个底层请求共用一条主记录。工具参数确定的读取目标不跟随编辑器变化，不套用共编控制权要求。工具输出保留原字段，executionStatus 是内部信息。测试参考 `test/sql-catalog-lifecycle.test.mjs`，其工具注册和服务是真实实现，Worker 是可控 fixture，不能宣称业务环境或模型实测。
+SQL 目录生命周期可参考 `sql-catalog-operation.ts` 与 `ConnectionService.executeCatalogTool()`：结构化读取可以复用 runOperation 而不转换为可执行编辑文本。派发标记只能来自实际 Worker 发送，缓存命中不得伪造 dispatched；同一次工具中的多个底层请求共用一条主记录。工具参数确定的读取目标不跟随编辑器变化，不套用共编控制权要求。工具输出保留原字段，executionStatus 是内部信息。测试参考 `test/integration/sql/sql-catalog-lifecycle.test.mjs`，其工具注册和服务是真实实现，Worker 是可控 fixture，不能宣称业务环境或模型实测。
 
 标准文档复用 `useExecutionDocument` 的控制／保存队列。接管可能增加 Host revision，控制响应不能仅因本地有新输入就丢弃修订基准；不得在控制请求尚未确认时另起独立保存链。交还期间继续输入要保留本地草稿并恢复 Host 人工控制，不自动执行。对应竞态验收使用真实 controlExecutionDocument 模拟“服务端已修改、响应迟到”，并核对卸载后没有排队控制请求。
 
@@ -31,7 +39,7 @@ SQL 目录生命周期可参考 `sql-catalog-operation.ts` 与 `ConnectionServic
 | 3 | `src/host/data-sources/<source>/connection.mjs`、`module.ts` | 验证、指纹、保存配置规范化；必要时 sameLogin、requiresPassword、toSavedSettings |
 | 4 | `src/host/<source>-worker.mjs`、源目录 `runtime.mjs` | Worker 握手、受限 actions、请求/取消/超时/资源释放；驱动只在 Worker 路径加载 |
 | 5 | 可选源目录 `execution.ts` | 仅有文本执行时声明 normalizeContext、prepareText、authorize；其他结构化服务复用 runOperation |
-| 6 | 按需声明 `explorer.ts`、`ai-tools.ts`、`knowledge.ts` | 仅实现真实支持能力；资源页可通过专属服务读取，不提供空执行/经验接口 |
+| 6 | 按需声明 `explorer.ts`、`knowledge.ts` | 仅实现真实支持能力；AI 能力经公共 `db_*` 工具与来源 native/执行端口接入，不再为每个源维护独立 `ai-tools.ts`；资源页可通过专属服务读取，不提供空执行/经验接口 |
 | 7 | `src/client/data-sources/<source>.tsx` 及源目录组件 | 表单、总览、编辑器、补全、结果、历史详情；按新契约声明连接能力与页签渲染组件 |
 | 8 | 下表静态绑定及构建 | 两端声明一致、导入闭包、Worker 完整、测试源不进发布包 |
 
@@ -49,7 +57,7 @@ AI 使用公共 AiQueryFrame。四源共编使用同一个 ExecutionDocument hoo
 
 SQL 回执统一经 sqlReceiptSteps 归一化，steps 是逐项事实，batch 只是有界展示；新预览携带 stepIndex。保留旧记录无 steps 的单结果显示，不推造逐项提交事实。来源授权必须对根节点、子查询、派生表和 CTE 同样应用禁止规则。
 
-每个工作台在绑定层只创建一份 useExecutionDocument，编辑器及历史等入口消费同一控制器。edit(text, context) 把文本与目标作为一次人工编辑排队保存；unsaved 是只读状态。执行、格式化及交还复用队列；保存失败保留最新草稿并显式重试。客户端不通过 shared-query-* 修改 SQL 文档。文档恢复由 hook 完成，结果订阅不得补水或修改文档。
+每个工作台在绑定层只创建一份 useExecutionDocument，编辑器及历史等入口消费同一控制器。edit(text, context) 把文本与目标作为一次人工编辑排队保存；unsaved 是只读状态。执行、格式化及交还复用队列；保存失败保留最新草稿并显式重试。客户端不通过旧 shared-query-* 修改 SQL 文档（该组 HTTP 入口已删除），统一走 `execution-document-*`；文档恢复由 hook 完成，结果订阅不得补水或修改文档。
 
 SQL 来源复用 SqlReceipts；回执的成功序号对应 batch 预览，不能把最后一个结果当整批结果。unknown 写入只可查看、复制与导航核验，不能直接套用重试。网格丢弃草稿后必须等待新读取成功才恢复编辑。
 
@@ -57,7 +65,7 @@ SQL 来源复用 SqlReceipts；回执的成功序号对应 batch 预览，不能
 
 快照及 execution-wait 可携带 storage.executionHistory{degraded,retrying}、storage.workspace{degraded}。新增 action execution-persistence-retry 只接受 action 字段，无执行内容或路径；成功返回 saved=true，实际落盘失败返回 saved=false/503。客户端复用原执行订阅，不能新增状态轮询；缺失状态不等于正常。历史重试不补写失败文档，不访问数据库。
 
-Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂属于 test/helpers/source-registries.ts，不能引入生产模块。关闭的 SQL 页签不保留恢复副本，仍打开的持久化 SQL 页签由工作台布局恢复；不向公共上下文新增状态扩展框架。
+Explorer／Knowledge 的生产入口使用 `hostModules`。模拟注册项只放测试夹具，注册用法见 `test/contract/data-sources/data-source-registry.test.mjs`。关闭的 SQL 页签不保留恢复副本，仍打开的持久化 SQL 页签由工作台布局恢复；不向公共上下文新增状态扩展框架。
 
 ## 3. 必须核对的静态绑定及打包
 
@@ -66,14 +74,14 @@ Explorer／Knowledge 的生产入口使用 hostModules。自定义注册工厂�
 | `src/shared/data-sources/registry.ts` | 纯描述导入、描述数组、支持 ID |
 | `src/client/data-sources/registry.ts` | 客户端模块导入及绑定数组 |
 | `src/host/data-sources/modules.ts` | Host 模块导入及绑定数组；runtime 注册由 hostModules 派生（`getSourceRuntime`／`registeredSourceRuntimes`） |
-| `src/host/data-sources/ai-modules.ts` | SQL 方言由 Shared 已注册方言自动加入现有 SQL 工具组；有专用工具的来源登记自身工具组 |
+| `src/host/ai-tools-v2.ts`、`ai-tools-v2-sources.ts`、`ai-tools-v2-dedicated.ts` | 公共 `db_*` 入口统一适配各源 `ai-actions.ts`；只有真实支持的专属能力才登记专属工具，不再有每源 `ai-tools.ts`、`ai-modules.ts` |
 | `src/host/knowledge-policy-registry.ts` | 非 SQL 经验分析策略及支持 ID；SQL 专属分析仍走原适配 |
 | `scripts/build.mjs` | 新 Worker 复制；源目录 mjs 已递归复制，检查所有外部相对导入 |
 | `package.json` 与锁文件 | 精确驱动版本、Worker 文件清单、专属验收命令；不要静默改变旧命令含义 |
 
 另核对 `src/host/data-sources/provider-registry.mjs`（Provider 工厂与形状校验）及其两张注册表 `sql-registry.mjs`／`redis-registry.mjs` 的底层 Provider 语义：它们承载 SQL／Redis Provider，并非所有 family 的总模块入口。新源只有符合其契约才加入，不为满足数组一致而伪造 SQL 能力。根模块、runtime 与客户端的注册才是新标准源必须完成的绑定。
 
-`test/source-registry-consistency.test.mjs` 以 Shared 的 ID 和家族核对各注册图。Client 和 Host 分别绑定同一个 Shared 描述和同一个 Worker runtime 声明。驱动与底层 Provider 注册仅由 Worker 装配。SQL 工具组按 Shared 方言顺序派生，Host 每组登记一次。
+`test/contract/data-sources/source-registry-consistency.test.mjs` 以 Shared 的 ID 和家族核对各注册图。Client 和 Host 分别绑定同一个 Shared 描述和同一个 Worker runtime 声明。驱动与底层 Provider 注册仅由 Worker 装配。SQL 工具组按 Shared 方言顺序派生，Host 每组登记一次。
 
 不保证“只改两个文件”。允许修改共享类型和根部静态绑定；不允许新增源时在公共查询、AI、经验或工作台流程加入产品 ID 特判。
 
@@ -104,7 +112,7 @@ Kafka 的参考细节：`command.mjs` 同时负责人工文本、结构化 AI �
 | 经验 | 从查询页保存，正式存储保存不执行。重新打开保存的命令并运行后产生一条记录 |
 | 页面 | 420／768／1200 宽度，浏览器无 pageerror |
 
-`test/source-module-contract.test.mjs` 只证明注册契约、缺项／重复／未知 ID 拒绝；不能代替上述闭环。新源另补自身协议、ACL、取消、超时、断线、二进制、分页及结果上限实连测试。
+`test/contract/data-sources/data-source-registry.test.mjs` 只证明注册契约、缺项／重复／未知 ID 拒绝；不能代替上述闭环。新源另补自身协议、ACL、取消、超时、断线、二进制、分页及结果上限实连测试。
 
 验收顺序：`npm run check` → `test:source-module` → 专属实连 → `test:package-closure` → 补全／竞态／工作台浏览器 → 无版本豁免安装。构建、打包、安装串行。发布检查确认不包含 mock-source、测试 Worker 和 fixture 标识。Web、容器、Desktop、业务集群各自记录；缺环境标 NOT_RUN。
 
@@ -120,15 +128,15 @@ Redis 命令使用 `standard-text`，参考 `src/host/data-sources/redis/executi
 
 `PreparedTextOperation` 可以提供 `classifyInterruption(error, { aborted, dispatched })` 和 `completedResultIsDefinitive`。生命周期由 Host 提供；不能从浏览器上传可信派发状态。`runOperation` 回调的 `markDispatched()` 必须在 Worker 的 postMessage 成功后调用。未提供中断分类的模块沿用已有分类。结果事件使用实际记录终态，释放取消监听器及控制器；每次调用只有一条主记录。
 
-Redis 四个命令入口共用模块授权与派发前复核。新数据源应按自己的协议判断未知结果，不复制 Redis 命令规则。参考 `test/operation-runtime.test.mjs` 的取消竞争和 `test/redis-target.test.mjs` 的真实服务／Worker 队列用例；fixture 超时回复是分类测试，实际取消与连接中断另由 Redis fixture 验证。
+Redis 四个命令入口共用模块授权与派发前复核。新数据源应按自己的协议判断未知结果，不复制 Redis 命令规则。参考 `test/integration/host/sql-document.test.mjs` 的取消竞争和 `test/integration/redis/redis-target-lifecycle.test.mjs` 的真实服务／Worker 队列用例；fixture 超时回复是分类测试，实际取消与连接中断另由 Redis fixture 验证。
 
 ## SQL 兼容入口复用生命周期
 
-`src/host/sql-operation.ts` 与 ConnectionService 的 runSharedQuery／explainPlan 展示了保留已有协议和执行算法时如何复用生命周期。SQL 文本模块现在为 standard-text；普通查询零记录，共编／解释以 external 复用已有单一主记录。database_catalog 和维护仍是结构化专属接口。
+`src/host/sql-operation.ts` 与 ConnectionService 的 runSharedQuery／explainPlan 展示了保留已有协议和执行算法时如何复用生命周期。SQL 文本模块现在为 standard-text；普通查询零记录，共编／解释以 external 复用已有单一主记录。db_list / db_describe 目录工具和维护仍是结构化专属接口。
 
 Host 内部 OperationMetadata 显式提供现有 SQL 历史字段及 historyVisible=false；OperationContext 提供 executionId、markChecked，deferCheckPassed 将授权通过事件延后。projectCompletion 返回原 message、Result、conclusion，由 runOperation 唯一调用 complete，结果限量沿用 ExecutionStore。来源不能覆盖绑定中的身份与 generation。
 
-派发标记必须通过 request 的内部 onDispatched 在发送成功后产生；beforeDispatch 在原队列之后复核文档快照。普通人工查询与人工接管共编查询都按账号权限执行 DML；AI 写入只允许 SIT。批量结果属于单次生命周期，逐项回执保留成功、失败、未知和未执行。旧 action 仅薄适配权威文档，修改与执行必须带 revision。相关服务与 Worker 测试见 test/sql-operation-lifecycle.test.mjs。
+派发标记必须通过 request 的内部 onDispatched 在发送成功后产生；beforeDispatch 在原队列之后复核文档快照。普通人工查询与人工接管共编查询都按账号权限执行 DML；AI 写入只允许 SIT。批量结果属于单次生命周期，逐项回执保留成功、失败、未知和未执行。旧 action 仅薄适配权威文档，修改与执行必须带 revision。相关服务与 Worker 测试见 `test/integration/sql/sql-operation-boundary.test.mjs` 与 `test/integration/sql/sql-operation-queue.test.mjs`。
 
 ## SQL 文本入口与记录所有权
 
@@ -146,7 +154,7 @@ SQL source-execute 支持 `{ text, context?: { schema?: string } }`，返回原 
 
 业务回调返回 `{ value, message?, conclusion? }`，value 保持原工具结构，内部 executionStatus 不进入旧输出。上下文提供 executionId、markChecked、markRunning、受限 annotate（sql/draft）；本地操作不能标记 dispatched。当前三个工具的五个分支显式保持 type=tool、historyVisible=false，不向查询历史新增项目，也不发布执行文档完成事件。
 
-提前取消必须阻止业务开始；已提交的保存不承诺取消或回滚，不自动重试。确定的保存回执可返回调用方，但既有 cancelled/unknown 记录不能被覆盖。失败投影必须脱敏，并明确保留已有分类。测试参考 `test/local-ai-operation.test.mjs`（真实工具、离线连接与实际存储）及 `test/operation-runtime.test.mjs`（资源清理与终态竞争）。普通查询与无记录状态工具不因使用公共底座而自动增加记录。
+提前取消必须阻止业务开始；已提交的保存不承诺取消或回滚，不自动重试。确定的保存回执可返回调用方，但既有 cancelled/unknown 记录不能被覆盖。失败投影必须脱敏，并明确保留已有分类。测试参考 `test/unit/host/ai/local-ai-operation.test.mjs`（真实工具、离线连接与实际存储）及 `test/integration/host/sql-document.test.mjs`（资源清理与终态竞争）。普通查询与无记录状态工具不因使用公共底座而自动增加记录。
 
 ## 结构化 AI 读取复用生命周期的参考
 
@@ -154,7 +162,7 @@ Redis `native.ts` 和 `read-operation.ts` 展示了结构化读取适配。现�
 
 公共外围可选 `summarizeFailure(error, lifecycle, status)` 仅提供安全持久摘要，未提供时保留默认行为。Redis 读取固定摘要不保存原始 Key／match／结果，保留当前 SHA-256 Key 目标摘要；工具输出不增加内部终态字段。读取不发布虚构文本或编辑器结果事件。
 
-Key 补全不写记录，总览刷新不增加历史噪声。`test/redis-target.test.mjs` 用显式释放队列的 Worker 验证接管、改文、切库、代次与取消；`scripts/redis-read-ui-acceptance.mjs` 挂载实际公共工作台与工具注册，由 `test:workspace-ui` 调用。这是受控 Worker 证据；真实 Redis 普通／TLS 的取消和断线由 `test:redis` 的透明 TCP 中继另行验证。
+Key 补全不写记录，总览刷新不增加历史噪声。`test/integration/redis/redis-target-lifecycle.test.mjs` 用显式释放队列的 Worker 验证接管、改文、切库、代次与取消；`scripts/redis-read-ui-acceptance.mjs` 挂载实际公共工作台与工具注册，由 `test:workspace-ui` 调用。这是受控 Worker 证据；真实 Redis 普通／TLS 的取消和断线由 `test:redis` 的透明 TCP 中继另行验证。
 
 ## 公共框架与资源型来源（2026-10-10）
 
@@ -187,8 +195,8 @@ Nacos UI/AI → Host NacosService → 既有 Worker 通信 → ConfigurationServ
 
 新增方言的检查点：
 
-1. `test/sql-provider-contract.test.mjs` 会在注册期校验 hook 齐备、`sql-rules` 覆盖、目录语句登记。
-2. `test/sql-statement-split.test.mjs` 用合成 `LexProfile` 覆盖 `[]` 与 dollar-quote；真实方言行为由既有用例锁定。
+1. `test/contract/host/sql/sql-provider-contract.test.mjs` 会在注册期校验 hook 齐备、`sql-rules` 覆盖、目录语句登记。
+2. `test/unit/host/sql/table-locks.test.mjs` 用合成 `LexProfile` 覆盖 `[]` 与 dollar-quote；真实方言行为由既有用例锁定。
 3. 客户端仍只需一个 descriptor + 共享 SQL 页签组件（`SqlQueryTab`/`SqlObjectTab`/`SqlAiTab`）与 `SqlConnectionTree`/`resolveTabSchema` 的方言元数据，不新增页面。
 
 新 family（MongoDB / HBase）目前只有调研结论，`DataSourceId` 联合仍为 7 个；实现时需同时补 Host 模块、客户端模块与 worker，不允许先加 id 再补空实现。

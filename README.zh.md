@@ -44,25 +44,55 @@
 
 - **十类数据源，一套工作台。** MySQL、OceanBase MySQL、OceanBase Oracle（候选）、Oracle、PostgreSQL、SQL Server、SQLite、Redis、Kafka 和 Nacos 共用侧栏、页签、编辑器、列表和历史。
 - **AI 和你在同一份文档上。** 在 AI Query 里输入，或点「接管」，文本归你，AI 不能覆盖；点「归还 AI」再交回去。每个查询页签各存各的文本。
-- **写入按环境分级。** 新建连接默认「未设置」，与 UAT／PVT 一样 AI 只读；要让 AI 写入必须显式选 SIT。人工写入始终走数据库账号权限，真正的刹车是只读账号或 Redis ACL。
+- **写入按环境分级。** 新建连接默认「未设置」，与 UAT／PVT 一样 AI 只读；SQL／Redis／Kafka 要让 AI 写入必须显式选 SIT，Nacos 在 SIT 直接写、UAT 逐次人工授权、PVT 与未设置拒绝。人工写入始终走数据库账号权限，真正的刹车是只读账号或 Redis ACL。
 - **连接互不阻塞。** 一条在连接、失败或恢复，不影响另一条。恢复从 0.5 秒退到 60 秒；未知写入绝不重放。
 - **改数和 DDL 要确认两次。** 先预览，再确认，然后按原主键行核对。冲突会回滚并留下草稿；DDL 第一步出错就停。
 - **由 AI 编写，也由 AI 自检。** 整个仓库是 AI 写的；`npm run check` 可复跑类型检查、单元测试、文档真实性、样式和构建。
 
 ## 本次更新
 
-`1.0.57`：当前版本。以下是相对 `0.1.0-alpha` 的近期变更。
+`1.0.163`：当前版本。以下是相对 `0.1.0-alpha` 的近期变更。
 
+- **Nacos AI 修改限制简化（2026-12-25）**：去掉重复授权与无效拦截。UAT 下受保护编辑预览不再单独弹明文授权（保持脱敏，发布时按完整明文差异授权一次）；SIT 仅在预览确实会公开敏感字段或无法解析内容时授权一次明文，普通配置或校验失败的预览不弹授权，授权后直接发布、不再二次授权；只读 `preview` 在各环境均可生成差异（PVT／未设置仍不能写入）；加密配置直接提示人工编辑，不再先弹授权；新增含敏感凭据的配置可在 `preview(unmask:true)` 授权后创建，不再永久硬拒；预览记录改为 `allowProtectedEdits`，去掉无用的 `encrypted` 字段。复核时再收敛内部冗余：去掉交给服务层重复执行的 `validateExtra` 前置调用、不可达的审计条件与未使用的预览记录字段，并归并普通/授权编辑共用的替换逻辑。
+
+- **Nacos AI 修改不再被内容保护直接阻断（2026-12-25）**：配置含敏感字段或为 `text` 等无法按格式安全解析的内容时，AI 不再只返回「请使用人工编辑」，而是提示按 SIT/UAT 明文授权流程处理：先用 `db_read(kind=config, unmask:true)` 获取明文，再在 `nacos_config_write` preview 同时传 `unmask:true` 与唯一 `edits` 或整份 `content`，publish 重复同一份 `edits` / `content` 与 `previewToken`；授权后的整份 `content` 仍校验配置格式并禁止回写 `[REDACTED]`，发布前由人核对完整 diff 并逐次授权。
+
+- **Nacos 服务详情页重设计（2026-12-25）**：服务发现实例页改为顶部服务概览（服务实例、健康率与保护阈值刻度、当前集群已停用数）、集群分段切换与合并实例表（实例地址、集群、健康、启用、权重、元数据键值标签）；「上线 / 下线」改为 32px 大号按钮，点击后不再弹出确认框，直接执行一次写请求并沿用立即生效与静默对账。
+
+- **Nacos 配置页签名称统一（2026-12-25）**：配置的详情、编辑、历史、监听者共用同一个页签，标签统一显示配置文件 Data ID；在视图间切换时页签不再改名，悬停标题与无障碍名称随之统一。
+
+- **Nacos 人工即时授权（2026-12-25）**：Nacos 的 AI 写入改为按环境分级——SIT 直接执行（可选 `confirmSitWrites`），UAT 在真正下发前弹一次人工授权，PVT／未设置／只读连接硬拒。数据库工作台打开时，授权以明文差异对比框（配置新增／修改／删除）或确认框（实例上下线、查看明文）呈现，点「允许一次」后继续，拒绝、取消或 5 分钟超时都不写入；页面 2 秒内未认领时自动回落到宿主审批面板。授权严格一次一授权，不提供“会话内一直允许”或关闭开关，也不依赖宿主源码改动。Nacos 配置明文查看在 SIT／UAT 可逐次授权（先列出将公开的字段名，并提示明文会进入模型上下文与会话记录），PVT／未设置与加密配置保持脱敏。详见 [Nacos 指南](docs/datasource/nacos.md) 与 [操作手册](docs/操作手册.md)。
+
+- **放弃修改与关闭页签确认（2026-12-24）**：表结构内联编辑态在「完成编辑」旁新增「放弃修改」按钮：无未提交修改时直接退出编辑，有修改时弹出简单确认框确认后退出。表结构有未提交修改时关闭页签，在确认框中点击「放弃修改」会真正关闭页签（此前确认弹窗打开后 guard 重注册可能被当成重复请求，导致弹窗关闭但页签不关）。
+- **表详情信息增强（2026-12-24）**：对象列表右侧详情与表详情页右侧浮层统一展示更完整的表信息：概览新增「占用空间」「索引大小」（共 6 项，数据/索引明细放入占用空间提示），新增「结构」区（主键、索引及唯一数、约束及外键数），基本信息补充字符集、排序规则、创建时间与修改时间；表空间与统计时间仅在数据源提供时显示，视图保持精简展示；另修复 MySQL 空目录注释覆盖右侧浮层实际表注释的问题。
+- **表结构变更确认与可执行 SQL（2026-12-24）**：内联结构编辑点击「完成编辑」只弹简单确认框，可在弹窗内按需查看「变更预览」，提交不再要求输入表名或显示红色破坏性警告。生成语句一律以分号结尾；同一张 MySQL 表的多条 `ALTER TABLE` 在安全时默认合并为一条（子句用逗号分隔），「合并一句 / 拆分多条」切换位于变更预览页签的 SQL 工具条，复制按当前模式输出；提交确认弹窗仅按默认合并形态查看与复制。字段选择器顶部默认预留两行已选字段区域（空态也占位），选择字段时选项列表不下移。移除页签下方与结果区临时提示及 toast。
+- **chat-kit 一键装配（2026-12-23）**：宿主侧新增 `installPluginChat(ctx, { id, title? })`，按插件标识与工具白名单自动动态注册专用 preset、注册会话与记忆管理路由、在会话 setup 中绑定工具白名单与记忆上下文、按需自动注册 `<id>_memory` 记忆工具；插件不再需要单独写 preset 声明、`chat-policy.ts`、`memory-context.ts` 或对应导出/构建入口。客户端 `createPluginChatClient({ id, title? })` 自动派生 preset、端点、slotKey、默认文案与记忆入口，业务文案/推荐问题可局部覆盖。数据库已切到该路径并保持原有界面、路由、`db_memory` 与记忆文件位置不变。
+- **chat-kit 助手记忆参数化（2026-12-23）**：数据库助手的长期记忆整体收进 `src/chat-kit/`，按插件命名空间隔离存储到 `<DSH_HOME>/<plugin>/assistant-memory.json`；管理路由前缀、记忆工具名（数据库仍为 `db_memory`）、记忆上下文名与「记忆」弹层文案均可配置，弹层通过 `createPluginChatClient({ memory })` 直接启用。数据库的存储路径、路由、工具名与弹层外观保持不变。
+- **chat-kit 彻底独立成干净模块（2026-12-23）**：`src/chat-kit/` 不再包含任何数据库插件标识或 `--db-*` 变量，新增宿主统一入口 `host/index.ts`，客户端统一入口 `client/index.tsx`；样式只消费 `--plugin-chat-*`（缺省继承宿主 `--dsw-alias-*` 与内置亮/暗默认值），数据库工作台在 `style.css` 内通过 `.db-workbench .plugin-chat-panel` 桥接自有主题令牌。模块内只剩 React、`lucide-react` 与宿主包依赖，整目录复制即可迁移。
+- **chat-kit 样式自包含（2026-12-23）**：聊天面板样式从数据库样式表抽到 `src/chat-kit/client/chat-style.ts`，首次注册或挂载时自动注入一份 `<style data-plugin-chat>`；颜色优先继承宿主主题与数据库调色板，迁移到其它插件时自动回落到宿主 `--dsw-alias-*` 或内置亮/暗默认值。新增 [src/chat-kit/README.md](src/chat-kit/README.md) 迁移清单，整目录复制即可复用，不再需要带数据库样式表。
+- **数据库助手改用宿主原生输入条（2026-12-24）**：插件不再接管 `conversation.composer`，移除自绘输入条、待发送队列与模型选择器，聊天面板直接渲染宿主原生 `conversation.composer.bar`；输入、附件与指令、访问模式、模型选择、排队/插话、停止/重试与焦点保持都和普通会话同步。插件只通过 `conversation.input.placeholder` 注入「问数据库相关的问题…」占位文案，在助手会话内隐藏「数据库」入口按钮，side 会话不显示预设切换控件；其它插件注入输入条左右工具栏的扩展入口（如终端、API）也会在助手面板内隐藏，只保留宿主原生输入控件，普通会话不受影响；刷新或重新打开面板时从 `localStorage` 恢复上次助手会话（宿主仍持有该会话时）。AI 自动连接去掉入口处 `hasPassword` 预检，离线连接直接尝试用已保存密码重连；`db_status` 返回 `hasPassword`，只有连接层确认密码缺失时才归类为 `no-password` 并提示在工作台登录并勾选「记住密码」。详见 [docs/database-chat.md](docs/database-chat.md)。
+
+- **从配置文件导入连接（2026-12-22）**：新建连接「从其它数据源导入」新增第三来源「配置文件」，弹窗分「本地文件」与「Nacos 配置」两页签：本地可多选 `.yml` / `.yaml` / `.properties` / `.json`，Nacos 从已连接实例读取 Namespace 与配置列表并用分组树勾选 Data ID（支持手动 Group 整组扫描）；支持解析 MySQL / Oracle / Redis 单机 / Kafka / Nacos 与文档内 `${key}` / `${key:default}` 变量，识别后预览「可导入 / 已存在 / 待补全 / 冲突 / 不支持」，批量离线登记不携带密码；Nacos 的 MySQL / Oracle 候选可「填入新建连接」预填表单。原「从 Nacos 发现」入口已合并到此弹窗。详见 [docs/connection-form-spec.md](docs/connection-form-spec.md)。
+- **从其它数据源导入与导入命令补齐（2026-12-22）**：新建连接类型选择器入口改为「从其它数据源导入」，点开后先选来源（Navicat / DBeaver）再进明细，明细可返回且保留本次扫描结果；新增 DBeaver 本机连接导入（只读 `data-sources.json`，不读凭据、不导入查询）。导入命令补齐 PostgreSQL / MySQL JDBC 查询参数白名单、OceanBase `mysql` 命令形态与 `jdbc:oceanbase://`。详见 [docs/connection-form-spec.md](docs/connection-form-spec.md) 与 [docs/datasource/connection-text.md](docs/datasource/connection-text.md)。
+- **数据库助手记忆与单活会话（2026-12-22）**：助手新增长期记忆（`db_memory` 工具，最多 30 条、单条 200 字、每轮注入上限 1500 字；凭据类内容硬拦不入库），新对话先取消旧生成并不再回退普通会话；面板头部新增「记忆」弹层可查看、单条删除或清空全部。输入条拆出草稿订阅与模型下拉，解决打字卡顿。详见 [docs/database-chat.md](docs/database-chat.md)。
+
+- **帮助中心与操作手册（2026-12-22）**：`db_help` 帮助主题由 11 个扩充到 23 个，覆盖快速上手、连接管理、导入连接（命令 / Navicat）、连接文件夹、数据源差异、对象浏览、表详情、数据网格、SQL 工作台、表结构维护、执行历史与经验库、导入导出、图表 / 离线报告 / ER 图、Redis、Kafka、Nacos、环境与权限、安全与脱敏、数据库助手聊天面板、AI 工具、工作集、限额与常见问题；新增客户版 [docs/操作手册.md](docs/操作手册.md)，与帮助内容同步维护。
+- **插件 AI 集成不靠提示词做手脚（2026-12-22）**：新增 v2 公共入口 `db_help`：省略参数返回能力概览、当前工具目录与主题列表，`topic` 查单个主题，`query` 按关键词匹配，未知主题返回 `UNKNOWN_TOPIC` 校验回执；不访问数据库、不登录连接。`database-chat` preset 的 persona 缩为最小中性句，移除 persona 里注入的能力清单，工具策略只保留白名单。规矩写入 `AGENTS.md` §6，帮助内容集中在 `src/host/ai-help.ts`。
+- **聊天框组件抽取为 `chat-kit`（2026-12-22）**：宿主工具策略、side 会话与 preset 隐藏、聊天路由，以及客户端 `createPluginChatClient` 面板组件与会话状态统一放到 `src/chat-kit/`；数据库插件只保留薄适配，其它插件可按 [docs/database-chat.md](docs/database-chat.md) 迁移复用。
+- **数据库助手识别连接文件夹（2026-12-22）**：`db_status` 与 `TARGET_NOT_FOUND` 指引补充文件夹语义；`db_status` 的 `query` 同时匹配文件夹路径（结果带 `folderPath`），用户说「a 库里面的表」但 a 实际是文件夹时，助手可先定位该文件夹下的连接，再查看其中的库和表。
+- **数据库插件单入口（2026-12-21）**：工作台可从普通会话输入框左侧的「数据库」按钮与宿主右栏引导页的「数据库」卡片打开；工作台右栏图标轨的 **AI** 按钮是聊天面板入口，面板内使用宿主原生输入条（含模型选择与附件/指令），不显示「数据库」入口按钮。
+- **右栏数据库助手（2026-12-21）**：工作台右栏图标轨的 **AI** 按钮现在展开「数据库助手」聊天面板，会话使用专用 `database-chat` preset，模型侧只暴露数据库工具（无其它插件工具与工作目录上下文），并规避 `dsh-tool-search` 等插件按 agent 折叠工具导致的工具缺失；聊天会话以 side 会话创建，不进入左侧会话列表，preset 也不出现在普通会话预设选择器；支持模型选择、空态推荐问题、新对话与会话保留。详见 [docs/database-chat.md](docs/database-chat.md)。
+- **导入 / 导出工具（2026-12-21）**：7 种 SQL 连接新增「运行 SQL 文件」与「导出 SQL」，并增强「导入 CSV」（编码 / 分隔符识别、预检、失败续导，Oracle 族接通批量插入）；连接表单「导入命令」与「从其它数据源导入」同步改版。详见 [docs/sql-script-dump.md](docs/sql-script-dump.md)。
 - **只读判定补齐 fail-closed（2026-12-15）**：PostgreSQL 的 `SELECT ... INTO <表>` 与数据修改 CTE 现在一律按写入处理，AI 在 UAT／PVT／未设置和连接只读锁下都会被拒绝；只读 CTE 里的基表也会进入表锁判定。
 - **表锁收表补齐（2026-12-15）**：PostgreSQL 的 `FROM` 子查询、SQLite 的读写语句、Oracle 的多目标写入都参与表锁判定；配置了数据锁却定位不到表时直接拒绝，不再当成「未命中」放行。
-- **新连接默认「未设置」**：与 UAT／PVT 一样 AI 只读，AI 写入必须显式选 SIT；导入时 `prod` 与未知标签同样归为未设置。
+- **新连接默认「未设置」**：与 PVT 一样 AI 只读，SQL／Redis／Kafka 的 AI 写入必须显式选 SIT，Nacos 的 AI 写入在 UAT 逐次人工授权；导入时 `prod` 与未知标签同样归为未设置。
 - **主题跟随宿主**：语义色改为优先取宿主 `--dsw-alias-*`，宿主自定义主题能生效，独立预览页仍回落到内置色板。
 
-- **AI 工具默认切到 v2 工具面**：15 个工具（`db_*` 公共入口加六个专属写入入口）。在插件配置里设 `aiToolSurface: 'v1'` 可回退到 24 个旧名称；`v2-preview` 仍作为 v2 的旧别名接受。
-- `GET /plugins/database/status` 返回实际注册的工具面：`aiToolSurface: 'v1' | 'v2'`。
-- 对话结果卡同时接管 `db_execute`（v2）与 `database_execute_sql`（v1），旧会话里的卡片照常显示。
+- **AI 工具面固定为 v2**：17 个工具（11 个 `db_*` 公共入口，含帮助工具 `db_help` 与记忆工具 `db_memory`，外加六个专属写入入口）。
+- `GET /plugins/database/status` 返回已注册的工具名。
+- 对话结果卡接管 `db_execute`，同时兼容历史名称 `database_execute_sql`，旧会话里的卡片照常显示。
 - 表级维护补上新建、重命名、清空和删除入口；破坏性操作需要输入目标表名。
-- CSV 导入按表头映射可写字段，每批最多 100 行、单批单事务提交。
+- CSV 导入按表头映射可写字段，支持编码 / 分隔符识别与导入前预检；每批最多 100 行、单批单事务提交，失败可重试本批或按原编码另存剩余行。
 - 网格多行删除每次最多选择 100 行。
 - 插件注册为工作集数据源，对话里可以固定连接和 Schema。
 - MySQL 的 `SYSTEM VIEW` 归到表列表；真正的视图仍在视图里。
@@ -85,12 +115,15 @@
 
 SQL、Redis、Kafka 共享查询、AI Query、历史和经验入口。Nacos 通过资源页面复用连接外壳、页签、编辑器、列表和操作记录，不创建 SQL/命令文档或经验库。
 
-Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询。人工在所有环境预览确认后可写；AI 仅 SIT 可写，局部修改保留敏感值。服务实例可在服务详情里直接下线/上线（只切 enabled，不删实例；临时实例仍受客户端心跳影响）。发布支持 YAML/JSON/Properties/XML/HTML 校验，在主题一致的对比框中显示错误并阻止提交；Text 明确不校验。XML/HTML 支持 SIT AI 安全局部修改。详见 [Nacos 指南](docs/datasource/nacos.md)。
+Nacos 2.4.3 支持配置编辑、历史/Diff、监听者、服务和实例查询。人工在所有环境预览确认后可写；AI 写入在 SIT 直接执行、UAT 逐次人工授权、PVT／未设置拒绝，普通预览保留敏感值，SIT 授权明文预览后可修改敏感字段并直接发布，UAT 预览保持脱敏、发布时按完整明文差异授权一次。服务实例可在服务详情里直接下线/上线（只切 enabled，不删实例；临时实例仍受客户端心跳影响）。发布支持 YAML/JSON/Properties/XML/HTML 校验，在主题一致的对比框中显示错误并阻止提交；Text 明确不校验。XML/HTML 支持 SIT AI 安全局部修改。详见 [Nacos 指南](docs/datasource/nacos.md)。
 
 ### 发现、结果与关系视图
 
-- **从 Nacos 发现数据源**：新建连接时选择已有 Nacos 连接，扫描配置里的 `spring.datasource` JDBC URL，解析占位符后列出候选；只预填表单，密码留空，不自动保存或连接。
+- **从其它数据源导入（Navicat / DBeaver / 配置文件）**：新建连接时从「从其它数据源导入」选择来源；配置文件来源支持读取本机 YAML / Properties / JSON 或从 Nacos 分组树勾选 Data ID，解析 MySQL / Oracle / Redis 单机 / Kafka / Nacos 候选并预览后可批量离线登记（不带密码）；Nacos MySQL / Oracle 候选还可单条填入新建连接表单，密码仅来自所读配置、不自动保存或连接。
 - **结果全量导出**：分页结果可逐页拉取后导出 CSV/JSON，上限 50,000 行，可取消；达到上限时在文件名与界面标注截断。
+- **运行 SQL 文件**：SQL 页签工具栏与连接行菜单可执行 `.sql` 文件（≤ 8 MiB）；按方言预检 DELIMITER、PL/SQL 块、psql 元命令、`GO` 批次与触发器，只读连接含写入与未闭合语句直接阻断。
+- **导出 SQL**：单表或批量勾选表导出结构与数据（仅表，不含视图 / 触发器 / 存储过程 / 序列），上限 50,000 行与 100 MiB，触顶在文件与界面标注；Oracle 族固定单行 `INSERT`。
+- **导入 CSV**：可写表支持编码 / 分隔符自动识别、导入前预检（必填 / 数值 / 日期 / 长度）、列映射与前 5 行预览；100 行一批独立提交，失败保留已提交批次并可重试本批或按原编码另存剩余行；Oracle 与 OceanBase Oracle 使用 `INSERT ALL`（OB 不支持时同事务逐行降级）。
 - **只读 ER 图**：MySQL / Oracle 对象页可查看外键关系图；无外键时按命名约定保守推断并以虚线标注，单次最多 120 张表。
 - **图表与离线报告**：结果区新增图表页签（折线/柱状/饼图，纯 SVG），可导出单文件离线 HTML 报告；报告不含脚本与外链，最多展示 5,000 行。
 
@@ -177,23 +210,25 @@ SQL 的目录、执行和维护会话总上限为 5；执行池 3 个名额由 S
 
 在 AI Query 中输入，或点击「接管」，会切换为用户控制；此时 AI 不能覆盖文本。编辑完成后点击「归还 AI」，让模型继续协作。普通查询页与 AI Query 是不同入口。
 
-| 操作 | SIT | UAT／PVT／未设置 |
-| --- | --- | --- |
-| 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
-| AI SQL | 读取与写入直接执行，回执带结果与 verdict | 只读 |
-| 网格改数／结构化 DDL | 人工预览与确认后执行 | 禁用 |
-| 人工 Redis 命令台 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 |
-| AI Redis | 结构化读取及 `redis_execute` | 结构化读取；禁用 `redis_execute` |
-| Kafka 读取 | 支持 | 支持 |
-| Kafka 写操作 | 人工确认或 AI 工具执行，仍受 Broker 权限限制 | 禁用 |
+| 操作 | SIT | UAT | PVT／未设置 |
+| --- | --- | --- | --- |
+| 人工普通 SQL／接管后的共编 SQL | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 | SQL 原文，按数据库账号权限执行 |
+| AI SQL | 读取与写入直接执行，回执带结果与 verdict | 只读 | 只读 |
+| 网格改数／结构化 DDL | 人工预览与确认后执行 | 人工预览与确认后执行 | 禁用 |
+| 人工 Redis 命令台 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 | 按 ACL 和命令校验执行 |
+| AI Redis | 结构化读取及 `db_execute kind=redis` | 结构化读取；禁用 `db_execute kind=redis` | 结构化读取；禁用 `db_execute kind=redis` |
+| Kafka 读取 | 支持 | 支持 | 支持 |
+| Kafka 写操作 | 人工确认或 AI 工具执行，仍受 Broker 权限限制 | 禁用 | 禁用 |
 
-**UAT／PVT／未设置不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。SIT 同时也会跳过下面的敏感列脱敏（含结果文件），这是唯一会绕过脱敏的环境，判断依据是连接的环境标签。
+UAT 的网格改数与结构化 DDL 可用，仍需人工预览确认，并受数据库账号权限与连接只读锁约束；PVT／未设置仅禁用这两项。
+
+**UAT／PVT／未设置不会阻止人工 SQL 或人工 Redis 命令写入。** 需要禁止写入时，请使用只读数据库账号或 Redis ACL。SIT 的 AI SQL 查询结果按原值返回给模型；普通人工查询不会因此自动发送结果给模型。SIT 同时也会跳过下面的敏感列脱敏（含结果文件），这是唯一会绕过脱敏的环境，判断依据是连接的环境标签。连接级只读锁只拦截写入通道，不改变脱敏判定：SIT 连接开启只读锁后，AI 查询结果（含结果文件）仍按原值返回。
 
 每条连接可在表单的「敏感列」区配置有序脱敏规则：按列名匹配，可选限定表与 Schema，动作为 `allow`（原样返回）、`mask`（单元格替换为掩码对象）或 `omit`（整列删除）。优先级为 `Schema + 表 + 列` > `表 + 列` > `列`，同优先级取靠前的一条。规则保存后下一次 AI 读取结果立即生效，无需重启或重连。`password`、`token`、`secret` 等内置凭证列，以及命中凭证格式的单元格，在 SIT 之外的 AI 结果里始终按掩码处理，显式配置 `allow` 也无法绕过（SIT 例外见上）。
 
 每条连接还可配置表级**数据锁**：`只读` 让 AI 只能读该表，`禁止访问` 让 AI 读写都被拒绝；可选限定 Schema，表名大小写不敏感，同一张表同时命中时「禁止访问」优先。数据锁只约束 AI，人工 SQL、网格改数和结构维护仍按数据库账号权限执行。多语句执行逐句判定，任一句命中即整批拒绝。配置了数据锁时，无法解析出表名的 AI 语句直接拒绝（不再当成「未命中」放行）；读语句同样要能定位表，否则按拒绝处理。
 
-「表释义」可为表补一句话业务含义（可选限定 Schema）。AI 调用 `database_catalog` 时，表详情回执带 `note`，表列表回执带 `notes`（仅命中的表）。释义只作为上下文，不参与权限、锁与脱敏判定。
+「表释义」可为表补一句话业务含义（可选限定 Schema）。AI 查看表结构（`db_describe` / `db_list`）时，表详情回执带 `note`，表列表回执带 `notes`（仅命中的表）。释义只作为上下文，不参与权限、锁与脱敏判定。
 
 导入连接时，`dev`／`test` 归为 SIT，`staging` 归为 UAT，`prod` 与其他未知写法一律归为**未设置**（AI 只读，人工 SQL 仍按账号权限）。新建连接同样默认未设置，需要 AI 写入时请显式选 SIT；AI 工具批量登记的连接固定为未设置，且不接受调用方自带的环境标签。把 SIT 的 AI 写入改成逐次人工确认，可在插件配置里打开 `confirmSitWrites`（默认关闭）。密码默认只在当前登录期间保留于内存；Windows 可选「记住密码」，使用当前用户 DPAPI 加密保存。密码只在 Host 内存或 Windows DPAPI 密文中，不作为 AI 工具参数；CA 私钥材料同理。详见 [SECURITY.md](SECURITY.md)。
 
@@ -219,7 +254,7 @@ SELECT 9007199254740993 AS id;
 
 DDL 最多 20 步，审批有效期 5 分钟。破坏性操作要在窗口里填写表名。某一步失败就停，不会把整段 DDL 当成一次事务回滚。
 
-`database_execute_sql` 最多执行 8 条语句，每条最多 500 行；UAT／PVT 只读，SIT 可执行 DML。整批先做静态校验，再顺序执行，第一条出错后停止。已提交语句不会因后续失败自动回滚。
+`db_execute` 最多执行 8 条语句，每条最多 500 行；UAT／PVT 只读，SIT 可执行 DML。整批先做静态校验，再顺序执行，第一条出错后停止。已提交语句不会因后续失败自动回滚。
 
 BIGINT 在驱动里就会以字符串返回。二进制单元格显示可读 UTF-8 文本或十六进制字节（BIT 显示二进制位），二进制列在网格中保持只读。
 
@@ -245,7 +280,7 @@ PING
 
 Key 浏览和命令台用的不是同一条连接。命令台执行一条 CLI 写法的命令后就会关闭。在命令台里执行 `SELECT` 或 `MULTI`，不会改左边的树。
 
-人工命令台在 SIT／UAT／PVT 均可执行命令；AI 的 `redis_execute` 仅在 SIT 可用，其他环境使用结构化读取工具。`DSH_REDIS_COMMAND_BLACKLIST` 默认是空的，实际限制仍看 Redis ACL。
+人工命令台在 SIT／UAT／PVT 均可执行命令；AI 的 `db_execute kind=redis` 仅在 SIT 可用，其他环境使用结构化读取工具。`DSH_REDIS_COMMAND_BLACKLIST` 默认是空的，实际限制仍看 Redis ACL。
 
 ## Kafka
 
@@ -265,11 +300,11 @@ PEEK "orders" PARTITION 0 FROM LATEST LIMIT 20
 
 ## AI 工具
 
-**工具面。** 默认是 v2：`db_status`、`db_list`、`db_describe`、`db_read`、`db_execute`、`db_editor`、`db_history`、`db_templates`、`db_import`，外加专属的 `kafka_scan`、`kafka_produce`、`kafka_tombstone`、`kafka_create_topic`、`kafka_set_group_offsets` 和 `nacos_config_write`。在插件配置里设 `aiToolSurface: 'v1'` 改为注册 24 个旧名称；`v2-preview` 是 v2 的旧别名。`GET /plugins/database/status` 返回实际注册的工具面。下面的正文和参考表仍按 v1 名称书写，本节末尾的迁移表逐条对应。
+**工具面。** 固定 17 个工具：`db_status`、`db_list`、`db_describe`、`db_read`、`db_execute`、`db_editor`、`db_history`、`db_templates`、`db_import`、`db_help`、`db_memory`，外加专属的 `kafka_scan`、`kafka_produce`、`kafka_tombstone`、`kafka_create_topic`、`kafka_set_group_offsets` 和 `nacos_config_write`。`GET /plugins/database/status` 返回已注册工具名。
 
-`database_status` 不传 topic 时返回已登录的 SQL 连接，以及带 `connectionId`、`generation` 的下一步参数。Redis、Kafka、Nacos 用各自的 `*_status`。传 topic 才加载某一节用法。缺连接或 generation 过期时，工具返回当前连接列表。该数据源只有一条已登录连接时，可以省略 `connectionId` 和 `generation`。`database_execute_sql` 传入 `sql` 就会执行，即使同时带了 `action=read`。`action=read` 且没有 `sql` 时读取最近活动的 SQL 连接的当前语句；工作台没有语句时返回 `empty`，不回空 `sql`。列表和结构用 `database_catalog`，不要 `SHOW TABLES`。
+`db_status` 返回带 `connectionId`、`generation` 的可用目标，支持 target/query/folder/environment/family 过滤；`topic` 加载单项用法。某类数据源只有一条在线连接时可省略目标，写操作和多候选必须显式指定。列表用 `db_list`（schema/table/key/topic/group/namespace/config/service），结构用 `db_describe`，内容用 `db_read`，SQL（参数名固定为 `command`）和仅 SIT 的 Redis 命令用 `db_execute`，读当前 SQL 或查询页页签用 `db_editor`，经验库只读用 `db_templates`，登记连接主机用 `db_import`。列表和结构不要用 SQL 查 `information_schema` 或 `SHOW TABLES`。
 
-`kafka_scan` 的 `offsets`/`timestamp`、`kafka_produce` 的 `headers` 是对象，`kafka_produce_batch` 的 `messages` 是数组；`kafka_produce` 的 `value`/`key` 可传文本或 `{base64}`。`kafka_peek` 的 `from` 取 `BEGINNING`、`LATEST` 或 `OFFSET`。
+Kafka 的 `kafka_scan` 接收 `offsets`/`timestamp`，`kafka_produce` 支持单条 `value` 或 `messages` 批量（1–10 条），`kafka_create_topic` / `kafka_set_group_offsets` 仅 SIT。Nacos 读取走 `db_list` / `db_describe` / `db_read`（`kind=namespace|config|config_version|service`，`db_read` 可传 `unmask:true` 在 SIT/UAT 申请查看明文）；`nacos_config_write` 负责 SIT 直接、UAT 经人工逐次授权的 preview/publish/delete 与实例上下线，要求预览令牌与 MD5。完整命令、上限与确认规则见 [Kafka 使用指南](docs/datasource/kafka.md) 与 [Nacos 指南](docs/datasource/nacos.md)。
 
 AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入当前会话工作区的 `.dsh/database-results/` 目录（CSV），回执只保留摘要、行数与相对路径，模型可继续用读取工具查看该文件；该目录最多保留最近 20 个结果文件，写入新文件时清理最旧。未达阈值时仍内联返回。写入失败（如宿主未提供文件系统或写入被沙箱拒绝）时查询照常成功，退回内联截断结果并附警告。可用插件配置 `resultFileMaxRows` 调整行数阈值，`resultFilesEnabled=false` 关闭文件交付。
 
@@ -278,57 +313,21 @@ AI 单条 SQL 结果达到 500 行或超过 64 KiB 时，完整结果会写入�
 
 | 工具 | 说明 |
 | --- | --- |
-| `database_status` | 已登录 SQL 连接，以及可直接套用的下一步参数。传 topic 只返回那一节用法 |
-| `database_catalog` | `schemas` / `tables` / `table`。不要用 SQL 去查 `information_schema` |
-| `database_execute_sql` | `action=read` 读取当前 AI Query 文本；加 `scope=tabs` 读查询页页签；带上 `sql` 则执行；UAT／PVT 只读，SIT 可写 |
-| `database_templates` | 经验库只读：列出、检索、读取、分组。不执行，也不保存 |
-| `database_import_connections` | 登记主机，不接收密码 |
-| `redis_status` `redis_key` | 已登录 Redis 连接；`redis_key action=scan` 游标列 Key，`action=read` 读类型、TTL、值 |
-| `redis_execute` | 仅 SIT，一次一条命令 |
-| `kafka_status` `kafka_topics` | 连接；Topic 操作：`action=list` 搜索分页、`describe` 分区水位、`config` 配置、`time_offsets` 时间定位、`groups` 反查消费组 |
-| `kafka_groups` | 消费组操作：`action=list` 搜索分页、`status` 单组详情、`topics` 关联 Topic、`lag` 分区积压 |
-| `kafka_peek` | peek 一个分区。`from` 为 `BEGINNING`、`LATEST` 或 `OFFSET`。接管编辑器后会拒绝 |
-| `kafka_scan` | 有界跨分区扫描，按 `key`/`header` 精确匹配；`offsets` 与 `timestamp` 二选一 |
-| `kafka_produce` `kafka_produce_batch` `kafka_tombstone` | SIT 单条／批量发布及 compact 墓碑。`value`/`key` 传文本或 `{base64}`；`messages` 是数组 |
-| `kafka_create_topic` `kafka_set_group_offsets` | SIT 创建测试 Topic、调整无运行成员消费组位点 |
-| `nacos_status` `nacos_namespaces` | 已登录 Nacos 连接；Namespace 列表 |
-| `nacos_config` `nacos_config_write` `nacos_services` | 配置读（search/get/history/listeners）、配置写（仅 SIT 的 preview/publish/delete）、服务读（search/detail） |
+| `db_status` | 列目标和能力；可选 `topic` 返回单项用法 |
+| `db_list` | 列 schema/table/key/topic/group/namespace/config/service；支持 `search`、`offset`/`cursor`、`refresh`、`target:"auto"` |
+| `db_describe` | 对象结构/详情；SQL `detail` 取 `full`/`keys`/`indexes`/`definition`/`storage`/`types` |
+| `db_read` | 读内容：表行、Redis Key、Kafka 消息、Nacos 配置 |
+| `db_execute` | 用 `command` 执行 SQL（多语句首错停止）或仅 SIT 的 Redis 命令（`kind=redis`）；UAT／PVT 只读 |
+| `db_editor` | 读当前 SQL（`scope=current`）或查询页页签（`scope=tabs`），不执行 |
+| `db_history` | 按 `taskId` 或 `executionId` 回看执行记录与 verdict |
+| `db_templates` | 经验库只读：`libraries`/`search`/`get`/`cluster` |
+| `db_import` | 登记连接主机，不校验也不保存密码 |
+| `db_help` `db_memory` | 内置能力帮助与每个助手独立的长期记忆，不访问数据库 |
+| `kafka_scan` `kafka_produce` `kafka_tombstone` | 跨分区有界扫描；仅 SIT 的单条／批量发布与 compact 墓碑 |
+| `kafka_create_topic` `kafka_set_group_offsets` | 仅 SIT 创建测试 Topic、调整无运行成员消费组位点 |
+| `nacos_config_write` | SIT 直接执行、UAT 经人工逐次授权的配置 preview/publish/delete、实例上下线与明文预览；要求预览令牌与 MD5 |
 
 </details>
-
-### v1 → v2 名称迁移
-
-24 个旧名称全部列出。原来用一个工具切换多个动作的，v2 里改成同一个工具上的 `kind`。
-
-| 旧名称 | v2 调用 |
-| --- | --- |
-| `database_status` | `db_status` |
-| `database_catalog` | `db_list` / `db_describe` |
-| `database_execute_sql` | `db_execute` / `db_read` |
-| `database_history` | `db_history` |
-| `database_templates` | `db_templates` |
-| `database_import_connections` | `db_import` |
-| `redis_status` | `db_status` |
-| `redis_key` | `db_list kind=key` / `db_read kind=key` |
-| `redis_execute` | `db_execute kind=redis` |
-| `kafka_status` | `db_status` |
-| `kafka_topics` | `db_list kind=topic` / `db_describe kind=topic` |
-| `kafka_groups` | `db_list kind=group` / `db_describe kind=group` |
-| `kafka_peek` | `db_read kind=topic` |
-| `kafka_scan` | `kafka_scan` |
-| `kafka_produce` | `kafka_produce` |
-| `kafka_produce_batch` | `kafka_produce`（`messages` 批量） |
-| `kafka_tombstone` | `kafka_tombstone` |
-| `kafka_create_topic` | `kafka_create_topic` |
-| `kafka_set_group_offsets` | `kafka_set_group_offsets` |
-| `nacos_status` | `db_status` |
-| `nacos_namespaces` | `db_list kind=namespace` |
-| `nacos_config` | `db_list` / `db_read kind=config` |
-| `nacos_services` | `db_list` / `db_describe kind=service` |
-| `nacos_config_write` | `nacos_config_write` |
-
-`db_editor`（读当前 SQL 或查询页页签）在 v1 没有对应名称。
-
 ## 常见问题
 
 | 现象 | 处理方法 |
