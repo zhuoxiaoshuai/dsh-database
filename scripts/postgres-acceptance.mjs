@@ -45,7 +45,7 @@ const service = new ConnectionService(() => true, directory, new URL('../lib/con
 
 let connection
 const run = async (action, input, signal) => service.request(connection.id, connection.generation, action, input, signal)
-const query = sql => run('manual-query', { schema, sql })
+const query = (sql, params = []) => run('manual-query', { schema, sql, params })
 
 try {
   connection = await service.open(credentials, false)
@@ -57,7 +57,7 @@ try {
   await query(`INSERT INTO ${schema}.orders VALUES (1, 1234567890123456.7891, NULL, '2026-12-11 10:00:00+08')`)
   report.checks.push({ name: 'ddl create schema/table + insert', status: 'PASS' })
 
-  const value = await query('SELECT id, amount, note, created_at FROM ' + schema + '.orders WHERE id = $1')
+  const value = await query('SELECT id, amount, note, created_at FROM ' + schema + '.orders WHERE id = $1', ['1'])
   assert.equal(String(value.rows[0][0]), '1')
   assert.equal(String(value.rows[0][1]), '1234567890123456.7891')
   assert.equal(value.rows[0][2], null)
@@ -120,6 +120,12 @@ try {
   } catch (error) {
     report.cleanup = 'FAIL'
     report.cleanupError = String(error?.message || error)
+  }
+  try {
+    await service.dispose()
+  } catch (error) {
+    report.cleanup = 'FAIL'
+    report.cleanupError = [report.cleanupError, String(error?.message || error)].filter(Boolean).join('\n')
   }
   report.status = report.status === 'FAIL' ? 'FAIL' : 'PASS'
   await writeFile(output, JSON.stringify(report, null, 2))

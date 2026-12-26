@@ -232,13 +232,33 @@ const bridge = {
         columns: (input.resultColumns || DATA.result.columns).map((name) => ({ resultColumn: name, sourceColumn: name, editable: true })) }
       : { id: 'cap', source: 'table', canEnable: true, canInsert: true, canUpdate: true, canDelete: true, primaryKeys: ['id'], resultPrimaryKeys: ['id'], columns: [] })
     : { enabled: !!(input && input.enabled) },
-  templates: async (action) => {
+  templates: async (action, input) => {
     // F6「加载失败后重试恢复」：只失败一次，第二次调用正常返回。
     if (templateFailures > 0) {
       templateFailures -= 1
       throw new Error('模板加载失败（夹具注入，仅一次）')
     }
     if (action === 'template-search' || action === 'knowledge-search') return { items: DATA.queryItems }
+    if (DATA.boundQueries && action === 'knowledge-template-get') {
+      const row = DATA.queryItems.find(item => item.id === input.id)
+      if (!row || row.archived) throw new Error('模板不属于此连接。')
+      if (!input.latest) return row
+      return DATA.queryItems.find(item => (item.lineageId || item.id) === (row.lineageId || row.id))
+    }
+    if (DATA.boundQueries && action === 'knowledge-template-publish') {
+      if (input.publishAction === 'create') {
+        const created = { id: crypto.randomUUID(), title: input.title, version: 1, originalSql: input.sql }
+        DATA.queryItems.unshift(created)
+        return created
+      }
+      const row = DATA.queryItems.find(item => item.id === input.targetId)
+      if (!row) throw new Error('找不到保存目标')
+      const lineageId = row.lineageId || row.id
+      if (row.version !== input.expectedVersion || DATA.queryItems.some(item => item.lineageId === lineageId && item.version > row.version)) throw new Error('版本已更新')
+      const next = { ...row, lineageId, id: crypto.randomUUID(), originalSql: input.sql, version: row.version + 1 }
+      DATA.queryItems.unshift(next)
+      return next
+    }
     if (action === 'template-get') return DATA.queryItems[0] || null
     if (action === 'template-tidy-get' || action === 'knowledge-tidy-get') return { tidy: null }
     return { items: [] }
@@ -330,7 +350,7 @@ function Host() {
   const persistedTabs = React.useMemo(() => DATA.connections.flatMap((row) => {
     const tabs = (row.workbench && row.workbench.queryTabs) || []
     return tabs.map((tab) => ({
-      id: row.id + ':' + tab.id, name: tab.name, sql: tab.sql,
+      id: row.id + ':' + tab.id, name: tab.name, sql: tab.sql, binding: tab.binding,
       target: { connectionId: row.id, schema: (row.workbench && row.workbench.schema) || 'app' },
     }))
   }), [])
@@ -400,6 +420,9 @@ function Host() {
     // 空态：走真实入口新开一个空查询页签并激活（旧写法改 state 追加 q-empty，新 shell 已不再读取）。
     emptyState: () => openNewQuery(),
     reset: () => setEmptyTab(false),
+    // 模拟连接列表刷新（新的 connections/folders 引用），用于验证一次性定位不会在刷新后重放。
+    removeConnection: id => setRows(list => list.filter(row => row.id !== id)),
+    refreshConnections: () => { setRows(list => [...list]); setFolders(list => [...list]) },
     // F6 用：武装「下一次 template-search 失败」，注入点在页面内，避免夹具重启。
     failTemplatesOnce: () => { templateFailures = 1 },
     /**

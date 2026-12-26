@@ -179,7 +179,7 @@ function App() {
   return <div className={'db-workbench' + (dark ? ' db-dark' : '')} style={{width: contentWidth + 15, padding: 0, margin: 0, background: 'transparent', overflow: 'visible'}}>
     <style>{\`
       html,body{margin:0;padding:0;background:#fff}
-      .fixture-sidebar{display:block!important;border:0!important;padding:0!important;width:\${contentWidth + 15}px!important;min-width:0!important;flex:none!important}
+      .fixture-sidebar{display:block!important;border:0!important;padding:0!important;width:\${contentWidth + 15}px!important;min-width:0!important;flex:none!important;margin:0!important;border-radius:0!important;box-shadow:none!important}
       .fixture-sidebar .db-object-tree{height:\${treeHeight}px!important;flex:none!important;width:\${contentWidth + 15}px!important;overflow:hidden!important}
       .db-dark.fixture-workbench{background:#0f172a}
     \`}</style>
@@ -523,7 +523,7 @@ async function runResponsiveProbe(browser, origin) {
   record('wide 236 full data columns (display not none)', wide.metaIndex !== 'none' && wide.metaIndex !== 'missing' && wide.metaField !== 'none' && wide.meta !== 'none', JSON.stringify({metaIndex: wide.metaIndex, metaField: wide.metaField, meta: wide.meta}))
   record('wide 236 row/twist geometry (all rows 24)', JSON.stringify(wide.rowHeights) === JSON.stringify([24]) && wide.twist?.w === 12 && wide.twist?.h === 24, JSON.stringify({rows: wide.rowHeights, twist: wide.twist}))
   record('wide 236 connection single-line metrics', wide.conn?.h === 24 && wide.conn?.headH === 14 && wide.conn?.labelFs === '12px' && wide.conn?.labelFw === '500' && wide.conn?.labelLh === '14px' && wide.conn?.subCount === 0, JSON.stringify(wide.conn))
-  record('wide 236 connection logo 13 / arrow 8 / dot 4', wide.conn?.markW === 13 && wide.conn?.markH === 13 && wide.conn?.markMr === '7px' && wide.conn?.twistSvg?.w === 8 && wide.conn?.twistSvg?.h === 8 && wide.conn?.dot?.w === 4 && wide.conn?.dot?.h === 4, JSON.stringify({mark: [wide.conn?.markW, wide.conn?.markH, wide.conn?.markMr], arrow: wide.conn?.twistSvg, dot: wide.conn?.dot}))
+  record('wide 236 connection logo 13 / arrow 8 / dot 5', wide.conn?.markW === 13 && wide.conn?.markH === 13 && wide.conn?.markMr === '7px' && wide.conn?.twistSvg?.w === 8 && wide.conn?.twistSvg?.h === 8 && wide.conn?.dot?.w === 5 && wide.conn?.dot?.h === 5, JSON.stringify({mark: [wide.conn?.markW, wide.conn?.markH, wide.conn?.markMr], arrow: wide.conn?.twistSvg, dot: wide.conn?.dot}))
   record('wide 236 schema count removed', wide.schemaMetaCount === 0, `schemaMeta=${wide.schemaMetaCount}`)
   record('wide 236 aux hidden by default, selected visible', wide.aux.estimateCount > 0 && wide.aux.unselectedEstimateOpacity === '0' && wide.aux.selectedEstimateOpacity === '1' && wide.aux.fieldCount > 0 && wide.aux.fieldDefaultOpacities.length === 1 && wide.aux.fieldDefaultOpacities[0] === '0' && wide.aux.indexCount > 0 && wide.aux.indexDefaultOpacities.length === 1 && wide.aux.indexDefaultOpacities[0] === '0' && wide.aux.verCount > 0 && wide.aux.verDefaultOpacities.length === 1 && wide.aux.verDefaultOpacities[0] === '0', JSON.stringify(wide.aux))
   record('wide 236 unique chip 10px/14px always visible', wide.uchip?.fs === '10px' && Math.abs(wide.uchip.h - 14) < 0.2 && wide.uchip.opacity === '1', JSON.stringify(wide.uchip))
@@ -591,7 +591,7 @@ async function runInteractionProbe(browser, origin) {
     return {labelX: label.x, pickVisibility: getComputedStyle(pick).visibility, pickRect: pick.getBoundingClientRect().toJSON(), actionsDisplay: actions ? getComputedStyle(actions).display : 'missing', buttons, height: row.getBoundingClientRect().height, bg: getComputedStyle(row).backgroundColor, outline: getComputedStyle(row).outlineStyle}
   })
   record('connection row single-line 24px (12/500, no second line)', initial.height === 24 && initial.labelFs === '12px' && initial.labelFw === '500' && initial.subCount === 0 && hovered.height === 24, JSON.stringify({initial, hoveredH: hovered.height}))
-  record('hover reveals pick + keeps geometry', initial.pickVisibility === 'hidden' && hovered.pickVisibility === 'visible' && Math.abs(initial.labelX - hovered.labelX) < 0.1 && hovered.height === 24, JSON.stringify({initial, hovered: {...hovered, buttons: hovered.buttons.length}}))
+  record('hover keeps pick hidden (multi-select off) + keeps geometry', initial.pickVisibility === 'hidden' && hovered.pickVisibility === 'hidden' && Math.abs(initial.labelX - hovered.labelX) < 0.1 && hovered.height === 24, JSON.stringify({initial, hovered: {...hovered, buttons: hovered.buttons.length}}))
   record('hover actions 24px / svg 13px', hovered.actionsDisplay === 'flex' && hovered.buttons.length > 0 && hovered.buttons.every(b => b.w === 24 && b.h === 24 && b.sw === 13 && b.sh === 13), JSON.stringify({display: hovered.actionsDisplay, buttons: hovered.buttons}))
 
   const schemaInfo = await page.evaluate(() => {
@@ -631,8 +631,18 @@ async function runInteractionProbe(browser, origin) {
   const selectedEstimate = await page.locator('.db-table-node > .db-tree-row.is-selected > .db-tree-meta-estimate').evaluate(el => getComputedStyle(el).opacity)
   record('selected orders estimate visible without hover', selectedEstimate === '1', `opacity=${selectedEstimate}`)
 
+  const pickToggle = page.locator('.db-tree-footer-btn.is-multi-toggle')
+  await pickToggle.click()
+  await page.waitForTimeout(80)
+  const revealed = await connRow.evaluate(row => {
+    const pick = row.querySelector('.db-tree-pick')
+    const label = row.querySelector('.db-tree-conn-head > .db-tree-label').getBoundingClientRect()
+    return {pickVisibility: pick ? getComputedStyle(pick).visibility : 'missing', labelX: label.x, height: row.getBoundingClientRect().height}
+  })
+  record('multi-select toggle reveals pick + keeps geometry', revealed.pickVisibility === 'visible' && Math.abs(initial.labelX - revealed.labelX) < 0.1 && revealed.height === 24, JSON.stringify(revealed))
   const checkbox = connRow.locator('.db-tree-pick input[type=checkbox]').first()
-  await checkbox.check({force: true})
+  await checkbox.check()
+  await page.mouse.move(500, 500)
   await page.waitForTimeout(320)
   const picked = await connRow.evaluate(row => {
     const wrap = row.closest('.db-tree-conn-row')
@@ -691,7 +701,7 @@ async function runInteractionProbe(browser, origin) {
     const actions = row?.querySelector('.db-tree-conn-actions')
     return {hoverNone: matchMedia('(hover: none)').matches, conn: !!conn, row: !!row, rowCls: row?.className || '', pick: pick ? getComputedStyle(pick).visibility : 'missing', actions: actions ? getComputedStyle(actions).display : 'missing', labels: [...tree.querySelectorAll('.db-tree-label')].map(el => el.textContent).slice(0, 8), wrappers: [...tree.querySelectorAll('.db-tree-conn-row, .db-tree-folder-row')].map(el => el.className).slice(0, 6)}
   })
-  record('touch hover:none keeps pick/actions visible', touch.hoverNone && touch.pick === 'visible' && touch.actions === 'flex', JSON.stringify(touch))
+  record('touch hover:none keeps pick hidden, actions visible', touch.hoverNone && touch.pick === 'hidden' && touch.actions === 'flex', JSON.stringify(touch))
   await touchContext.close()
 
   const searchPage = await openFixture(browser, origin, 'dataset=canonical&width=236&height=662&search=orders')
@@ -715,13 +725,18 @@ async function runThemeProbe(browser, origin) {
     const guideEl = tree.querySelector('.db-tree-kids > .db-tree-conn-row')
     const uchip = tree.querySelector('.db-tree-uchip')
     const conn = tree.querySelector('.db-tree-conn-row.is-live > .db-tree-conn > .db-tree-row')
-    const liveLogo = conn?.querySelector('.db-tree-dialect')
+    const liveLogo = tree.querySelector('.db-tree-conn-row.is-live:not(.db-tree-conn-mysql) .db-tree-dialect')
+    const mysqlLogo = tree.querySelector('.db-tree-conn-row.is-live.db-tree-conn-mysql .db-tree-dialect')
+    const mysqlPath = mysqlLogo?.querySelector('path')
     const selected = tree.querySelector('.db-tree-row.is-selected')
     const folderIcon = tree.querySelector('.db-tree-folder-row .db-tree-icon')
     return {
       guide: guideEl ? getComputedStyle(guideEl, '::before').backgroundColor : '',
       railShadow: uchip ? getComputedStyle(uchip).boxShadow : '',
       liveFilter: liveLogo ? getComputedStyle(liveLogo).filter : '',
+      mysqlFilter: mysqlLogo ? getComputedStyle(mysqlLogo).filter : '',
+      mysqlFill: mysqlPath ? getComputedStyle(mysqlPath).fill : '',
+      mysqlStroke: mysqlPath ? getComputedStyle(mysqlPath).strokeWidth : '',
       selectedBg: selected ? getComputedStyle(selected).backgroundColor : '',
       connLabelColor: conn ? getComputedStyle(conn.querySelector('.db-tree-label')).color : '',
       folderColor: folderIcon ? getComputedStyle(folderIcon).color : '',
@@ -736,7 +751,7 @@ async function runThemeProbe(browser, origin) {
   })
   await page.waitForTimeout(60)
   const dark = await read()
-  record('theme switch to dark updates guide/rail/folder/logo/selection/ink live', dark.guide === 'rgb(51, 59, 69)' && dark.railShadow.includes('rgb(106, 115, 126)') && dark.liveFilter.includes('brightness(2.1)') && dark.selectedBg === 'rgb(47, 65, 96)' && dark.connLabelColor !== light.connLabelColor && dark.folderColor === 'rgb(118, 199, 191)', JSON.stringify({dark, lightLabel: light.connLabelColor}))
+  record('theme switch to dark updates guide/rail/folder/logo/selection/ink live', dark.guide === 'rgb(51, 59, 69)' && dark.railShadow.includes('rgb(106, 115, 126)') && dark.liveFilter.includes('brightness(1.42)') && dark.liveFilter.includes('saturate(1.35)') && dark.mysqlFill === 'rgb(69, 200, 255)' && dark.mysqlStroke === '4px' && dark.selectedBg === 'rgb(47, 65, 96)' && dark.connLabelColor !== light.connLabelColor && dark.folderColor === 'rgb(118, 199, 191)', JSON.stringify({dark, lightLabel: light.connLabelColor}))
   await page.evaluate(() => {
     const wb = document.querySelector('.db-workbench')
     wb.style.setProperty('--db-tree-guide', '#123456')
@@ -813,7 +828,7 @@ async function renderContactSheet(browser, shots) {
       {label: '06 窄栏 · 设计稿', src: dataUrl(narrow.golden.buf), w: 176},
       {label: '06 窄栏 · 实装', src: dataUrl(narrow.product.buf), w: 176},
     ])}
-    <p class="note">推荐版对照：连接行单行 24px（logo 13、名称 12/500 行高 14、箭头 8、状态点 4；类型与环境只在连接卡片/详情显示，树内不重复占位），其余行同为 24px，整树 27 行等高；库行无计数；表估算/字段类型/索引列/查询版本默认收起、悬停/选中/焦点显示；唯一徽章 10px/高 14px；连线、徽章描边与文件夹图标走主题令牌（支持 light/dark/宿主主题动态切换）。暗色实装仅多出固定分类层（视图 / 查询）所应有的连续导轨，暗色令牌、选中态与 logo 滤镜均与设计稿一致；窄栏 176px 只隐藏 meta / warn-note，连接行名称完整保留。</p>
+    <p class="note">推荐版对照：连接行单行 24px（logo 13、名称 12/500 行高 14、箭头 8、状态点 5；类型与环境只在连接卡片/详情显示，树内不重复占位），其余行同为 24px，整树 27 行等高；库行无计数；表估算/字段类型/索引列/查询版本默认收起、悬停/选中/焦点显示；唯一徽章 10px/高 14px；连线、徽章描边与文件夹图标走主题令牌（支持 light/dark/宿主主题动态切换）。暗色实装仅多出固定分类层（视图 / 查询）所应有的连续导轨，暗色令牌、选中态与 logo 滤镜均与设计稿一致；窄栏 176px 只隐藏 meta / warn-note，连接行名称完整保留。</p>
   </main></body></html>`
   await page.setContent(html, {waitUntil: 'load'})
   await page.evaluate(() => document.fonts.ready)

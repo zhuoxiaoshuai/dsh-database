@@ -488,9 +488,9 @@ export const checks = [
     restore: reloadRestore,
   },
   {
-    id: 'F2 无脏点页签关闭不拦截',
+    id: 'F2 空白查询直接关闭',
     dim: 'function',
-    expected: '页签无脏点（夹具无 binding）时点关闭：直接关掉该页签且不弹确认框（absence 判据）',
+    expected: '未绑定查询清空正文后直接关闭，不弹确认框',
     designRef: 'main-v2 L97-101',
     async run({ page }) {
       await focusWorkspace(page)
@@ -499,12 +499,12 @@ export const checks = [
       const step = {}
       const act = async (name, fn) => { step.name = name; try { return await fn() } catch (error) { step.error = String(error?.message ?? error).split('\n')[0].slice(0, 160); return null } }
       const clickedTab = await act('激活页签', () => page.click(`${OUTER_TAB}.is-active > button[role=tab]`, { timeout: 4000 }))
-      const editor = clickedTab === null ? null : await act('聚焦编辑器', () => page.click(`${VISIBLE} .cm-content`, { timeout: 4000 }))
-      // 编辑器不可聚焦时不硬等：仍然验证「无脏点 ⇒ 关闭不拦截」，但把未输入作为证据写进实测。
-      if (editor !== null) await act('输入 SQL', () => page.keyboard.type('select 1', { delay: 15 }))
-      // dirty 只在「绑定知识查询」的 SQL 页签成立；夹具页签没有 binding，改动不会产生脏点。
-      // 评审 B-06：不设 NQ 出口，改判「无脏点 → 不得拦截」这条可测行为；
-      // 脏点确认分支由 E §10 未覆盖项声明（需 binding 夹具，跨 m09/知识库两片）。
+      const editor = clickedTab === null ? null : await act('聚焦编辑器', () => page.click('.db-tab-slot:not([hidden]) .cm-content', { timeout: 4000 }))
+      if (editor === null) return { pass: false, actual: sceneOf(step), expected: '可编辑 SQL' }
+      await act('清空 SQL', async () => {
+        await page.keyboard.press('ControlOrMeta+a')
+        await page.keyboard.press('Backspace')
+      })
       const dirty = await page.evaluate(([selector]) => !!document.querySelector(selector), [`${OUTER_TAB} .db-unsaved-dot`])
       if (dirty) return { pass: false, actual: sceneOf({ ...step, dirty }), expected: '夹具页签无 binding，不应出现脏点' }
       const count = () => page.evaluate(([selector]) => document.querySelectorAll(selector).length, [OUTER_TAB])
@@ -676,7 +676,7 @@ export const checks = [
   },
 
   {
-    // 写/状态机：收起 → 恢复条 → 恢复。F2 只覆盖「无脏点不拦截」的 absence 一侧，
+    // 写/状态机：收起 → 恢复条 → 恢复。F2 只覆盖「空白查询不拦截」的 absence 一侧，
     // 脏点确认需要 binding 夹具（跨 m09/知识库两片），这里改判同属「结果是否真丢了」的恢复条链路。
     id: 'F9 收起结果出现恢复条并可恢复',
     dim: 'function',
@@ -1236,7 +1236,7 @@ const MUTATIONS = {
     mutation: '任务菜单项不触发打开',
     mutate: { file: 'src/client/workspace/parts/layout/workspace-tabs.tsx', find: 'onClick={action.onOpen}', replace: 'onClick={() => undefined}', description: '新建菜单失效 → F1 必须红' },
   },
-  'F2 无脏点页签关闭不拦截': {
+  'F2 空白查询直接关闭': {
     mutation: '关闭页签不调用 onClose',
     mutate: { file: 'src/client/workspace/parts/layout/workspace-tabs.tsx', find: 'onClose?.(tab.id)', replace: 'void 0', description: '关闭按钮失效 → F2 必须红' },
   },

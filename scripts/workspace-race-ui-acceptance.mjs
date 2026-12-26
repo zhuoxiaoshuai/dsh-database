@@ -13,7 +13,11 @@ await build({ stdin: { resolveDir: resolve('.'), sourcefile: 'workspace-races.ts
   import { useDocumentResultBus } from './src/client/ai-query-bus.ts'
   import { useExecutionDocument } from './src/client/workspace/source/use-execution-document.ts'
   import { updateExecutionDocument, controlExecutionDocument } from './src/shared/execution-document.ts'
-  import { useKnowledgeLibrary } from './src/client/workspace/knowledge/use-knowledge-library.ts'
+  import { CommandQueryTab, createCommandQueryTab } from './src/client/workspace/source/source-workspace.tsx'
+  import { useWorkspaceNavigation } from './src/client/workspace/source/workspace-navigation.ts'
+  import { TabHost } from './src/client/workspace/tab-host.tsx'
+  const Editor = ({ value, onChange }) => <textarea id="knowledge" value={value} onChange={event => onChange(event.target.value)} />
+  const Result = ({ result }) => <p data-trial-result>{result?.text}</p>
   const gates = new Set()
   const waiting = []
   const executionCalls = []
@@ -56,11 +60,17 @@ await build({ stdin: { resolveDir: resolve('.'), sourcefile: 'workspace-races.ts
     const doc = useExecutionDocument(bridge, connection, { database }, database)
     const results = useDocumentResultBus({ bridge, connection, document: doc.document, unsaved: doc.unsaved })
     const coordinated = { ...doc, run: async text => { const reply = await doc.run(text); results.accept(reply); return reply } }
-    const knowledge = useKnowledgeLibrary(bridge, connection, true, async text => defer('knowledge-run', () => ({ text })), () => {}, database)
+    const navigation = useWorkspaceNavigation()
+    const open = (_id, text) => createCommandQueryTab(navigation, connection, text)
+    const config = { sourceName: 'Redis', Editor, Result, runText: text => defer('knowledge-run', () => ({ text })) }
     window.fixture.setDatabase = setDatabase; window.fixture.serverDocument = () => serverDocument
-    window.fixture.doc = coordinated; window.fixture.knowledge = knowledge; window.fixture.reconnect = () => setGeneration(x => x === 'g1' ? 'g2' : 'g1')
+    window.fixture.doc = coordinated
+    window.fixture.openTrial = text => open(connection.id, text)
+    window.fixture.reconnect = () => setGeneration(x => x === 'g1' ? 'g2' : 'g1')
     return <div><textarea id="ai" value={doc.text} onChange={e => doc.edit(e.target.value)} /><span id="ai-state">{JSON.stringify({ text: doc.text, busy: doc.busy, error: doc.error, controller: doc.document.controller, stale: results.stale, reply: results.current?.result })}</span>
-      <textarea id="knowledge" value={knowledge.text} onChange={e => knowledge.setText(e.target.value)} /><span id="knowledge-state">{JSON.stringify({ text: knowledge.text, busy: knowledge.busy, error: knowledge.error, runError: knowledge.runError, selectedId: knowledge.selectedId, result: knowledge.result })}</span></div>
+      <TabHost tabs={navigation.tabs} active={navigation.active} navigation={navigation} revision={generation}
+        renderTab={(tab, active) => <CommandQueryTab tab={tab} connection={connection} host={bridge} config={config} navigation={navigation} openCommandQuery={open} active={active} />} />
+    </div>
   }
   const root = createRoot(document.getElementById('app')); root.render(<App />); window.fixture.unmount = () => root.unmount()
 ` }, bundle: true, format: 'esm', outdir, entryNames: 'fixture' })
@@ -78,9 +88,15 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message))
 const pending = action => page.waitForFunction(name => window.fixture?.waiting.some(x => x.action === name), action)
 const state = async id => JSON.parse(await page.locator(id).textContent())
+const trial = page.locator('.db-tab-slot:not([hidden])')
+const trialEditor = trial.locator('#knowledge')
+const saveTrial = async () => {
+  await trial.getByRole('button', { name: '保存', exact: true }).click()
+  await page.getByRole('dialog', { name: '保存到查询' }).getByRole('button', { name: '保存', exact: true }).click()
+}
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
-  await page.waitForFunction(() => window.fixture?.doc && window.fixture?.knowledge)
+  await page.waitForFunction(() => window.fixture?.doc && window.fixture?.openTrial)
   await page.waitForFunction(() => window.fixture.serverDocument().context.database === '0')
   console.log('race-stage: takeover-save-revision')
   const savesBeforeTakeover = await page.evaluate(() => window.fixture.executionCalls.filter(action => action === 'execution-document-update').length)
@@ -129,13 +145,16 @@ try {
   await page.waitForFunction(() => window.fixture.doc.error.includes('归还期间内容再次变化'))
   await page.evaluate(() => window.fixture.gates.add('knowledge-publish'))
   console.log('race-stage: knowledge')
-  await page.locator('#knowledge').fill('GET old')
-  await page.evaluate(() => { void window.fixture.knowledge.save() })
+  await page.evaluate(() => window.fixture.openTrial('GET old'))
+  await saveTrial()
   await pending('knowledge-publish')
-  await page.locator('#knowledge').fill('GET new')
-  await page.evaluate(() => window.fixture.knowledge.select(''))
+  await page.evaluate(() => window.fixture.openTrial('GET new'))
+  await page.waitForFunction(() => document.querySelector('.db-tab-slot:not([hidden]) #knowledge')?.value === 'GET new')
   await page.evaluate(() => window.fixture.release('knowledge-publish'))
-  assert.equal((await state('#knowledge-state')).selectedId, '', 'late save must not select old draft')
+  const priorSave = page.getByRole('dialog', { name: '保存到查询' })
+  await priorSave.getByText(/已保存为/).waitFor()
+  await priorSave.locator('.db-dialog-footer').getByRole('button', { name: '关闭', exact: true }).click()
+  assert.equal(await trialEditor.inputValue(), 'GET new', 'late save must not select old draft')
   await page.evaluate(() => { window.fixture.gates.delete('knowledge-publish'); window.fixture.gates.add('execution-document-get') })
   console.log('race-stage: reconnect-load')
   await page.evaluate(() => window.fixture.reconnect())
@@ -160,28 +179,32 @@ try {
     document: { sourceId: 'redis', text: 'STALE', context: {}, revision: 999, controller: 'ai' } }))
   assert.notEqual((await state('#ai-state')).text, 'STALE', 'old generation event must be ignored')
   await page.evaluate(() => window.fixture.gates.add('knowledge-run'))
-  await page.locator('#knowledge').fill('GET race')
-  await page.evaluate(() => { void window.fixture.knowledge.tryRun() })
+  await trialEditor.fill('GET race')
+  await trial.getByRole('button', { name: '执行', exact: true }).click()
   await pending('knowledge-run')
   await page.evaluate(() => window.fixture.reconnect())
+  await trial.getByRole('button', { name: '执行', exact: true }).waitFor()
   await page.evaluate(() => window.fixture.release('knowledge-run'))
-  await page.waitForFunction(() => window.fixture.knowledge.busy === false)
-  assert.equal((await state('#knowledge-state')).result, undefined, 'old trial result must not enter new generation')
+  await trial.getByRole('button', { name: '执行', exact: true }).waitFor()
+  assert.equal(await trial.locator('[data-trial-result]').count(), 0, 'old trial result must not enter new generation')
   await page.evaluate(() => { window.fixture.gates.delete('knowledge-run'); window.fixture.gates.add('knowledge-publish') })
-  await page.locator('#knowledge').fill('GET error')
-  await page.evaluate(() => { void window.fixture.knowledge.save() })
+  await trialEditor.fill('GET error')
+  await saveTrial()
   await pending('knowledge-publish')
   await page.evaluate(() => window.fixture.reject('knowledge-publish'))
-  await page.waitForFunction(() => window.fixture.knowledge.error.includes('fixture failure'))
+  const saveDialog = page.getByRole('dialog', { name: '保存到查询' })
+  await saveDialog.getByText('fixture failure').waitFor()
+  await saveDialog.getByRole('button', { name: '取消', exact: true }).click()
   await page.evaluate(() => { window.fixture.gates.delete('knowledge-publish'); window.fixture.gates.add('knowledge-run') })
-  await page.locator('#knowledge').fill('GET draft-a')
-  await page.evaluate(() => { void window.fixture.knowledge.tryRun() })
+  await trialEditor.fill('GET draft-a')
+  await trial.getByRole('button', { name: '执行', exact: true }).click()
   await pending('knowledge-run')
-  await page.evaluate(() => window.fixture.knowledge.select(''))
-  await page.locator('#knowledge').fill('GET draft-b')
+  await page.evaluate(() => window.fixture.openTrial('GET draft-b'))
+  await page.waitForFunction(() => document.querySelector('.db-tab-slot:not([hidden]) #knowledge')?.value === 'GET draft-b')
   await page.evaluate(() => window.fixture.reject('knowledge-run'))
-  await page.waitForFunction(() => !window.fixture.knowledge.busy)
-  assert.equal((await state('#knowledge-state')).runError, '', 'late trial failure must not contaminate the next draft')
+  await trial.getByRole('button', { name: '执行', exact: true }).waitFor()
+  assert.equal(await trialEditor.inputValue(), 'GET draft-b')
+  assert.equal(await trial.getByText('fixture failure').count(), 0, 'late trial failure must not contaminate the next draft')
   await page.evaluate(() => { window.fixture.gates.delete('knowledge-run'); window.fixture.gates.add('execution-document-run') })
   await page.evaluate(() => { void window.fixture.doc.run() })
   await pending('execution-document-run')
@@ -206,7 +229,7 @@ try {
   const controlsBeforeUnmount = await page.evaluate(() => window.fixture.executionCalls.filter(action => action === 'execution-document-control').length)
   await page.evaluate(() => { void window.fixture.doc.takeOver().catch(() => {}) })
   await page.evaluate(() => { window.fixture.unmount(); window.fixture.release('execution-document-update') })
-  await page.waitForTimeout(100)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   assert.equal(await page.evaluate(() => window.fixture.waiting.filter(x => x.action === 'execution-document-update').length), 0, 'unmounted hook must not dispatch queued save')
   assert.equal(await page.evaluate(() => window.fixture.executionCalls.filter(action => action === 'execution-document-control').length), controlsBeforeUnmount, 'unmounted hook must not dispatch queued control')
   assert.deepEqual(errors, [])

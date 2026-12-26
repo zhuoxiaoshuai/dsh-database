@@ -20,9 +20,9 @@ export async function installedAi(page, sessionId, connection, schema) {
     const controlled = await api({ action: 'execution-document-control', ...target, controller: 'ai', revision: saved.body.document.revision })
     assert.equal(controlled.status, 200)
     const before = controlled.body.document
-    for (const source of ['ai', 'system']) assert.equal((await api({ action: 'shared-query-update', ...target, source, patch: { sql: 'SELECT forged' } })).status, 400)
-    assert.equal((await api({ action: 'shared-query-update', ...target, patch: { sql: 'SELECT forged', lastRun: { executionId: 'forged' } } })).status, 400)
-    assert.equal((await api({ action: 'shared-query-run', ...target, sql: formatInput, schema, initiator: 'ai' })).status, 400)
+    for (const source of ['ai', 'system']) assert.equal((await api({ action: 'execution-document-update', ...target, source, text: 'SELECT forged', revision: before.revision })).status, 400)
+    assert.equal((await api({ action: 'execution-document-update', ...target, text: 'SELECT forged', lastRun: { executionId: 'forged' }, revision: before.revision })).status, 400)
+    assert.equal((await api({ action: 'execution-document-run', ...target, revision: before.revision, initiator: 'ai' })).status, 400)
     assert.deepEqual((await api({ action: 'execution-document-get', ...target })).body.document, before)
     const formatted = await api({ action: 'execution-document-update', ...target, source: 'format', revision: before.revision, context: { schema },
       text: format(formatInput, { language: connection.dialect === 'oracle' ? 'plsql' : 'mysql' }) })

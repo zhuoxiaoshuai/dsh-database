@@ -18,20 +18,12 @@ await build({
       import { createRoot } from 'react-dom/client'
       import { useWorkspaceNavigation } from './src/client/workspace/source/workspace-navigation.ts'
       import { TabHost } from './src/client/workspace/tab-host.tsx'
-      import { TabBackButton, useTabBackLocation } from './src/client/workspace/tab-back.tsx'
+      import { TabBackButton } from './src/client/workspace/tab-back.tsx'
       import './src/client/style.css'
 
       function FixtureTab({ tab, nav }: { tab: { id: string; name?: string }; nav: ReturnType<typeof useWorkspaceNavigation> }) {
         const [page, setPage] = useState(0)
         const [draft, setDraft] = useState('')
-        useTabBackLocation('fixture:page', {
-          key: String(page),
-          data: { page },
-          label: '页 ' + page,
-        }, data => {
-          setPage(Number((data as { page: number }).page))
-          return true
-        })
         return <section className="tab-back-page" data-tab={tab.id}>
           <div className="tab-back-first-row">
             <TabBackButton />
@@ -107,54 +99,41 @@ try {
   assert.ok(Math.abs(box.y + box.height / 2 - (titleBefore.y + titleBefore.height / 2)) <= 1, '返回按钮与标题垂直居中对齐')
   assert.ok(box.x <= titleBefore.x, '返回按钮位于标题左侧')
 
-  // 草稿在页面内跳转和返回后保持不变。
+  // 页面内点击不产生操作级历史：计数变化后返回仍禁用。
   await activeSlot().getByLabel('草稿').fill('draft-keep')
-  await activeSlot().locator('[data-action="next"]').click()
-  await waitTitle('A · 页 1')
-  assert.equal(await button.isDisabled(), false)
-  const titleAfter = await activeSlot().locator('.tab-back-title').boundingBox()
-  assert.ok(Math.abs(titleAfter.x - titleBefore.x) <= 0.5, '按钮启用后标题不发生水平跳动')
-  await button.click()
-  await waitTitle('A · 页 0')
-  assert.equal(await button.isDisabled(), true)
-  assert.equal(await activeSlot().getByLabel('草稿').inputValue(), 'draft-keep')
-
-  // 无上限：连续 50 次前进后可逐次返回 50 次。
-  for (let index = 1; index <= 50; index += 1) {
+  for (let index = 1; index <= 5; index += 1) {
     await activeSlot().locator('[data-action="next"]').click()
     await waitTitle(`A · 页 ${index}`)
+    assert.equal(await button.isDisabled(), true, '页面内点击不能写入返回历史')
   }
-  for (let index = 50; index >= 1; index -= 1) {
-    await button.click()
-    await waitTitle(`A · 页 ${index - 1}`)
-  }
-  assert.equal(await button.isDisabled(), true)
+  const titleAfter = await activeSlot().locator('.tab-back-title').boundingBox()
+  assert.ok(Math.abs(titleAfter.x - titleBefore.x) <= 0.5, '返回按钮保持禁用占位时标题不发生水平跳动')
 
-  // 跨页签：动作打开 B 带 origin，返回切回 A 并清空 origin；页签条切换不写 origin。
+  // 跨页签：动作打开 B 带 origin，返回只回到来源页面 A 并保留其页面内状态。
   await activeSlot().locator('[data-action="open-b"]').click()
   await waitTitle('B · 页 0')
   assert.equal(await page.locator('#fixture-active').textContent(), 'b')
   assert.equal(await backButton().isDisabled(), false)
   await backButton().click()
-  await waitTitle('A · 页 0')
+  await waitTitle('A · 页 5')
   assert.equal(await page.locator('#fixture-active').textContent(), 'a')
+  assert.equal(await button.isDisabled(), true)
+  assert.equal(await activeSlot().getByLabel('草稿').inputValue(), 'draft-keep')
   await page.locator('[data-tab-button="b"]').click()
   await waitTitle('B · 页 0')
   assert.equal(await backButton().isDisabled(), true, '页签条切换不能写入来源')
   await activeSlot().locator('[data-action="next"]').click()
   await waitTitle('B · 页 1')
-  await backButton().click()
-  await waitTitle('B · 页 0')
-  assert.equal(await backButton().isDisabled(), true)
+  assert.equal(await backButton().isDisabled(), true, '页面内点击不能写入返回历史')
 
   // 关闭来源页签后 origin 失效，返回按钮禁用且不抛错。
   await page.locator('[data-tab-button="a"]').click()
-  await waitTitle('A · 页 0')
+  await waitTitle('A · 页 5')
   await activeSlot().locator('[data-action="open-b"]').click()
-  await waitTitle('B · 页 0')
+  await waitTitle('B · 页 1')
   assert.equal(await backButton().isDisabled(), false)
   await page.locator('[data-action="close-a"]').click()
-  await waitTitle('B · 页 0')
+  await waitTitle('B · 页 1')
   assert.equal(await backButton().isDisabled(), true)
 
   // 多宽度无横向溢出，且活动页签始终只有一个返回按钮。
@@ -168,7 +147,7 @@ try {
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({
     status: 'PASS',
-    checks: ['24×24 按钮占位对齐不跳动', '50 次无上限返回', '草稿保持不变', '跨页签 origin 与关闭失效', '页签条切换不写 origin', '1440/1024/640 无横向溢出'],
+    checks: ['24×24 按钮占位对齐不跳动', '页面内点击不写历史', '跨页签 origin 返回上一页面并保留状态', '关闭来源失效', '页签条切换不写 origin', '1440/1024/640 无横向溢出'],
     pageErrors: errors,
   }))
 } finally {

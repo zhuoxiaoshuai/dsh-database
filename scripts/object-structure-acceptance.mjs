@@ -31,7 +31,7 @@ const cache = new SchemaCache(async (_connection, request) => {
     if (table === 'records') return { columns, collectedAt: '', source: 'fixture' }
     return { columns: [{ name: table + '_id', type: 'int', nullable: 'NO', key: 'PRI', defaultValue: null, extra: '', comment: table + ' column' }], collectedAt: '', source: 'fixture' }
   }
-  if (request.kind === 'indexes') return { indexes: { status: 'actual', values: [{ name: table === 'records' ? 'PRIMARY' : table + '_PRIMARY', type: 'BTREE', unique: true, columns: [table === 'records' ? 'id' : table + '_id'] }] } }
+  if (request.kind === 'indexes') return { indexes: { status: 'actual', values: [{ name: table === 'records' ? 'PRIMARY' : table + '_PRIMARY', type: 'BTREE', unique: true, columns: [table === 'records' ? 'id' : table + '_id'] }, ...(table === 'records' ? [{ name: 'idx_note', type: 'BTREE', unique: false, columns: ['note'] }] : [])] } }
   if (request.kind === 'tables') return { items: [{ name: 'records', kind: 'BASE TABLE' }, { name: 'archive', kind: 'BASE TABLE' }] }
   return { columns: [] }
 })
@@ -70,15 +70,16 @@ try {
     throw new Error('filter bar missing on data page')
   })
 
-  // ── 1. 一张卡：3 个页签、卡头筛选、没有消息/结果双层 ──
-  assert.deepEqual(await page.locator('.db-result-tabs button').allInnerTexts(), ['数据', '字段', '索引'])
+  // ── 1. 一张卡：6 个页签、卡头筛选、没有消息/结果双层 ──
+  const tabs = (await page.locator('.db-result-tabs button').allInnerTexts()).map(text => text.split('\n')[0].trim())
+  assert.deepEqual(tabs, ['数据', '字段', '索引', '约束', '表注释', '变更预览'])
   assert.equal(await page.getByRole('button', { name: '消息' }).count(), 0, '结果区不应再有「消息」页签')
-  assert.equal(await page.getByRole('button', { name: '结构' }).count(), 0, '「结构」子页签应已删除')
+  assert.equal(await page.getByRole('button', { name: '结构', exact: true }).count(), 0, '「结构」子页签应已删除')
   assert.equal(await page.locator('.db-query-result-head').evaluate(element => getComputedStyle(element).display), 'none', '结果区页签行应隐藏')
   await page.locator('.db-grid tbody tr').first().waitFor()
   assert.equal(await page.getByRole('button', { name: '上一页' }).count(), 1)
   assert.equal(await page.getByRole('button', { name: '保存' }).count(), 1)
-  checks.push('data page is one card: 3 sub-tabs, filter bar on card head, no message/result tabs, grid + footer actions')
+  checks.push('data page is one card: 6 sub-tabs, filter bar on card head, no message/result tabs, grid + footer actions')
   await page.screenshot({ path: resolve(outdir, 'object-data-light.png') })
   await page.evaluate(() => document.querySelector('.db-workbench')?.classList.add('db-dark'))
   // 令牌切换带 140ms 颜色过渡：等它走完再截图，否则拍到浅色起点的深字。
@@ -117,22 +118,22 @@ try {
 
   await page.screenshot({ path: resolve(outdir, 'object-filter-sql.png') })
 
-  // ── 5. 字段页：字段表 + 卡头动作 ──
+  // ── 5. 字段页（只读）：字段表 + 卡头动作 ──
   await page.goto(`http://127.0.0.1:${server.address().port}/?sub=columns`)
   await page.getByRole('button', { name: 'id', exact: true }).waitFor()
   const pane = page.locator('.db-meta-pane')
+  assert.equal(await pane.locator('.db-inline-readonly-grid').count(), 1, '未进入编辑时应是只读字段表')
   assert.match(await pane.innerText(), /字段[\s\S]*id[\s\S]*int[\s\S]*编号/)
   assert.match(await pane.innerText(), /note[\s\S]*varchar\(64\)[\s\S]*备注/)
   assert.equal(await page.getByRole('button', { name: '复制表结构', exact: true }).count(), 1)
-  assert.equal(await page.getByRole('button', { name: '刷新', exact: true }).count(), 1)
-  checks.push('columns page: field table + copy/refresh in card head')
-  await page.screenshot({ path: resolve(outdir, 'object-columns.png') })
+  assert.equal(await page.getByRole('button', { name: '刷新字段', exact: true }).count(), 1)
+  checks.push('columns page: readonly field table + copy/refresh in card head')
 
-  // ── 6. 索引页 ──
+  // ── 6. 索引页（只读）：二级索引独立成表 ──
   await page.goto(`http://127.0.0.1:${server.address().port}/?sub=indexes`)
-  await page.getByText('PRIMARY', { exact: true }).waitFor()
-  assert.match(await page.locator('.db-meta-pane').innerText(), /索引[\s\S]*PRIMARY[\s\S]*BTREE[\s\S]*id/)
-  checks.push('indexes page: index table in its own card')
+  await page.getByText('idx_note', { exact: true }).waitFor()
+  assert.match(await page.locator('.db-meta-pane').innerText(), /索引[\s\S]*idx_note[\s\S]*普通索引[\s\S]*note/)
+  checks.push('indexes page: secondary indexes listed in their own readonly table')
   await page.screenshot({ path: resolve(outdir, 'object-indexes.png') })
 
   // ── 7. 字段 ⇄ 索引 来回切 ──
@@ -141,7 +142,7 @@ try {
   await page.getByRole('button', { name: 'id', exact: true }).waitFor()
   await page.locator('.db-result-tabs button').nth(2).click()
   await page.waitForFunction(() => window.currentSub === 'indexes')
-  await page.getByText('PRIMARY', { exact: true }).waitFor()
+  await page.getByText('idx_note', { exact: true }).waitFor()
   checks.push('columns ⇄ indexes switching keeps each page rendered')
 
   // ── 8. 切表竞态：旧表的迟到回执不得混进新表 ──

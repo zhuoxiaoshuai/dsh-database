@@ -10,6 +10,7 @@ import { installedDdl } from './installed-ddl.mjs'
 import { installedAi } from './installed-ai.mjs'
 import { installedSqlText } from './installed-sql-text.mjs'
 import { dismissHarnessOnboarding } from './harness-onboarding.mjs'
+import { openDatabaseWorkbench } from './lib/host-workbench.mjs'
 import { existingTestContainer, requiredTestSecret, reuseTestEnvironment } from './existing-test-environment.mjs'
 const exec = promisify(execFile)
 const docker = async (args, env) => (await exec('docker', args, { env: env || process.env, windowsHide: true, timeout: 30000, maxBuffer: 1048576 })).stdout.trim()
@@ -122,7 +123,7 @@ export async function installedBusiness(page, sessionId, dialect, run) {
     await page.reload()
     await dismissHarnessOnboarding(page)
     await page.locator('[data-sidebar-right-session]:not([hidden])').first().waitFor({ state: 'attached', timeout: 20000 })
-    if (!await page.locator('.db-object-home').isVisible()) await page.getByRole('button', { name: '打开数据库工作台', exact: true }).first().click()
+    if (!await page.locator('.db-object-home').isVisible().catch(() => false)) await openDatabaseWorkbench(page)
     await page.locator('.db-object-home').waitFor({ timeout: 20000 })
     await page.locator('.db-object-list').getByText(table, { exact: true }).waitFor({ timeout: 20000 })
     await page.locator('.db-object-list').getByText(table, { exact: true }).click()

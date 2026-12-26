@@ -16,9 +16,23 @@ const fixture = `
   import { RedisCommandEditor } from './src/client/redis/command-editor.tsx'
   import { redisParameterHint } from './src/client/redis/completion.ts'
 
+  // 独立页面模拟已读目录、尚未回包的统计。首批和最后一批各有一个注释命中。
+  const commentMode = location.search.startsWith('?comments')
+  const commentRows = Array.from({ length: location.search.includes('small') ? 8 : 300 }, (_, i) => ({ name: i ? 't_' + i : '凭单', kind: 'BASE TABLE' }))
+  const batches = window.commentBatches = []
+  const gate = new Promise(resolve => { window.releaseComments = resolve })
+  const comments = new SchemaCache(async (_, request) => {
+    if (request.kind !== 'tables') return { columns: [] }
+    return { items: commentRows.slice(request.offset, request.offset + 100), more: request.offset + 100 < commentRows.length }
+  }, { tableStats: async (_, request) => {
+    batches.push(request.tables)
+    await gate
+    return { items: request.tables.map(name => ({ name, comment: ['t_5', 't_299'].includes(name) ? '凭证记录' : '' })) }
+  } })
+  let ordersComment = ''
   const cache = new SchemaCache(async (_connection, request) => {
     await new Promise(resolve => setTimeout(resolve, 80))
-    if (request.kind === 'tables') return { items: [{ name: 'users', kind: 'BASE TABLE' }, { name: 'user_stats', kind: 'BASE TABLE' }, { name: 'orders', kind: 'BASE TABLE' }, { name: '用户', kind: 'BASE TABLE', comment: '客户资料' }, { name: 'cold_names', kind: 'BASE TABLE' }, { name: 'cold_closed', kind: 'BASE TABLE' }, { name: 'cold_refresh', kind: 'BASE TABLE' }, { name: 'cold_blur', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'fixture' }
+    if (request.kind === 'tables') return { items: [{ name: 'users', kind: 'BASE TABLE' }, { name: 'user_stats', kind: 'BASE TABLE' }, { name: 'orders', kind: 'BASE TABLE', comment: ordersComment }, { name: '用户', kind: 'BASE TABLE', comment: '客户资料' }, { name: 'cold_names', kind: 'BASE TABLE' }, { name: 'cold_closed', kind: 'BASE TABLE' }, { name: 'cold_refresh', kind: 'BASE TABLE' }, { name: 'cold_blur', kind: 'BASE TABLE' }, { name: 'qq_alpha', kind: 'BASE TABLE' }, { name: 'qq_bravo', kind: 'BASE TABLE' }, { name: 'x_qq_alpha', kind: 'BASE TABLE' }, { name: 'qq_enter', kind: 'BASE TABLE' }, { name: 'qq_table', kind: 'BASE TABLE' }], more: false, collectedAt: '', source: 'fixture' }
     if (request.table === 'cold_refresh') {
       await new Promise(resolve => { window.cold_refresh = resolve })
       return { columns: [{ name: 'item_refresh', type: 'varchar' }], primaryKeys: [], collectedAt: '', source: 'fixture' }
@@ -30,6 +44,7 @@ const fixture = `
     if (request.table?.startsWith('cold_')) await new Promise(resolve => { window[request.table] = resolve })
     return { columns: [{ name: '姓名', type: 'varchar', comment: '客户名称' }, { name: 'name', type: 'varchar' }, { name: 'id', type: 'integer' }, { name: 'username', type: 'varchar' }], primaryKeys: ['id'], collectedAt: '', source: 'fixture' }
   }, { emitCoalesceMs: 0, prewarmTableLimit: 0, schedule: task => task() })
+  window.refreshOrdersComment = () => { ordersComment = '订单表'; return cache.loadTables({ id: 'mysql', generation: 'g1', name: 'mysql', dialect: 'mysql', environment: 'sit', database: 'app', live: true }, 'app', { refresh: true }) }
 
   function App() {
     const [dialect, setDialect] = useState('mysql')
@@ -59,10 +74,12 @@ const fixture = `
       <output id="key-status">{keyStatus}</output><output id="key-lookups">{lookups}</output>
       <div style={{height:320}}>{dialect === 'redis'
         ? <><RedisCommandEditor value={command} onChange={setCommand} onCursorChange={setCursor} onRun={text => { setLastRun(text); setRunCount(n => n + 1) }} keys={redisKeys} identity="redis:g1" suggestKeys={async (prefix, signal) => { setLookups(n => n + 1); await new Promise(resolve => setTimeout(resolve, 40)); if (signal.aborted) throw Error('cancelled'); return { keys: ['cache:remote'], complete: false, scannedPages: 5 } }} onKeySuggestionStatus={setKeyStatus} /><p id="redis-hint">{redisParameterHint(command.slice(0, cursor))}</p></>
-        : <SqlEditor key={dialect} value={value} dialect={dialect} schema={schema} connection={connection} cache={cache} onChange={setValue} runDisabled={runDisabled} onRun={text => { setLastRun(text || ''); setRunCount(n => n + 1) }} />}</div>
+        : <SqlEditor key={dialect} value={value} dialect={dialect} schema={schema} connection={connection} cache={commentMode ? comments : cache} onChange={setValue} runDisabled={runDisabled} onRun={text => { setLastRun(text || ''); setRunCount(n => n + 1) }} />}</div>
     </div>
   }
-  createRoot(document.getElementById('app')).render(<App />)
+  const mount = () => createRoot(document.getElementById('app')).render(<App />)
+  if (commentMode) comments.loadTables({ id: 'mysql', generation: 'g1', dialect: 'mysql' }, 'app').then(mount)
+  else mount()
 `
 const built = await build({ stdin: { contents: fixture, resolveDir: resolve('.'), sourcefile: 'completion-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'esm', platform: 'browser', write: false })
 const js = built.outputFiles[0]?.text
@@ -78,6 +95,46 @@ await new Promise((resolve, reject) => { server.once('error', reject); server.li
 let browser
 try {
   browser = await launchBrowser({ headless: true })
+  for (const scenario of ['move', 'typing', 'paste', 'reopen', 'small']) {
+    const probe = await browser.newPage()
+    try {
+      await probe.goto(`http://127.0.0.1:${server.address().port}/?comments=${scenario}`)
+      await probe.getByRole('textbox', { name: 'SQL 编辑器', exact: true }).click()
+      if (scenario === 'typing') {
+        await probe.keyboard.insertText('SELECT * FROM 凭')
+        await probe.waitForFunction(() => window.completionProbe().options.includes('凭单'), null, { timeout: 3000 })
+        await probe.keyboard.insertText('证')
+      } else {
+        await probe.keyboard.insertText('SELECT * FROM 凭证')
+      }
+      await probe.waitForFunction(() => window.commentBatches.length > 0, null, { timeout: 3000 })
+      if (scenario === 'small') {
+        await probe.waitForFunction(() => window.completionProbe().status === null, null, { timeout: 3000 })
+        await probe.keyboard.insertText('记')
+        await probe.waitForFunction(() => window.completionProbe().status === null, null, { timeout: 3000 })
+      }
+      if (scenario === 'move') await probe.keyboard.press('Home')
+      if (scenario === 'reopen') {
+        await probe.keyboard.press('Escape')
+        await probe.keyboard.press('Control+Shift+Space')
+        await probe.waitForFunction(() => window.completionProbe().status === null, null, { timeout: 3000 })
+      }
+      await probe.evaluate(() => window.releaseComments())
+      if (scenario === 'move') {
+        // 观察三个统计调度周期，确保旧位置不会继续排批或重开弹层。
+        await probe.waitForTimeout(650)
+        assert.equal(await probe.evaluate(() => window.commentBatches.length), 1, '移开光标后应停止排批')
+        assert.equal(await probe.evaluate(() => window.completionProbe().status), null)
+      } else if (scenario === 'small') {
+        await probe.waitForFunction(() => window.completionProbe().options.includes('t_5'), null, { timeout: 3000 })
+        assert.equal(await probe.evaluate(() => window.commentBatches.length), 1, '继续输入时复用在途统计')
+      } else {
+        await probe.waitForFunction(() => window.completionProbe().options.includes('t_299'), null, { timeout: 4500 })
+        assert.deepEqual(await probe.evaluate(() => window.completionProbe().options.sort()), ['t_299', 't_5'], scenario)
+      }
+    } finally { await probe.close() }
+  }
+  console.log('SQL comment completion passed: cursor cancellation, typing and paste across batches.')
   const page = await browser.newPage({ viewport: { width: 1050, height: 700 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -85,6 +142,24 @@ try {
   // 精确到角色：菜单容器也叫「SQL 编辑器操作」，getByLabel 子串匹配会同时命中两个元素。
   const editor = page.getByRole('textbox', { name: 'SQL 编辑器', exact: true })
   await editor.waitFor()
+  const startTooltipProbe = () => page.evaluate(() => {
+    const tooltip = document.querySelector('.cm-tooltip-autocomplete')
+    if (!tooltip) throw new Error('补全弹层尚未打开')
+    const state = window.__tooltipContinuity = { tooltip, removed: false, hidden: false }
+    const check = () => {
+      if (!state.tooltip.isConnected) state.removed = true
+      if (state.tooltip.classList.contains('cm-tooltip-autocomplete-disabled') || getComputedStyle(state.tooltip).visibility === 'hidden') state.hidden = true
+    }
+    const observer = new MutationObserver(check)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+    state.timer = setInterval(check, 5)
+    state.stop = () => { observer.disconnect(); clearInterval(state.timer); check(); return { removed: state.removed, hidden: state.hidden, connected: state.tooltip.isConnected } }
+  })
+  const stopTooltipProbe = () => page.evaluate(() => {
+    const result = window.__tooltipContinuity.stop()
+    delete window.__tooltipContinuity
+    return result
+  })
   for (const dialect of ['mysql', 'oracle']) {
     await page.getByLabel('数据库类型').selectOption(dialect)
     await editor.click()
@@ -102,7 +177,7 @@ try {
     assert.notEqual(await page.evaluate(() => window.completionProbe().selected), firstSelection)
     await page.keyboard.press('ArrowUp')
     await page.keyboard.press('Enter')
-    assert.match(await editor.textContent(), /FROM users/)
+    assert.equal(await editor.textContent(), 'SELECT * FROM users ')
     await editor.click()
     await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.type('SELECT u. FROM users u')
@@ -131,12 +206,55 @@ try {
   const documentedTable = page.locator('.cm-tooltip-autocomplete li').filter({ hasText: '客户资料' }).first()
   await documentedTable.waitFor()
   await documentedTable.click()
-  assert.equal(await editor.textContent(), 'SELECT * FROM 用户')
+  assert.equal(await editor.textContent(), 'SELECT * FROM 用户 ')
+  await typeSql('SELECT * FROM us\nWHERE id = 1')
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Control+Shift+Space')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.includes('users'))
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await editor.locator('.cm-line').allTextContents(), ['SELECT * FROM users ', 'WHERE id = 1'])
+  const usageCount = () => page.evaluate(() => {
+    const stored = JSON.parse(localStorage.getItem('dsh.database.sql-completion-usage') || '{"entries":{}}')
+    return Object.values(stored.entries).reduce((sum, entry) => sum + entry.count, 0)
+  })
+  const usageBaseline = await usageCount()
+  await typeSql('SELECT * FROM qq_')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.includes('qq_bravo'), null, { timeout: 3000 })
+  assert.deepEqual(await page.evaluate(() => window.completionProbe().options.slice(0, 2)), ['qq_alpha', 'qq_bravo'])
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'qq_bravo' }).first().click()
+  assert.equal(await editor.textContent(), 'SELECT * FROM qq_bravo ')
+  assert.equal(await usageCount(), usageBaseline + 1)
+  await typeSql('SELECT * FROM qq_')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options[0] === 'qq_bravo', null, { timeout: 3000 })
+  await typeSql('SELECT * FROM qq_a')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.includes('x_qq_alpha'), null, { timeout: 3000 })
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'x_qq_alpha' }).first().click()
+  assert.equal(await editor.textContent(), 'SELECT * FROM x_qq_alpha ')
+  await typeSql('SELECT * FROM qq_')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options[0] === 'qq_bravo', null, { timeout: 3000 })
+  const usageOrder = await page.evaluate(() => window.completionProbe().options)
+  assert.ok(usageOrder.indexOf('x_qq_alpha') > usageOrder.indexOf('qq_alpha'))
+  assert.equal(await usageCount(), usageBaseline + 2)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Escape')
+  assert.equal(await usageCount(), usageBaseline + 2)
+  await typeSql('SELECT * FROM qq_enter')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options[0] === 'qq_enter', null, { timeout: 3000 })
+  await page.keyboard.press('Enter')
+  assert.equal(await editor.textContent(), 'SELECT * FROM qq_enter ')
+  assert.equal(await usageCount(), usageBaseline + 3)
+  await typeSql('SELECT * FROM qq_table')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options[0] === 'qq_table', null, { timeout: 3000 })
+  await page.keyboard.press('Tab')
+  assert.equal(await editor.textContent(), 'SELECT * FROM qq_table ')
+  assert.equal(await usageCount(), usageBaseline + 4)
   await typeSql('SELECT * FROM 用户 WHERE 客户')
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: '姓名' }).waitFor()
   await page.waitForFunction(() => window.completionProbe().status === 'active')
   await page.keyboard.press('Enter')
-  assert.match(await editor.textContent(), /WHERE 姓名$/)
+  assert.match(await editor.textContent(), /WHERE 姓名 $/)
   await typeSql('SELECT * FROM 用户 WHERE nax')
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('Control+Shift+Space')
@@ -164,6 +282,27 @@ try {
   })
   await page.keyboard.press('ArrowRight')
   await page.waitForFunction(() => !window.completionProbe().options.includes('WHERE'))
+  await typeSql('SELECT * FROM ')
+  await page.keyboard.press('Control+Shift+Space')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.includes('orders'))
+  await startTooltipProbe()
+  await page.keyboard.type('us')
+  await page.waitForFunction(() => { const probe = window.completionProbe(); return probe.status === 'active' && probe.options.includes('users') && !probe.options.includes('orders') })
+  assert.deepEqual(await stopTooltipProbe(), { removed: false, hidden: false, connected: true }, '输入字符时补全弹层不得卸载或隐藏')
+  await typeSql('SELECT * FROM users WHE')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.includes('WHERE'))
+  await startTooltipProbe()
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForFunction(() => {
+    const item = [...document.querySelectorAll('.cm-tooltip-autocomplete li')].find(node => node.querySelector('.cm-completionLabel')?.textContent === 'WHERE')
+    return window.completionProbe().status === 'active' && [...(item?.querySelectorAll('.cm-completionMatchedText') || [])].map(node => node.textContent).join('') === 'WH'
+  })
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(() => {
+    const item = [...document.querySelectorAll('.cm-tooltip-autocomplete li')].find(node => node.querySelector('.cm-completionLabel')?.textContent === 'WHERE')
+    return window.completionProbe().status === 'active' && [...(item?.querySelectorAll('.cm-completionMatchedText') || [])].map(node => node.textContent).join('') === 'WHE'
+  })
+  assert.deepEqual(await stopTooltipProbe(), { removed: false, hidden: false, connected: true }, '左右移动光标时补全弹层不得卸载或隐藏')
   await typeSql('SELECT * FROM uszz')
   await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('Control+Shift+Space')
@@ -175,7 +314,51 @@ try {
   await page.evaluate(() => window.cold_names())
   await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: /^name/ }).first().waitFor()
   await page.waitForFunction(() => window.completionProbe().status === 'active')
-  await page.keyboard.press('Enter'); assert.match(await editor.textContent(), /WHERE name$/)
+  await page.keyboard.press('Enter'); assert.match(await editor.textContent(), /WHERE name $/)
+  await typeSql('SELECT * FROM us')
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'users' }).first().waitFor()
+  await page.keyboard.press('Tab')
+  assert.equal(await editor.textContent(), 'SELECT * FROM users ')
+  await typeSql('SELECT * FROM users u JOIN ord')
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'orders' }).first().waitFor()
+  await page.keyboard.press('Tab')
+  assert.equal(await editor.textContent(), 'SELECT * FROM users u JOIN orders o ON ')
+  await page.keyboard.type('o.id')
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: /^id/ }).first().waitFor()
+  await page.keyboard.press('Tab')
+  assert.equal(await editor.textContent(), 'SELECT * FROM users u JOIN orders o ON o.id ')
+  await typeSql('SELECT * FROM users WHE')
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'WHERE' }).first().waitFor()
+  await page.keyboard.press('Enter')
+  assert.equal(await editor.textContent(), 'SELECT * FROM users WHERE ')
+  await typeSql('SELECT COUNT(*) AS cnt FROM users ORDER BY c')
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'cnt' }).first().waitFor()
+  await page.keyboard.press('Tab')
+  assert.equal(await editor.textContent(), 'SELECT COUNT(*) AS cnt FROM users ORDER BY cnt ')
+  await typeSql('SELECT id FROM users ORDER BY id d')
+  await page.locator('.cm-tooltip-autocomplete li').filter({ hasText: 'DESC' }).first().waitFor()
+  await page.keyboard.press('Tab')
+  assert.equal(await editor.textContent(), 'SELECT id FROM users ORDER BY id DESC ')
+  await typeSql('SELECT * FROM ')
+  await page.keyboard.press('Control+Shift+Space')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.includes('orders'))
+  for (let i = 0; i < 12; i++) {
+    const selected = await page.evaluate(() => { const probe = window.completionProbe(); return probe.options[probe.selected] })
+    if (selected === 'orders') break
+    await page.keyboard.press('ArrowDown')
+  }
+  assert.equal(await page.evaluate(() => { const probe = window.completionProbe(); return probe.options[probe.selected] }), 'orders')
+  await startTooltipProbe()
+  await page.evaluate(() => window.refreshOrdersComment())
+  await page.waitForFunction(() => { const probe = window.completionProbe(); return probe.status === 'active' && probe.options[probe.selected] === 'orders' })
+  await page.waitForFunction(() => document.querySelector('.cm-tooltip-autocomplete li[aria-selected] .cm-completionDetail')?.textContent === '订单表')
+  assert.deepEqual(await stopTooltipProbe(), { removed: false, hidden: false, connected: true }, '元数据刷新时补全弹层不得卸载或隐藏')
+  await typeSql('SELECT * FROM users WHERE ')
+  await page.keyboard.press('Control+Shift+Space')
+  await page.waitForFunction(() => window.completionProbe().status === 'active' && window.completionProbe().options.length > 0)
+  await page.locator('#bump-cache').click()
+  await page.waitForTimeout(150)
+  assert.equal(await page.evaluate(() => window.completionProbe().status), 'active')
   await typeSql('SELECT * FROM cold_closed WHERE na')
   await page.waitForFunction(() => window.cold_closed)
   await page.keyboard.press('Escape'); await page.evaluate(() => window.cold_closed())
@@ -237,8 +420,7 @@ try {
   assert.ok(await page.locator('.cm-tooltip-autocomplete').evaluate(node => node.classList.contains('db-dark') || getComputedStyle(node).colorScheme === 'dark'))
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.imeSetComposition', { text: '测', selectionStart: 1, selectionEnd: 1 })
-  await page.keyboard.press('Enter')
-  assert.doesNotMatch(await editor.textContent(), /FROM users$/)
+  await page.keyboard.press('Enter'); assert.doesNotMatch(await editor.textContent(), /FROM users\s*$/)
   await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
   await cdp.detach()
   await typeSql('SELECT 11; SELECT 22')

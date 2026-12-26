@@ -117,6 +117,8 @@ try {
   // 6. 右键取消置顶 + 恢复默认列顺序。先单击列头把选区收回单列，菜单项才是「置顶列」而不是「置顶 N 列」。
   await header('note').click()
   await openHeaderMenu('note')
+  const headerMenuTokens = await page.locator('.db-grid-copy-menu').evaluate(menu => [...menu.querySelectorAll('button[role=menuitem], [role=separator]')].map(item => item.getAttribute('role') === 'separator' ? '|' : (item.textContent || '').replace(/\s+/g, ' ').trim()))
+  assert.deepEqual(headerMenuTokens, ['复制', '复制字段名', '|', '制表符分隔', '逗号分隔', '|', '置顶列'], '列头右键菜单应把列操作放在分隔符菜单之后')
   await menuItem('置顶列').click()
   await page.waitForFunction(() => document.querySelectorAll('thead .db-grid-column-pin').length === 1)
   await openHeaderMenu('note')

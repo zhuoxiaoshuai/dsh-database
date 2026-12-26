@@ -82,7 +82,7 @@ function Fixture() {
   const [target, setTarget] = useState({ connection, table: 'records' })
   probe.switchTo = change => setTarget({ connection: { ...connection, ...change.connection }, table: change.table || 'records' })
   if (mode === 'home') return <div className="db-workbench" style={{ height: 640, display: 'flex', flexDirection: 'column' }}>
-    <ObjectHome schema="app" folder="table" objects={[{ name: 'records', kind: 'BASE TABLE' }]} busy={false} highlight="" connection={connection} bridge={bridge} cache={cache} onHighlight={() => {}} onOpen={() => {}} onCreateTable={() => { probe.created += 1 }} />
+    <ObjectHome schema="app" folder="table" objects={[{ name: 'records', kind: 'BASE TABLE' }]} busy={false} highlight="" connection={connection} bridge={bridge} cache={cache} onHighlight={() => {}} onOpen={() => {}} />
   </div>
   if (mode === 'drop') return <div className="db-workbench" style={{ height: 640, display: 'flex', flexDirection: 'column' }}>
     <StructureForm bridge={bridge} connection={connection} schema="app" table="records" metadata={{ columns, primaryKeys: ['id'] }} intent="drop" onClose={() => {}} onChanged={() => { probe.changed += 1 }} />
@@ -116,8 +116,11 @@ try {
 
   await page.goto(`${base}/?mode=home`)
   await clickAction('新建表')
-  assert.equal(await page.evaluate(() => window.probe.created), 1)
-  checks.push('object list exposes 新建表 for a writable table list')
+  await page.locator('.db-structure-editor.is-create').waitFor()
+  assert.match(await page.locator('.db-structure-editor').textContent(), /新建表/)
+  await page.getByRole('button', { name: /开启 .*维护/ }).click()
+  await page.getByLabel('表名称').waitFor()
+  checks.push('object list exposes 新建表 for a writable table list and opens the shared structure editor in create mode')
 
   await page.goto(`${base}/?mode=object`)
   await page.getByText('old', { exact: true }).waitFor()

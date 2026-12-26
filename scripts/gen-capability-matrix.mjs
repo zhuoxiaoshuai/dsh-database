@@ -9,6 +9,7 @@ const OUTPUT = join(ROOT, 'docs', '能力矩阵.md')
 const CHECK = process.argv.includes('--check')
 
 const { supportedAllDataSources, clientWorkspaceDescriptor } = await import('../src/shared/data-sources/registry.ts')
+const { supportsTableStats } = await import('../src/shared/workbench.ts')
 const limits = await import('../src/shared/limits.mjs')
 const { environmentLabel, canAiWrite, canManualWrite } = await import('../src/shared/connection-permission.mjs')
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
@@ -83,10 +84,10 @@ lines.push('')
 const sqlSources = supportedAllDataSources.map(id => clientWorkspaceDescriptor(id)).filter(source => source.family === 'sql')
 if (sqlSources.length) {
   lines.push('## SQL 方言', '')
-  lines.push('| 数据源 | 标识符 | 分页子句（示例） | 执行计划前缀 | 字段注释 | 展示索引 | 格式化语言 |')
-  lines.push('| --- | --- | --- | --- | --- | --- | --- |')
+  lines.push('| 数据源 | 标识符 | 分页子句（示例） | 执行计划前缀 | 字段注释 | 展示索引 | 表统计 | 格式化语言 |')
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
   for (const source of sqlSources) {
-    lines.push(`| \`${source.id}\` | ${identifier(source.identifierQuote)} | \`${cell(source.pageClause(limits.DEFAULT_QUERY_PAGE_SIZE, 0))}\` | \`${cell(source.explainPrefix)}\` | ${available(source.supportsColumnComment || source.inlineColumnComment)} | ${available(source.supportsShowIndex)} | ${source.formatterLanguage} |`)
+    lines.push(`| \`${source.id}\` | ${identifier(source.identifierQuote)} | \`${cell(source.pageClause(limits.DEFAULT_QUERY_PAGE_SIZE, 0))}\` | \`${cell(source.explainPrefix)}\` | ${available(source.supportsColumnComment || source.inlineColumnComment)} | ${available(source.supportsShowIndex)} | ${yesNo(supportsTableStats(source.id))} | ${source.formatterLanguage} |`)
   }
   lines.push('')
 }

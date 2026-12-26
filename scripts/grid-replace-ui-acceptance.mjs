@@ -149,6 +149,25 @@ try {
     await table.waitForFunction(() => document.querySelector('.db-query-result-hint')?.textContent?.includes('跳过 1 个不可编辑格'))
     assert.equal((await cell(0, 0).innerText()).trim(), '1')
     checks.push('table replace: match-case search narrows targets, and read-only matches are skipped with feedback')
+
+    // 6) 选中单元格后 Ctrl+F / Ctrl+R 直接把单元格值带入查找框；Ctrl+R 展开替换行。
+    await closeFind()
+    await cell(2, 1).click()
+    await table.keyboard.press('Control+f')
+    await table.locator('.db-grid-search-popover').waitFor()
+    assert.equal(await table.locator('input.db-grid-search-input').inputValue(), 'three')
+    await table.waitForFunction(() => document.querySelector('.db-grid-search-count')?.textContent === '1/1')
+    await table.waitForFunction(() => document.activeElement === document.querySelector('input.db-grid-search-input'))
+    await closeFind()
+
+    await cell(1, 1).click()
+    await table.keyboard.press('Control+r')
+    await table.locator('.db-grid-search-popover').waitFor()
+    await table.locator('.db-grid-search-replace-row').waitFor()
+    assert.equal(await table.locator('input.db-grid-search-input').inputValue(), 'Two')
+    await table.waitForFunction(() => document.querySelector('.db-grid-search-count')?.textContent === '1/2')
+    await table.waitForFunction(() => document.activeElement === document.querySelector('input.db-grid-search-replace-input'))
+    checks.push('table find/replace shortcuts: Ctrl+F and Ctrl+R prefill the selected cell value and Ctrl+R opens the replace row')
   } finally { await table.close() }
 
   const detail = await browser.newPage({ viewport: { width: 1200, height: 900 } })
@@ -161,13 +180,16 @@ try {
     await editor.waitFor()
     assert.equal(await editor.inputValue(), 'alpha beta alpha gamma')
 
-    // Ctrl+F 在详情展开且焦点/指针位于详情时归详情，不打开表格查找。
+    // Ctrl+F 在详情展开且焦点/指针位于详情时归详情，不打开表格查找；选中的文本直接带入查找框。
     await editor.click()
+    await editor.evaluate(node => { node.focus(); node.setSelectionRange(6, 10) })
     await detail.keyboard.press('Control+f')
     const popover = detail.locator('.db-cell-find-popover')
     await popover.waitFor()
     assert.equal(await detail.locator('.db-grid-search-popover').count(), 0)
     const findInput = detail.getByLabel('查找内容', { exact: true })
+    assert.equal(await findInput.inputValue(), 'beta')
+    await detail.waitForFunction(() => document.querySelector('.db-cell-find-count')?.textContent === '1/1')
     await detail.waitForFunction(() => document.activeElement === document.querySelector('.db-cell-find-popover input[aria-label="查找内容"]'))
     await findInput.fill('alpha')
     await detail.waitForFunction(() => document.querySelector('.db-cell-find-count')?.textContent === '1/2')
@@ -202,6 +224,18 @@ try {
     await popover.waitFor({ state: 'detached' })
     assert.equal(await detail.locator('.db-cell-detail-viewer').count(), 1)
     checks.push('detail replace: Ctrl+F belongs to detail, next/prev selects matches, replace one/all edits the draft and Esc only closes the find popover')
+
+    // Ctrl+R 在详情内打开替换行，同时把选中文本带入查找框。
+    await editor.evaluate(node => { node.focus(); node.setSelectionRange(6, 10) })
+    await detail.keyboard.press('Control+r')
+    await popover.waitFor()
+    await detail.getByLabel('替换为', { exact: true }).waitFor()
+    assert.equal(await findInput.inputValue(), 'beta')
+    await detail.waitForFunction(() => document.activeElement === document.querySelector('.db-cell-find-popover input[aria-label="替换为"]'))
+    await detail.waitForFunction(() => document.querySelector('.db-cell-find-count')?.textContent === '1/1')
+    await detail.keyboard.press('Escape')
+    await popover.waitFor({ state: 'detached' })
+    checks.push('detail replace: Ctrl+R opens the replace row with the selected text prefilled in the find input')
 
     // 只读单元格：查找仍可用，替换入口禁用。
     await detail.locator('td[data-row="0"][data-col="2"]').click()

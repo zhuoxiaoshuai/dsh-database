@@ -15,10 +15,11 @@ import { SchemaCache } from './src/client/schema/schema-cache.ts'
 import { QueryResultGrid } from './src/client/query-result-grid.tsx'
 import './src/client/style.css'
 const kind = new URLSearchParams(location.search).get('kind')
+const canDelete = new URLSearchParams(location.search).get('canDelete') === '1'
 const connection = { id: 'fixture', generation: 'original', name: 'Fixture', dialect: 'mysql', environment: 'sit', database: 'app', live: true }
 const rows = [['1','one'],['2','two']], previews = new Map()
 let count = 0
-const capability = { source: 'query', id: 'cap', schema: 'app', table: 'demo', canEnable: true, canUpdate: true, canInsert: true, canDelete: false, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], insertColumns: ['id', 'value'], updateColumns: ['value'], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
+const capability = { source: 'query', id: 'cap', schema: 'app', table: 'demo', canEnable: true, canUpdate: true, canInsert: true, canDelete, reason: '', primaryKeys: ['id'], resultPrimaryKeys: ['id'], identityColumns: [], insertColumns: ['id', 'value'], updateColumns: ['value'], columns: [{ resultColumn: 'id', sourceColumn: 'id', editable: false }, { resultColumn: 'value', sourceColumn: 'value', editable: true }] }
 const bridge = { mode: 'host', tables: () => [],
   catalog: async () => ({ columns: [{ name: 'id', key: 'PRI', primaryKey: true, type: 'INT' }, { name: 'value', type: 'VARCHAR' }], indexes: { values: [] } }),
   // 对象页数据读取走 browse 通道，SQL 页人工执行走 execute 通道。
@@ -36,7 +37,7 @@ const bridge = { mode: 'host', tables: () => [],
     (window.maintenanceCalls ||= []).push(input.kind)
     if (input.kind === 'capability') return capability
     if (input.kind === 'enable') return { enabled: input.enabled }
-    if (input.kind === 'preview') { (window.operations ||= []).push(input.operation); return { id: 'insert-preview', sql: 'INSERT bounded fixture', params: [] } }
+    if (input.kind === 'preview') { const ops = input.operation?.kind === 'batch' ? input.operation.operations : [input.operation]; (window.operations ||= []).push(...ops); return { id: 'insert-preview', sql: 'INSERT bounded fixture', params: [] } }
     if (input.kind === 'execute') return { status: 'success' }
     return {}
   }
@@ -123,8 +124,7 @@ try {
         }
       }
       await clickSave(page, kind)
-      if (kind === 'sql') await page.getByRole('dialog', { name: '变更对比' }).getByRole('button', { name: /确认保存/ }).click()
-      else await page.getByRole('dialog', { name: '确认提交' }).getByRole('button', { name: '提交修改', exact: true }).click()
+      if (kind === 'object') await page.getByRole('dialog', { name: '确认提交' }).getByRole('button', { name: '提交修改', exact: true }).click()
       await page.waitForFunction(() => window.operations?.length === 1)
       const operation = await page.evaluate(() => window.operations[0])
       assert.equal(operation.kind, 'insert')
@@ -248,8 +248,8 @@ try {
     await draftEditor.fill('draft-new')
     await draftEditor.press('Enter')
     await interaction.waitForFunction(() => !document.querySelector('input.db-cell-editor'))
-    await interaction.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').click()
-    const dialog = interaction.getByRole('dialog', { name: '变更对比' })
+    await interaction.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-preview"]').click()
+    const dialog = interaction.getByRole('dialog', { name: '变更预览' })
     await dialog.waitFor()
     // 弹窗挂在 body 上并由 fixed 遮罩盖住整个视口，是居中大弹窗而不是嵌在结果区的小面板。
     const layer = interaction.locator('.db-save-review-layer')
@@ -345,7 +345,7 @@ try {
     await dialog.getByRole('button', { name: /还原所选 1/ }).click()
     assert.equal(await dialog.locator('.db-review-row.is-insert').count(), 0)
     assert.equal(await dialog.isVisible(), true)
-    assert.match(await dialog.getByRole('button', { name: /确认保存/ }).innerText(), /确认保存 1 项/)
+    assert.match(await dialog.getByRole('button', { name: /保存/ }).innerText(), /保存 1 项/)
     await dialog.getByRole('button', { name: '还原该行', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
     assert.equal(await cell(0, 1).innerText(), 'one')
@@ -358,21 +358,21 @@ try {
     await revertGridEditor.fill('cell-revert')
     await revertGridEditor.press('Enter')
     await interaction.waitForFunction(() => !document.querySelector('input.db-cell-editor'))
-    await interaction.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').click()
+    await interaction.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-preview"]').click()
     await dialog.waitFor()
     await dialog.locator('.db-review-row.is-update td.db-review-cell.is-changed').getByRole('button', { name: '还原 value', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
     assert.equal(await cell(0, 1).innerText(), 'one')
     // 底栏已不再显示「N 项未保存」计数提示；编辑按钮文案/结构保持精简。
     assert.equal(await interaction.locator('.db-foot-edit-status').count(), 0)
-    // 编辑中不失焦直接点「确认修改」：正在输入的草稿要立即进入对比弹窗；弹窗里编辑新值后不按 Enter 直接确认保存也要生效。
+    // 编辑中不失焦直接点「变更预览」：正在输入的草稿要立即进入预览弹窗；弹窗里编辑新值后不按 Enter 直接保存也要生效。
     await cell(0, 1).dblclick()
     const finalGridEditor = interaction.getByLabel('编辑 value', { exact: true })
     await finalGridEditor.waitFor()
     await finalGridEditor.fill('final-edit')
     assert.equal(await saveButton.isEnabled(), true)
     assert.equal(await interaction.locator('.db-foot-edit-status').count(), 0)
-    await interaction.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-save"]').click()
+    await interaction.locator('.db-query-result-foot .db-query-result-actions [data-db-action="row-preview"]').click()
     await dialog.waitFor()
     assert.equal(await dialog.locator('.db-review-row.is-update .db-review-old').innerText(), 'one')
     assert.equal(await dialog.locator('.db-review-row.is-update .db-review-new').innerText(), 'final-edit')
@@ -380,8 +380,8 @@ try {
     await finalReviewCell.click()
     const finalReviewEditor = dialog.getByLabel('修改 value', { exact: true })
     await finalReviewEditor.fill('review-direct')
-    // 不按 Enter、不失焦，直接点确认保存：确认按钮先把当前编辑值提交到快照再提交。
-    await dialog.getByRole('button', { name: /确认保存 1 项/ }).click()
+    // 不按 Enter、不失焦，直接点保存：确认按钮先把当前编辑值提交到快照再提交。
+    await dialog.getByRole('button', { name: /保存 1 项/ }).click()
     await dialog.waitFor({ state: 'detached' })
     assert.equal(await cell(0, 1).innerText(), 'review-direct')
     // 批量输入中按 Esc：取消未提交的批量值并熄灭「确认修改」，不留残影。
@@ -423,6 +423,28 @@ try {
     assert.equal(await saveButton.isDisabled(), true)
     checks.push('object workspace: bulk typing enables save before blur; discard cancels pending input and clears changed cells')
   } finally { await objectPage.close() }
+  // 网格右键菜单顺序：复制组（含主键）→ 分隔符菜单 → 改值动作 → 删除（红字最后）。
+  const menuPage = await browser.newPage({ viewport: { width: 1200, height: 900 } })
+  menuPage.on('pageerror', error => errors.push(error.message))
+  try {
+    await menuPage.goto('http://127.0.0.1:' + server.address().port + '/?kind=object&canDelete=1')
+    await menuPage.locator('td[data-row="0"][data-col="1"]').waitFor()
+    await menuPage.locator('td[data-row="0"][data-col="1"]').click({ button: 'right' })
+    const menu = await menuPage.locator('.db-grid-copy-menu').evaluate(node => [...node.querySelectorAll(':scope > button, :scope > .db-grid-copy-sub > button, :scope > [role=separator], :scope > .db-grid-copy-extra button')].map(item => item.getAttribute('role') === 'separator'
+      ? '|'
+      : { text: (item.textContent || '').replace(/\s+/g, ' ').trim(), danger: item.classList.contains('db-menu-danger') }))
+    assert.deepEqual(menu, [
+      { text: '复制', danger: false }, { text: '复制字段名', danger: false }, { text: '复制主键值', danger: false },
+      { text: '复制整行内容', danger: false }, { text: '整行复制为 INSERT', danger: false }, { text: '整行复制为 UPDATE', danger: false },
+      '|',
+      { text: '制表符分隔', danger: false }, { text: '逗号分隔', danger: false },
+      '|',
+      { text: '设置为 NULL', danger: false }, { text: '设置为空字符串', danger: false },
+      '|',
+      { text: '删除行', danger: true },
+    ], '对象网格右键菜单应统一为 复制 → 分隔符 → 改值 → 删除')
+    checks.push('grid context menu: copy group includes primary key, value actions precede danger-group row delete')
+  } finally { await menuPage.close() }
   assert.deepEqual(errors, [])
   const report = { status: 'PASS', evidence: 'actual grid components, controlled bridge', checks, pageErrors: errors }
   await writeFile(resolve(outdir, 'report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report))

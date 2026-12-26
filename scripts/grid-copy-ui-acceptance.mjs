@@ -92,6 +92,11 @@ try {
     }
     await page.locator('th[data-col="1"] .db-grid-column-comment').filter({ hasText: '业务备注' }).waitFor()
     await cell(0, 1).click({ button: 'right' })
+    const gridMenuTokens = await page.locator('.db-grid-copy-menu').evaluate(menu => [...menu.querySelectorAll(':scope > button, :scope > .db-grid-copy-sub > button, :scope > [role=separator], :scope > .db-grid-copy-extra button')].map(item => item.getAttribute('role') === 'separator' ? '|' : (item.textContent || '').replace(/\s+/g, ' ').trim()))
+    assert.deepEqual(gridMenuTokens, [
+      '复制', '复制字段名', '复制整行内容', '整行复制为 INSERT', '整行复制为 UPDATE', '|',
+      '制表符分隔', '逗号分隔', '|', '单元格操作',
+    ], '网格右键菜单应把附加动作放在分隔符菜单之后')
     await page.getByRole('menuitem', { name: '整行复制为 INSERT', exact: true }).click()
     assert.equal(await page.evaluate(() => window.copied), "INSERT INTO " + String.fromCharCode(96) + "other" + String.fromCharCode(96) + "." + String.fromCharCode(96) + "records" + String.fromCharCode(96) + " (" + ['id','original_note','extra'].map(name => String.fromCharCode(96) + name + String.fromCharCode(96)).join(', ') + ") VALUES (1, 'a''b', 'x');")
     await drag(header('id'), header('extra'))

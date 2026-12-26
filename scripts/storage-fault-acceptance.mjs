@@ -9,7 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { ExecutionStore } from '../src/host/execution-store.ts'
 const directory = await mkdtemp(join(tmpdir(), 'dsh-storage-fault-'))
 const report = { status: 'RUNNING', scope: 'owned child process and temporary storage only', checks: [] }
-const childDeadlineMs = 5000
+const deadlineOverride = Number(process.env.DSH_STORAGE_FAULT_DEADLINE_MS)
+const childDeadlineMs = Number.isFinite(deadlineOverride) && deadlineOverride > 0 ? deadlineOverride : 5000
 let child, store
 const originalWriteFile = fsPromises.writeFile
 

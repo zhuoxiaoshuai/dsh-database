@@ -15,8 +15,6 @@ export function sourceFixtureRegistrations() {
       "!['sql','redis','kafka','nacos','mock-source'].includes(route.family)"],
     ['src/shared/data-sources/registry.ts', `import { mockDescriptor } from ${host}\n`, 'kafkaSource, nacosSource,', 'kafkaSource, nacosSource, mockDescriptor,', "'kafka', 'nacos'])", "'kafka', 'nacos', 'mock-source'])"],
     ['src/host/data-sources/modules.ts', `import { mockHostModule } from ${host}\n`, 'kafkaModule, nacosModule],', 'kafkaModule, nacosModule, mockHostModule],'],
-    ['src/host/data-sources/ai-modules.ts', `import { mockHostModule } from ${host}\n`, 'export const sourceAiModules = createSourceAiRegistry(entries)',
-      "export const sourceAiModules = createSourceAiRegistry([...entries, { sourceId: 'mock-source', ...mockHostModule.ai }])"],
     ['src/host/knowledge-policy-registry.ts', `import { mockPolicy } from ${host}\n`, '[redisKnowledgePolicy, kafkaKnowledgePolicy]', '[redisKnowledgePolicy, kafkaKnowledgePolicy, mockPolicy]', "['redis' as DataSourceId, 'kafka' as DataSourceId]", "['redis' as DataSourceId, 'kafka' as DataSourceId, 'mock-source']"],
     ['src/client/data-sources/registry.ts', `import { mockClientModule } from ${client}\n`, 'kafkaModule, nacosModule],', 'kafkaModule, nacosModule, mockClientModule],'],
   ]

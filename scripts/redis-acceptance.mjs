@@ -9,7 +9,8 @@ import { randomUUID } from 'node:crypto'
 import { ConnectionService } from '../src/host/connection-service.ts'
 import { memoryPasswordProtector } from '../test/support/memory-password-protector.ts'
 import { ExecutionStore } from '../src/host/execution-store.ts'
-import { registerRedisAiTools } from '../src/host/redis-ai-tools.ts'
+import { registerV2CandidateTools } from '../src/host/ai-tools-v2.ts'
+import { aiToolRegistration } from '../src/host/ai-tool-registration.ts'
 import { createClient } from 'redis'
 
 const directory = mkdtempSync(join(tmpdir(), 'dsh-redis-accept-'))
@@ -122,8 +123,27 @@ try {
   await assert.rejects(service.update(connected.id, failed))
   assert.equal(service.list()[0].generation, connected.generation)
   const tools = new Map()
-  registerRedisAiTools({ defineTool, tools: { register: tool => tools.set(tool.name, tool) } }, service, executions, id => id === owner)
-  const ai = (name, args, signal = new AbortController().signal) => tools.get(name).execute(args, { callId: randomUUID(), rootCallId: 'redis-accept', agent: { session: { id: owner } }, signal })
+  const register = aiToolRegistration(tool => tools.set(tool.name, tool), service, id => id === owner)
+  registerV2CandidateTools({ defineTool, tools: { register } }, service, executions, id => id === owner, () => [])
+  const ai = async (name, args, signal = new AbortController().signal) => {
+    let tool, mapped
+    if (name === 'redis_status') { tool = 'db_status'; mapped = {} }
+    else if (name === 'redis_key' && args.action === 'scan') {
+      tool = 'db_list'
+      mapped = { kind: 'key', connectionId: args.connectionId, generation: args.generation,
+        ...(args.match ? { search: args.match } : {}), ...(args.cursor ? { cursor: args.cursor } : {}) }
+    } else if (name === 'redis_key') {
+      tool = 'db_read'
+      mapped = { kind: 'key', connectionId: args.connectionId, generation: args.generation, name: args.key }
+    } else if (name === 'redis_execute') {
+      tool = 'db_execute'
+      mapped = { kind: 'redis', connectionId: args.connectionId, generation: args.generation, command: args.command }
+    } else throw new Error(`unexpected tool: ${name}`)
+    const raw = await tools.get(tool).execute(mapped, { callId: randomUUID(), rootCallId: 'redis-accept', agent: { session: { id: owner } }, signal })
+    const body = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (body?.ok === false) throw new Error(body.error ?? body.help ?? body.code ?? 'Redis AI 调用失败')
+    return JSON.stringify(body)
+  }
   const verifyReadTools = async (connection, config) => {
     const document = service.getExecutionDocument(connection.id)
     const before = new Set(executions.list(owner).map(item => item.executionId))
@@ -149,6 +169,7 @@ try {
     })
     await new Promise(done => relay.listen(0, '127.0.0.1', done))
     let proxy
+    let queueBlockersSettled
     const until = check => waitForCondition(check, { timeoutMs: 5000, message: 'read relay wait timed out' })
     try {
       stage = 'relay open'
@@ -167,8 +188,10 @@ try {
       assert.ok(Array.isArray((await native(proxy, 'redis-scan', { cursor: '0' })).keys))
       const beforeQueue = new Set(executions.list(owner).map(item => item.executionId))
       hold = true
-      const blockers = Array.from({ length: 3 }, () => ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation }))
-      await until(() => executions.list(owner).filter(item => !beforeQueue.has(item.executionId) && item.status === 'running').length === 3)
+      // Two AI reads fill the background quota. The third read must wait.
+      const blockers = Array.from({ length: 2 }, () => ai('redis_key', { action: 'scan', connectionId: proxy.id, generation: proxy.generation }))
+      queueBlockersSettled = Promise.allSettled(blockers)
+      await until(() => executions.list(owner).filter(item => !beforeQueue.has(item.executionId) && item.events.some(event => event.kind === 'dispatched')).length === 2)
       const queuedAbort = new AbortController()
       const queued = ai('redis_key', { action: 'read', connectionId: proxy.id, generation: proxy.generation, key: 'dsh:test:string' }, queuedAbort.signal)
       const queuedRejected = assert.rejects(queued)
@@ -178,7 +201,8 @@ try {
       hold = false
       for (const reply of buffered.splice(0)) if (!reply.front.destroyed) reply.front.write(reply.data)
       await Promise.all(blockers); await queuedRejected
-      const queuedFinished = executions.get(owner, queuedRecord.executionId)
+      const queuedFinished = executions.get(queuedRecord.executionId)
+      assert.ok(queuedFinished, 'queued read has a receipt after cancellation')
       assert.equal(queuedFinished.status, 'cancelled')
       assert.equal(queuedFinished.events.filter(event => event.kind === 'dispatched').length, 0)
       hold = true
@@ -192,12 +216,13 @@ try {
       assert.equal(latest.events.filter(event => event.kind === 'dispatched').length, 1)
     } finally {
       if (proxy) await service.disconnect(proxy.id)
+      await queueBlockersSettled
       for (const pair of pairs) { pair.front.destroy(); pair.back.destroy() }
       await new Promise(done => relay.close(done))
     }
   }
   await verifyReadTools(connected, input)
-  assert.ok(JSON.parse(await ai('redis_status', {})).connections.some(item => item.connectionId === connected.id))
+  assert.ok(JSON.parse(await ai('redis_status', {})).targets.some(item => item.connectionId === connected.id))
   assert.ok(Array.isArray(JSON.parse(await ai('redis_key', { action: 'scan', connectionId: connected.id, generation: connected.generation, cursor: '0', match: 'dsh:test:*' })).keys))
   assert.equal(JSON.parse(await ai('redis_key', { action: 'read', connectionId: connected.id, generation: connected.generation, key: 'dsh:test:string' })).keyType, 'string')
   service.controlExecutionDocument(connected.id, 'user', 'user-takeover', connected.generation, service.getExecutionDocument(connected.id).revision)

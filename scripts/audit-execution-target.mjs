@@ -26,7 +26,7 @@ const SANCTIONED = /defaultExecutionSchema|pickDefaultSchema|executionTargetSche
 
 /** SQL 执行类动作；命中行附近出现任一即视为执行目标下发。 */
 const EXECUTION_ACTIONS = [
-  'query', 'manual-query', 'source-execute', 'shared-query-run', 'shared-query-explain',
+  'query', 'manual-query', 'source-execute',
   'execution-document-run', 'sql-knowledge-run', 'explain', 'browse',
 ]
 

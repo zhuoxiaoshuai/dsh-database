@@ -55,7 +55,7 @@ function App() {
         onOpen={() => undefined}
         onMenu={() => undefined}
         onQueries={scope => { window.lastQueries = scope }}
-        onNewQuery={() => { window.lastNewQuery = true }}
+        onNewQuery={schema => { window.lastNewQuery = schema ?? null }}
         onKnowledge={(id, action) => { window.lastKnowledge = { id, action } }}
         onRenameKnowledge={async (id, title) => { window.lastTreeRename = { id, title } }}
       />
@@ -90,7 +90,36 @@ page.on('pageerror', error => pageErrors.push(error.message))
 try {
   await page.goto(`http://127.0.0.1:${port}/`)
 
+  const menuSnapshot = async () => page.locator('[role=menu]').last().evaluate(menu => ({
+    items: [...menu.querySelectorAll(':scope > button[role=menuitem]')].map(button => ({
+      text: (button.textContent || '').replace(/\s+/g, ' ').trim(),
+      danger: button.classList.contains('db-stop') || button.classList.contains('db-menu-danger'),
+    })),
+    separators: menu.querySelectorAll(':scope > [role=separator]').length,
+  }))
+  // 右键前先把目标滚进视口并等滚动事件落地：locator.click 的 scrollIntoView 晚于 contextmenu 触发时，
+  // 浮层的滚动关闭监听会把刚打开的菜单收掉。
+  const rightClick = async locator => {
+    await locator.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(80)
+    await locator.click({ button: 'right' })
+  }
+
   for (const name of ['app', 'report', 'empty']) await page.getByRole('button', { name: `展开 ${name}`, exact: true }).click()
+
+  // 右键菜单统一顺序：数据库「新建查询 | 刷新」，查询分组「打开查询列表 → 新建查询 | 刷新」。
+  await rightClick(page.locator('.db-schema-node').first().locator(':scope > .db-tree-row'))
+  const schemaMenu = await menuSnapshot()
+  assert.deepEqual(schemaMenu.items, [{ text: '新建查询', danger: false }, { text: '刷新', danger: false }], '数据库右键菜单应为 新建查询 | 刷新')
+  assert.equal(schemaMenu.separators, 1, '数据库右键菜单两组之间应有分隔线')
+  await page.getByRole('menuitem', { name: '新建查询', exact: true }).click()
+  assert.equal(await page.evaluate(() => window.lastNewQuery), 'app', '数据库右键新建查询应固定传入该库')
+  await rightClick(page.locator('.db-schema-node').first().locator(':scope > .db-tree-kids > .db-queries-node > .db-tree-row'))
+  const groupMenu = await menuSnapshot()
+  assert.deepEqual(groupMenu.items, [{ text: '打开查询列表', danger: false }, { text: '新建查询', danger: false }, { text: '刷新', danger: false }], '查询分组右键菜单应为 打开查询列表 → 新建查询 | 刷新')
+  assert.equal(groupMenu.separators, 1, '查询分组右键菜单应有分隔线')
+  await page.getByRole('menuitem', { name: '新建查询', exact: true }).click()
+  assert.equal(await page.evaluate(() => window.lastNewQuery), 'app', '查询分组新建查询应固定传入所属库')
   const hierarchy = await page.evaluate(() => [...document.querySelectorAll('.db-schema-node')].map(node => ({
     schema: node.querySelector(':scope > .db-tree-row .db-tree-label')?.textContent?.trim(),
     children: [...node.querySelectorAll(':scope > .db-tree-kids > .db-tree-branch > .db-tree-row .db-tree-label')].map(label => label.textContent.trim()),
@@ -151,7 +180,13 @@ try {
   await treeRename.fill('重命名订单')
   await treeRename.press('Enter')
   assert.deepEqual(await page.evaluate(() => window.lastTreeRename), { id: 'q-app', title: '重命名订单' }, '左树回车提交重命名')
-  await page.locator('.db-query-node .db-tree-row').first().click({ button: 'right' })
+  await rightClick(page.locator('.db-query-node .db-tree-row').first())
+  const entryMenu = await menuSnapshot()
+  assert.deepEqual(entryMenu.items, [
+    { text: '打开查询', danger: false }, { text: '插入到当前 SQL 页签', danger: false }, { text: '查看相似…', danger: false },
+    { text: '重命名', danger: false }, { text: '刷新', danger: false }, { text: '删除…', danger: true },
+  ], 'SQL 树查询条目右键菜单应为 用 → 改 → 态 → 删')
+  assert.equal(entryMenu.separators, 3, 'SQL 树查询条目菜单应有 3 条分组分隔线')
   await page.getByRole('menuitem', { name: '重命名', exact: true }).click()
   await page.getByRole('textbox', { name: '重命名查询' }).press('Escape')
   assert.equal(await page.getByRole('textbox', { name: '重命名查询' }).count(), 0, 'Esc 取消内联重命名')
@@ -182,8 +217,14 @@ try {
   await listRename.fill('列表新名称')
   await listRename.press('Enter')
   assert.deepEqual(await page.evaluate(() => window.lastListRename), { id: 'q-app', title: '列表新名称' }, '列表双击标题提交重命名')
-  await page.locator('#list .db-queries-table tbody tr').first().click({ button: 'right' })
-  assert.equal(await page.getByRole('menuitem', { name: '重命名', exact: true }).count(), 1, '列表行右键菜单提供重命名入口')
+  await rightClick(page.locator('#list .db-queries-table tbody tr').first())
+  const listMenu = await menuSnapshot()
+  assert.deepEqual(listMenu.items, [
+    { text: '打开查询', danger: false }, { text: '插入到当前 SQL 页签', danger: false }, { text: '查看相似…', danger: false },
+    { text: '重命名', danger: false }, { text: '复制标题', danger: false }, { text: '复制 SQL', danger: false },
+    { text: '删除…', danger: true },
+  ], '查询列表右键菜单应为 用 → 改 → 复制 → 删')
+  assert.equal(listMenu.separators, 3, '查询列表菜单应有 3 条分组分隔线')
   await page.getByRole('menuitem', { name: '删除…', exact: true }).click()
   assert.equal(await page.evaluate(() => window.lastArchive), 'q-app', '列表行右键「删除…」应触发删除动作')
 
