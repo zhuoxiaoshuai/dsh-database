@@ -8,7 +8,7 @@ import { GridCopyMenu, type CopyAction } from './menu.tsx'
 import { ResultCopyContext, ResultRowDeleteContext } from '../result-head-context.ts'
 
 export function GridCopyShell({
-  children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, extraMenu, onCopyError, onRowsCopied, onDeleteRows, canDeleteRows, deleteHint,
+  children, grid, dialect = 'mysql', schema = '', table = '', columnTypes = [], insertColumns, insertUnavailable, copyExtraMenu, extraMenu, onCopyError, onRowsCopied, onDeleteRows, canDeleteRows, deleteHint,
   columnOrder, pinnedColumns, onPinColumns, overlay,
 }: {
   children: React.ReactElement
@@ -21,6 +21,7 @@ export function GridCopyShell({
   insertColumns?: string[]
   insertUnavailable?: string
   columnTypes?: string[]
+  copyExtraMenu?: React.ReactNode | ((pos: CellPos) => React.ReactNode)
   extraMenu?: React.ReactNode | ((pos: CellPos) => React.ReactNode)
   onCopyError?(message: string): void
   /** 「复制整行内容」成功写入剪贴板后上报行数据（按显示列序、含未保存改值），供底栏「粘贴已复制行」复用。 */
@@ -69,9 +70,9 @@ export function GridCopyShell({
   // 不能拼成 draftRows.length + result.rows.length - 1 这样一个「长度」（会越界取空）。
   const wholeGrid = (): GridSelection => ({
     kind: 'range',
-    r1: -draftRows.length,
+    r1: draftRows.length ? -1 : 0,
     c1: 0,
-    r2: Math.max(-1, result.rows.length - 1),
+    r2: result.rows.length ? result.rows.length - 1 : -draftRows.length,
     c2: Math.max(0, result.columns.length - 1),
   })
 
@@ -161,6 +162,20 @@ export function GridCopyShell({
   }, [rowDeleteApi, onDeleteRows, canDeleteRows, targetRows.length])
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (editing || !deleteEnabled) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input,textarea,button,a,select,[contenteditable="true"]')) return
+      const active = document.activeElement
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
+      const node = root.current
+      if (!node || (active !== node && !node.contains(active))) return
+      if (textInsideCell(node)) return
+      event.preventDefault()
+      event.stopPropagation()
+      deleteHandler.current()
+      return
+    }
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'c') return
     if (editing) return
     const active = document.activeElement
@@ -388,7 +403,7 @@ export function GridCopyShell({
   return <div className={`db-grid-copy${dragging ? ' is-drag-selecting' : ''}`} ref={root} onKeyDown={onKeyDown} onPointerDown={onPointerDown}
     onDragStart={event => event.preventDefault()}
     onClickCapture={onClickCapture}>
-    {cloneElement(children as React.ReactElement<Pick<DataGridProps, 'selection' | 'onContext' | 'onColumnSelect' | 'onColumnContext'>>, { selection: selection ?? undefined, onContext: openMenu, onColumnSelect, onColumnContext })}
+    {cloneElement(children as React.ReactElement<Pick<DataGridProps, 'selection' | 'onSelectionChange' | 'onContext' | 'onColumnSelect' | 'onColumnContext'>>, { selection: selection ?? undefined, onSelectionChange: setSelection, onContext: openMenu, onColumnSelect, onColumnContext })}
     {overlay}
     {menu && (() => {
       // 列头与 `#` 表头右键不出现删除：前者是整列，后者会把整表当成一次删除目标。
@@ -399,6 +414,7 @@ export function GridCopyShell({
         deleteLabel={rows.length > 1 ? `删除选中 ${rows.length} 行` : '删除行'}
         deleteHint={deleteHint}
         columnActions={menu.header ? headerPinActions(menu.col) : undefined}
+        copyExtra={menu.header || menu.rowMode ? undefined : typeof copyExtraMenu === 'function' ? copyExtraMenu(menu) : copyExtraMenu}
         extra={menu.header || menu.rowMode ? undefined : typeof extraMenu === 'function' ? extraMenu(menu) : extraMenu}
         onPick={onPick} onClose={() => { setMenu(undefined); focusGrid() }} />
     })()}

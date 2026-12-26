@@ -27,8 +27,8 @@ export function ResultRowDeleteButton({ variant = 'icon', extraDisabled, hint }:
     </button>
   }
   if (variant === 'status') {
-    return <button type="button" className="sact" data-db-action="row-delete" aria-label={label} title={disabled && hint ? hint : label} disabled={disabled} onClick={() => api?.run()}>
-      <Trash2 size={12} strokeWidth={1.7} aria-hidden="true" /><span>{count > 1 ? `删除 ${count} 行` : '删除'}</span>
+    return <button type="button" className="db-foot-edit-icon" data-db-action="row-delete" aria-label={label} title={disabled && hint ? hint : label} disabled={disabled} onClick={() => api?.run()}>
+      <Trash2 size={14} strokeWidth={1.7} aria-hidden="true" />
     </button>
   }
   return <IconButton data-db-action="row-delete" label={label} title={disabled && hint ? hint : label} disabled={disabled} onClick={() => api?.run()}>

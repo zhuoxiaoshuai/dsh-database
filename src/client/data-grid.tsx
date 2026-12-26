@@ -1,15 +1,18 @@
-import { rowKey as gridRowKey, editingSeedValue } from './editable-grid-state.ts'
+import { editingSeedValue } from './editable-grid-state.ts'
 import { useLiveCallbacks, sameDisplayProps } from './workspace/parts/hooks/live-render.ts'
 import { useColumnResize, COLUMN_RESIZE_MAX_WIDTH } from './workspace/parts/hooks/use-column-resize.ts'
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pin } from 'lucide-react'
 import type { Result } from '../shared/workbench.ts'
-import { formatGridCell, formatGridCellDetail, isBinaryCell, isBinaryPlaceholder, isLongCell } from '../shared/cell-value.ts'
+import { formatGridCell, formatGridCellDetail, isBinaryCell, isLongCell } from '../shared/cell-value.ts'
+import { buildGridCellIndex, gridCellIsBinary, gridCellLockReason, gridCellWritable, gridExistingCellValue } from './grid-cell-access.ts'
 import { cellSelection, selectionContains, selectionRows, type CellPos, type GridSelection } from './grid-copy/selection.ts'
 import { partitionBulkTargets, selectionTargets, type BulkTarget } from './grid-bulk-fill.ts'
 import { parseTsv, planPaste } from './grid-paste.ts'
 import { planGridReplace } from './grid-search/replace.ts'
 import { assistNativeInputKeyDown } from './workspace/parts/controls/native-input-assist.ts'
+import { ColumnInfoCard } from './column-info-card.tsx'
+import { columnInfoRows, type ColumnInfoField } from './column-info.ts'
 
 export { isBinaryCell }
 
@@ -43,7 +46,7 @@ const GRID_COL_PIN_GAP = 4
  * 窗口化后只排可视区，切页签不再卡顿。阈值以下保持全量渲染，避免小结果引入额外状态。
  */
 const VIRTUAL_ROW_THRESHOLD = 120
-const VIRTUAL_OVERSCAN = 10
+const VIRTUAL_OVERSCAN = 6
 const VIRTUAL_INITIAL_ROWS = 24
 /** 与 CSS --db-row-height 同源，读取失败时兜底。 */
 const ROW_HEIGHT_FALLBACK = 23
@@ -106,6 +109,8 @@ function caretOffsetAtPoint(x: number, y: number, boundary: HTMLElement | null):
 
 export type DataGridProps = {
   columnComments?: readonly (string | undefined)[]
+  /** 来自表结构缓存的原始字段元数据（按结果列下标对齐），用于列头字段信息卡片。 */
+  columnFields?: readonly (ColumnInfoField | null | undefined)[]
   result: Result
   readOnly?: boolean
   allowInsert?: boolean
@@ -139,6 +144,7 @@ export type DataGridProps = {
   onDraftChange?(id: string, column: string, value: string | null): void
   onDetailEdit?(pos: CellPos): void
   selection?: GridSelection
+  onSelectionChange?(selection: GridSelection): void
   onColumnSelect?(event: React.MouseEvent, col: number): void
   onColumnContext?(event: React.MouseEvent, col: number): void
   matches?: CellPos[]
@@ -159,7 +165,7 @@ export const DataGrid = forwardRef<DataGridHandle, DataGridProps>(function DataG
 })
 
 const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function GridContents({
-  result, columnComments, readOnly, allowInsert, primaryKeys, changed, draftRows, deletedRows, selected, editing, sortField, sortOrder, autoIncrement, editableColumns, insertableColumns, onSelect, onEditStart, onEditBlocked = () => {}, onEditCommit, onEditCancel, onEditDirty = () => {}, onRowSelect, onApplyEdits, onHint, onContext = () => {}, onSort, onDraftChange, onDetailEdit, selection, onColumnSelect, onColumnContext, matches, currentMatch, headerMatchColumns, columnOrder, pinnedColumns, onColumnUnpin, emptyRetry,
+  result, columnComments, columnFields, readOnly, allowInsert, primaryKeys, changed, draftRows, deletedRows, selected, editing, sortField, sortOrder, autoIncrement, editableColumns, insertableColumns, onSelect, onEditStart, onEditBlocked = () => {}, onEditCommit, onEditCancel, onEditDirty = () => {}, onRowSelect, onApplyEdits, onHint, onContext = () => {}, onSort, onDraftChange, onDetailEdit, selection, onSelectionChange, onColumnSelect, onColumnContext, matches, currentMatch, headerMatchColumns, columnOrder, pinnedColumns, onColumnUnpin, emptyRetry,
 }, ref) {
   const inputRef = useRef<HTMLInputElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -205,6 +211,45 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   )
   const pinnedSet = useMemo(() => new Set(pinnedColumns ?? []), [pinnedColumns])
   const deletedSet = useMemo(() => new Set(deletedRows ?? []), [deletedRows])
+  // 列头字段信息卡片：悬停/聚焦显示，指针移入卡片保持，点击列头立即收起并在本次悬停内抑制重开。
+  const [columnInfo, setColumnInfo] = useState<{ col: number; anchor: HTMLElement }>()
+  const columnInfoTimer = useRef<number | undefined>(undefined)
+  const suppressedInfoCol = useRef<number | undefined>(undefined)
+  const cancelColumnInfoTimer = () => {
+    if (columnInfoTimer.current !== undefined) {
+      window.clearTimeout(columnInfoTimer.current)
+      columnInfoTimer.current = undefined
+    }
+  }
+  const hideColumnInfoSoon = () => {
+    cancelColumnInfoTimer()
+    columnInfoTimer.current = window.setTimeout(() => {
+      columnInfoTimer.current = undefined
+      setColumnInfo(undefined)
+    }, 160)
+  }
+  const showColumnInfo = (col: number, anchor: HTMLElement) => {
+    cancelColumnInfoTimer()
+    if (suppressedInfoCol.current === col) return
+    setColumnInfo(current => current?.col === col && current.anchor === anchor ? current : { col, anchor })
+  }
+  const dismissColumnInfo = (col: number) => {
+    cancelColumnInfoTimer()
+    suppressedInfoCol.current = col
+    setColumnInfo(undefined)
+  }
+  const leaveColumnInfo = (col: number) => {
+    if (suppressedInfoCol.current === col) suppressedInfoCol.current = undefined
+    hideColumnInfoSoon()
+  }
+  useEffect(() => () => {
+    if (columnInfoTimer.current !== undefined) window.clearTimeout(columnInfoTimer.current)
+  }, [])
+  useEffect(() => {
+    cancelColumnInfoTimer()
+    suppressedInfoCol.current = undefined
+    setColumnInfo(undefined)
+  }, [result, columnOrder])
   useImperativeHandle(ref, () => ({
     getScroll: () => ({ top: rootRef.current?.scrollTop ?? 0, left: rootRef.current?.scrollLeft ?? 0 }),
     setScroll: pos => {
@@ -243,7 +288,6 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   // 行窗口化：只渲染视口附近的数据行，上下用 spacer 行占位保持滚动条总高度。
   const virtual = result.rows.length > VIRTUAL_ROW_THRESHOLD
   const rowHeight = useRef(ROW_HEIGHT_FALLBACK)
-  const scrollFrame = useRef(0)
   const [virtualWindow, setVirtualWindow] = useState<{ result: Result; start: number; end: number } | null>(null)
   // 首帧就窗口化：容器已挂载时按可见高度估算，未挂载（首帧）用固定行数兜底，随后由布局测量修正。
   const initialVisibleRows = Math.max(VIRTUAL_INITIAL_ROWS, Math.ceil((rootRef.current?.clientHeight || 0) / rowHeight.current) + VIRTUAL_OVERSCAN * 2)
@@ -270,18 +314,13 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
     if (!virtual) { setVirtualWindow(null); return }
     measureWindow()
     if (!node) return
-    const onScroll = () => {
-      if (scrollFrame.current) return
-      scrollFrame.current = requestAnimationFrame(() => { scrollFrame.current = 0; measureWindow() })
-    }
+    const onScroll = () => measureWindow()
     node.addEventListener('scroll', onScroll, { passive: true })
     const observer = new ResizeObserver(measureWindow)
     observer.observe(node)
     return () => {
       node.removeEventListener('scroll', onScroll)
       observer.disconnect()
-      if (scrollFrame.current) cancelAnimationFrame(scrollFrame.current)
-      scrollFrame.current = 0
     }
   }, [virtual, measureWindow])
   // 横向滚动状态：决定置顶列右边界是否出现（未滚动时保持干净细线，不画常驻阴影）。
@@ -330,7 +369,7 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   // 置顶列吸左偏移：只累计置顶列自身宽度，行号栏始终占最左。列宽拖拽后按同一份有效宽度重算。
   const stickyOffsets = useMemo(() => {
     const map = new Map<number, number>()
-    let left = GRID_ROW_NUMBER_WIDTH
+    let left = 0
     for (const col of order) {
       if (!pinnedSet.has(col)) continue
       map.set(col, left)
@@ -349,11 +388,14 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
     minWidth: () => GRID_COL_MIN_WIDTH,
     maxWidth: () => COLUMN_RESIZE_MAX_WIDTH,
     onChange: setColumnWidths,
-    leadingWidth: GRID_ROW_NUMBER_WIDTH,
+    // 行号列已移到最右，置顶列从表格左缘 0 开始吸附。
+    leadingWidth: 0,
     tableRef,
     colRefs,
   })
-  useEffect(() => {
+  // 编辑态首帧就必须带上单元格原值：draft 回填放在 layout effect（浏览器绘制前同步刷完），
+  // 不能放 passive effect，否则输入框会先以空值绘制一帧再显示文本，双击时出现空白闪烁。
+  useLayoutEffect(() => {
     if (!editing) { pendingIntent.current = null; setEditMode(null); return }
     const intent = pendingIntent.current && pendingIntent.current.result === result
       && pendingIntent.current.row === editing.row && pendingIntent.current.col === editing.col
@@ -404,57 +446,31 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   }, [selected?.row, selected?.col, editing, bulk])
   // 每格每轮都要用的查询数据一次算好：行键（主键 JSON 序列化）、列名→原始列下标、未完整读取的单元格集合、
   // 逐列静态锁定标记与二进制列集合。滚动/拖选/查找触发的重渲染只做 O(1) 查表，不再每格扫 cellStates。
-  const gridIndex = useMemo(() => {
-    const columns = result.columns
-    const colIndexOf = new Map<string, number>()
-    columns.forEach((column, index) => { if (!colIndexOf.has(column)) colIndexOf.set(column, index) })
-    const rowKeys = result.rows.map((row, index) => gridRowKey(result, primaryKeys, row, index))
-    const incomplete = new Set<string>()
-    for (const state of result.cellStates ?? []) {
-      if (state.status !== 'complete') incomplete.add(`${state.row}:${state.column}`)
-    }
-    const notWritable = columns.map((_, index) => result.columnMeta?.[index]?.capabilities?.writable === false)
-    const complexKind = columns.map((_, index) => ['object', 'lob', 'xml'].includes(result.columnMeta?.[index]?.kind || ''))
-    const identityColumn = columns.map(column => identity.has(column))
-    const binaryIndices = Array.isArray(result.binaryColumns) ? new Set(result.binaryColumns) : null
-    return { colIndexOf, rowKeys, incomplete, notWritable, complexKind, identityColumn, binaryIndices }
-  }, [result, primaryKeys, identity])
+  const gridIndex = useMemo(() => buildGridCellIndex(result, primaryKeys, identity), [result, primaryKeys, identity])
   const columnOf = (column: string) => gridIndex.colIndexOf.get(column) ?? -1
-  const isBinaryValue = (index: number, value: string | null) => gridIndex.binaryIndices ? gridIndex.binaryIndices.has(index) : isBinaryPlaceholder(value)
-  const display = (row: number, col: number, value: string | null) => {
-    const key = gridIndex.rowKeys[row]
-    if (!key) return value
-    const overlay = changed[key]
-    if (overlay && Object.prototype.hasOwnProperty.call(overlay, result.columns[col])) return overlay[result.columns[col]]
-    return value
+  const isBinaryValue = (index: number, value: string | null) => gridCellIsBinary(gridIndex, index, value)
+  const display = (row: number, col: number, value: string | null) => gridExistingCellValue(result, gridIndex, changed, row, col, value)
+  // 单元格显示格式化结果按原文缓存：滚动换窗时重叠行复用同一批字符串，避免每帧对长文本重复做空白压缩与截断。
+  const cellDetailCache = useRef<{ result: Result; details: Map<string, ReturnType<typeof formatGridCellDetail>> }>()
+  if (cellDetailCache.current?.result !== result) cellDetailCache.current = { result, details: new Map() }
+  const gridCellDetail = (value: string) => {
+    const cache = cellDetailCache.current!.details
+    const hit = cache.get(value)
+    if (hit) return hit
+    const detail = formatGridCellDetail(value)
+    if (cache.size >= 8192) cache.clear()
+    cache.set(value, detail)
+    return detail
   }
-  const lockedCell = (column: string, value: string | null, row: number, draft = false) => {
-    const index = columnOf(column)
-    if (!draft && deletedSet.has(row)) return true
-    if (gridIndex.notWritable[index]) return true
-    if (!draft && gridIndex.incomplete.has(`${row}:${index}`)) return true
-    if (gridIndex.complexKind[index]) return true
-    if (gridIndex.identityColumn[index]) return true
-    const allowed = draft ? insertable : editable
-    if (allowed && !allowed.has(column)) return true
-    return isBinaryValue(index, value)
-  }
+  const cellLockInput = (column: string, value: string | null, row: number) => ({
+    result, index: gridIndex, deleted: deletedSet, editable, insertable, row, col: columnOf(column), value,
+  })
+  const lockedCell = (column: string, value: string | null, row: number) => gridCellLockReason(cellLockInput(column, value, row)) !== ''
   /** 锁定原因：所有拦截路径都必须能说清“为什么不能改”，供调用方展示可见反馈。 */
-  const lockedReason = (column: string, value: string | null, row: number, draft = false) => {
-    const index = columnOf(column)
-    if (!draft && deletedSet.has(row)) return '该行已标记删除，保存前可在对比弹窗还原。'
-    if (gridIndex.notWritable[index]) return '该字段不可编辑。'
-    if (!draft && gridIndex.incomplete.has(`${row}:${index}`)) return '该单元格内容尚未完整读取，暂不可编辑。'
-    if (gridIndex.complexKind[index]) return '复杂类型字段请在字段详情中查看。'
-    if (gridIndex.identityColumn[index]) return '自增列或生成列不可修改。'
-    const allowed = draft ? insertable : editable
-    if (allowed && !allowed.has(column)) return '该字段不在当前维护能力范围内。'
-    if (isBinaryValue(index, value)) return '二进制字段只支持查看。'
-    return ''
-  }
+  const lockedReason = (column: string, value: string | null, row: number) => gridCellLockReason(cellLockInput(column, value, row))
   const startEdit = (pos: CellPos, writable: boolean, value: string | null, intent: { mode: 'type' | 'caret'; initial?: string; caret?: number } = { mode: 'caret' }) => {
     if (!writable) { onEditBlocked(pos); return }
-    const reason = lockedReason(result.columns[pos.col], value, pos.row, pos.row < 0)
+    const reason = lockedReason(result.columns[pos.col], value, pos.row)
     if (reason) { onEditBlocked(pos, reason); return }
     if (isLongCell(value)) { onSelect(pos); onDetailEdit?.(pos); return }
     // 先落编辑态：父组件即使异步做维护检查，input 第一次挂载也能直接带上正确边框（键入无框 / 双击蓝框）。
@@ -482,10 +498,11 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   const writableAt = (row: number, col: number, draftValue?: string | null): boolean => {
     const column = result.columns[col]
     if (column === undefined) return false
-    const isDraft = row < 0
-    if (!(isDraft ? canEditDraft : canEditExisting)) return false
     const value = draftValue !== undefined ? draftValue : cellValue(row, col)
-    return !lockedReason(column, value, row, isDraft)
+    return gridCellWritable({
+      result, index: gridIndex, deleted: deletedSet, editable, insertable, row, col, value,
+      readOnly, allowInsert,
+    })
   }
   /** 当前选区展开后的全部格（未框选时回落到单选格）。 */
   const currentTargets = (): CellPos[] => selectionTargets({
@@ -609,15 +626,35 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
   // 单元格 title 按「视觉上是否真被省略」挂载，而不是按字符数阈值：
   // 88px 列宽下十几个汉字就会被 ellipsis 截断，按长度判会漏掉大量视觉截断的单元格，
   // 这些格子因此完全没有全文入口。这里量 .db-cell-text 的 scrollWidth，只有溢出才写完整原文。
-  useLayoutEffect(() => {
+  // title 测量增量进行：只有新进渲染窗口的行或影响截断的输入（结果、列宽、改动、草稿、编辑态）变化时才量宽。
+  // 滚动换窗时复用 WeakMap 缓存并放到 passive effect（绘制后执行），避免每帧同步强制布局阻塞滚动。
+  const titleSourcesRef = useRef<unknown[]>([])
+  const titleEpochRef = useRef(0)
+  const titleSources = [result, effectiveWidths, changed, draftRows, editing]
+  if (titleSources.some((value, index) => !Object.is(value, titleSourcesRef.current[index]))) {
+    titleSourcesRef.current = titleSources
+    titleEpochRef.current += 1
+  }
+  const titleEpoch = titleEpochRef.current
+  const measuredTitlesRef = useRef(new WeakMap<HTMLTableCellElement, number>())
+  useEffect(() => {
     const table = tableRef.current
     if (!table) return
     const cells = table.querySelectorAll<HTMLTableCellElement>('tbody td[data-row][data-col]')
-    // 两段式：第一遍只读几何（数据层已截断的格子不再量宽），算出每格 title；
-    // 第二遍统一写属性，读写不交替，避免逐格强制同步布局。
-    const titles: string[] = new Array(cells.length)
+    const measured = measuredTitlesRef.current
+    const pending: HTMLTableCellElement[] = []
     for (let i = 0; i < cells.length; i++) {
       const td = cells[i]
+      if (measured.get(td) === titleEpoch) continue
+      measured.set(td, titleEpoch)
+      pending.push(td)
+    }
+    if (!pending.length) return
+    // 两段式：第一遍只读几何（数据层已截断的格子不再量宽），算出每格 title；
+    // 第二遍统一写属性，读写不交替，避免逐格强制同步布局。
+    const titles: string[] = new Array(pending.length)
+    for (let i = 0; i < pending.length; i++) {
+      const td = pending[i]
       const text = td.firstElementChild
       const clipped = text instanceof HTMLElement && text.classList.contains('db-cell-text') && text.scrollWidth > text.clientWidth + 1
       // 数据层截断（80 字 + 省略号）也算「显示值不完整」：列被拖宽后视觉不再溢出，
@@ -637,14 +674,12 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
       // 原生 title 只承载被截断的全文；编辑提示常驻底栏，不挂在每个可编辑格上遮挡选区与数据。
       titles[i] = full
     }
-    for (let i = 0; i < cells.length; i++) {
+    for (let i = 0; i < pending.length; i++) {
       const title = titles[i]
-      if (title) cells[i].title = title
-      else cells[i].removeAttribute('title')
+      if (title) pending[i].title = title
+      else pending[i].removeAttribute('title')
     }
-    // 只在影响截断的输入变化时重扫：否则每次按键渲染都要对 400 个格做一次强制布局测量。
-    // 窗口化后还会随可视窗口变化重扫，保证新进视口的行同样有 title。
-  }, [result, effectiveWidths, changed, draftRows, editing, visibleRange.start, visibleRange.end])
+  }, [titleEpoch, visibleRange.start, visibleRange.end, virtual])
   // 列头字段名同样只在视觉被省略时挂原生 title，避免鼠标停在完整列头上弹提示遮住数据行。
   useLayoutEffect(() => {
     const table = tableRef.current
@@ -714,12 +749,58 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
       if (e.key === 'Enter') { e.preventDefault(); commitBulk() }
       else if (e.key === 'Escape') { e.preventDefault(); closeBulk() }
     }} />
+  const activeColumnInfo = columnInfo && columnInfo.col >= 0 && columnInfo.col < result.columns.length ? columnInfo : undefined
+  const activeColumnInfoRows = activeColumnInfo ? columnInfoRows({
+    name: result.columns[activeColumnInfo.col],
+    field: columnFields?.[activeColumnInfo.col],
+    meta: result.columnMeta?.[activeColumnInfo.col],
+    origin: result.sqlSource?.columns?.[activeColumnInfo.col],
+    comment: columnComments?.[activeColumnInfo.col],
+  }) : []
   return <div className={`db-grid-scroll${scrolledX ? ' is-scrolled-x' : ''}`} tabIndex={0} ref={rootRef}
     onKeyDown={event => {
       // 只在网格自身接键：不注册 window 监听，避免与宿主快捷键抢事件；按钮/输入框里的按键不转成编辑键。
       const target = event.target as HTMLElement | null
       if (target?.closest('input,textarea,button,a,select,[contenteditable="true"]')) return
       if (editing) return
+      const mod = event.ctrlKey || event.metaKey
+      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+        if (!result.columns.length || (!result.rows.length && !draftRows.length)) return
+        event.preventDefault(); event.stopPropagation()
+        const all: GridSelection = {
+          kind: 'range',
+          r1: draftRows.length ? -1 : 0,
+          c1: Math.min(...order),
+          r2: result.rows.length ? result.rows.length - 1 : -draftRows.length,
+          c2: Math.max(...order),
+        }
+        onSelectionChange?.(all)
+        const first = { row: draftRows.length ? -1 : 0, col: order[0] ?? 0 }
+        if (!selected || selected.row !== first.row || selected.col !== first.col) onSelect(first)
+        return
+      }
+      if (!mod && !event.altKey && !event.shiftKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        const rows = [...Array.from({ length: draftRows.length }, (_, i) => -(i + 1)), ...result.rows.map((_, i) => i)]
+        if (!rows.length || !order.length) return
+        const current = activeAnchor() ?? { row: rows[0], col: order[0] }
+        let rowIndex = rows.indexOf(current.row)
+        if (rowIndex < 0) rowIndex = current.row < 0 ? -current.row - 1 : draftRows.length + current.row
+        rowIndex = Math.max(0, Math.min(rows.length - 1, rowIndex))
+        let colIndex = order.indexOf(current.col)
+        if (colIndex < 0) colIndex = 0
+        if (event.key === 'ArrowUp') rowIndex = Math.max(0, rowIndex - 1)
+        else if (event.key === 'ArrowDown') rowIndex = Math.min(rows.length - 1, rowIndex + 1)
+        else if (event.key === 'ArrowLeft') colIndex = Math.max(0, colIndex - 1)
+        else if (event.key === 'ArrowRight') colIndex = Math.min(order.length - 1, colIndex + 1)
+        else if (event.key === 'Home') colIndex = 0
+        else if (event.key === 'End') colIndex = order.length - 1
+        const next = { row: rows[rowIndex], col: order[colIndex] }
+        event.preventDefault(); event.stopPropagation()
+        if (next.row === current.row && next.col === current.col) return
+        onSelectionChange?.(cellSelection(next))
+        onSelect(next)
+        return
+      }
       const anchor = activeAnchor()
       if (!anchor) return
       if (event.key === 'F2' || event.key === 'Enter') {
@@ -743,24 +824,28 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
     }}>
     <table className={`db-grid db-data-grid${resize.resizingIndex === null ? '' : ' is-column-resizing'}`} ref={tableRef} style={{ width: tableWidth, minWidth: 0 }}>
       <colgroup>
-        <col style={{ width: GRID_ROW_NUMBER_WIDTH }} />
         {order.map(col => <col key={col} ref={node => { colRefs.current[col] = node }} style={{ width: effectiveWidths[col] }} />)}
+        <col style={{ width: GRID_ROW_NUMBER_WIDTH }} />
       </colgroup>
       <thead><tr>
-      {/* 序号列表头：右键等同「选中整表」——整行级复制一律从这个入口发起。 */}
-      <th className="db-row-number" style={{ left: 0 }} onContextMenu={event => { event.preventDefault(); onContext(event, { row: 0, col: -2 }) }}>#</th>
       {order.map(col => {
         const column = result.columns[col]
         const picked = selection?.kind === 'columns' && selection.columns.includes(col)
         return <th key={col} data-col={col} data-has-comment={columnComments?.[col] ? 'true' : undefined} className={[picked ? 'is-column-selected' : '', headerMatchSet?.has(col) ? 'is-column-header-match' : '', pinnedClass(col)].filter(Boolean).join(' ')}
           style={pinnedStyle(col)}
           aria-sort={sortField === column && sortOrder ? (sortOrder === 'ASC' ? 'ascending' : 'descending') : undefined}
+          onPointerEnter={event => showColumnInfo(col, event.currentTarget)}
+          onPointerLeave={() => leaveColumnInfo(col)}
+          onFocusCapture={event => showColumnInfo(col, event.currentTarget)}
+          onBlurCapture={() => hideColumnInfoSoon()}
+          onPointerDownCapture={event => { if (event.button === 0 || event.button === 2) dismissColumnInfo(col) }}
+          onClickCapture={() => dismissColumnInfo(col)}
           onContextMenu={event => { event.preventDefault(); onColumnContext?.(event, col) }}>
           <div className="db-grid-column-head">
             {/* 置顶标记：位置在字段名左侧，点一下即取消置顶；按下不冒泡，避免顺手起一个列选区拖拽。 */}
             {pinnedSet.has(col) && onColumnUnpin && <button type="button" className="db-grid-column-pin" aria-label={`取消置顶 ${column}`} title={`已置顶，点击取消置顶 ${column}`} onClick={event => { event.stopPropagation(); onColumnUnpin(col) }} onPointerDown={event => event.stopPropagation()}><Pin size={12} strokeWidth={1.8} aria-hidden="true" /></button>}
             <button type="button" className="db-grid-column-select" aria-label={`选中列 ${column}`} aria-pressed={picked} onClick={event => onColumnSelect?.(event, col)}><span className="db-grid-column-label">{column}</span>
-              {columnComments?.[col] && <small className="db-grid-column-comment" title={columnComments[col]}>{columnComments[col]}</small>}
+              {columnComments?.[col] && <small className="db-grid-column-comment">{columnComments[col]}</small>}
             </button>
             {onSort && <button type="button" className="db-grid-column-sort" disabled={result.columnMeta?.[col]?.capabilities?.sortable===false} aria-label={`排序 ${column}`} title={`排序 ${column}`} onClick={event => { event.stopPropagation(); onSort(column) }}>{sortField === column && sortOrder ? (sortOrder === 'ASC' ? '↑' : '↓') : '↕'}</button>}
           </div>
@@ -771,19 +856,20 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
             onDoubleClick={event => { event.stopPropagation(); resize.resetColumn(col) }} />
         </th>
       })}
+      {/* 序号列表头：移到表尾并吸附右侧；右键等同「选中整表」——整行级复制一律从这个入口发起。 */}
+      <th className="db-row-number" onContextMenu={event => { event.preventDefault(); onContext(event, { row: 0, col: -2 }) }}>#</th>
     </tr></thead><tbody>
       {draftRows.map((row, i) => {
         const r = -(i + 1)
         return <tr key={row.id} className={[selected?.row === r ? 'is-active' : '', eachRow(r) ? 'is-row-selected' : '', 'db-draft-row'].filter(Boolean).join(' ')}>
-          <td className="db-row-number" style={{ left: 0 }} data-row={r} onContextMenu={event => { event.preventDefault(); onContext(event, { row: r, col: -1 }) }}><span className="db-draft-mark" title="新增草稿行">新</span></td>
           {order.map(c => {
             const column = result.columns[c]
             const cellValue = row.values[column] ?? null
-            const cellShown = cellValue == null ? undefined : formatGridCellDetail(cellValue)
+            const cellShown = cellValue == null ? undefined : gridCellDetail(cellValue)
             const isEdit = editing?.row === r && editing?.col === c
             const isBulk = bulk?.host.row === r && bulk.host.col === c
             const isBulkPreview = bulk !== undefined && !isBulk && bulkPreview.has(`${r}:${c}`)
-            const editableDraft = canEditDraft && !lockedCell(column, cellValue, r, true)
+            const editableDraft = canEditDraft && !lockedCell(column, cellValue, r)
             return <td key={column} data-row={r} data-col={c} data-editable={editableDraft ? 'true' : undefined} data-truncated={cellShown?.truncated ? 'true' : undefined} className={[cellClass(selected?.row === r && selected?.col === c && (!selection || selectionContains(selection, { row: r, col: c }, draftRows.length, result.rows.length)), true, selectionContains(selection, { row: r, col: c }, draftRows.length, result.rows.length)), matchClass(r, c), pinnedClass(c)].filter(Boolean).join(' ')}
               style={pinnedStyle(c)}
               onClick={() => onSelect({ row: r, col: c })}
@@ -793,6 +879,7 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
                 : Object.hasOwn(row.values, column) ? renderText(cellValue, cellShown?.text) : <span className="db-muted">默认值</span>}
             </td>
           })}
+          <td className="db-row-number" data-row={r} onContextMenu={event => { event.preventDefault(); onContext(event, { row: r, col: -1 }) }}><span className="db-draft-mark" title="新增草稿行">新</span></td>
         </tr>
       })}
       {/* 窗口化：上下 spacer 行撑出真实滚动高度，只渲染视口附近的行。 */}
@@ -801,10 +888,6 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
         const r = visibleRange.start + offset
         const hasChanges = rowDirty(r)
         return <tr key={r} className={[selected?.row === r ? 'is-active' : '', eachRow(r) ? 'is-row-selected' : '', deletedSet.has(r) ? 'is-row-deleted' : ''].filter(Boolean).join(' ')}>
-        <td className="db-row-number" style={{ left: 0 }} data-row={r} onContextMenu={event => { event.preventDefault(); onContext(event, { row: r, col: -1 }) }}>
-          {deletedSet.has(r) ? <span className="db-row-deleted-dot" title="待保存删除" aria-label="待保存删除" /> : hasChanges && <span className="db-row-dirty" title="有未保存修改" aria-label="有未保存修改" />}
-          <button aria-label={`选中第 ${r + 1} 行`} onClick={() => onRowSelect(r)}>{r + 1}</button>
-        </td>
         {order.map(c => {
           const value = row[c] ?? null
           const displayed = display(r, c, value)
@@ -815,7 +898,7 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
           const isSel = selected?.row === r && selected?.col === c
           const locked = lockedCell(result.columns[c], displayed, r)
           const editable = canEditExisting && !locked
-          const shownCell = displayed == null ? undefined : formatGridCellDetail(displayed)
+          const shownCell = displayed == null ? undefined : gridCellDetail(displayed)
           return <td key={c} data-row={r} data-col={c} data-editable={editable ? 'true' : undefined} data-truncated={shownCell?.truncated ? 'true' : undefined} className={[cellClass(isSel && (!selection || selectionContains(selection, { row: r, col: c }, draftRows.length, result.rows.length)), dirty, selectionContains(selection, { row: r, col: c }, draftRows.length, result.rows.length)), matchClass(r, c), pinnedClass(c)].filter(Boolean).join(' ')}
             style={pinnedStyle(c)}
             onClick={() => onSelect({ row: r, col: c })}
@@ -825,6 +908,10 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
               : renderText(displayed, shownCell?.text)}
           </td>
         })}
+        <td className="db-row-number" data-row={r} onContextMenu={event => { event.preventDefault(); onContext(event, { row: r, col: -1 }) }}>
+          {deletedSet.has(r) ? <span className="db-row-deleted-dot" title="待保存删除" aria-label="待保存删除" /> : hasChanges && <span className="db-row-dirty" title="有未保存修改" aria-label="有未保存修改" />}
+          <button aria-label={`选中第 ${r + 1} 行`} onClick={() => onRowSelect(r)}>{r + 1}</button>
+        </td>
       </tr>})}
       {visibleRange.end < result.rows.length && <tr className="db-grid-spacer" aria-hidden="true"><td colSpan={result.columns.length + 1} style={{ height: (result.rows.length - visibleRange.end) * rowHeight.current }} /></tr>}
     </tbody></table>
@@ -833,6 +920,13 @@ const GridContents = memo(forwardRef<DataGridHandle, DataGridProps>(function Gri
       <p className="db-info-note">没有返回行。</p>
       {emptyRetry && <button type="button" className="db-grid-empty-retry" title="重新执行当前语句" onClick={emptyRetry}>重新执行</button>}
     </div>}
+    {activeColumnInfo && activeColumnInfoRows.length > 0 && <ColumnInfoCard
+      anchor={activeColumnInfo.anchor}
+      title={result.columns[activeColumnInfo.col]}
+      rows={activeColumnInfoRows}
+      onPointerEnter={cancelColumnInfoTimer}
+      onPointerLeave={hideColumnInfoSoon}
+    />}
   </div>
 }), sameDisplayProps)
 

@@ -1,5 +1,5 @@
 import React from 'react'
-import { ChevronDown, ChevronUp, ListFilter, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Filter, Replace, Search, X } from 'lucide-react'
 import { compensateSuppressedDelete } from '../text-input-delete.ts'
 import type { SearchScope } from './match.ts'
 
@@ -224,6 +224,7 @@ export function GridSearchBar({
         }}
       />
       <span className="db-grid-search-count" aria-live="polite">{total ? shown : '0/0'}</span>
+      {query && <button type="button" className="db-grid-search-clear" aria-label="清除查找内容" title="清除" onClick={() => { onQuery(''); inputRef.current?.focus() }}><X size={10} aria-hidden="true" /></button>}
       {fieldOpen && scope === 'field' && <div className="db-grid-search-fields" role="listbox" aria-label="字段候选" ref={fieldListRef}>
         {fieldList.length === 0 && <div className="db-grid-search-fields-empty">无匹配字段</div>}
         {fieldList.map((name, position) => (
@@ -240,8 +241,6 @@ export function GridSearchBar({
     </span>
     <button type="button" className="db-grid-search-btn" aria-label="上一条" title="上一条" disabled={!total} onClick={onPrev}><ChevronUp size={12} aria-hidden="true" /></button>
     <button type="button" className="db-grid-search-btn" aria-label="下一条" title="下一条" disabled={!total} onClick={onNext}><ChevronDown size={12} aria-hidden="true" /></button>
-    {/* 关闭移到条尾（浮层右上角语义）：清空查询、收起浮层并回焦网格。 */}
-    <button type="button" className="db-grid-search-btn db-grid-search-close" aria-label="关闭查找" title="关闭查找" onClick={onClose}><X size={12} aria-hidden="true" /></button>
     {scope === 'data' && <button
       type="button"
       className="db-grid-search-btn db-grid-search-replace-toggle"
@@ -251,21 +250,21 @@ export function GridSearchBar({
       title={replaceOpen ? '收起替换' : '替换'}
       disabled={!replaceAvailable}
       onClick={() => onReplaceOpenChange(!replaceOpen)}
-    ><ChevronDown size={12} aria-hidden="true" style={{ transform: replaceOpen ? 'rotate(180deg)' : undefined }} /></button>}
+    ><Replace size={12} aria-hidden="true" /><span>替换</span></button>}
     {/* 查找条件：五项文案与 navicat 结果查找行「查找数据」下拉一致（main-v2 #L921-931 / #L1751）。 */}
     <span className="db-grid-search-scope" ref={scopeRef}>
       <button
         type="button"
-        className="db-grid-search-btn"
+        className="db-grid-search-btn db-grid-search-scope-btn"
         aria-haspopup="true"
         aria-expanded={menuOpen}
         aria-label="查找条件"
         title="查找条件"
         onClick={() => setMenuOpen(open => !open)}
       >
-        <ListFilter size={12} aria-hidden="true" />
-        <span className="db-grid-search-scope-label">{scope === 'field' ? '查找字段' : '查找数据'}</span>
-        <ChevronDown size={11} aria-hidden="true" />
+        <Filter size={12} aria-hidden="true" />
+        <span className="db-grid-search-scope-label">{scope === 'field' ? '字段' : '数据'}</span>
+        <ChevronDown size={10} aria-hidden="true" />
       </button>
       {menuOpen && <div className="db-grid-search-menu" role="group" aria-label="查找条件">
         <label>
@@ -291,6 +290,7 @@ export function GridSearchBar({
         </label>
       </div>}
     </span>
+    <button type="button" className="db-grid-search-btn db-grid-search-close" aria-label="关闭查找" title="关闭查找" onClick={onClose}><X size={12} aria-hidden="true" /></button>
     {replaceOpen && scope === 'data' && <div className="db-grid-search-replace-row">
       <span className="db-grid-search-field db-grid-search-replace-field">
         <input

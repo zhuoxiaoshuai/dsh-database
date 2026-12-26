@@ -29,7 +29,6 @@ export function ResultExportButtons({ result }: { result: Result }): React.React
   return <span className="db-result-export-actions">
     <button type="button" className="db-maintenance-small" aria-label="导出" title="导出结果" aria-haspopup="menu" aria-expanded={!!menu} onClick={event => { const element = event.currentTarget; setMenu(current => current ? undefined : { element }) }}>
       <Download size={12} strokeWidth={1.7} aria-hidden="true" />
-      <span className="db-result-action-label">导出</span>
       <ChevronDown size={11} strokeWidth={1.7} aria-hidden="true" />
     </button>
     {menu && <MenuSurface anchor={menu} close={() => setMenu(undefined)} label="导出">

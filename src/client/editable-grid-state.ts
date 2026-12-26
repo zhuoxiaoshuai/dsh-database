@@ -14,8 +14,17 @@ export function gridDraftOperations(input: {
   const valuesOf = input.sourceValues || (values => ({ ...values }))
   const originalOf = input.sourceObject || (row => rowObject(result.columns, row))
   const operations: DmlOp[] = drafts.map(draft => ({ kind: 'insert', draftId: draft.id, values: valuesOf(draft.values) }))
-  for (const [key, values] of Object.entries(changed)) {
-    const index = result.rows.findIndex((row, i) => input.rowKey(row, i) === key)
+  const changedEntries = Object.entries(changed)
+  // 行键索引只建一次：逐行 findIndex + rowKey 在成批修改时是 O(行数 × 修改数)。
+  const indexByKey = new Map<string, number>()
+  if (changedEntries.length) {
+    result.rows.forEach((row, i) => {
+      const key = input.rowKey(row, i)
+      if (!indexByKey.has(key)) indexByKey.set(key, i)
+    })
+  }
+  for (const [key, values] of changedEntries) {
+    const index = indexByKey.get(key) ?? -1
     if (index >= 0) operations.push({ kind: 'update', rowKey: key, values: valuesOf(values), original: originalOf(result.rows[index]) })
   }
   const error = operations.some(op => op.kind === 'insert' && !Object.keys(op.values).length)
@@ -108,7 +117,7 @@ export function rowObject(columns: string[], row: (string | null)[]): Record<str
   return Object.fromEntries(columns.map((column, index) => [column, row[index] ?? null]))
 }
 
-export function rowKey(result: Result, keys: string[], row: (string | null)[], index: number): string {
+export function rowKey(result: Result, keys: readonly string[], row: (string | null)[], index: number): string {
   // 唯一键可能为 NULL：多行 NULL 不能共用同一个 key，否则编辑/删除会串行；缺键值回退到稳定行号。
   if (keys.length) {
     const values = keys.map(key => row[result.columns.indexOf(key)])

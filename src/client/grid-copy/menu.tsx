@@ -1,5 +1,6 @@
 import {useOverlayEvents,workbenchBoundary} from '../workspace/parts/overlay/overlay-events.ts'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronRight, Copy, FileCode2, FilePenLine, Pin, PinOff, Rows3, RotateCcw, Trash2, Type } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useWorkbenchTheme } from '../workspace/parts/theme/use-workbench-theme.ts'
 import { placeCopyMenu, type MenuPlacement } from './placement.ts'
@@ -9,7 +10,7 @@ type Submenu = 'tsv' | 'comma'
 /** 列头右键的列操作：置顶/取消置顶 + 恢复默认列顺序。 */
 type ColumnMenuAction = { label: string; hint?: string; disabled?: boolean; run(): void }
 
-export function GridCopyMenu({ x, y, anchor, header, rowMode, insertHint, updateHint, extra, columnActions, onPick, onClose, onDelete, deleteLabel, deleteHint }: {
+export function GridCopyMenu({ x, y, anchor, header, rowMode, insertHint, updateHint, copyExtra, extra, columnActions, onPick, onClose, onDelete, deleteLabel, deleteHint }: {
   x: number
   y: number
   anchor: HTMLElement | null
@@ -19,6 +20,9 @@ export function GridCopyMenu({ x, y, anchor, header, rowMode, insertHint, update
   /** 只是提示，不阻止点击：生成一份要手改的 SQL 也好过什么都不给。 */
   insertHint?: string
   updateHint?: string
+  /** 复制组内的附加项（如「复制主键值」），紧跟复制字段名，不加分隔线。 */
+  copyExtra?: React.ReactNode
+  /** 删除前的附加动作（如网格改值），单独成组。 */
   extra?: React.ReactNode
   /** 列操作组：只在列头右键传入，不传则菜单与改动前逐字一致。 */
   columnActions?: { pin?: ColumnMenuAction; reset?: ColumnMenuAction }
@@ -106,34 +110,35 @@ export function GridCopyMenu({ x, y, anchor, header, rowMode, insertHint, update
   const pinAction = columnActions?.pin
   const resetAction = columnActions?.reset
   return createPortal(<div ref={layer} {...theme.attributes} style={theme.style} data-db-parent-dialog={anchor?.closest('[data-db-dialog-id]')?.getAttribute('data-db-dialog-id')} className={`db-workbench db-grid-menu-layer${theme.dark ? ' db-dark' : ''}`} onKeyDown={onKeyDown} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-    <div ref={main} className="db-dropdown db-context-menu db-grid-copy-menu" style={{left:place.left,top:place.top,maxWidth:Math.max(0,(workbenchBoundary(anchor)?.clientWidth??window.innerWidth)-16),maxHeight:Math.max(0,(workbenchBoundary(anchor)?.clientHeight??window.innerHeight)-16)}} role="menu" aria-label="结果复制菜单">
-      {!rowMode && <button type="button" role="menuitem" onClick={() => pick(header ? 'tsv-values' : 'cell')}>复制</button>}
-      {!rowMode && <button type="button" role="menuitem" onClick={() => pick('field')}>复制字段名</button>}
-      {header && (pinAction || resetAction) && <>
-        <div className="db-grid-menu-divider" role="separator" />
-        {pinAction && <button type="button" role="menuitem" disabled={pinAction.disabled} title={pinAction.hint}
-          onClick={() => { pinAction.run(); onClose() }}>{pinAction.label}{pinAction.hint && <small> · {pinAction.hint}</small>}</button>}
-        {resetAction && <button type="button" role="menuitem" onClick={() => { resetAction.run(); onClose() }}>{resetAction.label}</button>}
-      </>}
+    <div ref={main} className="db-dropdown db-context-menu db-grid-copy-menu db-menu-card" style={{left:place.left,top:place.top,maxWidth:Math.max(0,(workbenchBoundary(anchor)?.clientWidth??window.innerWidth)-16),maxHeight:Math.max(0,(workbenchBoundary(anchor)?.clientHeight??window.innerHeight)-16)}} role="menu" aria-label="结果复制菜单">
+      {!rowMode && <button type="button" role="menuitem" onClick={() => pick(header ? 'tsv-values' : 'cell')}><Copy size={14} aria-hidden="true" />复制</button>}
+      {!rowMode && <button type="button" role="menuitem" onClick={() => pick('field')}><Type size={14} aria-hidden="true" />复制字段名</button>}
+      {!rowMode && copyExtra && <div className="db-grid-copy-extra" onClick={onClose}>{copyExtra}</div>}
       {!header && <>
-        <button type="button" role="menuitem" onClick={() => pick('rows')}>复制整行内容</button>
-        <button type="button" role="menuitem" title={insertHint} onClick={() => pick('insert')}>整行复制为 INSERT{insertHint && <small> · {insertHint}</small>}</button>
-        <button type="button" role="menuitem" title={updateHint} onClick={() => pick('update')}>整行复制为 UPDATE{updateHint && <small> · {updateHint}</small>}</button>
+        <button type="button" role="menuitem" onClick={() => pick('rows')}><Rows3 size={14} aria-hidden="true" />复制整行内容</button>
+        <button type="button" role="menuitem" title={insertHint} onClick={() => pick('insert')}><FileCode2 size={14} aria-hidden="true" />整行复制为 INSERT{insertHint && <small> · {insertHint}</small>}</button>
+        <button type="button" role="menuitem" title={updateHint} onClick={() => pick('update')}><FilePenLine size={14} aria-hidden="true" />整行复制为 UPDATE{updateHint && <small> · {updateHint}</small>}</button>
       </>}
       <div className="db-grid-menu-divider" role="separator" />
       {(['tsv', 'comma'] as const).map(kind => <div className="db-grid-copy-sub" key={kind} onMouseEnter={() => show(kind)} onMouseLeave={hide}>
         <button ref={node => { trigger.current[kind] = node }} type="button" role="menuitem" data-submenu={kind} aria-haspopup="menu" aria-expanded={active === kind}
           onClick={() => show(kind)}>
-          <span>{kind === 'tsv' ? '制表符分隔' : '逗号分隔'}</span><span className="db-grid-menu-arrow" aria-hidden="true">›</span>
+          <span>{kind === 'tsv' ? '制表符分隔' : '逗号分隔'}</span><ChevronRight className="db-grid-menu-arrow" size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
         {active === kind && place.inline && <div className="db-grid-copy-options db-grid-copy-inline" role="menu" aria-label={kind === 'tsv' ? '制表符分隔' : '逗号分隔'}>{options(kind)}</div>}
       </div>)}
-      {onDelete && <>
+      {header && (pinAction || resetAction) && <>
         <div className="db-grid-menu-divider" role="separator" />
-        <button type="button" role="menuitem" className="db-menu-danger" title={deleteHint} onClick={() => { onDelete(); onClose() }}>{deleteLabel || '删除行'}</button>
+        {pinAction && <button type="button" role="menuitem" disabled={pinAction.disabled} title={pinAction.hint}
+          onClick={() => { pinAction.run(); onClose() }}>{pinAction.label.includes('取消') ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}{pinAction.label}{pinAction.hint && <small> · {pinAction.hint}</small>}</button>}
+        {resetAction && <button type="button" role="menuitem" onClick={() => { resetAction.run(); onClose() }}><RotateCcw size={14} aria-hidden="true" />{resetAction.label}</button>}
       </>}
       {extra && <><div className="db-grid-menu-divider" role="separator" /><div className="db-grid-copy-extra" onClick={onClose}>{extra}</div></>}
+      {onDelete && <>
+        <div className="db-grid-menu-divider" role="separator" />
+        <button type="button" role="menuitem" className="db-menu-danger" title={deleteHint} onClick={() => { onDelete(); onClose() }}><Trash2 size={14} aria-hidden="true" />{deleteLabel || '删除行'}</button>
+      </>}
     </div>
-    {active && !place.inline && <div ref={fly} className="db-dropdown db-context-menu db-grid-copy-fly db-grid-copy-options" style={{left:place.flyLeft,top:place.flyTop,maxHeight:Math.max(0,(workbenchBoundary(anchor)?.clientHeight??window.innerHeight)-16)}} role="menu" aria-label={active === 'tsv' ? '制表符分隔' : '逗号分隔'} onMouseEnter={keep} onMouseLeave={hide}>{options(active)}</div>}
+    {active && !place.inline && <div ref={fly} className="db-dropdown db-context-menu db-grid-copy-fly db-grid-copy-options db-menu-card" style={{left:place.flyLeft,top:place.flyTop,maxHeight:Math.max(0,(workbenchBoundary(anchor)?.clientHeight??window.innerHeight)-16)}} role="menu" aria-label={active === 'tsv' ? '制表符分隔' : '逗号分隔'} onMouseEnter={keep} onMouseLeave={hide}>{options(active)}</div>}
   </div>, document.body)
 }
