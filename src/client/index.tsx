@@ -5,6 +5,8 @@ import { Database } from 'lucide-react'
 import { DatabaseWorkspace } from './workspace/shell/database-workspace.tsx'
 import { AiResultCard } from './ai-result-card.tsx'
 import { RESULT_CARD_TOOLS } from './ai-result-tools.ts'
+import { databaseChat } from './database-chat.tsx'
+import { type ChatHostRuntime, type ChatRenderSlot } from '../chat-kit/client/index.tsx'
 import {WorkspaceErrorBoundary} from './workspace/parts/feedback/workspace-boundary.tsx'
 import { getUiSession, type UiCurrentSnapshot } from './current-resolver.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -13,13 +15,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 
 export const name = 'database'
-export const inject = ['slots', 'uiSession', 'sidebarRightTabs', 'sidebarRight']
+export const inject = ['slots', 'uiSession', 'sidebarRightTabs', 'sidebarRight', 'sessions']
 
-type TabBodyProps = PropsRuntime<'sidebar.right.pane.tab'>
+type TabBodyProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsRenderSlots<'database.chat.conversation'>
 
 /**
  * `tool.call.toolview` 槽位的类型声明在 @deepseek-ai/dsh-client-ui-tool 里，
@@ -51,20 +53,35 @@ export function apply(ctx: Context): void {
     }
     const NativeSidebarBody = (props: TabBodyProps) => {
       const { tab } = props.useTabInfo()
-      return h(LiveWorkspaceBody, {
-        fallbackSessionId: props.sessionId,
-        visible: tab.visible,
-        onCloseSelf: () => { ctx.sidebarRight.close(tab.id) },
+      const runtime: ChatHostRuntime = {
+        sessions: ctx.sessions,
+        SessionProvider: props.SessionProvider,
+        renderSlot: props.renderSlot as unknown as ChatRenderSlot,
+      }
+      return h(databaseChat.HostProvider, {
+        runtime,
+        children: h(LiveWorkspaceBody, {
+          fallbackSessionId: props.sessionId,
+          visible: tab.visible,
+          onCloseSelf: () => { ctx.sidebarRight.close(tab.id) },
+        }),
       })
     }
     const openWorkbench = (): void => {
       ctx.sidebarRight.openTab('database', { revealIfOpened: true })
     }
-    const entryChip = () => h('button', {
-      type: 'button', title: '数据库', 'aria-label': '打开数据库工作台',
-      onClick: () => openWorkbench(),
-      style: { boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', gap: 6, height: 30, padding: '0 10px', border: 0, borderRadius: 8, background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 14, fontWeight: 500, lineHeight: '20px', cursor: 'pointer', flexShrink: 0 },
-    }, h(Database, { size: 16 }), h('span', {}, '数据库'))
+    // 普通会话输入条左侧的「数据库」入口：只打开工作台；数据库助手会话内隐藏，避免重复入口。
+    const DatabaseEntryButton = (props: PropsRuntime<'conversation.input.left'>) => {
+      const sessionId = props.sessionId
+      if (sessionId !== undefined && databaseChat.isSession(ctx.sessions, sessionId)) return null
+      return h('button', {
+        type: 'button',
+        className: 'plugin-chat-entry',
+        title: '打开数据库工作台',
+        'aria-label': '打开数据库工作台',
+        onClick: openWorkbench,
+      }, h(Database, { size: 13, 'aria-hidden': true }), h('span', null, '数据库'))
+    }
     const disposes: (() => void)[] = []
     // 窗口页「收回 DSH」：浏览器版同源页签走 BroadcastChannel 即时通知；
     // Desktop 的系统浏览器无法回调渲染层，宿主落待办标记后这里轮询取走。
@@ -92,10 +109,7 @@ export function apply(ctx: Context): void {
       }
     })()
     disposes.push(() => { returnAbort.abort() })
-    disposes.push(ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-      name: 'conversation.input.left', id: 'database-entry', order: 95,
-    }, entryChip)))
-    // 对话内的查询结果卡片：同时接管 v2（db_execute）与 v1（database_execute_sql）两个 key，
+    // 对话内的查询结果卡片：接管 db_execute，并兼容历史 database_execute_sql key（旧会话结果卡），
     // 其余工具仍走宿主通用行。key 必须与 wire 工具名逐字一致，写错会静默不渲染。
     const toolViewSlots = ctx.slots as unknown as ToolViewSlots
     disposes.push(toolViewSlots.inject('tool.call.toolview', () => {
@@ -110,12 +124,20 @@ export function apply(ctx: Context): void {
     }))
     disposes.push(ctx.sidebarRightTabs.register({
       id: 'database', kind: 'database', title: () => '数据库',
-      guide: [{ id: 'database', order: 95, title: () => '数据库', description: () => 'MySQL、Oracle、Redis 与 Kafka 工作台', icon: nativeGlyph }],
+      guide: [{ id: 'database', order: 95, title: () => '数据库', icon: nativeGlyph }],
       // 保活：切到其它插件 tab 时宿主不卸载正文，内存态（结果、目录缓存、展开状态）得以保留。
       keepMounted: true,
     }))
+    disposes.push(ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
+      { name: 'conversation.input.left', id: 'database-entry', order: 20 },
+      DatabaseEntryButton)))
+    // 聊天会话的占位链与会话正文 slot 都由 chat-kit 按配置注册；输入条使用宿主原生实现。
+    disposes.push(databaseChat.registerSlots(ctx))
     disposes.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
-      { name: 'sidebar.right.pane.tab', key: 'database' },
+      {
+        name: 'sidebar.right.pane.tab', key: 'database',
+        children: { 'database.chat.conversation': databaseChat.conversationChild },
+      },
       NativeSidebarBody)))
     return () => { for (const dispose of disposes) dispose() }
   }, 'database: native sidebar workbench')

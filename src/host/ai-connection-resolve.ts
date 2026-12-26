@@ -41,12 +41,8 @@ export type AiConnectionResolved<Live extends boolean = true, C extends AiConnec
   | { ok: true; connection: ResolvedConnection<Live, C> }
   | AiConnectionHeal
 
-const STATUS_TOOL: Record<AiConnectionFamily, string> = {
-  sql: 'database_status',
-  redis: 'redis_status',
-  kafka: 'kafka_status',
-  nacos: 'nacos_status',
-}
+/** v2 只有统一的状态入口，各数据源不再有独立 *_status 工具。 */
+const STATUS_TOOL = 'db_status'
 
 function inFamily(connection: AiConnectionCandidate, family: AiConnectionFamily): boolean {
   if (family === 'sql') return isSqlDataSourceId(connection.dialect)
@@ -66,8 +62,8 @@ function familyLabel(family: AiConnectionFamily): string {
   }
 }
 
-export function aiConnectionHeal(family: AiConnectionFamily, error: string, connections: readonly AiConnectionSummary[]): AiConnectionHeal {
-  const status = STATUS_TOOL[family]
+export function aiConnectionHeal(_family: AiConnectionFamily, error: string, connections: readonly AiConnectionSummary[]): AiConnectionHeal {
+  const status = STATUS_TOOL
   return {
     ok: false,
     category: 'connection-missing',

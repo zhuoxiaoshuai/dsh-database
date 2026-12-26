@@ -43,39 +43,26 @@ type FailureDetails = {
   loginFailed?: unknown
 }
 
-function statusToolFor(tool: string, v2Surface = false): string {
-  // v2 候选面没有 kafka_status/nacos_status/redis_status：专属工具也统一引到 db_status。
-  if (v2Surface) return 'db_status'
-  if (tool.startsWith('kafka_')) return 'kafka_status'
-  if (tool.startsWith('redis_')) return 'redis_status'
-  if (tool.startsWith('nacos_')) return 'nacos_status'
-  // v2 公共入口：建议必须指向当下实际注册的工具，不能把模型送回 v1 名称。
-  if (tool.startsWith('db_')) return 'db_status'
-  return 'database_status'
+/** v2 候选面没有独立的 *_status / 目录工具：统一引到 db_status 与 db_describe。 */
+function statusToolFor(): string {
+  return 'db_status'
 }
 
-function catalogToolFor(tool: string, v2Surface = false): string {
-  if (v2Surface || tool.startsWith('db_')) return 'db_describe'
-  return tool.startsWith('database_') ? 'database_catalog' : statusToolFor(tool, v2Surface)
+function catalogToolFor(): string {
+  return 'db_describe'
 }
 
 /** 超时可收窄的范围：与工具、kind、源端默认值共同决定，不能只看工具名。 */
-function limitPlan(tool: string, kind: unknown, v2Surface: boolean): { support: boolean; cap: number; sourceDefault: number } {
+function limitPlan(tool: string, kind: unknown): { support: boolean; cap: number; sourceDefault: number } {
   const unsupported = { support: false, cap: 0, sourceDefault: 0 }
   // 数值只从 shared/limits 取：工作集层用的是同一份来源上限与默认值，不在这里另写一套。
-  if (v2Surface) {
-    if (tool === 'db_read') {
-      if (kind === 'table') return { support: true, cap: SOURCE_READ_MAX, sourceDefault: DEFAULT_QUERY_ROW_LIMIT }
-      // Kafka 默认 20 条：无 limit 时不能追加 200，否则等于放大。
-      if (kind === 'topic') return { support: true, cap: SOURCE_READ_MAX, sourceDefault: KAFKA_READ_DEFAULT }
-      return unsupported
-    }
-    if (tool === 'db_execute') return kind === 'command' || kind === undefined ? { support: true, cap: SOURCE_READ_MAX, sourceDefault: DEFAULT_QUERY_ROW_LIMIT } : unsupported
+  if (tool === 'db_read') {
+    if (kind === 'table') return { support: true, cap: SOURCE_READ_MAX, sourceDefault: DEFAULT_QUERY_ROW_LIMIT }
+    // Kafka 默认 20 条：无 limit 时不能追加 200，否则等于放大。
+    if (kind === 'topic') return { support: true, cap: SOURCE_READ_MAX, sourceDefault: KAFKA_READ_DEFAULT }
     return unsupported
   }
-  if (tool === 'database_query' || tool === 'database_execute_sql' || tool === 'database_read') {
-    return { support: true, cap: SOURCE_READ_MAX, sourceDefault: DEFAULT_QUERY_ROW_LIMIT }
-  }
+  if (tool === 'db_execute') return kind === 'command' || kind === undefined ? { support: true, cap: SOURCE_READ_MAX, sourceDefault: DEFAULT_QUERY_ROW_LIMIT } : unsupported
   return unsupported
 }
 
@@ -99,62 +86,36 @@ function writeAction(tool: string, args: JsonRecord): boolean {
     // preview 只生成差异不落盘：只读操作单独判断，不能跟着写入一起禁止重试。
     return NACOS_WRITE_ACTIONS.has(action) && action !== 'preview'
   }
-  return tool === 'db_execute' || tool === 'database_execute_sql'
-}
-
-/** Redis SCAN 的游标续页：即使空页也可能带非零游标。 */
-function redisCursorNext(tool: string, record: JsonRecord): JsonRecord | undefined {
-  if (tool.startsWith('redis_') && record.complete !== true
-    && typeof record.cursor === 'string' && record.cursor !== '' && record.cursor !== '0') return { cursor: record.cursor }
-  return undefined
+  return tool === 'db_execute'
 }
 
 /** 游标类续页：Kafka 名称页用 nextCursor，Redis 用自身游标。 */
-function cursorNext(tool: string, record: JsonRecord): JsonRecord | undefined {
+function cursorNext(record: JsonRecord): JsonRecord | undefined {
   if (typeof record.nextCursor === 'string' && record.nextCursor !== '') return { cursor: record.nextCursor }
-  return redisCursorNext(tool, record)
+  return undefined
 }
 
-/** 页码类续页：Nacos 只有 pageNo/pageSize/total，既没有游标也没有 truncated。 */
-function pageNext(tool: string, args: JsonRecord, record: JsonRecord): { pageNo: number; pageSize: number } | undefined {
-  if (!tool.startsWith('nacos_')) return undefined
-  const total = Number(record.total)
-  if (!Number.isFinite(total)) return undefined
-  // 服务端可能只回 items/total（如 Nacos 服务列表）：页码要回落到本次请求的 pageNo，否则第二页会重复请求第一页。
-  const pageNo = Number.isFinite(Number(record.pageNo)) ? Number(record.pageNo)
-    : Number.isFinite(Number(args.pageNo)) && Number(args.pageNo) > 0 ? Number(args.pageNo) : 1
-  const declared = Number.isFinite(Number(record.pageSize)) ? Number(record.pageSize) : Number(args.pageSize)
-  const pageSize = Number.isFinite(declared) && declared > 0 ? declared : 50
-  return total > pageNo * pageSize ? { pageNo: pageNo + 1, pageSize } : undefined
-}
-
-function truncationReasons(tool: string, args: JsonRecord, record: JsonRecord): string[] {
+function truncationReasons(record: JsonRecord): string[] {
   const reasons: string[] = []
   if (record.truncated === true) reasons.push('truncated')
   if (record.more === true) reasons.push('more')
   if (record.complete === false) reasons.push('complete=false')
   if (typeof record.nextCursor === 'string' && record.nextCursor !== '') reasons.push('nextCursor')
-  // 游标/页码还没走完：本页成功不等于全集完整。
-  else if (redisCursorNext(tool, record)) reasons.push('cursor')
-  if (pageNext(tool, args, record)) reasons.push('page')
   return reasons
 }
 
 /** 分页/截断统一给出可直接照抄的下一页调用，而不是让模型自己猜字段语义。 */
 function nextExample(tool: string, args: JsonRecord, record: JsonRecord): JsonRecord[] | undefined {
-  const cursor = cursorNext(tool, record)
+  const cursor = cursorNext(record)
   if (cursor) return [{ tool, args: { ...args, ...cursor } }]
-  const page = pageNext(tool, args, record)
-  if (page) return [{ tool, args: { ...args, ...page } }]
   if (record.more === true) {
     const offset = Number.isFinite(Number(args.offset)) ? Number(args.offset) : 0
-    // v1 Redis 读列表用 rows，不是 items；按 items 计算会原地重读同一页。
     const items = Array.isArray(record.items) ? record.items.length
       : Array.isArray(record.rows) ? record.rows.length : 0
     return [{ tool, args: { ...args, offset: offset + items }, ...(items === 0 ? { note: '本页条数未知，请按实际返回条数递增 offset。' } : {}) }]
   }
   // 行数上限只对 SQL 有意义：Redis/Kafka/Nacos 没有 WHERE，也没有 limit 行数语义。
-  const sqlRead = tool.startsWith('database_') || (tool === 'db_read' && (args.kind === undefined || args.kind === 'table'))
+  const sqlRead = tool === 'db_read' && (args.kind === undefined || args.kind === 'table')
   if (record.truncated === true && sqlRead) {
     const limit = Number.isFinite(Number(args.limit)) && Number(args.limit) > 0 ? Number(args.limit) : DEFAULT_QUERY_ROW_LIMIT
     // 服务端单次行数硬封顶 DEFAULT_QUERY_ROW_LIMIT；继续增大 limit 只会拿回同样多的行。
@@ -172,19 +133,19 @@ function nextExample(tool: string, args: JsonRecord, record: JsonRecord): JsonRe
  * 同时兜住失败信封：各家族内部散落着多种 `ok:false` 形状（多语句回执、软失败等），
  * 以前它们绕过了 `aiToolFailure`，模型看到的字段集合每次都不一样。
  */
-export function aiToolResult(tool: string, args: Record<string, unknown>, value: unknown, options: { v2Surface?: boolean } = {}): unknown {
+export function aiToolResult(tool: string, args: Record<string, unknown>, value: unknown): unknown {
   if (typeof value !== 'string') return value
   let parsed: unknown
   try { parsed = JSON.parse(value) } catch { return value }
   if (!isRecord(parsed)) return value
   // 只在严格 false 时补齐，成功回包与非失败形状一概不动。
-  const record: JsonRecord = parsed.ok === false ? normalizeFailureRecord(tool, args, parsed, options) : parsed
+  const record: JsonRecord = parsed.ok === false ? normalizeFailureRecord(tool, args, parsed) : parsed
   // local 路由在工具内部解析目标：后续 next 必须以回执里的实际目标为准，而不是模型最初传入的参数。
   const callArgs = withResolvedTarget(args, record.target)
 
   const hasMore = record.hasMore === true
   // hasMore 表示「还有下一页」，不是数据被截断：分页类原因不再计入 truncated。
-  const reasons = truncationReasons(tool, callArgs, record)
+  const reasons = truncationReasons(record)
     .filter(reason => !hasMore || !PAGINATION_REASONS.has(reason))
   const declared = typeof record.truncated === 'boolean' ? record.truncated : undefined
   if (declared === undefined) record.truncated = reasons.length > 0
@@ -253,7 +214,7 @@ function failureCategory(details: FailureDetails, message: string): { category: 
   if (code === CONNECTION_ERROR_CODES.busy) return { category: 'busy' }
   if (code === CONNECTION_ERROR_CODES.timeout) return { category: 'timeout' }
   if (code === CONNECTION_ERROR_CODES.cancelled) return { category: 'cancelled' }
-  if (/请先在数据库工作台输入密码登录|未保存密码/.test(message)) return { category: 'no-password' }
+  if (/请先在数据库工作台输入密码登录|未保存密码|无法自动连接|请输入密码|已保存密码不可用|无法读取已保存密码/.test(message)) return { category: 'no-password' }
   if (/权限|无权|只读|不允许|未授权|拒绝访问/.test(message)) return { category: 'permission-denied' }
   if (/超时/.test(message)) return { category: 'timeout' }
   if (/断开|网络|ECONN|socket/i.test(message)) return { category: 'disconnected' }
@@ -305,7 +266,6 @@ export type FailureNextContext = {
   args: JsonRecord
   category: string
   cause?: SqlErrorCause
-  v2Surface: boolean
   /** 真实执行记录标识：来自异常或回执，不是模型现编的。 */
   executionId?: string
   taskId?: string
@@ -336,7 +296,7 @@ const NO_RECORD_HELP = '无法定位本次执行记录，请先核验实际执�
  * 只要建议是「不要重放原写入」，信封就必须带 retryable=false，否则模型会照着重试。
  */
 function historyAdvice(ctx: FailureNextContext): FailureAdvice {
-  const tool = ctx.v2Surface ? 'db_history' : 'database_history'
+  const tool = 'db_history'
   const executionId = v2TextOf(ctx.executionId) ?? v2TextOf(ctx.args.executionId)
   if (executionId) {
     return {
@@ -390,21 +350,18 @@ function statusArgsOf(ctx: FailureNextContext): JsonRecord {
 function causeAdviceOf(ctx: FailureNextContext): FailureAdvice | undefined {
   const { cause, args } = ctx
   if (cause === undefined) return undefined
-  const status = statusToolFor(ctx.tool, ctx.v2Surface)
-  const catalog = catalogToolFor(ctx.tool, ctx.v2Surface)
-  // v2 用单数 kind + name；v1 用 kind + table。混用会让照抄的建议直接变成无效参数。
-  const v2 = ctx.tool.startsWith('db_')
-  const listTool = v2 ? 'db_list' : catalog
+  const status = statusToolFor()
+  const catalog = catalogToolFor()
   const schema = v2TextOf(args.schema)
-  const sqlText = typeof args.sql === 'string' ? args.sql : v2 && typeof args.command === 'string' ? args.command : undefined
-  const table = guessTableFromSql(sqlText) ?? v2TextOf(args.table) ?? v2TextOf(args.name)
+  const sqlText = typeof args.command === 'string' ? args.command : undefined
+  const table = guessTableFromSql(sqlText) ?? v2TextOf(args.name)
   const target = pinnedTarget(args)
   const statusArgs = statusArgsOf(ctx)
 
   switch (cause) {
     case 'missing-column':
       // 确定表名才给 describe；否则退回列表，避免生成缺 name 的无效建议。
-      if (v2 && !table) {
+      if (!table) {
         return {
           next: [{
             tool: 'db_list',
@@ -416,15 +373,15 @@ function causeAdviceOf(ctx: FailureNextContext): FailureAdvice | undefined {
       return {
         next: [{
           tool: catalog,
-          args: { ...target, kind: 'table', ...(schema ? { schema } : {}), ...(table ? (v2 ? { name: table } : { table }) : {}) },
+          args: { ...target, kind: 'table', ...(schema ? { schema } : {}), name: table },
           note: '字段不存在：先取列清单再改写 SQL；重试原句一定还是失败。',
         }],
       }
     case 'missing-table':
       return {
         next: [{
-          tool: listTool,
-          args: { ...target, kind: v2 ? 'table' : 'tables', ...(schema ? { schema } : {}), ...(table ? { search: table } : {}) },
+          tool: 'db_list',
+          args: { ...target, kind: 'table', ...(schema ? { schema } : {}), ...(table ? { search: table } : {}) },
           note: '表不存在：先确认表名与库名，不要重试原 SQL。',
         }],
       }
@@ -446,7 +403,7 @@ function causeAdviceOf(ctx: FailureNextContext): FailureAdvice | undefined {
 
 /** 普通只读超时：只在原请求范围内收窄，绝不放大到来源默认值以上，也不越过有效上限。 */
 function readTimeoutAdvice(ctx: FailureNextContext): FailureAdvice {
-  const plan = limitPlan(ctx.tool, ctx.args.kind, ctx.v2Surface)
+  const plan = limitPlan(ctx.tool, ctx.args.kind)
   const asked = typeof ctx.args.limit === 'number' && Number.isFinite(ctx.args.limit) ? ctx.args.limit : undefined
   // 有效上限 = 工具上限与本次实际生效上限的较小者：工作集收窄后不得再建议更大行数。
   const cap = ctx.limitCap === undefined ? plan.cap : Math.min(plan.cap, ctx.limitCap)
@@ -465,9 +422,11 @@ function readTimeoutAdvice(ctx: FailureNextContext): FailureAdvice {
 
 /** 其余类别：能确定派发前被拒的给修正方向，判断不了的只给状态入口。 */
 function categoryAdvice(ctx: FailureNextContext): FailureAdvice {
-  const status = statusToolFor(ctx.tool, ctx.v2Surface)
+  const status = statusToolFor()
   const statusArgs = statusArgsOf(ctx)
-  if (ctx.category === 'no-password') return { next: [{ tool: status, args: statusArgs, note: '请用户先在数据库工作台输入密码登录，然后重试。' }] }
+  if (ctx.category === 'no-password') return {
+    next: [{ tool: status, args: statusArgs, note: '该连接没有可用的已保存密码，无法自动登录：请用户在工作台重新登录并勾选「记住密码」，然后重试；不要替用户输入密码。' }],
+  }
   // 参数错误没有可照抄的下一次调用：给修正方向即可，不把 db_status 伪装成「下一步」（note 与 next 会自相矛盾）。
   if (ctx.category === 'validation') return { next: [], help: '按提示修正参数后重试；本次未派发任何请求。' }
   // 未执行即中断：原工具 + 完整参数可以直接重试（缺任一必填字段都会让照抄失败）。
@@ -525,7 +484,6 @@ function advisoryContext(input: {
   args: JsonRecord
   category: string
   cause?: SqlErrorCause
-  v2Surface: boolean
   facts?: FailureDetails
 }): FailureNextContext {
   const facts = input.facts ?? {}
@@ -542,7 +500,6 @@ function advisoryContext(input: {
     args: input.args,
     category: input.category,
     ...(input.cause === undefined ? {} : { cause: input.cause }),
-    v2Surface: input.v2Surface,
     ...(executionId === undefined ? {} : { executionId }),
     ...(taskId === undefined ? {} : { taskId }),
     ...(phase === undefined ? {} : { phase }),
@@ -569,8 +526,6 @@ export type FailureRecordInput = {
   attempt?: Attempt
   /** 家族自有字段（steps / statements / executionId / phase / effect …）平铺叠加。 */
   extra?: JsonRecord
-  /** 当前注册面是 v2 候选集：状态引导必须指向 db_status。 */
-  v2Surface?: boolean
   /** 本次失败的真实执行事实：executionId / phase / effect / executionStatus / lateResult。 */
   facts?: FailureDetails
 }
@@ -580,16 +535,15 @@ const PRE_DISPATCH_CODES = new Set(['SCHEMA_REQUIRED', 'INVALID_PAYLOAD', 'VALID
 /**
  * 失败时的执行回执。判定优先级与设计文档一致：
  * 库回了错误码 → 语句确实到了库里；phase=check → 没过派发；连接类 → 没到。
- * 拿不到 sql 的失败（如 database_status）不生成回执，避免噪声。
- */
+ * 拿不到 SQL 的失败不生成回执，避免噪声。
+   */
 function attemptForFailure(
   tool: string,
   args: JsonRecord,
   details: FailureDetails,
   category: string,
 ): Attempt | undefined {
-  const declaredSql = typeof args.sql === 'string' && args.sql.trim() ? args.sql : undefined
-  // v2 的执行入口把 SQL 放在 command 里。只认 db_ 家族，避免把 redis_execute 的 command 当成 SQL 回执。
+  // v2 的执行入口把 SQL 放在 command 里。只认 db_ 家族，避免把其他源的 command 当成 SQL 回执。
   const commandSql = tool.startsWith('db_') && args.kind !== 'redis' && typeof args.command === 'string' && args.command.trim() ? args.command : undefined
   // db_execute(kind=redis) 的 command 不是 SQL：按 Redis 动作生成回执，本地拒绝必须 sent=false。
   const redisCommand = tool === 'db_execute' && args.kind === 'redis' && typeof args.command === 'string' && args.command.trim()
@@ -608,7 +562,7 @@ function attemptForFailure(
     const target = typeof args.connectionId === 'string' && args.connectionId ? args.connectionId : '(redis)'
     return buildAttempt({ method: 'Redis', target, headers: {}, body: redisCommand, sent, layer })
   }
-  const sql = declaredSql ?? commandSql
+  const sql = commandSql
   if (!sql) return undefined
   const hasDriverCode = details.errno !== undefined
     || details.databaseCode !== undefined
@@ -655,7 +609,6 @@ export function failureRecord(input: FailureRecordInput): JsonRecord {
       args: input.args ?? {},
       category: input.category,
       ...(input.cause === undefined ? {} : { cause: input.cause }),
-      v2Surface: input.v2Surface === true,
       ...(input.facts === undefined ? {} : { facts: input.facts }),
     }))
     : undefined
@@ -675,7 +628,7 @@ export function failureRecord(input: FailureRecordInput): JsonRecord {
 }
 
 /** 把家族内已有的 `ok:false` 形状补齐成统一信封；已有字段一律不覆盖。 */
-function normalizeFailureRecord(tool: string, args: JsonRecord, record: JsonRecord, options: { v2Surface?: boolean } = {}): JsonRecord {
+function normalizeFailureRecord(tool: string, args: JsonRecord, record: JsonRecord): JsonRecord {
   const message = typeof record.error === 'string' && record.error
     ? record.error
     : typeof record.message === 'string' && record.message ? record.message : '操作失败。'
@@ -693,7 +646,7 @@ function normalizeFailureRecord(tool: string, args: JsonRecord, record: JsonReco
   // 与抛出式失败共用同一套建议规则：只有家族明确给出 next 时才保留。
   const advice = Array.isArray(record.next)
     ? undefined
-    : failureAdvice(advisoryContext({ tool, args: callArgs, category, ...(cause ? { cause } : {}), v2Surface: options.v2Surface === true, facts: record as FailureDetails }))
+    : failureAdvice(advisoryContext({ tool, args: callArgs, category, ...(cause ? { cause } : {}), facts: record as FailureDetails }))
   return {
     ...record,
     ...(typeof args.taskId === 'string' && args.taskId ? { taskId: args.taskId } : {}),
@@ -712,7 +665,7 @@ function normalizeFailureRecord(tool: string, args: JsonRecord, record: JsonReco
 }
 
 /** 所有 AI 工具失败统一成同一信封；保留原始 message 作为 error/message，避免模型靠中文猜类别。 */
-export function aiToolFailure(tool: string, error: unknown, args: JsonRecord = {}, options: { v2Surface?: boolean } = {}): string {
+export function aiToolFailure(tool: string, error: unknown, args: JsonRecord = {}): string {
   const message = failureText(error)
   const details = failureDetails(error)
   // v2 在工具内部解析目标；抛错时把结果挂到 error.aiTarget，这里补回 args。
@@ -731,7 +684,6 @@ export function aiToolFailure(tool: string, error: unknown, args: JsonRecord = {
     // 取消/结果未知优先于 errno，此时「死锁可重试」这类结论是矛盾的。
     retryable: structured && category === structured.category ? structured.retryable : RETRYABLE.has(category),
     attempt: attemptForFailure(tool, callArgs, details, category),
-    v2Surface: options.v2Surface === true,
     // 建议只依赖这份执行事实：与返回式失败同一套规则（history 标识、写操作禁止重放）。
     facts: details,
     extra: {

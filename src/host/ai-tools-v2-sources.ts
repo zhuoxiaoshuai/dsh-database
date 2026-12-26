@@ -99,7 +99,7 @@ const KIND_ARGS: Record<V2SourceTool, Partial<Record<V2SourceKind, readonly stri
   read: {
     key: ['name', 'cursor', 'offset', 'database'],
     topic: ['name', 'partition', 'from', 'offset', 'limit'],
-    config: ['name', 'namespaceId', 'group'],
+    config: ['name', 'namespaceId', 'group', 'unmask'],
     config_version: ['name', 'namespaceId', 'group', 'historyId'],
   },
   execute: { redis: ['command'] },
@@ -128,119 +128,175 @@ function nacosNameCheck(mapped: 'dataId' | 'serviceName', value: string): Pendin
 }
 
 /**
- * 条件参数的**前置**校验：在解析目标之后、按需登录之前调用一次。
- * 缺参和互斥冲突不应因为目标离线而先触发一次连接；取值语义仍由适配器执行体复核。
+ * 条件参数的前置校验与静态解析：在解析目标之后、按需登录之前调用一次。
+ * 缺参和互斥冲突不应因为目标离线而先触发一次连接；解析结果随当前调用传入执行体复用，
+ * 连接状态、工作集版本与权限等动态条件仍在执行阶段复核。
  */
-export function precheckSourceArgs(tool: V2SourceTool, kind: string, args: Record<string, unknown>): Pending | undefined {
+export function precheckSourceArgs(tool: V2SourceTool, kind: string, args: Record<string, unknown>): Parsed<PreparedSourceArgs | undefined> {
+  const failed = (receipt: Pending): Parsed<PreparedSourceArgs | undefined> => ({ ok: false, receipt })
+  const passed = (prepared?: PreparedSourceArgs): Parsed<PreparedSourceArgs | undefined> => ({ ok: true, value: prepared })
+
   if (!supportsSourceKind(tool, kind)) {
-    return v2Failure('UNSUPPORTED_KIND', 'validation', `${tool} 不支持 kind=${kind}。`, { supported: [...V2_SOURCE_KINDS[tool]] })
+    return failed(v2Failure('UNSUPPORTED_KIND', 'validation', `${tool} 不支持 kind=${kind}。`, { supported: [...V2_SOURCE_KINDS[tool]] }))
   }
   const kindArgs = rejectKindArgs(tool, kind as V2SourceKind, args)
-  if (kindArgs) return kindArgs
+  if (kindArgs) return failed(kindArgs)
   if (tool === 'execute') {
-    return absent(args.command) ? missingArgs(tool, kind, ['command']) : undefined
+    return absent(args.command) ? failed(missingArgs(tool, kind, ['command'])) : passed()
   }
   if (tool === 'list') {
     // Redis Key 的分页游标是字符串（集群形如 0:123），不能交给 Kafka 的十进制规则。
     if (kind === 'key') {
       const scan = parseRedisListArgs(args)
-      return scan.ok ? undefined : scan.receipt
+      return scan.ok ? passed() : failed(scan.receipt)
     }
     // 列命名空间本来就不需要 namespaceId；config/config_version/service 才需要。
     const nacosKind = kind === 'config' || kind === 'config_version' || kind === 'service'
     if (nacosKind) {
       const scope = parseNacosScope(args)
-      if (!scope.ok) return scope.receipt
+      if (!scope.ok) return failed(scope.receipt)
       if (typeof args.namespaceId !== 'string') {
-        return missingArgs(tool, kind, ['namespaceId'], 'public 命名空间传 public 或空字符串。')
+        return failed(missingArgs(tool, kind, ['namespaceId'], 'public 命名空间传 public 或空字符串。'))
       }
       const missing = kind === 'config_version'
         ? [absent(args.group) ? 'group' : '', absent(args.dataId) ? 'dataId' : ''].filter(Boolean)
         : []
-      if (missing.length) return missingArgs(tool, kind, missing)
+      if (missing.length) return failed(missingArgs(tool, kind, missing))
       if (typeof args.dataId === 'string') {
         const nameCheck = nacosNameCheck('dataId', args.dataId)
-        if (nameCheck) return nameCheck
+        if (nameCheck) return failed(nameCheck)
       }
       const page = parseNacosPage(args)
-      return page.ok ? undefined : page.receipt
+      if (!page.ok) return failed(page.receipt)
+      const namespaceId = scope.value.namespaceId as string
+      // 列表适配器按原始 scope 字符串派发（不像 read/describe 再 requireText），这里保持原样。
+      if (kind === 'service') {
+        return passed({
+          tool: 'list', kind, namespaceId,
+          ...(scope.value.group ? { group: scope.value.group } : {}),
+          ...(scope.value.serviceName ? { serviceName: scope.value.serviceName } : {}),
+          page: page.value,
+        })
+      }
+      if (kind === 'config_version') {
+        return passed({ tool: 'list', kind, namespaceId, group: scope.value.group as string, dataId: scope.value.dataId as string, page: page.value })
+      }
+      return passed({
+        tool: 'list', kind, namespaceId,
+        ...(scope.value.group ? { group: scope.value.group } : {}),
+        ...(scope.value.dataId ? { dataId: scope.value.dataId } : {}),
+        page: page.value,
+      })
     }
     // 关联查询与名称搜索互斥：两者都带会让实际派发的命令只剩其中一个语义。
     if (kind === 'group' && !absent(args.topic) && args.search !== undefined) {
-      return badArgs('关联查询不接受 search：去掉 topic 后按名称分页。', { rejected: ['search'] })
+      return failed(badArgs('关联查询不接受 search：去掉 topic 后按名称分页。', { rejected: ['search'] }))
     }
     if (kind === 'topic' && !absent(args.groupId) && args.search !== undefined) {
-      return badArgs('关联查询不接受 search：去掉 groupId 后按名称分页。', { rejected: ['search'] })
+      return failed(badArgs('关联查询不接受 search：去掉 groupId 后按名称分页。', { rejected: ['search'] }))
     }
-    return kafkaListPrecheck(args, kind)
+    const kafkaError = kafkaListPrecheck(args, kind)
+    return kafkaError ? failed(kafkaError) : passed()
   }
   // Redis Key 按原始字节串处理：首尾空格可能是 Key 的一部分，不能按 trim 后的空串判缺参。
   if (tool === 'read' && kind === 'key') {
-    if (typeof args.name !== 'string' || args.name === '') return missingArgs(tool, kind, ['name'])
-    const offset = parseRedisReadArgs(args)
-    return offset.ok ? undefined : offset.receipt
+    if (typeof args.name !== 'string' || args.name === '') return failed(missingArgs(tool, kind, ['name']))
+    const parsed = parseRedisReadArgs(args)
+    if (!parsed.ok) return failed(parsed.receipt)
+    return passed({
+      tool: 'read',
+      kind: 'key',
+      key: args.name,
+      cursor: v2TextOf(args.cursor) ?? '0',
+      ...(parsed.value.offset !== undefined ? { offset: parsed.value.offset } : {}),
+      ...(args.database === undefined ? {} : { database: args.database }),
+    })
   }
-  if (absent(args.name)) return missingArgs(tool, kind, ['name'])
+  if (absent(args.name)) return failed(missingArgs(tool, kind, ['name']))
   // Nacos 的公共 name 会映射成 dataId/serviceName：按映射后的字段校验长度与字符集。
   if (kind === 'config' || kind === 'config_version' || kind === 'service') {
     const nameCheck = nacosNameCheck(kind === 'service' ? 'serviceName' : 'dataId', String(args.name))
-    if (nameCheck) return nameCheck
+    if (nameCheck) return failed(nameCheck)
   }
   if (tool === 'read') {
     if (kind === 'topic') {
       const plan = parseKafkaReadArgs(args, String(args.name))
-      return plan.ok ? undefined : plan.receipt
+      return plan.ok ? passed({ tool: 'read', kind: 'topic', plan: plan.value }) : failed(plan.receipt)
     }
     // Nacos 配置类都按 namespace + group 定位；历史版本另需 historyId。Redis Key 不需要。
-    if (kind !== 'config' && kind !== 'config_version') return undefined
+    if (kind !== 'config' && kind !== 'config_version') return passed()
     const scope = parseNacosScope(args)
-    if (!scope.ok) return scope.receipt
-    if (typeof args.namespaceId !== 'string') return missingArgs(tool, kind, ['namespaceId'], 'public 命名空间传 public 或空字符串。')
+    if (!scope.ok) return failed(scope.receipt)
+    if (typeof args.namespaceId !== 'string') return failed(missingArgs(tool, kind, ['namespaceId'], 'public 命名空间传 public 或空字符串。'))
     const missing = [absent(args.group) ? 'group' : '', kind === 'config_version' && absent(args.historyId) ? 'historyId' : ''].filter(Boolean)
-    return missing.length ? missingArgs(tool, kind, missing) : undefined
+    if (missing.length) return failed(missingArgs(tool, kind, missing))
+    // 适配器仍按 requireText 取值：group/dataId/historyId 去首尾空白，namespaceId 由 parseNacosScope trim。
+    const namespaceId = scope.value.namespaceId as string
+    const group = v2TextOf(args.group) as string
+    const dataId = v2TextOf(args.name)
+    if (dataId === undefined) return failed(missingArgs(tool, kind, ['name']))
+    if (kind === 'config_version') {
+      return passed({ tool: 'read', kind, namespaceId, group, dataId, historyId: v2TextOf(args.historyId) as string })
+    }
+    if (args.unmask !== undefined && typeof args.unmask !== 'boolean') {
+      return failed(badArgs('unmask 须为布尔值。', { rejected: ['unmask'] }))
+    }
+    return passed({ tool: 'read', kind, namespaceId, group, dataId, ...(args.unmask === true ? { unmask: true } : {}) })
   }
   // describe：先校验 detail 语义，再走适配器。
   const detail = typeof args.detail === 'string' ? args.detail.trim() : undefined
   if (kind === 'topic') {
     if (detail !== undefined && !['summary', 'config', 'time_offsets'].includes(detail)) {
-      return v2Failure('UNSUPPORTED_DETAIL', 'validation', 'topic 只支持 detail=summary、config 或 time_offsets。', { detail, supported: ['summary', 'config', 'time_offsets'] })
+      return failed(v2Failure('UNSUPPORTED_DETAIL', 'validation', 'topic 只支持 detail=summary、config 或 time_offsets。', { detail, supported: ['summary', 'config', 'time_offsets'] }))
     }
     if (detail === 'time_offsets') {
-      if (args.timestamp === undefined) return missingArgs(tool, kind, ['timestamp'], 'detail=time_offsets 需要毫秒时间戳。')
+      if (args.timestamp === undefined) return failed(missingArgs(tool, kind, ['timestamp'], 'detail=time_offsets 需要毫秒时间戳。'))
       const timestamp = parseKafkaTimestamp(args.timestamp)
-      if (!timestamp.ok) return timestamp.receipt
+      if (!timestamp.ok) return failed(timestamp.receipt)
     } else if (args.timestamp !== undefined) {
       // timestamp 只服务 time_offsets：别的 detail 带着它只会被静默忽略。
-      return badArgs('timestamp 只在 detail=time_offsets 时有效。', { rejected: ['timestamp'] })
+      return failed(badArgs('timestamp 只在 detail=time_offsets 时有效。', { rejected: ['timestamp'] }))
     }
-    return kafkaCommandPrecheck({ kind: 'describe', topic: String(args.name) })
+    const kafkaError = kafkaCommandPrecheck({ kind: 'describe', topic: String(args.name) })
+    return kafkaError ? failed(kafkaError) : passed()
   }
   if (kind === 'group') {
     if (detail !== undefined && !['summary', 'lag'].includes(detail)) {
-      return v2Failure('UNSUPPORTED_DETAIL', 'validation', 'group 只支持 detail=summary 或 lag。', { detail, supported: ['summary', 'lag'] })
+      return failed(v2Failure('UNSUPPORTED_DETAIL', 'validation', 'group 只支持 detail=summary 或 lag。', { detail, supported: ['summary', 'lag'] }))
     }
     if (detail === 'lag') {
-      if (absent(args.topic)) return missingArgs(tool, kind, ['topic'], 'lag 必须指定 topic。')
-      return kafkaCommandPrecheck({ kind: 'group-topic', groupId: String(args.name), topic: String(args.topic) })
+      if (absent(args.topic)) return failed(missingArgs(tool, kind, ['topic'], 'lag 必须指定 topic。'))
+      const kafkaError = kafkaCommandPrecheck({ kind: 'group-topic', groupId: String(args.name), topic: String(args.topic) })
+      return kafkaError ? failed(kafkaError) : passed()
     }
     if (args.topic !== undefined) {
       // topic 只服务 lag：summary 带着它会被静默忽略，等于改了语义却不报错。
-      return badArgs('topic 只在 detail=lag 时有效。', { rejected: ['topic'] })
+      return failed(badArgs('topic 只在 detail=lag 时有效。', { rejected: ['topic'] }))
     }
-    return kafkaCommandPrecheck({ kind: 'group', groupId: String(args.name) })
+    const kafkaError = kafkaCommandPrecheck({ kind: 'group', groupId: String(args.name) })
+    return kafkaError ? failed(kafkaError) : passed()
   }
   if (detail !== undefined && detail !== 'listeners' && kind === 'config') {
-    return v2Failure('UNSUPPORTED_DETAIL', 'validation', 'config 只支持 detail=listeners；读正文用 db_read。', { detail, supported: ['listeners'] })
+    return failed(v2Failure('UNSUPPORTED_DETAIL', 'validation', 'config 只支持 detail=listeners；读正文用 db_read。', { detail, supported: ['listeners'] }))
   }
   const scope = parseNacosScope(args)
-  if (!scope.ok) return scope.receipt
-  if (typeof args.namespaceId !== 'string') return missingArgs(tool, kind, ['namespaceId'], 'public 命名空间传 public 或空字符串。')
-  if (absent(args.group)) return missingArgs(tool, kind, ['group'])
+  if (!scope.ok) return failed(scope.receipt)
+  if (typeof args.namespaceId !== 'string') return failed(missingArgs(tool, kind, ['namespaceId'], 'public 命名空间传 public 或空字符串。'))
+  if (absent(args.group)) return failed(missingArgs(tool, kind, ['group']))
+  const namespaceId = scope.value.namespaceId as string
+  const group = v2TextOf(args.group) as string
+  const name = v2TextOf(args.name)
+  if (name === undefined) return failed(missingArgs(tool, kind, ['name']))
   if (kind === 'service') {
     const page = parseNacosPage(args)
-    if (!page.ok) return page.receipt
+    if (!page.ok) return failed(page.receipt)
+    return passed({
+      tool: 'describe', kind, namespaceId, group, serviceName: name,
+      ...(scope.value.clusterName ? { clusterName: scope.value.clusterName } : {}),
+      page: page.value,
+    })
   }
-  return undefined
+  return passed({ tool: 'describe', kind: 'config', namespaceId, group, dataId: name })
 }
 
 /** Kafka 名称页：搜索串与关联参数也走命令层规则。 */
@@ -271,6 +327,8 @@ export type SourceCall = {
   session: string
   /** 已解析的目标；拒绝回执里统一带它，避免模型换目标重试。 */
   connection: ConnectionRef
+  /** 登录前解析出的静态参数：同一次调用内复用。 */
+  prepared?: PreparedSourceArgs
   /** 派发前复核（工作集方案版本）：解析目标时一并产生，逐层显式下传；不传即不复核。 */
   beforeDispatch?(): void
 }
@@ -316,14 +374,6 @@ function decoratable(payload: unknown): Record<string, unknown> {
     : { value: payload }
 }
 
-function nacosNamespace(kind: string, connection: ConnectionRef, value: unknown): { ok: true; value: string } | Failure {
-  // public 命名空间显式传 public 或空字符串；长度与控制字符在登录前统一校验。
-  if (typeof value !== 'string') return failure(kind, connection, 'MISSING_ARGUMENT', 'validation', '缺少 namespaceId（public 传 public 或空字符串）。', { missing: 'namespaceId' })
-  const parsed = parseNacosScope({ namespaceId: value })
-  if (!parsed.ok) return { ok: false, receipt: { ...parsed.receipt, kind, target: v2TargetMeta(connection) } }
-  return { ok: true, value: parsed.value.namespaceId as string }
-}
-
 type Page = { pageNo?: number; pageSize?: number }
 
 /** Nacos 分页参数：预检与适配器共用，避免上下限各写一套。 */
@@ -359,6 +409,18 @@ export function parseNacosScope(args: Record<string, unknown>): Parsed<Record<st
 }
 
 type KafkaReadPlan = { partition: number; from: 'beginning' | 'latest' | 'offset'; offset?: string; limit?: number }
+
+/** 登录前解析出的静态参数：只随本次调用传递，不写入缓存或会话状态；连接/权限/DB/取消等动态状态仍在执行阶段复核。 */
+export type PreparedSourceArgs =
+  | { tool: 'read'; kind: 'topic'; plan: KafkaReadPlan }
+  | { tool: 'read'; kind: 'key'; key: string; cursor: string; offset?: number; database?: unknown }
+  | { tool: 'read'; kind: 'config'; namespaceId: string; group: string; dataId: string; unmask?: boolean }
+  | { tool: 'read'; kind: 'config_version'; namespaceId: string; group: string; dataId: string; historyId: string }
+  | { tool: 'list'; kind: 'config'; namespaceId: string; group?: string; dataId?: string; page: Page }
+  | { tool: 'list'; kind: 'config_version'; namespaceId: string; group: string; dataId: string; page: Page }
+  | { tool: 'list'; kind: 'service'; namespaceId: string; group?: string; serviceName?: string; page: Page }
+  | { tool: 'describe'; kind: 'config'; namespaceId: string; group: string; dataId: string }
+  | { tool: 'describe'; kind: 'service'; namespaceId: string; group: string; serviceName: string; clusterName?: string; page: Page }
 
 /** Kafka 单分区读取：范围与命令层共用同一份规则（通过 formatKafkaCommand 校验）。 */
 export function parseKafkaReadArgs(args: Record<string, unknown>, topic: string): Parsed<KafkaReadPlan> {
@@ -635,47 +697,43 @@ export async function listSourceObjects(call: SourceCall, kind: V2SourceKind, ar
     const record = await nacosCall(call, 'nacos-namespaces', {})
     return { ...record, kind, target: v2TargetMeta(connection) }
   }
-  const scopeParsed = parseNacosScope(args)
-  if (!scopeParsed.ok) return { ...scopeParsed.receipt, kind, target: v2TargetMeta(connection) }
-  const scope = scopeParsed.value
-  const namespace = nacosNamespace(kind, connection, args.namespaceId)
-  if (isFailure(namespace)) return namespace.receipt
+  if (kind !== 'config' && kind !== 'config_version' && kind !== 'service') {
+    return failure(kind, connection, 'UNSUPPORTED_KIND', 'validation', 'db_list 不解释这种资源。', { supported: [...V2_SOURCE_KINDS.list] })
+  }
+  const prepared = call.prepared
+  if (prepared?.tool !== 'list') throw new Error('Nacos 列表参数未在登录前解析。')
   if (kind === 'service') {
-    const page = parseNacosPage(args)
-    if (!page.ok) return { ...page.receipt, kind, target: v2TargetMeta(connection) }
-    const group = scope.group
-    const serviceName = scope.serviceName
-    const scopeArgs = { namespaceId: namespace.value, ...(group ? { group } : {}), ...(serviceName ? { serviceName } : {}) }
-    const record = await nacosCall(call, 'nacos-services', { ...scopeArgs, ...pageArgs(page.value) })
-    const pageState = nacosPageState({ record, page: page.value, scopeArgs: { ...pinned(connection), kind, ...scopeArgs } })
+    if (prepared.kind !== 'service') throw new Error('Nacos 服务列表参数未在登录前解析。')
+    const { namespaceId, group, serviceName, page } = prepared
+    const scopeArgs = { namespaceId, ...(group ? { group } : {}), ...(serviceName ? { serviceName } : {}) }
+    const record = await nacosCall(call, 'nacos-services', { ...scopeArgs, ...pageArgs(page) })
+    const pageState = nacosPageState({ record, page, scopeArgs: { ...pinned(connection), kind, ...scopeArgs } })
     return { ...record, kind, target: v2TargetMeta(connection), ...(pageState.hasMore !== undefined ? { hasMore: pageState.hasMore } : {}), ...(pageState.next ? { next: pageState.next } : {}) }
   }
   // config 与 config_version 都以 group/dataId 定位；config 允许只给 namespace 做模糊搜索。
-  const page = parseNacosPage(args)
-  if (!page.ok) return { ...page.receipt, kind, target: v2TargetMeta(connection) }
-  const group = scope.group
-  const dataId = scope.dataId
   if (kind === 'config_version') {
-    const missing = [group ? undefined : 'group', dataId ? undefined : 'dataId'].filter(Boolean)
-    if (missing.length) return failure(kind, connection, 'MISSING_ARGUMENT', 'validation', `列历史版本需要 ${missing.join('、')}。`, { missing })
-    const scopeArgs = { namespaceId: namespace.value, group, dataId }
-    const record = await nacosCall(call, 'nacos-history', { ...scopeArgs, ...pageArgs(page.value) })
-    const pageState = nacosPageState({ record, page: page.value, scopeArgs: { ...pinned(connection), kind, ...scopeArgs } })
+    if (prepared.kind !== 'config_version') throw new Error('Nacos 配置历史参数未在登录前解析。')
+    const { namespaceId, group, dataId, page } = prepared
+    const scopeArgs = { namespaceId, group, dataId }
+    const record = await nacosCall(call, 'nacos-history', { ...scopeArgs, ...pageArgs(page) })
+    const pageState = nacosPageState({ record, page, scopeArgs: { ...pinned(connection), kind, ...scopeArgs } })
     return { ...record, kind, target: v2TargetMeta(connection), ...(pageState.hasMore !== undefined ? { hasMore: pageState.hasMore } : {}), ...(pageState.next ? { next: pageState.next } : {}) }
   }
-  const scopeArgs = { namespaceId: namespace.value, ...(group ? { group } : {}), ...(dataId ? { dataId } : {}) }
-  const record = await nacosCall(call, 'nacos-configs', { ...scopeArgs, ...pageArgs(page.value) })
-  const pageState = nacosPageState({ record, page: page.value, scopeArgs: { ...pinned(connection), kind, ...scopeArgs } })
+  if (prepared.kind !== 'config') throw new Error('Nacos 配置列表参数未在登录前解析。')
+  const { namespaceId, group, dataId, page } = prepared
+  const scopeArgs = { namespaceId, ...(group ? { group } : {}), ...(dataId ? { dataId } : {}) }
+  const record = await nacosCall(call, 'nacos-configs', { ...scopeArgs, ...pageArgs(page) })
+  const pageState = nacosPageState({ record, page, scopeArgs: { ...pinned(connection), kind, ...scopeArgs } })
   return { ...record, kind, target: v2TargetMeta(connection), ...(pageState.hasMore !== undefined ? { hasMore: pageState.hasMore } : {}), ...(pageState.next ? { next: pageState.next } : {}) }
 }
 
 export async function describeSourceObject(call: SourceCall, kind: V2SourceKind, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const { connection } = call
-  const name = objectName(kind, connection, args.name)
-  if (isFailure(name)) return name.receipt
-  const detail = v2TextOf(args.detail)
-  const base = { kind, name: name.value, target: v2TargetMeta(connection) }
   if (kind === 'topic') {
+    const name = objectName(kind, connection, args.name)
+    if (isFailure(name)) return name.receipt
+    const detail = v2TextOf(args.detail)
+    const base = { kind, name: name.value, target: v2TargetMeta(connection) }
     if (detail === undefined || detail === 'summary') return { ...await kafkaCall(call, { kind: 'describe', topic: name.value }), ...base }
     if (detail === 'config') return { ...await kafkaCall(call, { kind: 'topic-config', topic: name.value }), ...base, detail }
     if (detail === 'time_offsets') {
@@ -687,6 +745,10 @@ export async function describeSourceObject(call: SourceCall, kind: V2SourceKind,
     return failure(kind, connection, 'UNSUPPORTED_DETAIL', 'validation', 'topic 只支持 detail=summary、config 或 time_offsets。', { detail, supported: ['summary', 'config', 'time_offsets'] })
   }
   if (kind === 'group') {
+    const name = objectName(kind, connection, args.name)
+    if (isFailure(name)) return name.receipt
+    const detail = v2TextOf(args.detail)
+    const base = { kind, name: name.value, target: v2TargetMeta(connection) }
     if (detail === undefined || detail === 'summary') return { ...await kafkaCall(call, { kind: 'group', groupId: name.value }), ...base }
     if (detail === 'lag') {
       const topic = requireText(kind, connection, 'topic', args.topic)
@@ -695,50 +757,40 @@ export async function describeSourceObject(call: SourceCall, kind: V2SourceKind,
     }
     return failure(kind, connection, 'UNSUPPORTED_DETAIL', 'validation', 'group 只支持 detail=summary 或 lag；lag 必须带 topic。', { detail, supported: ['summary', 'lag'] })
   }
-  const scopeParsed = parseNacosScope(args)
-  if (!scopeParsed.ok) return { ...scopeParsed.receipt, kind, target: v2TargetMeta(connection) }
-  const scope = scopeParsed.value
-  const namespace = nacosNamespace(kind, connection, args.namespaceId)
-  if (isFailure(namespace)) return namespace.receipt
   if (kind === 'config') {
-    if (detail !== undefined && detail !== 'listeners') {
-      return failure(kind, connection, 'UNSUPPORTED_DETAIL', 'validation', 'config 只支持 detail=listeners；读正文用 db_read。', { detail, supported: ['listeners'] })
-    }
-    const group = requireText(kind, connection, 'group', args.group)
-    if (isFailure(group)) return group.receipt
-    const record = await nacosCall(call, 'nacos-listeners', { namespaceId: namespace.value, group: group.value, dataId: name.value })
-    return { ...record, ...base, detail: 'listeners' }
+    const prepared = call.prepared
+    if (prepared?.tool !== 'describe' || prepared.kind !== 'config') throw new Error('Nacos 配置详情参数未在登录前解析。')
+    const { namespaceId, group, dataId } = prepared
+    const record = await nacosCall(call, 'nacos-listeners', { namespaceId, group, dataId })
+    return { ...record, kind, name: dataId, target: v2TargetMeta(connection), detail: 'listeners' }
   }
-  if (kind !== 'service') {
-    return failure(kind, connection, 'UNSUPPORTED_KIND', 'validation', 'db_describe 不解释这种资源。', { supported: [...V2_SOURCE_KINDS.describe] })
+  if (kind === 'service') {
+    const prepared = call.prepared
+    if (prepared?.tool !== 'describe' || prepared.kind !== 'service') throw new Error('Nacos 服务详情参数未在登录前解析。')
+    const { namespaceId, group, serviceName, clusterName, page } = prepared
+    const record = await nacosCall(call, 'nacos-service', {
+      namespaceId,
+      group,
+      serviceName,
+      ...(clusterName ? { clusterName } : {}),
+      ...pageArgs(page),
+      includeInstances: true,
+    })
+    // 服务详情把实例总数放在 instances 里；下一页必须用实际选中的集群（未指定时由源层决定）。
+    const actualCluster = typeof record.clusterName === 'string' ? record.clusterName : clusterName
+    const pageState = nacosPageState({
+      record,
+      page,
+      totalSource: record.instances && typeof record.instances === 'object' ? record.instances as Record<string, unknown> : undefined,
+      tool: 'db_describe',
+      scopeArgs: {
+        ...pinned(connection), kind, namespaceId, group, name: serviceName,
+        ...(actualCluster ? { clusterName: actualCluster } : {}),
+      },
+    })
+    return { ...record, kind, name: serviceName, target: v2TargetMeta(connection), ...(pageState.hasMore !== undefined ? { hasMore: pageState.hasMore } : {}), ...(pageState.next ? { next: pageState.next } : {}) }
   }
-  // service：保留 clusterName 与实例分页，不扫描其他集群。
-  const group = requireText(kind, connection, 'group', args.group)
-  if (isFailure(group)) return group.receipt
-  const page = parseNacosPage(args)
-  if (!page.ok) return { ...page.receipt, kind, target: v2TargetMeta(connection) }
-  const clusterName = scope.clusterName
-  const record = await nacosCall(call, 'nacos-service', {
-    namespaceId: namespace.value,
-    group: group.value,
-    serviceName: name.value,
-    ...(clusterName ? { clusterName } : {}),
-    ...pageArgs(page.value),
-    includeInstances: true,
-  })
-  // 服务详情把实例总数放在 instances 里；下一页必须用实际选中的集群（未指定时由源层决定）。
-  const actualCluster = typeof record.clusterName === 'string' ? record.clusterName : clusterName
-  const pageState = nacosPageState({
-    record,
-    page: page.value,
-    totalSource: record.instances && typeof record.instances === 'object' ? record.instances as Record<string, unknown> : undefined,
-    tool: 'db_describe',
-    scopeArgs: {
-      ...pinned(connection), kind, namespaceId: namespace.value, group: group.value, name: name.value,
-      ...(actualCluster ? { clusterName: actualCluster } : {}),
-    },
-  })
-  return { ...record, ...base, ...(pageState.hasMore !== undefined ? { hasMore: pageState.hasMore } : {}), ...(pageState.next ? { next: pageState.next } : {}) }
+  return failure(kind, connection, 'UNSUPPORTED_KIND', 'validation', 'db_describe 不解释这种资源。', { supported: [...V2_SOURCE_KINDS.describe] })
 }
 
 /** Redis 集合/列表/流的续读位置各不相同：只按回执里真实存在的字段推进。 */
@@ -766,30 +818,22 @@ function redisReadNext(input: {
 
 export async function readSourceObject(call: SourceCall, kind: V2SourceKind, args: Record<string, unknown>, applied?: WorksetAppliedLimit): Promise<Record<string, unknown>> {
   const { connection } = call
-  // Redis Key 保留原始字节串（不 trim）；其余对象名按常规 trim。
-  const name = kind === 'key'
-    ? (typeof args.name === 'string' && args.name !== '' ? { ok: true as const, value: args.name } : undefined)
-    : objectName(kind, connection, args.name)
-  if (!name) return failure(kind, connection, 'MISSING_ARGUMENT', 'validation', '缺少 name。', { missing: 'name' }).receipt
-  if (isFailure(name)) return name.receipt
   if (kind === 'key') {
-    // Key 是原始字节串：不做 trim，带首尾空格的合法 Key 不能被改成另一个 Key。
-    if (typeof args.name !== 'string' || args.name === '') {
-      return failure(kind, connection, 'MISSING_ARGUMENT', 'validation', '缺少 name。', { missing: 'name' })
-    }
-    const mismatch = redisScopeMismatch(call, args.database)
+    const prepared = call.prepared
+    if (prepared?.tool !== 'read' || prepared.kind !== 'key') throw new Error('Redis Key 参数未在登录前解析。')
+    const { key, cursor, offset, database } = prepared
+    // 逻辑 DB 可能在等待登录或执行期间变化：继续按真实文档上下文动态复核，不允许复用登录前的快照。
+    const mismatch = redisScopeMismatch(call, database)
     if (mismatch) return mismatch.receipt
     const scope = redisScope(call)
-    const offset = parseRedisReadArgs(args)
-    if (!offset.ok) return { ...offset.receipt, kind, target: v2TargetMeta(connection) }
     const record = await redisCall(call, 'redis_value', {
       operation: 'read',
-      key: args.name,
-      cursor: v2TextOf(args.cursor) ?? '0',
-      ...(offset.value.offset !== undefined ? { offset: offset.value.offset } : {}),
+      key,
+      cursor,
+      ...(offset !== undefined ? { offset } : {}),
     })
     const hasMore = record.more === true ? true : record.more === false ? false : undefined
-    const next = hasMore === true ? redisReadNext({ record, connection, key: args.name, ...scope }) : undefined
+    const next = hasMore === true ? redisReadNext({ record, connection, key, ...scope }) : undefined
     return {
       ...record,
       ...scope,
@@ -803,9 +847,11 @@ export async function readSourceObject(call: SourceCall, kind: V2SourceKind, arg
     }
   }
   if (kind === 'topic') {
-    const plan = parseKafkaReadArgs(args, name.value)
-    if (!plan.ok) return { ...plan.receipt, kind, target: v2TargetMeta(connection) }
-    const { partition, from, offset, limit } = plan.value
+    const name = objectName(kind, connection, args.name)
+    if (isFailure(name)) return name.receipt
+    const prepared = call.prepared
+    if (prepared?.tool !== 'read' || prepared.kind !== 'topic') throw new Error('Kafka 读取参数未在登录前解析。')
+    const { partition, from, offset, limit } = prepared.plan
     const record = await kafkaCall(call, {
       kind: 'peek', topic: name.value, partition, from,
       ...(offset !== undefined ? { offset } : {}),
@@ -840,23 +886,21 @@ export async function readSourceObject(call: SourceCall, kind: V2SourceKind, arg
         : {}),
     }
   }
-  const scopeParsed = parseNacosScope(args)
-  if (!scopeParsed.ok) return { ...scopeParsed.receipt, kind, target: v2TargetMeta(connection) }
-  const namespace = nacosNamespace(kind, connection, args.namespaceId)
-  if (isFailure(namespace)) return namespace.receipt
-  const group = requireText(kind, connection, 'group', args.group)
-  if (isFailure(group)) return group.receipt
   if (kind === 'config_version') {
-    const historyId = requireText(kind, connection, 'historyId', args.historyId)
-    if (isFailure(historyId)) return historyId.receipt
-    const record = await nacosCall(call, 'nacos-history', { namespaceId: namespace.value, group: group.value, dataId: name.value, historyId: historyId.value })
-    return { ...record, kind, name: name.value, historyId: historyId.value, target: v2TargetMeta(connection) }
+    const prepared = call.prepared
+    if (prepared?.tool !== 'read' || prepared.kind !== 'config_version') throw new Error('Nacos 读取参数未在登录前解析。')
+    const { namespaceId, group, dataId, historyId } = prepared
+    const record = await nacosCall(call, 'nacos-history', { namespaceId, group, dataId, historyId })
+    return { ...record, kind, name: dataId, historyId, target: v2TargetMeta(connection) }
   }
-  if (kind !== 'config') {
-    return failure(kind, connection, 'UNSUPPORTED_KIND', 'validation', 'db_read 不解释这种资源。', { supported: [...V2_SOURCE_KINDS.read] })
+  if (kind === 'config') {
+    const prepared = call.prepared
+    if (prepared?.tool !== 'read' || prepared.kind !== 'config') throw new Error('Nacos 读取参数未在登录前解析。')
+    const { namespaceId, group, dataId, unmask } = prepared
+    const record = await nacosCall(call, 'nacos-config', { namespaceId, group, dataId, ...(unmask === true ? { unmask: true } : {}) })
+    return { ...record, kind, name: dataId, target: v2TargetMeta(connection) }
   }
-  const record = await nacosCall(call, 'nacos-config', { namespaceId: namespace.value, group: group.value, dataId: name.value })
-  return { ...record, kind, name: name.value, target: v2TargetMeta(connection) }
+  return failure(kind, connection, 'UNSUPPORTED_KIND', 'validation', 'db_read 不解释这种资源。', { supported: [...V2_SOURCE_KINDS.read] })
 }
 
 export async function executeSourceCommand(call: SourceCall, kind: V2SourceKind, args: Record<string, unknown>): Promise<Record<string, unknown>> {

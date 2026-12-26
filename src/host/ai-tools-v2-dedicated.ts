@@ -9,9 +9,10 @@ import { recentTargetOf, rememberRecentTarget } from './ai-v2-session-target.ts'
 import { checkV2PlanRevision, createV2PlanGuard, resolveV2PlannedTarget, type V2PlanGuard, type V2PlanProvider, type V2PlanSnapshot } from './ai-v2-plan.ts'
 import { runKafkaAiOperation } from './data-sources/kafka/ai-actions.ts'
 import { runNacosAiOperation } from './data-sources/nacos/ai-actions.ts'
-import { nacosWritePlan, nacosWriteTargetError } from './data-sources/nacos/ai-tools.ts'
+import { nacosWritePlan, nacosWriteTargetError } from './data-sources/nacos/ai-plan.ts'
 import { formatKafkaCommand, isKafkaWrite } from '../shared/kafka-command.mjs'
 import { nacosConfigTypeValues } from '../shared/nacos-config-types.mjs'
+import { aiWritePolicy } from '../shared/connection-permission.mjs'
 
 /**
  * v2 的六个专属入口（F4-06）：Kafka 只保留 scan/produce/tombstone/create-topic/set-group-offsets，
@@ -203,21 +204,17 @@ async function nacosRun(
   }
 }
 
-/**
- * Nacos 的登录前判定：定位字段与名称规则先于登录，环境分级与执行体保持一致。
- * preview 只生成差异不落盘：只读锁与环境分级都不拦它，否则模型无法在不写入的前提下看变更。
- */
+/** Nacos 的登录前判定：定位字段与名称规则先于登录，写操作的环境分级与执行体保持一致；preview 只读，不做环境拒绝。 */
 function nacosPrecheck(connection: ConnectionRef, operation: string, input: Record<string, unknown>): Record<string, unknown> | undefined {
   const target = v2TargetMeta(connection)
   const problem = nacosWriteTargetError(input)
   if (problem) return v2Failure('INVALID_ARGUMENTS', 'validation', problem, { target, phase: 'check', effect: 'none' })
-  const preview = input.kind === 'preview'
-  const writes = operation === 'nacos-write' && !preview
-  if (writes && connection.readOnly === true) {
+  if (operation !== 'nacos-write') return undefined
+  if (connection.readOnly === true) {
     return v2Failure('TARGET_READONLY', 'permission-denied', '该连接已开启只读锁，不能执行 Nacos 写操作。', { target, phase: 'check', effect: 'none', retryable: false })
   }
-  if (writes && connection.environment !== 'sit') {
-    return v2Failure('ENVIRONMENT_READ_ONLY', 'permission-denied', 'Nacos AI 写入仅在 SIT 开放。', { target, phase: 'check', effect: 'none', retryable: false })
+  if (aiWritePolicy(connection.environment) === 'deny') {
+    return v2Failure('ENVIRONMENT_READ_ONLY', 'permission-denied', 'Nacos AI 写入仅在 SIT/UAT 开放，当前连接仅支持人工操作。', { target, phase: 'check', effect: 'none', retryable: false })
   }
   return undefined
 }
@@ -225,9 +222,8 @@ function nacosPrecheck(connection: ConnectionRef, operation: string, input: Reco
 /** 注册 6 个专属入口；公共入口不承担这些写动作。 */
 export function registerV2DedicatedTools(ctx: AiToolContext, service: DedicatedService, executions: ExecutionStore, validOwner: (id: string) => boolean, planFor?: V2PlanProvider): void {
   const deps: DedicatedDeps = { ctx, service, executions, validOwner, ...(planFor === undefined ? {} : { planFor }) }
-  /** v2 注册面标记：失败信封据此把状态引导指向 db_status。 */
   const registerTool = (tool: unknown, route: Parameters<AiToolContext['tools']['register']>[1]) =>
-    ctx.tools.register({ ...(tool as Record<string, unknown>), v2Surface: true }, route)
+    ctx.tools.register(tool, route)
 
   registerTool(defineTool({
     name: 'kafka_scan',
@@ -358,19 +354,20 @@ export function registerV2DedicatedTools(ctx: AiToolContext, service: DedicatedS
 
   registerTool(defineTool({
     name: 'nacos_config_write',
-    description: '配置写操作（仅 SIT）：preview 生成脱敏差异并签发 previewToken；publish 执行已预览的新增/修改；delete 删除已预览配置。',
+    description: '配置写：preview 出差异与 token；敏感字段或 text 需带 unmask:true；publish/delete。',
     parameters: {
       ...targetParams,
       action: { type: 'string', enum: ['preview', 'publish', 'delete'], required: true },
-      namespaceId: { type: 'string', required: true, description: 'public 传 public 或空字符串。' },
+      namespaceId: { type: 'string', required: true, description: 'public/空串。' },
       group: { type: 'string', required: true },
       dataId: { type: 'string', required: true },
-      kind: { type: 'string', enum: ['create', 'update', 'delete'], description: 'preview 必填；publish 用 create 或 update。' },
+      kind: { type: 'string', enum: ['create', 'update', 'delete'], description: 'preview 必填' },
       type: { type: 'string', enum: nacosConfigTypeValues },
-      content: { type: 'string', description: '仅新增；禁止提供敏感凭据或不透明脚本、模板内容。' },
+      content: { type: 'string', description: '新增全文；update 授权后可整份替换' },
       edits: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { oldText: { type: 'string', required: true }, newText: { type: 'string', required: true } } } },
       expectedMd5: { type: 'string' },
       previewToken: { type: 'string' },
+      unmask: { type: 'boolean', description: 'preview 改敏感字段或 text 时必填；SIT 预览授权明文，UAT 发布时授权。' },
     },
     output,
     execute: (args: TargetArgs & Record<string, unknown>, execution: ToolExecution) => {

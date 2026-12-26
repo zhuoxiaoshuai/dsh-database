@@ -1,5 +1,5 @@
 import type { ConnectionRef } from './connection-view.ts'
-import { normalizeEnvironment } from '../shared/connection-permission.ts'
+import { CONNECTION_ENVIRONMENTS, normalizeEnvironment } from '../shared/connection-permission.ts'
 
 /**
  * v2 工具共用的目标判定与参数校验（方案第 4 节）。
@@ -10,7 +10,7 @@ import { normalizeEnvironment } from '../shared/connection-permission.ts'
 
 export type V2Family = 'sql' | 'redis' | 'kafka' | 'nacos'
 export const V2_FAMILIES: readonly V2Family[] = ['sql', 'redis', 'kafka', 'nacos']
-export const V2_ENVIRONMENTS = ['sit', 'uat', 'pvt'] as const
+export const V2_ENVIRONMENTS = CONNECTION_ENVIRONMENTS
 
 const FAMILY_LABEL: Record<V2Family, string> = { sql: 'SQL', redis: 'Redis', kafka: 'Kafka', nacos: 'Nacos' }
 
@@ -50,7 +50,7 @@ export function v2Reuse(connection: ConnectionRef, schema?: unknown): Record<str
 }
 
 /** 公共目标参数：各 v2 工具共用同一份短描述，重复长文案只会撑大常驻提示词。 */
-export const v2TargetParam = (description = '连接名称或 id；省略仅唯一在线目标自动选中。') => ({ type: 'string' as const, description })
+export const v2TargetParam = (description = '连接名称或 id；省略仅在唯一候选时自动选中。') => ({ type: 'string' as const, description })
 export const v2ConnectionIdParam = () => ({ type: 'string' as const, description: '显式目标 id；与 target/generation 交叉校验。' })
 export const v2GenerationParam = () => ({ type: 'string' as const, description: '连接代次；过期会被拒绝。' })
 export const v2EnvironmentParam = () => ({ type: 'string' as const, enum: ['sit', 'uat', 'pvt'], description: '按环境收窄候选。' })
@@ -135,7 +135,7 @@ function notFound(input: {
       searched,
       available: input.scope.slice(0, 10).map(item => ({ connectionId: item.id, name: item.name, environment: item.environment, live: item.live })),
       ...(input.scope.length > 10 ? { availableOmitted: input.scope.length - 10 } : {}),
-      help: '按 searched 的范围核对 target/connectionId；要放宽范围就去掉 environment 或先调 db_status。',
+      help: '按 searched 的范围核对 target/connectionId；要放宽范围就去掉 environment 或先调 db_status；文件夹名用 db_status 的 folder 查。',
     }),
   }
 }

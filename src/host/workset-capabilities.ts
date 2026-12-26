@@ -322,8 +322,8 @@ function readRequestedLimit(value: unknown): { ok: true; value?: number } | { ok
  * 注意这里列的是「来源」层面的限制，与是否属于某个连接无关。
  */
 const PLAN_UNSUPPORTED_FIELDS: Record<V2Family, readonly string[]> = {
-  // publish 已在 db_execute 落地（直接进派发参数）；brief 只在 v1 的 database_catalog 上有入参，
-  // v2 面（db_read/db_describe）未声明该字段，按「当前协议不产出」登记。
+  // publish 已在 db_execute 落地（直接进派发参数）；brief 只在旧目录协议上有入参，
+  // db_read/db_describe 未声明该字段，按「当前协议不产出」登记。
   sql: ['brief', 'sql-cross-schema-reference'],
   // Redis 逻辑 DB 由执行文档上下文决定：只做一致性校验，不能当参数下发。
   redis: ['execute-database'],

@@ -1,4 +1,3 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AiToolContext } from './ai-tool-registration.ts'
 import { clipName, queryDraft } from './ai-tool-display.ts'
 import { isSqlDataSourceId, clientWorkspaceDescriptor, supportedAllDataSources } from '../shared/data-sources/registry.ts'
@@ -10,7 +9,6 @@ import type { ExecutionStore } from './execution-store.ts'
 import { canAiWrite } from '../shared/connection-permission.ts'
 import { runLocalAiOperation } from './local-ai-operation.ts'
 import { defaultExecutionSchema, executionTargetSchema, type Connection, type Result, sharedQuerySurface } from '../shared/workbench.ts'
-import { databaseGuideTopics, lookupDatabaseGuide } from './ai-tool-guides.ts'
 import { workbenchEditorViews } from './workbench-editors.ts'
 import { resolveAiConnection } from './ai-connection-resolve.ts'
 import { AI_EXECUTE_MAX_STATEMENTS, AI_RESULT_MAX_BYTES, DEFAULT_QUERY_ROW_LIMIT } from '../shared/limits.ts'
@@ -18,16 +16,11 @@ import { isIP } from 'node:net'
 import { hostModules } from './data-sources/modules.ts'
 import type { DataSourceId } from '../shared/data-sources/types.ts'
 import { optionalTaskId, resolveTaskId } from './task-id.ts'
-import { folderPathOf } from './connection-folder-view.ts'
 import { assertDataExpectShape, evaluateExecutionExpect } from '../shared/expect.ts'
 import { resultCsvExceedsBytes, writeResultFile, type ResultCell } from './result-file.ts'
 import { createHash } from 'node:crypto'
 import { sqlTextWrites, classifyManualSql } from '../shared/sql-text.ts'
 import { appendAudit, type AuditEvent } from './audit-log.ts'
-
-// 构建时由 build.mjs 从 package.json 注入；源码直跑（测试）时回落 'dev'
-declare const __PLUGIN_VERSION__: string
-const PLUGIN_VERSION = typeof __PLUGIN_VERSION__ === 'string' ? __PLUGIN_VERSION__ : 'dev'
 
 const sessionId = toolOwner
 
@@ -40,7 +33,7 @@ function lastActiveIdOf(service: SqlAiPort): string | undefined {
 /** 测试替身可能只实现 list()；真实宿主始终有 refs()。 */
 function connectionRefs(service: SqlAiPort): ConnectionRef[] {
   if (service.refs) return service.refs()
-  return service.list().map(item => ({ ...item, family: isSqlDataSourceId(item.dialect) ? 'sql' as const : item.dialect as ConnectionRef['family'], live: !!item.live, database: item.database || '', version: item.version || '', health: item.health || (item.live ? 'ready' : 'offline'), lastActive: false, hasPassword: false, readOnly: item.readOnly === true }))
+  return service.list().map(item => ({ ...item, family: isSqlDataSourceId(item.dialect) ? 'sql' as const : item.dialect as ConnectionRef['family'], live: !!item.live, database: item.database || '', version: item.version || '', health: item.health || (item.live ? 'ready' : 'offline'), lastActive: false, hasPassword: item.hasPassword === true, readOnly: item.readOnly === true }))
 }
 
 function resolveSql<Live extends boolean = true>(service: SqlAiPort, connectionId: unknown, generation: unknown, requireLive: Live = true as Live, lastActiveId?: unknown) {
@@ -180,25 +173,25 @@ function catalogInsteadOfSql(sql: string, connection?: Connection, declaredSchem
   const withSchema = (extra: Record<string, unknown>, schema = fallbackSchema) => ({
     ...target, ...(schema ? { schema } : {}), ...extra,
   })
-  const guidance = (error: string, help: string, nextArgs: Record<string, unknown>, note: string) => ({
+  const guidance = (tool: 'db_list' | 'db_describe', error: string, help: string, nextArgs: Record<string, unknown>, note: string) => ({
     ok: false,
     category: 'validation',
     code: 'USE_CATALOG_TOOL',
     retryable: false,
     error,
     help,
-    next: [{ tool: 'database_catalog', args: nextArgs, note }],
+    next: [{ tool, args: nextArgs, note }],
   })
   // SHOW TABLES [FROM db]
   const showTables = /^show\s+(full\s+)?tables(?:\s+(?:from|in)\s+([^\s;]+))?\s*;?\s*$/i.exec(text)
   if (showTables) {
     const schema = showTables[2]?.replace(/[`"[\]]/g, '') || fallbackSchema
-    return guidance('列表用 database_catalog，不要 SHOW TABLES。', 'database_catalog kind=tables；要结构再 kind=table 加 table。',
-      withSchema({ kind: 'tables' }, schema), '列表用 kind=tables；列结构用 kind=table。')
+    return guidance('db_list', '列表用 db_list，不要 SHOW TABLES。', 'db_list kind=table；要列结构用 db_describe。',
+      withSchema({ kind: 'table' }, schema), '列表用 kind=table；列结构用 db_describe。')
   }
   if (/^show\s+(databases|schemas)\b/i.test(text)) {
-    return guidance('列库用 database_catalog，不要 SHOW DATABASES。', 'database_catalog kind=schemas。',
-      withSchema({ kind: 'schemas' }, ''), '列库用 kind=schemas。')
+    return guidance('db_list', '列库用 db_list，不要 SHOW DATABASES。', 'db_list kind=schema。',
+      withSchema({ kind: 'schema' }, ''), '列库用 kind=schema。')
   }
   const declared = describeTableOf(text)
   if (declared !== undefined) {
@@ -206,15 +199,15 @@ function catalogInsteadOfSql(sql: string, connection?: Connection, declaredSchem
     const dot = declared.lastIndexOf('.')
     const table = dot >= 0 ? declared.slice(dot + 1) : declared
     const schema = dot >= 0 ? declared.slice(0, dot) : fallbackSchema
-    return guidance('表结构用 database_catalog，不要 DESC / SHOW COLUMNS。',
-      'database_catalog kind=table，传 schema 和 table。', withSchema({ kind: 'table', table }, schema),
+    return guidance('db_describe', '表结构用 db_describe，不要 DESC / SHOW COLUMNS。',
+      'db_describe kind=table，传 schema 和 name。', withSchema({ kind: 'table', name: table }, schema),
       `已按语句里的表名填好目标表：${table}。`)
   }
   if (/^show\s+(full\s+)?columns\b/i.test(text) || /\bfrom\s+(?:information_schema\.|pg_catalog\.|sys\.)/i.test(text)) {
-    // 看不出具体表名：给列表入口，不生成缺 table 的 describe。
-    return guidance('表结构用 database_catalog，不要 DESC / SHOW COLUMNS / 系统目录查询。',
-      'database_catalog kind=table，传 schema 和 table；不确定表名先用 kind=tables。',
-      withSchema({ kind: 'tables' }), '不确定表名时先用 kind=tables 列表，再按真实表名查结构。')
+    // 看不出具体表名：给列表入口，不生成缺 name 的 db_describe。
+    return guidance('db_list', '表结构用 db_describe，不要 DESC / SHOW COLUMNS / 系统目录查询。',
+      'db_describe kind=table，传 schema 和 name；不确定表名先用 db_list kind=table。',
+      withSchema({ kind: 'table' }), '不确定表名时先用 db_list kind=table 列表，再按真实表名查结构。')
   }
 }
 
@@ -275,13 +268,9 @@ async function deliverResultFile(input: {
   return { warning: `完整结果未能写入：${written.reason}` }
 }
 
-const MAX_STATUS_CONNECTIONS = 20
-const MAX_STATUS_NEXT = 6
-
 type ImportSkip = { name: string; host: string; port?: number; username: string; database: string; reason: string; message?: string }
-/** AI 导入只登记 host/port 形态的来源：文件型（SQLite）与 Nacos 资源发现不在名单内。 */
+/** AI 导入只登记主机/端口形态的来源：文件型（SQLite）不在名单内。 */
 export const AI_IMPORT_DIALECTS: readonly DataSourceId[] = supportedAllDataSources.filter(id => {
-  if (id === 'nacos') return false
   const source = clientWorkspaceDescriptor(id)
   return !('connection' in source) || source.connection.kind !== 'file'
 })
@@ -297,6 +286,11 @@ const SKIP_FIELDS: [RegExp, string, string][] = [
   [/Service Name|SID|oracleMode/i, 'oracleMode', 'service|sid'],
   [/broker/i, 'brokers', 'Kafka broker 数组'],
   [/sentinel/i, 'sentinelMaster', '哨兵主节点名'],
+  [/protocol|协议/i, 'protocol', 'http|https'],
+  [/contextPath|上下文路径/i, 'contextPath', 'Nacos 上下文路径，默认 /nacos'],
+  [/sslmode|SSL 模式/i, 'sslmode', 'disable|require|verify-ca|verify-full'],
+  [/instanceName|实例名称/i, 'instanceName', 'SQL Server 实例名'],
+  [/authentication|认证方式/i, 'authentication', 'sql|ntlm'],
   [/environment|环境/i, 'environment', 'AI 导入固定为 unset，请由人工在表单里选择环境'],
   [/方言|dialect/i, 'dialect', AI_IMPORT_DIALECTS.join('|')],
 ]
@@ -304,7 +298,10 @@ const SKIP_FIELDS: [RegExp, string, string][] = [
 export type AiImportConnectionError = { index: number; field: string; code: 'invalid' | 'missing'; message: string }
 type AiImportValidation = { ok: true; connections: Record<string, unknown>[] } | { ok: false; errors: AiImportConnectionError[] }
 
-const AI_IMPORT_FIELDS = new Set(['name', 'dialect', 'host', 'port', 'database', 'tenant', 'cluster', 'oracleMode', 'redisMode', 'brokers', 'tls', 'saslMechanism', 'sentinelMaster', 'username', 'environment'])
+const AI_IMPORT_FIELDS = new Set([
+  'name', 'dialect', 'host', 'port', 'database', 'tenant', 'cluster', 'oracleMode', 'redisMode', 'brokers', 'tls', 'saslMechanism',
+  'sentinelMaster', 'username', 'environment', 'protocol', 'contextPath', 'sslmode', 'instanceName', 'authentication', 'domain', 'encrypt', 'trustServerCertificate',
+])
 const AI_IMPORT_DIALECT_SET = new Set<string>(AI_IMPORT_DIALECTS)
 const AI_IMPORT_CREDENTIAL_FIELDS = ['password', 'caPem', 'rememberPassword', 'useSavedPassword']
 const AI_IMPORT_BLOCKED_HOSTS = new Set(['0.0.0.0', '::', 'metadata', 'metadata.google.internal', 'instance-data', '169.254.169.254', '169.254.170.2', '100.100.100.200'])
@@ -393,7 +390,7 @@ function describeSkipped(item: ImportSkip, index: number) {
 /** 回执统一用 JSON 字符串：模型可见内容只有一个通道。 */
 const json = (value: unknown) => JSON.stringify(value)
 
-/** database_execute_sql / db_execute 的参数面（v1 与 v2 共用）。 */
+/** db_execute 的参数面。 */
 export type SqlToolArgs = { connectionId?: string; generation?: string; schema?: string; sql?: string; action?: string; scope?: string; publish?: string; limit?: number; taskId?: string; expect?: unknown }
 
 /**
@@ -415,7 +412,7 @@ export function editorViewsOf(service: SqlAiPort) {
 
 /**
  * action=read + scope=tabs：读查询页页签。
- * 只读本地工作台，零数据库请求；v1 的 database_execute_sql 与 v2 的 db_editor 共用。
+ * 只读本地工作台，零数据库请求；db_execute 与 db_editor 共用。
  */
 export async function readEditorTabs(deps: SqlCommandDeps, execution: ToolExecution): Promise<string> {
   const service = deps.service
@@ -478,7 +475,7 @@ export async function readEditorCurrent(deps: SqlCommandDeps, args: SqlToolArgs)
 }
 
 /**
- * database_execute_sql 的完整处理函数：参数校验、目标判定、目录纠正、写审批、审计、
+ * db_execute 的完整处理函数：参数校验、目标判定、目录纠正、写审批、审计、
  * 脱敏、文件交付、判据回写都在这条链上。
  *
  * 抽出来是为了让后续 v2 的 db_execute 直接复用同一条写路径，而不是「新工具再经宿主调一次旧工具」。
@@ -522,8 +519,8 @@ export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecuti
       }],
       example: { connectionId: connection.id, generation: connection.generation, schema: '<库名>', sql: args.sql },
       next: [{
-        tool: 'database_catalog',
-        args: { kind: 'schemas', connectionId: connection.id, generation: connection.generation },
+        tool: 'db_list',
+        args: { kind: 'schema', connectionId: connection.id, generation: connection.generation },
         note: '先取库名清单，再带上 schema 重试。',
       }],
     })
@@ -602,8 +599,8 @@ export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecuti
       help: '成功步骤已经提交，不得重复执行；未知步骤须先核验。',
       // 有执行记录就用 executionId 回看（带结果才能拿到逐步状态）；否则按任务回看；两者都没有则不给假建议。
       next: typeof receipt.executionId === 'string' && receipt.executionId
-        ? [{ tool: 'database_history', args: { executionId: receipt.executionId, includeResult: true }, note: '成功步骤已提交：用执行记录核验逐步结果，不要重放整批语句。' }]
-        : taskId ? [{ tool: 'database_history', args: { taskId }, note: '按任务回看本次步骤状态；不要重放整批语句。' }] : [],
+        ? [{ tool: 'db_history', args: { executionId: receipt.executionId, includeResult: true }, note: '成功步骤已提交：用执行记录核验逐步结果，不要重放整批语句。' }]
+        : taskId ? [{ tool: 'db_history', args: { taskId }, note: '按任务回看本次步骤状态；不要重放整批语句。' }] : [],
     })
   }
   const model = outcome.model && typeof outcome.model === 'object' ? { ...outcome.model as Record<string, unknown> } : {}
@@ -728,7 +725,7 @@ export async function runSqlCommand(deps: SqlCommandDeps, execution: ToolExecuti
 }
 
 /**
- * database_history / db_history 的共用处理：按 executionId 或 taskId 回看，不重跑。
+ * db_history 的处理：按 executionId 或 taskId 回看，不重跑。
  * 只读执行记录，不解析连接、不登录；会话隔离沿用记录里的 conversationId。
  */
 export function runHistoryQuery(
@@ -778,212 +775,6 @@ export function runHistoryQuery(
   })
 }
 
-export function registerAiTools(ctx: AiToolContext, service: SqlAiPort, executions: ExecutionStore, validOwner: (id: string) => boolean, redactionRules: () => RedactionRule[] = () => []): void {
-  const liveSummaries = () => {
-    // 文件夹只用于展示归属：从快照取一次，不额外读工作台或对象；嵌入替身可能不实现 snapshot。
-    const folders = service.snapshot?.().folders ?? []
-    return service.list().filter(item =>
-      isSqlDataSourceId(item.dialect)
-    ).map(item => {
-      // 内部真相是执行文档；sharedQuery 只是公共兼容投影，不再读取。
-      const document = item.workbench?.aiDocument
-      const folderPath = folderPathOf(folders, item.folderId)
-      return {
-        connectionId: item.id,
-        generation: item.generation,
-        name: item.name,
-        dialect: item.dialect,
-        environment: item.environment,
-        live: item.live,
-        database: item.database,
-        version: item.version,
-        controller: document?.controller || 'ai',
-        sharedQueryRevision: document?.revision || 1,
-        ...(item.folderId ? { folderId: item.folderId } : {}),
-        ...(folderPath ? { folderPath } : {}),
-      }
-    })
-  }
-  ctx.tools.register(defineTool({
-    name: 'database_status',
-    description: '可选：查看已登录连接与实时状态；查库用 database_*。执行、目录、经验库工具会按当前会话自动解析连接，只有需要连接清单、多连接选择或排障时再调。',
-    parameters: {
-      topic: { type: 'string', description: '工具名或 workflow。省略则只返回状态。' },
-    },
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    isConcurrencySafe: () => true,
-    async execute(args: { topic?: string }, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      const loaded = lookupDatabaseGuide(args?.topic)
-      if (typeof args?.topic === 'string' && args.topic.trim()) {
-        if (!loaded) return json({ error: '未知 topic。', topics: databaseGuideTopics() })
-        return json(loaded)
-      }
-      const allConnections = liveSummaries()
-      const connections = allConnections.slice(0, MAX_STATUS_CONNECTIONS)
-      const suggestions = connections.length ? connections.flatMap(item => [
-        { tool: 'database_catalog', args: { connectionId: item.connectionId, generation: item.generation, kind: 'schemas' } },
-        { tool: 'database_execute_sql', args: { action: 'read', connectionId: item.connectionId, generation: item.generation } },
-        // 只有该连接确实有已发布经验时才建议检索，避免空库白调一次。
-        ...(service.templates.libraryCount(item.connectionId, item.dialect) > 0
-          ? [{ tool: 'database_templates', args: { action: 'search', connectionId: item.connectionId } }]
-          : []),
-      ]) : [
-        { tool: 'database_import_connections', args: { connections: [] } },
-        { tool: 'database_status', args: {}, note: '请用户在数据库工作台登录连接后重试。' },
-      ]
-      return json({
-        stage: 'ready',
-        storageDegraded: service.storageDegraded || executions.storageDegraded,
-        capabilities: { sql: true, manualSqlDml: 'SQL editor follows account privileges in all environments; grid and structure maintenance only on SIT/UAT', aiSqlDml: 'SIT: DML/DDL execute directly without approval; UAT/PVT readonly' },
-        pluginVersion: PLUGIN_VERSION,
-        conversationId: session,
-        defaultAccess: 'SIT: AI and manual read/write; UAT: AI readonly, manual read/write; PVT: AI readonly, manual grid/structure readonly',
-        help: '当前 SQL、这个 SQL、看数据库里的 SQL 时，调用 database_execute_sql action=read。传工具名或 workflow 可加载用法。',
-        templates: {
-          published: service.templates.list().filter(item => !item.unpublished && !item.archived).length,
-          tool: 'database_templates',
-        },
-        // 连接与 next 都设上限，避免多连接时把返回体撑成噪声墙。
-        next: suggestions.slice(0, MAX_STATUS_NEXT),
-        ...(suggestions.length > MAX_STATUS_NEXT ? { nextOmitted: suggestions.length - MAX_STATUS_NEXT } : {}),
-        ...(allConnections.length > connections.length ? { connectionsOmitted: allConnections.length - connections.length } : {}),
-        connections,
-      })
-    },
-  }), {kind:'local'})
-  ctx.tools.register(defineTool({
-    name: 'database_import_connections',
-    // 描述不随方言数量增长：具体取值在 parameters.connections[].dialect 的枚举里。
-    description: '按 dialect 枚举登记连接主机，不校验连通性、不登录、不收密码；Nacos 不在导入范围。',
-    parameters: {
-      connections: {
-        type: 'array',
-        required: true,
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            name: { type: 'string' },
-            dialect: { type: 'string', enum: [...AI_IMPORT_DIALECTS] },
-            host: { type: 'string' },
-            port: { type: 'integer' },
-            database: { type: 'string' },
-            tenant: { type: 'string' },
-            cluster: { type: 'string' },
-            oracleMode: { type: 'string', enum: ['service', 'sid'] },
-            redisMode: { type: 'string', enum: ['standalone', 'sentinel', 'cluster'] },
-            brokers: { type: 'array', items: { type: 'string' } },
-            tls: { type: 'boolean' },
-            saslMechanism: { type: 'string', enum: ['none', 'plain', 'scram-sha-256', 'scram-sha-512'] },
-            sentinelMaster: { type: 'string' },
-            username: { type: 'string' },
-            environment: { type: 'string', enum: ['sit', 'uat', 'pvt'] },
-          },
-        },
-      },
-    },
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(args: { connections?: unknown[] }, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      return await runImportConnections({ context: ctx, service, executions, validOwner }, execution, session, args.connections)
-    },
-  }), {kind:'local'})
-  ctx.tools.register(defineTool({
-    name: 'database_catalog',
-    description: '表/列/库结构，MySQL Oracle。勿用 SHOW TABLES 或 information_schema。',
-    parameters: {
-      connectionId: { type: 'string', description: '可省略；唯一已登录 SQL 连接会自动使用。多连接时可用 database_status 查看。' },
-      generation: { type: 'string', description: '可省略；默认使用当前连接的 generation。' },
-      kind: { type: 'string', enum: ['schemas', 'tables', 'table'], required: true, description: 'schemas 可分页；tables 省略 schema 则用当前库/登录用户；table 必须 table。' },
-      schema: { type: 'string' },
-      table: { type: 'string' },
-      search: { type: 'string' },
-      offset: { type: 'integer' },
-      detailScope: {
-        type: 'string',
-        enum: ['full', 'keys', 'indexes', 'definition', 'storage', 'types'],
-        description: '只取一类详情，省返回体。definition=建表语句；storage=容量；indexes=索引。omit 时默认 full。',
-      },
-      brief: {
-        type: 'boolean',
-        description: '默认 true：kind=table 只回 name/type/nullable/columnKey/comment/defaultValue 与索引计数，并列出省略项。需要完整结构（精度/排序规则/DDL）传 false。',
-      },
-    },
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    isConcurrencySafe: () => true,
-    async execute(args: { connectionId?: string; generation?: string; kind?: string; schema?: string; table?: string; search?: string; offset?: number; detailScope?: string; brief?: boolean }, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      const resolved = resolveSql(service, args.connectionId, args.generation)
-      if (!resolved.ok) return json(resolved)
-      const connection = resolved.connection
-      const schema = resolveAiExecutionTarget(connection, args.schema).schema
-      return json(await service.executeCatalogTool(session, connection.id, connection.generation, {
-        ...args,
-        ...(schema === '' ? {} : { schema }),
-      }, execution.signal, execution.callId, execution.rootCallId))
-    },
-  }), {kind:'connection',family:'sql'})
-
-  const executeSqlTool = (name: string, description: string) => defineTool({
-    name,
-    description,
-    parameters: {
-      connectionId: { type: 'string', description: '可省略；唯一已登录 SQL 连接会自动使用。action=read 省略时读最近活动的 SQL 连接。多连接时可用 database_status 查看。' },
-      generation: { type: 'string', description: '可省略；默认使用当前连接的 generation。' },
-      schema: { type: 'string', description: '可省略。执行时按连接默认目标推导（MySQL 用当前库、Oracle 用登录用户）；显式传入优先。action=read 不需要。' },
-      sql: { type: 'string', description: '要执行的语句。与 action=read 同时传入时执行本语句。' },
-      action: { type: 'string', enum: ['read'], description: '只看工作台当前语句。有 sql 时仍执行。' },
-      scope: { type: 'string', enum: ['sql', 'tabs'], description: 'action=read 时读什么：sql 工作台当前语句（默认），tabs 查询页页签。' },
-      publish: { type: 'string', enum: ['workbench', 'model'], description: 'workbench 把结果发布到工作台；model 只回给模型。只影响发布，不影响执行。' },
-      limit: { type: 'integer' },
-      taskId: { type: 'string', description: '同一任务延续时原样带回；省略则自动生成。' },
-      expect: { type: 'json', description: '最小判据：{rowCount?, firstRow?:{列:期望值}}；不传或判不了为 unknown。' },
-    },
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    async execute(args: SqlToolArgs, execution: ToolExecution) {
-      return await runSqlCommand({ context: ctx, service, executions, validOwner, redactionRules }, execution, args)
-    },
-  })
-  ctx.tools.register(executeSqlTool('database_execute_sql', '传入 sql 则执行，不要带 action。当前 SQL 用 action=read；scope=tabs 读页签。SIT 直接写不审批；UAT/PVT 只读。'), {kind:'connection',family:'sql',requiresConnection:(args:Record<string,unknown>)=>typeof args.sql==='string'&&!!args.sql.trim()})
-
-  ctx.tools.register(defineTool({
-    name: 'database_history',
-    description: '按 taskId 或 executionId 回看执行记录（含 verdict），不重跑。',
-    parameters: {
-      taskId: { type: 'string', description: '同一任务延续时原样带回。' },
-      executionId: { type: 'string', description: 'database_execute_sql 返回的执行编号。' },
-      limit: { type: 'integer', description: '按 taskId 列历史时的条数，默认 20，最多 50。' },
-      includeResult: { type: 'boolean', description: '按 executionId 取单条时是否带结果预览。' },
-    },
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    isConcurrencySafe: () => true,
-    async execute(args: { taskId?: string; executionId?: string; limit?: number; includeResult?: boolean }, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      return runHistoryQuery(executions, session, args)
-    },
-  }), { kind: 'local' })
-
-  ctx.tools.register(defineTool({
-    name: 'database_templates',
-    // 只读：经验的保存与整理由人在经验页完成，AI 只能查，避免未经审核的写法进入正式库。
-    description: '经验库（只读）：libraries / search / get / cluster。',
-    parameters: {
-      action: { type: 'string', enum: ['libraries', 'search', 'get', 'cluster'], required: true },
-      query: { type: 'string' },
-      connectionId: { type: 'string', description: '来自 libraries 或 *_status。' },
-      dialect: { type: 'string' },
-      id: { type: 'string' },
-    },
-    output: { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text', text: value }] },
-    isConcurrencySafe: () => true,
-    async execute(args: TemplatesToolArgs, execution: ToolExecution) {
-      const session = sessionId(execution, validOwner)
-      return await runTemplatesQuery({ context: ctx, service, executions, validOwner }, execution, session, args)
-    },
-  }), {kind:'local'})
-}
-
 /** 经验库（只读）的可复用依赖：与导入一样，只收窄到真正用到的四项。 */
 export interface AuxToolDeps {
   context: AiToolContext
@@ -996,7 +787,7 @@ export type TemplatesToolArgs = { action?: string; query?: string; connectionId?
 
 /**
  * 批量登记连接：只登记主机与方言，不校验连通性、不登录、不接收密码。
- * v1 的 database_import_connections 与 v2 的 db_import 共用，校验与回执形状保持一致。
+ * db_import 的处理：校验与回执形状保持一致。
  */
 export async function runImportConnections(
   deps: AuxToolDeps,
@@ -1044,7 +835,7 @@ export async function runImportConnections(
 
 /**
  * 经验库只读查询：libraries / search / get / cluster。
- * v1 的 database_templates 与 v2 的 db_templates 共用；非法 action 与缺 id 仍抛错，
+ * db_templates 的处理；非法 action 与缺 id 仍抛错，
  * 由 v2 入口在调用前改判为结构化校验失败（v1 行为不变）。
  */
 export async function runTemplatesQuery(

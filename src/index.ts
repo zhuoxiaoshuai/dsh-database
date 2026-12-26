@@ -4,8 +4,9 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import z from '@deepseek-ai/schemastery'
-import { registerDatabase, tryRegisterDatabase, DEFAULT_RESULT_FILE_MAX_ROWS, RESULT_FILE_MAX_ROWS_LIMIT, type DatabaseRegistration, type DatabaseRegistrationOptions, type WorksetTreeNode } from './host/register.ts'
-import { normalizeAiToolSurface, type AiToolSurfaceInput } from './host/ai-tool-surface.ts'
+import { registerDatabase, tryRegisterDatabase, DEFAULT_RESULT_FILE_MAX_ROWS, RESULT_FILE_MAX_ROWS_LIMIT, type DatabaseRegistration, type DatabaseRegistrationOptions } from './host/register.ts'
+import type { WorksetTreeNode } from './host/workset-tree.ts'
+import { installPluginChat } from './chat-kit/host/index.ts'
 import { statusRoute } from './host-contract.ts'
 
 export const name = 'database'
@@ -16,8 +17,6 @@ export const name = 'database'
 export const inject = ['connection', 'webServer', 'sessions', 'tools', 'approval']
 
 export interface Config {
-  /** AI 工具面。默认 v2；v1 仅作回退；v2-preview 是 v2 的旧别名。 */
-  aiToolSurface?: AiToolSurfaceInput
   /** 开启后，AI 在 SIT 环境执行 DML/DDL 前会请求一次人工批准；关闭时与以前一致（直接执行）。 */
   confirmSitWrites?: boolean
   /** 查询结果超过阈值时写入会话工作区文件，只回摘要与路径；默认开启。 */
@@ -27,7 +26,6 @@ export interface Config {
 }
 
 export const Config: z<Config> = z.object({
-  aiToolSurface: z.union(['v1', 'v2', 'v2-preview']).default('v2').description('数据库 AI 工具面。默认 v2；v1 仅用于回退到旧工具名；v2-preview 是 v2 的旧别名。'),
   confirmSitWrites: z.boolean().default(false).description('SIT 环境的 AI 写入是否需要人工确认。默认关闭：SIT 直接执行，UAT/PVT 仍只读。'),
   resultFilesEnabled: z.boolean().default(true).description('AI 查询结果超过阈值时写入工作区文件，只回摘要与路径。默认开启。'),
   resultFileMaxRows: z.number().min(1).max(RESULT_FILE_MAX_ROWS_LIMIT).default(DEFAULT_RESULT_FILE_MAX_ROWS).description('触发文件交付的结果行数阈值。默认 500。'),
@@ -38,14 +36,25 @@ export { registerDatabase, tryRegisterDatabase }
 export function apply(ctx: Context, config?: Config): void {
   const workerUrl = new URL('./connection-worker.mjs', import.meta.url)
   const options: DatabaseRegistrationOptions = {
-    aiToolSurface: normalizeAiToolSurface(config?.aiToolSurface, 'v2'),
     confirmSitWrites: config?.confirmSitWrites === true,
     resultFilesEnabled: config?.resultFilesEnabled !== false,
     resultFileMaxRows: config?.resultFileMaxRows ?? DEFAULT_RESULT_FILE_MAX_ROWS,
   }
   const registration = tryRegisterDatabase(ctx, workerUrl, options)
   ctx.effect(() => async () => { await registration.dispose() }, 'database: dispose')
+  ctx.effect(() => registration.available
+    ? ctx.provide('database', { aiToolNames: registration.aiToolNames ?? [] })
+    : () => {}, 'database: chat tool allowlist')
   ctx.effect(() => registerWorksetEntries(ctx, registration), 'database: workset entries')
+  // 插件内嵌聊天框：公共装配层按插件标识与工具白名单自动注册 preset、会话路由和助手记忆。
+  installPluginChat(ctx, {
+    id: 'database',
+    title: '数据库助手',
+    description: '查看连接、探查结构、查询数据与执行变更，面向数据库工作的助手。',
+    personaPrefix: '你是数据库插件内置的数据库助手。',
+    labels: { assistant: '数据库助手', tool: '数据库工具' },
+    memory: { toolName: 'db_memory', registerTool: false },
+  })
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/plugins/database/status', handler: (req, res, _peer) => {
     try { statusRoute(ctx, req, res, registration) }
     catch {

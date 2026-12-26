@@ -5,7 +5,7 @@ import { SqlReceipts } from './sql/sql-receipts.tsx'
 import { ReadonlyResultGrid, ResultExportButtons, resultSummary } from './results.tsx'
 import { SqlRunWorkspace } from './sql-run-workspace.tsx'
 import { QueryResultFrame, type QueryResultPane } from './workspace/parts/layout/query-result-frame.tsx'
-import { SqlPickersSlot } from './sql-pickers-slot.tsx'
+import { SqlSchemaSlot, SqlTableSlot } from './sql-pickers-slot.tsx'
 import { useWorkspaceStructure } from './workspace-structure-context.tsx'
 import { structureScopeKey, targetMatchesScope } from './workspace-structure-scope.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
@@ -159,13 +159,17 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       run: true, cancel: true, save: !!onSave, format: true, clear: true, explain: true,
       applyToQuery: false, ai: true,
     }}
-    // 与查询页签共用同一套作用域胶囊（SqlPickersSlot），不再就地内联第二套组合逻辑。
-    toolbarExtra={connection.live && activeSchema ? <SqlPickersSlot
+    // 与查询页签共用同一套作用域组件：数据库在运行按钮后，表结构在右侧胶囊。
+    runAfter={<SqlSchemaSlot
       connection={connection}
       schema={activeSchema}
-      schemas={schemas && schemas.length ? schemas : [activeSchema]}
-      cache={cache}
+      schemas={schemas && schemas.length ? schemas : activeSchema ? [activeSchema] : []}
       onSchemaChange={changeSchema}
+    />}
+    toolbarExtra={connection.live && activeSchema ? <SqlTableSlot
+      connection={connection}
+      schema={activeSchema}
+      cache={cache}
       picked={pickedTable}
       onPickTable={name => { structure.pick(name ? { connectionId: connection.id, schema: activeSchema, table: name } : null, structureScopeKey(connection.id, activeSchema)) }}
     /> : undefined}
@@ -187,7 +191,10 @@ export function AiCollabEditorPane({ onSave }: { onSave?(): void }): React.React
       exportActions={shown ? <ResultExportButtons result={shown} /> : undefined}
       message={message && !messageError ? <p className="db-muted db-result-inline-note" role="status">{message}</p> : undefined}
     >
-      {result?.steps?.length ? <SqlReceipts result={result} catalog={resultCatalog} /> : shown ? <ReadonlyResultGrid result={shown} catalog={resultCatalog} valueContext={connection.dialect==='oracle'?{bridge,connection}:undefined} /> : null}
+      {result?.steps?.length ? <SqlReceipts result={result} preview={value =>
+        <div className="db-sql-step-preview" style={{ height: 160, overflow: 'auto' }}>
+          <ReadonlyResultGrid result={value} catalog={resultCatalog} />
+        </div>} /> : shown ? <ReadonlyResultGrid result={shown} catalog={resultCatalog} valueContext={connection.dialect==='oracle'?{bridge,connection}:undefined} /> : null}
     </QueryResultFrame>}
   />
 }
