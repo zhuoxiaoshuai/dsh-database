@@ -11,7 +11,7 @@ export type ConnectionActionSurface = 'source' | 'redis' | 'execution'
 /** 不属于连接右侧面板、由宿主/表单直接处理的动作；新增时必须在这里登记。 */
 export const UNSCOPED_CONNECTION_ACTIONS = [
   'activate', 'workbench', 'workbench-tabs', 'connection-visible-schemas', 'connection-state', 'organize', 'connection-move',
-  'import-connections', 'sync-navicat', 'import-queries', 'navicat-scan', 'disconnect', 'remove', 'update', 'test', 'connect',
+  'import-connections', 'import-preview', 'sync-navicat', 'dbeaver-scan', 'sync-dbeaver', 'import-queries', 'navicat-scan', 'disconnect', 'remove', 'update', 'test', 'connect',
   'connection-start', 'connection-cancel', 'connection-stop-recovery', 'connection-resume-recovery',
   'execution-persistence-retry', 'sqlite-pick',
 ] as const

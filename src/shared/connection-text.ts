@@ -2,8 +2,10 @@ import type { ConnectionInput, KafkaConnectionInput, SourceConnectionInput, Sour
 import { parseObclientCommand } from './obclient-command.ts'
 /** 导入结果字段：SQL/Nacos 走 ConnectionInput，Kafka 另补 brokers 与认证机制。 */
 export type ImportFields = Partial<ConnectionInput> & { brokers?: string[]; saslMechanism?: KafkaConnectionInput['saslMechanism'] }
-export type ImportResult = { dialect: SourceConnectionInput['dialect']; fields: ImportFields; missing: string[] }
+export type ImportResult = { dialect: SourceConnectionInput['dialect']; fields: ImportFields; missing: string[]; notice?: string }
 export type ConnectionTextImporter = { example: string; parse(text:string): ImportResult }
+const MISMATCH='输入与当前数据源不匹配，请切换数据源后重试。'
+const OBCLIENT_PREFIX=/^(?:[^ \t]*[\\/])?obclient(?:\.exe)?(?:\s|$)/i
 function tokens(text:string) {
   if(text.length>16384 || /[\r\n]/.test(text))throw new Error('仅支持单条导入命令。')
   let q='',v='',active=false;const out:string[]=[]
@@ -58,16 +60,38 @@ function result(dialect:ImportResult['dialect'],fields:ImportFields):ImportResul
   if(dialect==='sqlserver'&&!fields.database)missing.push('数据库')
   return {dialect,fields,missing}
 }
+const MYSQL_IGNORED_PARAMS=new Set(['servertimezone','useunicode','characterencoding','allowpublickeyretrieval','connecttimeout','sockettimeout','useinformationschema','tinyint1isbit','nullcatalogmeanscurrent'])
+function mysqlUriParams(search:string) {
+  if(!search)return
+  const seen=new Set<string>()
+  for(const item of search.slice(1).split('&')) {
+    if(!item)continue
+    const eq=item.indexOf('=');if(eq<1)throw new Error('导入命令参数必须是 key=value。')
+    const raw=decode(item.slice(0,eq)),rawKey=raw.toLowerCase(),key=rawKey==='ssl-mode'?'sslmode':rawKey
+    if(seen.has(key))throw new Error('连接参数重复。');seen.add(key)
+    const value=decode(item.slice(eq+1)).trim()
+    if(key==='usessl'||key==='requiressl'){if(booleanParam(value,raw))throw new Error(`插件暂不支持 MySQL TLS（${raw}=${value}）。`);continue}
+    if(key==='tls'){if(booleanParam(value,raw))throw new Error(`插件暂不支持 MySQL TLS（${raw}=${value}）。`);continue}
+    if(key==='sslmode'){
+      const mode=value.toUpperCase()
+      if(mode==='DISABLED')continue
+      if(['REQUIRED','VERIFY_CA','VERIFY_IDENTITY','PREFERRED'].includes(mode))throw new Error(`插件暂不支持 MySQL TLS（${raw}=${value}）。`)
+      throw new Error(`${raw} 取值无效。`)
+    }
+    if(!MYSQL_IGNORED_PARAMS.has(key))throw new Error(`不支持的连接参数：${raw}`)
+  }
+}
 function uri(text:string,dialect:'mysql'|'redis') {
   let u:URL;try{u=new URL(text)}catch{throw new Error('导入命令格式不正确。')}
-  if(!(dialect==='mysql'?u.protocol==='mysql:':['redis:','rediss:'].includes(u.protocol)))throw new Error('输入与当前数据源不匹配。')
-  if(u.search||u.hash)throw new Error('不支持导入命令中的查询参数或片段。')
+  if(!(dialect==='mysql'?u.protocol==='mysql:':['redis:','rediss:'].includes(u.protocol)))throw new Error(MISMATCH)
+  if(dialect==='mysql')mysqlUriParams(u.search)
+  if(u.hash||(dialect!=='mysql'&&u.search))throw new Error('不支持导入命令中的查询参数或片段。')
   if(!u.hostname)throw new Error('导入命令缺少主机。')
   try{return {host:u.hostname.replace(/^\[|\]$/g,''),port:port(u.port||undefined,dialect==='mysql'?3306:6379),username:decodeURIComponent(u.username),password:decodeURIComponent(u.password),database:decodeURIComponent(u.pathname.slice(1))||(dialect==='redis'?'0':''),...(dialect==='redis'?{tls:u.protocol==='rediss:',redisMode:'standalone' as const,caPem:'',sentinelMaster:''}:{})}}catch{throw new Error('导入命令端口或编码无效。')}
 }
 function cli(text:string,source:'mysql'|'redis') {
   const list=tokens(text),exe=(list.shift()||'').split(/[\\/]/).pop()?.replace(/\.exe$/i,'').toLowerCase()
-  if(exe!==(source==='mysql'?'mysql':'redis-cli'))throw new Error('输入与当前数据源不匹配。')
+  if(exe!==(source==='mysql'?'mysql':'redis-cli'))throw new Error(MISMATCH)
   const values:Record<string,string>={},pos:string[]=[]
   const names:Record<string,string>=source==='mysql'?{h:'host',P:'port',u:'username',p:'password',D:'database',host:'host',port:'port',user:'username',password:'password',database:'database'}:{h:'host',p:'port',a:'password',n:'database',u:'uri',host:'host',port:'port',user:'username',pass:'password',tls:'tls'}
   for(let i=0;i<list.length;i++) {const t=list[i];if(source==='mysql'&&['-A','--no-auto-rehash'].includes(t))continue
@@ -90,7 +114,7 @@ function oracle(text:string) {
   if(/^jdbc:oracle:thin:@/i.test(target))target=target.replace(/^jdbc:oracle:thin:@/i,'')
   else if(!target.startsWith('//')) {
     const parts=tokens(target);const exe=(parts.shift()||'').split(/[\\/]/).pop()?.toLowerCase()
-    if(!['sqlplus','sqlplus.exe'].includes(exe||''))throw new Error('输入与当前数据源不匹配。')
+    if(!['sqlplus','sqlplus.exe'].includes(exe||''))throw new Error(MISMATCH)
     const login=parts.filter(p=>!['-L','-S','-l','-s'].includes(p))
     if(login.length!==1)throw new Error('仅支持简单 SQLPlus 登录串。')
     const m=login[0].match(/^([^/@]+)(?:\/([^@/]*))?@(\/\/.*)$/)
@@ -102,23 +126,79 @@ function oracle(text:string) {
   const m=service||sid;if(!m)throw new Error('仅支持单地址 Service Name/SID 的导入命令。')
   return {host:m[1].replace(/^\[|\]$/g,''),port:port(m[2],1521),database:m[3],oracleMode:service?'service' as const:'sid' as const,username,password}
 }
-export const mysqlText:ConnectionTextImporter={example:'mysql -h dbhost -P3306 -u app -p database',parse:t=>result('mysql',/^jdbc:mysql:\/\//i.test(t)?uri(t.slice(5),'mysql'):/^mysql:\/\//i.test(t)?uri(t,'mysql'):cli(t,'mysql'))}
+export const mysqlText:ConnectionTextImporter={example:'mysql -h dbhost -u app -p orders',parse:t=>{
+  if(OBCLIENT_PREFIX.test(t.trim())) {
+    const ob=parseObclientCommand(t)
+    return {...result('mysql',{host:ob.host,port:ob.port,username:ob.username,password:ob.password,database:ob.database}),notice:'obclient 的租户与集群已忽略。'}
+  }
+  return result('mysql',/^jdbc:mysql:\/\//i.test(t)?uri(t.slice(5),'mysql'):/^mysql:\/\//i.test(t)?uri(t,'mysql'):cli(t,'mysql'))
+}}
 export const redisText:ConnectionTextImporter={example:'redis-cli -h dbhost -p6379 -n0',parse:t=>result('redis',/^rediss?:\/\//i.test(t)?uri(t,'redis'):cli(t,'redis'))}
-export const oracleText:ConnectionTextImporter={example:'sqlplus app@//dbhost:1521/service',parse:t=>result('oracle',oracle(t))}
-export const obText:ConnectionTextImporter={example:'obclient -h dbhost -P2883 -u app@tenant#cluster -p',parse:t=>result('oceanbase-oracle',parseObclientCommand(t))}
-export const obMysqlText:ConnectionTextImporter={example:'obclient -h dbhost -P2883 -u app@tenant#cluster -p',parse:t=>result('oceanbase-mysql',parseObclientCommand(t))}
+export const oracleText:ConnectionTextImporter={example:'sqlplus app@//dbhost:1521/service',parse:t=>{
+  if(OBCLIENT_PREFIX.test(t.trim())) {
+    const ob=parseObclientCommand(t)
+    return {...result('oracle',{host:ob.host,port:ob.port,username:ob.username,password:ob.password,database:ob.database,oracleMode:'service' as const}),notice:'obclient 的租户与集群已忽略。'}
+  }
+  return result('oracle',oracle(t))
+}}
+function oceanbaseJdbc(text:string) {
+  let u:URL;try{u=new URL(text.replace(/^jdbc:/i,''))}catch{throw new Error('导入命令格式不正确。')}
+  if(u.protocol!=='oceanbase:')throw new Error(MISMATCH)
+  if(u.hash)throw new Error('不支持导入命令中的查询参数或片段。')
+  if(!u.hostname)throw new Error('导入命令缺少主机。')
+  const params:Record<string,string>={}
+  for(const item of (u.search?u.search.slice(1):'').split('&')) {
+    if(!item)continue
+    const eq=item.indexOf('=');if(eq<1)throw new Error('导入命令参数必须是 key=value。')
+    const raw=decode(item.slice(0,eq)),key=raw.toLowerCase()
+    if(key in params)throw new Error('连接参数重复。')
+    params[key]=decode(item.slice(eq+1))
+  }
+  const unknown=Object.keys(params).find(key=>!['user','password','usessl','useunicode','characterencoding','pool'].includes(key))
+  if(unknown)throw new Error(`不支持的连接参数：${unknown}`)
+  if(params.usessl!==undefined&&booleanParam(params.usessl,'useSSL'))throw new Error(`插件暂不支持 TLS（useSSL=${params.usessl}）。`)
+  const rawUser=params.user??(u.username?decode(u.username):'')
+  const identity=rawUser.match(/^([^@#]+)@([^@#]+)(?:#([^@#]+))?$/)
+  if(!identity)throw new Error('连接串须包含 user=用户名@租户[#集群]。')
+  let password=''
+  try{password=params.password??(u.password?decodeURIComponent(u.password):'');return {
+    host:u.hostname.replace(/^\[|\]$/g,''),port:port(u.port||undefined,2881),
+    username:identity[1],tenant:identity[2],cluster:identity[3]||'',password,
+    database:decodeURIComponent(u.pathname.slice(1))||'',
+  }}catch{throw new Error('导入命令端口或编码无效。')}
+}
+function oceanbaseFields(text:string) {
+  const trimmed=text.trim()
+  return /^jdbc:oceanbase:\/\//i.test(trimmed)?oceanbaseJdbc(trimmed):parseObclientCommand(text)
+}
+export const obText:ConnectionTextImporter={example:'obclient -h dbhost -P2883 -u app@tenant#cluster -p',parse:t=>result('oceanbase-oracle',oceanbaseFields(t))}
+export const obMysqlText:ConnectionTextImporter={example:'obclient -h dbhost -P2883 -u app@tenant#cluster -p',parse:t=>result('oceanbase-mysql',oceanbaseFields(t))}
 
-/** PostgreSQL 导入命令只接受 postgres:// 与 postgresql://；查询参数（含 sslmode）不解析，避免静默改变加密语义。 */
 function postgresUri(text:string) {
   let u:URL;try{u=new URL(text.replace(/^postgres:\/\//i,'postgresql://'))}catch{throw new Error('导入命令格式不正确。')}
-  if(u.protocol!=='postgresql:')throw new Error('输入与当前数据源不匹配。')
-  if(u.search||u.hash)throw new Error('不支持导入命令中的查询参数或片段。')
+  if(u.protocol!=='postgresql:')throw new Error(MISMATCH)
+  if(u.hash)throw new Error('不支持导入命令中的查询参数或片段。')
   if(!u.hostname)throw new Error('导入命令缺少主机。')
-  try{return {host:u.hostname.replace(/^\[|\]$/g,''),port:port(u.port||undefined,5432),username:decodeURIComponent(u.username),password:decodeURIComponent(u.password),database:decodeURIComponent(u.pathname.slice(1))||''}}catch{throw new Error('导入命令端口或编码无效。')}
+  let sslmode:ConnectionInput['sslmode'];const seen=new Set<string>()
+  for(const item of (u.search?u.search.slice(1):'').split('&')) {
+    if(!item)continue
+    const eq=item.indexOf('=');if(eq<1)throw new Error('导入命令参数必须是 key=value。')
+    const raw=decode(item.slice(0,eq)),key=raw.toLowerCase()
+    if(seen.has(key))throw new Error('连接参数重复。');seen.add(key)
+    const value=decode(item.slice(eq+1)).trim()
+    if(key==='sslmode'){
+      const mode=value.toLowerCase()
+      if(!['disable','require','verify-ca','verify-full'].includes(mode))throw new Error(`sslmode=${value} 无法在插件中表达。`)
+      sslmode=mode as ConnectionInput['sslmode'];continue
+    }
+    if(key==='connecttimeout'||key==='applicationname')continue
+    throw new Error(`不支持的连接参数：${raw}`)
+  }
+  try{return {...(sslmode?{sslmode}:{}),host:u.hostname.replace(/^\[|\]$/g,''),port:port(u.port||undefined,5432),username:decodeURIComponent(u.username),password:decodeURIComponent(u.password),database:decodeURIComponent(u.pathname.slice(1))||''}}catch{throw new Error('导入命令端口或编码无效。')}
 }
 function psql(text:string) {
   const list=tokens(text),exe=(list.shift()||'').split(/[\\/]/).pop()?.replace(/\.exe$/i,'').toLowerCase()
-  if(exe!=='psql')throw new Error('输入与当前数据源不匹配。')
+  if(exe!=='psql')throw new Error(MISMATCH)
   const names:Record<string,string>={h:'host',p:'port',U:'username',d:'database',host:'host',port:'port',username:'username',dbname:'database'}
   const values:Record<string,string>={}
   for(let i=0;i<list.length;i++){const t=list[i]
@@ -132,7 +212,7 @@ function psql(text:string) {
   }
   return {host:values.host||'',port:port(values.port,5432),username:values.username||'',password:'',database:values.database||''}
 }
-export const postgresText:ConnectionTextImporter={example:'psql -h dbhost -p 5432 -U app -d appdb',parse:t=>result('postgresql',/^postgres(?:ql)?:\/\//i.test(t.trim())?postgresUri(t.trim()):psql(t))}
+export const postgresText:ConnectionTextImporter={example:'psql -h dbhost -p 5432 -U app -d appdb',parse:t=>{const s=t.trim();return result('postgresql',/^jdbc:postgresql:\/\//i.test(s)?postgresUri(s.slice(5)):/^postgres(?:ql)?:\/\//i.test(s)?postgresUri(s):psql(t))}}
 /** SQL Server 服务器地址：host[\instance][,port]，允许 tcp: 前缀；只接受单地址。 */
 function sqlServerAddress(value:string) {
   const m=value.replace(/^tcp:/i,'').trim().match(/^(\[[0-9a-fA-F:]+\]|[^\\,]+)(?:\\([^,]+))?(?:,(\d+))?$/)
@@ -174,7 +254,7 @@ function sqlcmdArgs(text:string):string[] {
 /** sqlcmd：-S 服务器、-U 用户名、-P 密码（省略表示交互输入）、-d 数据库；-N/-C 映射加密开关。 */
 function sqlcmd(text:string):Partial<ConnectionInput> {
   const list=sqlcmdArgs(text),exe=(list.shift()||'').split(/[\\/]/).pop()?.replace(/\.exe$/i,'').toLowerCase()
-  if(exe!=='sqlcmd')throw new Error('输入与当前数据源不匹配。')
+  if(exe!=='sqlcmd')throw new Error(MISMATCH)
   const values:Record<string,string>={};let encrypt:boolean|undefined,trust:boolean|undefined
   for(let i=0;i<list.length;i++) {const t=list[i]
     if(!t.startsWith('-'))throw new Error('不支持位置参数。')
@@ -211,7 +291,7 @@ export const sqlserverText:ConnectionTextImporter={example:'sqlcmd -S dbhost,143
  */
 function kafkaUri(text:string):ImportFields {
   const u=splitUri(text)
-  if(u.scheme!=='kafka')throw new Error('输入与当前数据源不匹配。')
+  if(u.scheme!=='kafka')throw new Error(MISMATCH)
   if(u.path)throw new Error('Kafka 连接命令不支持路径。')
   const unknown=Object.keys(u.params).find(key=>key!=='tls'&&key!=='sasl');if(unknown)throw new Error(`不支持的连接参数：${unknown}`)
   const brokers=[...new Set(u.hosts.split(',').map(item=>{const target=uriHost(item,9092);return `${target.bracketed?`[${target.host}]`:target.host.toLowerCase()}:${target.port}`}))].sort()
@@ -230,7 +310,7 @@ export const kafkaText:ConnectionTextImporter={example:'kafka://app@broker1:9092
 /** Nacos 自签连接 URI：nacos://[user[:password]@]host[:port][/命名空间][?protocol=https&path=/nacos]。 */
 function nacosUri(text:string):ImportFields {
   const u=splitUri(text)
-  if(u.scheme!=='nacos')throw new Error('输入与当前数据源不匹配。')
+  if(u.scheme!=='nacos')throw new Error(MISMATCH)
   if(u.hosts.includes(','))throw new Error('仅支持单地址 Nacos 端点。')
   const unknown=Object.keys(u.params).find(key=>key!=='protocol'&&key!=='path');if(unknown)throw new Error(`不支持的连接参数：${unknown}`)
   const protocol=(u.params.protocol||'http').toLowerCase()
@@ -346,8 +426,19 @@ export function formatConnectionText(settings:SourceConnectionSettings):string|u
   const text=s.dialect==='mysql'?mysqlCommand(s):s.dialect==='oceanbase-mysql'?obMysqlCommand(s):s.dialect==='redis'?redisCommand(s):s.dialect==='oracle'?oracleCommand(s):s.dialect==='oceanbase-oracle'?obCommand(s):s.dialect==='postgresql'?postgresCommand(s):s.dialect==='sqlserver'?sqlServerCommand(s):s.dialect==='nacos'?nacosCommand(s):undefined
   return text&&roundTrips(text,s)?text:undefined
 }
+export type ImportStatus = { text: string; tone: 'ok' | 'warn' | 'err' }
+/** 导入命令单行状态：成功带可选忽略提示，缺失列出待补字段。 */
+export function connectionImportMessage(result: ImportResult): ImportStatus {
+  if (result.missing.length) return { text: `请补充：${result.missing.join('、')}`, tone: 'warn' }
+  return { text: `已填入连接信息。${result.notice ?? ''}`, tone: result.notice ? 'warn' : 'ok' }
+}
+/** 解析错误只保留首行，避免堆栈或远程回执撑破单行状态。 */
+export function connectionImportError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error ?? '解析失败。')
+  return (text.split(/\r?\n/).find(line => line.trim()) || '解析失败。').trim().slice(0, 160)
+}
 export function applyConnectionText(current:SourceConnectionInput,base:SourceConnectionInput,parsed:ImportResult):SourceConnectionInput {
-  if(current.dialect!==parsed.dialect||base.dialect!==parsed.dialect)throw new Error('输入与当前数据源不匹配。')
-  const fields:Record<string,unknown>={};for(const key of ['host','port','username','password','database','tenant','cluster','oracleMode','redisMode','tls','caPem','sentinelMaster','instanceName','encrypt','trustServerCertificate','brokers','saslMechanism','protocol','contextPath'])if(key in parsed.fields)fields[key]=(parsed.fields as Record<string,unknown>)[key]
+  if(current.dialect!==parsed.dialect||base.dialect!==parsed.dialect)throw new Error(MISMATCH)
+  const fields:Record<string,unknown>={};for(const key of ['host','port','username','password','database','tenant','cluster','oracleMode','redisMode','tls','sslmode','caPem','sentinelMaster','instanceName','encrypt','trustServerCertificate','brokers','saslMechanism','protocol','contextPath'])if(key in parsed.fields)fields[key]=(parsed.fields as Record<string,unknown>)[key]
   return {...base,...fields,resetSavedCa:true,name:current.name,environment:current.environment,rememberPassword:current.rememberPassword,...(current.dialect==='oracle'?{oracleDriverMode:current.oracleDriverMode,oracleClientPath:current.oracleClientPath}:{})} as SourceConnectionInput
 }

@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Ellipsis, FolderInput, FolderPlus, Pencil, Plug, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, Ellipsis, FileCheck, FolderInput, FolderPlus, ListChecks, Pencil, Plug, Plus, Toolbox, Trash2 } from 'lucide-react'
 import { SolidFolder, SolidFolderOpen } from '../tree/solid-icons.tsx'
 import { TreeBranch } from '../tree/tree-branch.tsx'
 import { TreePick } from '../tree/tree-pick.tsx'
 import type {MenuAnchor} from '../parts/overlay/floating-surface.tsx'
+import {MenuSurface} from '../parts/overlay/menu.tsx'
 import {TreeMenu, TreeMenuSeparator} from '../tree/tree-menu.tsx'
+import { FormatCheckDialog } from './format-check-dialog.tsx'
+import { SelectionCheckbox } from '../parts/controls/selection-checkbox.tsx'
 import {DialogFrame} from '../parts/overlay/dialog-frame.tsx'
 import {FormField} from '../parts/controls/form-field.tsx'
 import {Button} from '../parts/controls/button.tsx'
+import {collectTreeIds, normalizeTreeSelection, toggleIds, toggleTreeSelection, treeSelectionStates, type SelectionTreeNode} from '../../selection-model.ts'
 import {CONNECTION_FOLDER_NAME_LIMIT, folderAncestorIds} from '../../../shared/connection-folders.ts'
 import type {Connection, ConnectionFolder} from '../../../shared/workbench.ts'
 import {arrangementForDrop, arrangementForDropMany, buildConnectionOutline, createConnectionFolder, folderChoices, nextFolderName, outlineDraftIndex, removeConnectionFolder, renameConnectionFolder, DRAG_INSERT_HEIGHT, type OutlineNode} from './connection-tree-model.ts'
@@ -30,6 +34,19 @@ const CHOICE_INDENT = 14
 /** 插入线相对行首的起始缩进，与 `.db-tree-row` 的 padding-left 对齐。 */
 const DROP_LINE_BASE = 4
 const DROP_LINE_INDENT = 12
+const connectionPickKey = (id: string) => `connection:${id}`
+const folderPickKey = (id: string) => `folder:${id}`
+/** 连接树选择域：只包含当前 outline 中的文件夹与连接（搜索过滤后即当前可见域）。 */
+function outlineSelectionTree(nodes: readonly OutlineNode[]): SelectionTreeNode[] {
+  return nodes.map(node => node.kind === 'folder'
+    ? { id: folderPickKey(node.folder.id), children: outlineSelectionTree(node.children) }
+    : { id: connectionPickKey(node.connection.id) })
+}
+function sameSelection(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) return false
+  for (const id of left) if (!right.has(id)) return false
+  return true
+}
 
 /** 「我的连接」树：多级文件夹、指针拖拽排序/归类、文件夹增删改。 */
 type ConnectionTreeListProps = {
@@ -57,6 +74,8 @@ type ConnectionTreeListProps = {
   onDeleteMany?(selection: ConnectionTreeSelection): void
   /** 一键展开只到「连接」这一层（文件夹全展开），连接子树由双击单独控制。 */
   onCollapseAll?(): void
+  /** 页签定位请求：展开目标连接所在的祖先文件夹（nonce 变化即重新展开）。 */
+  reveal?: { connectionId: string; nonce: number }
   renderConnection(connection: Connection, drag: RowDragBinding & { onMove(): void }, depth: number, picked: boolean, togglePick: () => void): React.ReactNode
 }
 
@@ -68,14 +87,19 @@ export function ConnectionTreeList(props: ConnectionTreeListProps): React.ReactE
 }
 
 function ConnectionTreeListBody({
-  connections, folders, activeId, search, searchKeepIds, searchNotice, searchControl, onAddConnection, onRefreshCatalog, onCollapse, onOpenBrowser, onReturnDsh, onArrange, onDeleteMany, onCollapseAll, renderConnection,
+  connections, folders, activeId, search, searchKeepIds, searchNotice, searchControl, onAddConnection, onRefreshCatalog, onCollapse, onOpenBrowser, onReturnDsh, onArrange, onDeleteMany, onCollapseAll, reveal, renderConnection,
 }: ConnectionTreeListProps): React.ReactElement {
   const capabilities = useTreeCapabilities()
   // 默认全折叠：只记录「已展开」的文件夹，新增文件夹天然是折叠态。
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  const [picked, setPicked] = useState<Set<string>>(() => new Set())
-  const [pickedFolders, setPickedFolders] = useState<Set<string>>(() => new Set())
+  // 统一选择集：只存规范化后的真实节点（连接 + 文件夹），父级状态由子树派生。
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  // 多选默认关闭：行首复选框只在底栏开关开启后出现，退出时清空已选。
+  const [pickMode, setPickMode] = useState(false)
   const pickAnchor = useRef<string>()
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [formatDialogOpen, setFormatDialogOpen] = useState(false)
+  const toolsButtonRef = useRef<HTMLButtonElement>(null)
   const [folderMenu, setFolderMenu] = useState<(MenuAnchor & {id: string}) & {mode?: 'full' | 'create'}>()
   const [folderDialog, setFolderDialog] = useState<FolderDialog>()
   const [draft, setDraft] = useState<FolderDraft>()
@@ -86,6 +110,12 @@ function ConnectionTreeListBody({
   useTruncatedTitles(rootRef)
   const trimmedSearch = search.trim()
   const outline = useMemo(() => buildConnectionOutline(connections, folders, { search: trimmedSearch, keepId: activeId, keepIds: searchKeepIds }), [connections, folders, trimmedSearch, activeId, searchKeepIds])
+  const selectionRoots = useMemo(() => outlineSelectionTree(outline), [outline])
+  const effectiveSelected = useMemo(() => normalizeTreeSelection(selected, selectionRoots), [selected, selectionRoots])
+  const selectionStates = useMemo(() => treeSelectionStates(effectiveSelected, selectionRoots), [effectiveSelected, selectionRoots])
+  const allKeys = useMemo(() => collectTreeIds(selectionRoots), [selectionRoots])
+  const picked = useMemo(() => new Set(connections.filter(connection => effectiveSelected.has(connectionPickKey(connection.id))).map(connection => connection.id)), [connections, effectiveSelected])
+  const pickedFolders = useMemo(() => new Set(folders.filter(folder => effectiveSelected.has(folderPickKey(folder.id))).map(folder => folder.id)), [folders, effectiveSelected])
   // Shift 范围选择按「当前可见」的连接顺序；折叠的文件夹子树不参与。
   const visibleOrder = useMemo(() => {
     const ids: string[] = []
@@ -102,23 +132,21 @@ function ConnectionTreeListBody({
   }, [outline, expanded, trimmedSearch])
   // 整组拖拽与批量操作都按连接数组顺序，保证落点顺序与视觉一致。
   const pickedOrder = useMemo(() => connections.filter(connection => picked.has(connection.id)).map(connection => connection.id), [connections, picked])
-  const pickCount = picked.size + pickedFolders.size
+  const pickCount = effectiveSelected.size
+  // 节点集合随目录/搜索范围变化后，清掉陈旧 ID 并按子树重新派生祖先归属。
   useEffect(() => {
-    if (!picked.size) return
-    const known = new Set(connections.map(connection => connection.id))
-    if (pickedOrder.length === picked.size) return
-    setPicked(current => new Set([...current].filter(id => known.has(id))))
-  }, [connections, picked, pickedOrder])
-  // 文件夹被删/被移动后清掉悬空的选中与展开记录。
+    setSelected(current => {
+      const next = normalizeTreeSelection(current, selectionRoots)
+      return sameSelection(current, next) ? current : next
+    })
+  }, [selectionRoots])
+  // 文件夹被删/被移动后清掉悬空的展开记录。
   useEffect(() => {
     const known = new Set(folders.map(folder => folder.id))
-    const keep = (current: Set<string>) => [...current].every(id => known.has(id)) ? current : new Set([...current].filter(id => known.has(id)))
-    setExpanded(keep)
-    setPickedFolders(keep)
+    setExpanded(current => [...current].every(id => known.has(id)) ? current : new Set([...current].filter(id => known.has(id))))
   }, [folders])
   useEffect(() => {
-    setPicked(new Set())
-    setPickedFolders(new Set())
+    setSelected(new Set())
     pickAnchor.current = undefined
   }, [trimmedSearch])
   const previousActive = React.useRef(activeId)
@@ -141,6 +169,25 @@ function ConnectionTreeListBody({
     else next.add(id)
     return next
   })
+  // 定位请求与浏览连接切换分开：目标已是当前连接但文件夹被折叠时也能重新露出。
+  // effect 只跟随 nonce 触发一次，后续连接/文件夹刷新不会再把用户折叠的文件夹重新展开。
+  const revealConnectionId = reveal?.connectionId
+  const revealNonce = reveal?.nonce
+  const revealDataRef = useRef({ connections, folders })
+  revealDataRef.current = { connections, folders }
+  useEffect(() => {
+    if (!revealConnectionId) return
+    const { connections: currentConnections, folders: currentFolders } = revealDataRef.current
+    const folderId = currentConnections.find(row => row.id === revealConnectionId)?.folderId
+    if (!folderId) return
+    const ancestors = [...folderAncestorIds(currentFolders, folderId), folderId]
+    setExpanded(current => {
+      if (ancestors.every(id => current.has(id))) return current
+      const next = new Set(current)
+      for (const id of ancestors) next.add(id)
+      return next
+    })
+  }, [revealConnectionId, revealNonce])
   const expandFolder = useCallback((id: string) => setExpanded(current => {
     if (current.has(id)) return current
     const next = new Set(current)
@@ -183,29 +230,30 @@ function ConnectionTreeListBody({
     if (parentId) expandFolder(parentId)
     onAddConnection(parentId)
   }
-  const togglePick = (id: string) => setPicked(current => {
-    const next = new Set(current)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    return next
-  })
-  const togglePickFolder = (id: string) => setPickedFolders(current => {
-    const next = new Set(current)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    return next
-  })
-  /** 全选/清空：连接与文件夹一起算。 */
-  const pickEverything = () => {
-    setPicked(new Set(connections.map(connection => connection.id)))
-    setPickedFolders(new Set(folders.map(folder => folder.id)))
-  }
+  const updateSelection = useCallback((mutate: (base: Set<string>) => Set<string>) => {
+    setSelected(current => mutate(normalizeTreeSelection(current, selectionRoots)))
+  }, [selectionRoots])
+  const togglePickNode = useCallback((key: string) => {
+    updateSelection(base => toggleTreeSelection(base, selectionRoots, key))
+  }, [updateSelection, selectionRoots])
+  const togglePick = (id: string) => togglePickNode(connectionPickKey(id))
+  const togglePickFolder = (id: string) => togglePickNode(folderPickKey(id))
+  /** 全选当前可见域：连接与文件夹一起算（全部子树选中时祖先文件夹自动计入）。 */
+  const pickEverything = () => updateSelection(() => new Set(allKeys))
   const clearPicks = () => {
-    setPicked(new Set())
-    setPickedFolders(new Set())
+    setSelected(new Set())
     pickAnchor.current = undefined
   }
-  const allPicked = connections.length + folders.length > 0 && pickCount === connections.length + folders.length
+  const exitPickMode = () => {
+    setPickMode(false)
+    clearPicks()
+  }
+  const togglePickMode = () => {
+    if (pickMode) exitPickMode()
+    else setPickMode(true)
+  }
+  const allPicked = allKeys.length > 0 && effectiveSelected.size === allKeys.length
+  const somePicked = effectiveSelected.size > 0
   /** 一键展开只到「连接」这一层；折叠时文件夹与连接子树一起收起。 */
   const expandAll = () => setExpanded(new Set(folders.map(folder => folder.id)))
   const collapseAll = () => {
@@ -246,10 +294,13 @@ function ConnectionTreeListBody({
       if (index === draftIndex) items.push(draftRow)
       if (node.kind === 'folder') {
         const { folder } = node
-        const open = !!trimmedSearch || expanded.has(folder.id)
+        const expandable = node.children.length > 0
+        const open = expandable && (!!trimmedSearch || expanded.has(folder.id))
         const dropInto = drag.target?.kind === 'folder' && drag.target.id === folder.id && (drag.target.position || 'into') === 'into'
         const folderDrag = drag.binding({ kind: 'folder', id: folder.id, name: folder.name })
-        const folderPicked = pickedFolders.has(folder.id)
+        const folderState = selectionStates.get(folderPickKey(folder.id)) ?? 'unchecked'
+        const folderPicked = folderState === 'checked'
+        const folderIndeterminate = folderState === 'mixed'
         items.push(<div
           key={`folder:${folder.id}`}
           className={`db-tree-folder-row${dropInto ? ' is-drop-into' : ''}${folderDrag.dragging ? ' is-drag-source' : ''}${folderPicked ? ' is-picked' : ''}`}
@@ -266,13 +317,14 @@ function ConnectionTreeListBody({
           <TreeBranch
             className="db-tree-folder"
             expanded={open}
+            showTwist={expandable}
             twistLabel={open ? `折叠 ${folder.name}` : `展开 ${folder.name}`}
-            onToggle={() => toggleFolder(folder.id)}
-            onSelect={() => toggleFolder(folder.id)}
+            onToggle={() => { if (expandable) toggleFolder(folder.id) }}
+            onSelect={() => { if (expandable) toggleFolder(folder.id) }}
             // 文件夹行单击即切换展开，双击不再叠加一次默认 toggle。
             onDoubleClick={event => event.preventDefault()}
             onContextMenu={event => { event.preventDefault(); setFolderMenu({ id: folder.id, element: event.currentTarget as HTMLElement }) }}
-            pick={<TreePick checked={folderPicked} label={`${folderPicked ? '取消选择' : '选择'} ${folder.name}`} onToggle={() => togglePickFolder(folder.id)} />}
+            pick={<TreePick checked={folderPicked} indeterminate={folderIndeterminate} label={`${folderPicked ? '取消选择' : '选择'} ${folder.name}`} onToggle={() => togglePickFolder(folder.id)} />}
             row={<>
               <span className="db-tree-mark">{open ? <SolidFolderOpen size={14} className="db-tree-icon" /> : <SolidFolder size={14} className="db-tree-icon" />}</span>
               <span className="db-tree-label" data-title={folder.name}><HighlightText text={folder.name} query={trimmedSearch}/></span>
@@ -291,6 +343,7 @@ function ConnectionTreeListBody({
             {folderMenu.mode !== 'create' && <>
               <TreeMenuSeparator />
               <button type="button" role="menuitem" onClick={() => { setFolderMenu(undefined); setFolderDialog({ mode: 'rename', folderId: folder.id }) }}><Pencil size={14} />重命名</button>
+              <TreeMenuSeparator />
               <button type="button" role="menuitem" className="db-stop" onClick={() => { setFolderMenu(undefined); setFolderDialog({ mode: 'delete', folderId: folder.id }) }}><Trash2 size={14} />删除文件夹</button>
             </>}
           </TreeMenu>}
@@ -312,8 +365,6 @@ function ConnectionTreeListBody({
       <ConnectionTreeToolbar
         count={connections.length}
         searchControl={searchControl}
-        onAddConnection={() => onAddConnection()}
-        onCreateFolder={() => beginCreate()}
         expandedAll={everythingExpanded}
         onExpandAll={expandAll}
         onCollapseAll={collapseAll}
@@ -323,27 +374,30 @@ function ConnectionTreeListBody({
         onReturnDsh={onReturnDsh}
       />
       {searchNotice}
-      {pickCount > 0 && <div className="db-tree-selection" role="toolbar" aria-label="批量操作">
+      {pickMode && <div className="db-tree-selection" role="toolbar" aria-label="批量操作">
         <label className="db-tree-selection-pick">
-          <input
-            type="checkbox"
+          <SelectionCheckbox
+            checked={allPicked}
+            indeterminate={somePicked && !allPicked}
+            disabled={!allKeys.length}
             aria-label="全选"
             title="全选"
-            checked={allPicked}
             onPointerDown={event => event.stopPropagation()}
             onChange={() => (allPicked ? clearPicks() : pickEverything())}
           />全选
         </label>
-        {onDeleteMany && <button type="button" disabled={arranging} className="db-stop" onClick={() => {
+        <span className="db-tree-selection-count">已选 <b>{pickCount}</b> 项</span>
+        {onDeleteMany && <button type="button" disabled={arranging || pickCount === 0} className="db-stop" onClick={() => {
+          if (pickCount === 0) return
           const selection = { connections: [...pickedOrder], folders: folders.filter(folder => pickedFolders.has(folder.id)).map(folder => folder.id) }
-          clearPicks()
+          exitPickMode()
           onDeleteMany(selection)
         }}><Trash2 size={13} />删除</button>}
-        <button type="button" onClick={clearPicks}>取消</button>
+        <button type="button" onClick={exitPickMode}>取消</button>
       </div>}
       <div
         ref={rootRef}
-        className={`db-object-tree db-conn-tree${drag.draggingId ? ' is-dragging' : ''}`}
+        className={`db-object-tree db-conn-tree${pickMode ? ' is-picking' : ''}${drag.draggingId ? ' is-dragging' : ''}`}
         style={{minHeight:0,scrollbarGutter:'stable'}}
         data-drop-kind={drag.target?.kind}
         data-drop-id={drag.target && 'id' in drag.target ? drag.target.id : undefined}
@@ -360,16 +414,14 @@ function ConnectionTreeListBody({
           if (target?.closest('[data-tree-pick]')) return
           const row = target?.closest<HTMLElement>('[data-tree-kind="connection"]')
           const id = row?.dataset.treeId
-          const additive = event.ctrlKey || event.metaKey
-          const range = event.shiftKey
+          const additive = pickMode && (event.ctrlKey || event.metaKey)
+          const range = pickMode && event.shiftKey
           if (!id) {
-            // 文件夹行只清连接选择；点到树外空白才清空连接 + 文件夹两套选中。
-            if (picked.size) setPicked(new Set())
-            if (!target?.closest('[data-tree-kind="folder"]') && pickedFolders.size) setPickedFolders(new Set())
+            if (effectiveSelected.size) clearPicks()
             return
           }
           if (!additive && !range) {
-            if (picked.size) setPicked(new Set())
+            if (effectiveSelected.size) clearPicks()
             pickAnchor.current = id
             return
           }
@@ -381,16 +433,12 @@ function ConnectionTreeListBody({
             const to = visibleOrder.indexOf(id)
             if (from >= 0 && to >= 0) {
               const [start, end] = from <= to ? [from, to] : [to, from]
-              setPicked(current => new Set([...current, ...visibleOrder.slice(start, end + 1)]))
+              const keys = visibleOrder.slice(start, end + 1).map(connectionPickKey)
+              updateSelection(base => normalizeTreeSelection(toggleIds(base, keys, true), selectionRoots))
               return
             }
           }
-          setPicked(current => {
-            const next = new Set(current)
-            if (additive && next.has(id)) next.delete(id)
-            else next.add(id)
-            return next
-          })
+          togglePickNode(connectionPickKey(id))
           pickAnchor.current = id
         }}
       >
@@ -402,7 +450,34 @@ function ConnectionTreeListBody({
         ><span className="db-tree-insert-line" /></div>}
         {drag.draggingId && <div className="db-tree-root-drop" data-tree-root-drop>拖到此处移到根目录末尾</div>}
       </div>
+      <div className="db-tree-footer" role="toolbar" aria-label="连接树操作">
+        <button type="button" className={`db-tree-footer-btn is-multi-toggle${pickMode ? ' is-active' : ''}`} aria-label="多选" aria-pressed={pickMode} title={pickMode ? (pickCount ? `退出多选（已选 ${pickCount} 项）` : '退出多选') : '开启多选'} onClick={togglePickMode}><ListChecks size={13} strokeWidth={2} aria-hidden="true"/></button>
+        <span className="db-tree-footer-sep" aria-hidden="true" />
+        <button ref={toolsButtonRef} type="button" className={`db-tree-footer-btn is-tools-toggle${toolsOpen ? ' is-active' : ''}`} aria-label="小工具" aria-haspopup="menu" aria-expanded={toolsOpen} title="小工具" onClick={() => setToolsOpen(open => !open)}><Toolbox size={13} strokeWidth={2} aria-hidden="true"/></button>
+        <div className="db-tree-footer-dock" role="group" aria-label="新建">
+          <button type="button" className="db-tree-footer-dock-btn is-primary" aria-label="新建文件夹" title="新建文件夹（添加到根目录末尾）" onClick={() => beginCreate()}><Plus size={13} strokeWidth={2} aria-hidden="true"/><span>文件夹</span></button>
+          <button type="button" className="db-tree-footer-dock-btn" aria-label="新建连接" title="新建连接（添加到根目录末尾）" onClick={() => beginCreateConnection()}><Plug size={13} strokeWidth={2} aria-hidden="true"/><span>连接</span></button>
+        </div>
+      </div>
     </div>
+    {toolsOpen && <MenuSurface
+      anchor={{ element: toolsButtonRef.current }}
+      close={() => setToolsOpen(false)}
+      label="小工具"
+      className="db-connection-tools-menu"
+      align="start"
+      gap={18}
+      placement="top"
+      offsetX={-30}
+    >
+      <div className="db-connection-tools-head">小工具</div>
+      <button type="button" className="db-connection-tools-item" onClick={() => { setToolsOpen(false); setFormatDialogOpen(true) }}>
+        <span className="db-connection-tools-icon"><FileCheck size={14} strokeWidth={2} aria-hidden="true" /></span>
+        <span className="db-connection-tools-copy"><strong>格式校验</strong><small>JSON · YAML · XML 等 5 种</small></span>
+        <ChevronRight className="db-connection-tools-chevron" size={12} strokeWidth={2} aria-hidden="true" />
+      </button>
+    </MenuSurface>}
+    {formatDialogOpen && <FormatCheckDialog close={() => { setFormatDialogOpen(false); requestAnimationFrame(() => toolsButtonRef.current?.focus({ preventScroll: true })) }} />}
     {drag.card && <div ref={drag.cardRef} className="db-tree-drag-card" data-drag-card>{drag.card.name}{drag.card.count ? <span className="db-tree-drag-count">{drag.card.count}</span> : null}</div>}
     {folderDialog && folderDialog.mode === 'rename' && <FolderNameDialog
       title={`重命名“${dialogFolder?.name || ''}”`}
@@ -437,7 +512,7 @@ function ConnectionTreeListBody({
           ? arrangementForDropMany(connections, folders, target.ids, destination)
           : arrangementForDrop(connections, folders, target.ids[0], destination)
         void commit(next, target.ids.length === 1 ? target.ids : undefined)
-        setPicked(new Set())
+        setSelected(new Set())
       }}
     />}
   </>

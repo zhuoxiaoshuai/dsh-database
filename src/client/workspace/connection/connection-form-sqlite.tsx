@@ -4,6 +4,7 @@ import type { ConnectionFormSource } from './connection-form-types.ts'
 import type { ConnectionInput, SqlitePickMode, WorkspaceBridge } from '../../../shared/workbench.ts'
 import { sqliteSource } from '../../../shared/data-sources/sqlite.ts'
 import { Button } from '../parts/controls/button.tsx'
+import { ConnectionField } from './connection-form-ui.tsx'
 
 /** 文件型连接的初始值：主机/端口/用户名只是必填字段的占位，真正身份是 filePath。 */
 function sqliteInput(options: { passwordStorage?: boolean; editing?: import('../../../shared/workbench.ts').Connection }): ConnectionInput {
@@ -45,15 +46,13 @@ function SqliteFileField({ input, patch, bridge }: { input: ConnectionInput; pat
       setPicking('')
     }
   }
-  return <div className="db-form-row db-form-path">
-    <label className="db-form-label" htmlFor="db-sqlite-path">数据库文件 · 必填</label>
+  return <ConnectionField label="数据库文件" className="db-form-span db-form-path" footer={message ? <p className="db-form-warn" role="status">{message}</p> : undefined}>
     <span className="db-form-path-field">
       <input id="db-sqlite-path" required value={input.filePath ?? ''} maxLength={1024} onChange={event => patch({ filePath: event.target.value })} placeholder="粘贴或选择 .db / .sqlite 文件路径" autoComplete="off" />
       <Button disabled={!!picking} onClick={() => void pick('open')}>{picking === 'open' ? '选择中…' : '选择'}</Button>
       <Button disabled={!!picking} onClick={() => void pick('new')}>{picking === 'new' ? '新建中…' : '新建'}</Button>
     </span>
-    {message && <p className="db-form-warn" role="status">{message}</p>}
-  </div>
+  </ConnectionField>
 }
 
 export const sqliteConnectionForm: ConnectionFormSource = {

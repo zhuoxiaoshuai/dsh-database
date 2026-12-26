@@ -8,6 +8,12 @@
 
 参考 DBeaver 的 DataSourceDescriptor → Provider → ExecutionContext 分工，以及 Oracle 分项元数据缓存；未复用其 Java 实现、自动重放或整数据源级恢复策略。
 
+## 从哪里读连接流程
+
+- 新建和编辑从 `ConnectionService.#beginConnection` 开始。受理时按连接 id 占位，排队后才握手。候选 Worker 成功前，原 entry 仍代表旧连接。每次异步返回后按原有校验点复核任务和代次。
+- 自动恢复由 `ConnectionRecovery` 决定时机，和 AI 按需重连共用 `#recoverSaved`。已有载体时可局部恢复，缺失时走候选握手。主动断开与删除走 `#closeConnection`。
+- `ConnectionRuntime.entry(id)` 只返回当前载体。工作区和执行文档用 `connectionForView` 读取逻辑身份，断开后可显示上一代次。布局和版本号直接取自 `ConnectionStateStore`。
+
 ## 适配器契约
 
 每个运行适配器提供 `initialize(context)`、`execute(request, context)`、`cancel(requestId, context)`、`recover(resources, context)`、`close()`、`classifyFailure(error)`。`sourceAdapter` 为保留既有响应语义的处理器提供统一包装；`recover` 只处理资源标识，不接收原失败业务作为重放任务。
@@ -37,6 +43,8 @@
 
 目录列表、补全字段和完整表详情有独立缓存。不自动扫描整个 Schema 的字段，展开时加载名称、引用具体对象时合并读取字段。DDL、索引、约束、存储和类型上下文在对应界面打开时按需读取；类型与配置按物理目录会话缓存 60 秒，显式刷新绕过缓存。所有目录子调用共享绝对截止时间，可选详情软预算 10 秒，Worker 硬期限 20 秒，Host 在 25 秒兜底；可选信息没有预算时返回 unavailable，不伪装为空。远端/高延迟 Oracle 的字典查询按此预算执行，单条驱动超时 15 秒。
 
+`src/host/data-sources/catalog-runtime.mjs` 收敛各方言共用的目录运行时机制：元数据预算（耗尽统一 `METADATA_BUDGET`，不误判连接丢失）、失败分类（fatal / permission / unavailable）与连接级缓存 `createConnectionMemo`（WeakMap 绑定连接对象，支持 TTL、条数上限和显式 refresh 失效）。方言仍各自拥有 SQL、错误码集合与能力探测。
+
 缓存请求失败保留已有快照并显示错误。局部恢复不改变 generation，所以不会清空整个目录或已有结果。generation 更换时旧目录任务取消，旧数据不能用于新连接操作。切换页签只改变显示状态，不执行 SQL。
 
 后台目录并发总计 4、每连接 1，前台优先并轮转。查询每连接 3、AI 2，全局 16、AI 14；连接与测试并发 6，恢复最多 4；活动或待建立逻辑连接最多 20。
@@ -65,6 +73,6 @@ SQL 物理会话按目录 1 / 执行 3 / 维护 1 登记；关闭失败仍占用
 
 ## AI 连接使用
 
-AI 工具调用默认直接放行，不再要求首次授权或重连审批。连接目标仍由宿主统一解析；离线连接会用已保存的凭据自动重连，没有可复用密码时提示先在数据库工作台登录。旧工作区里的 `ai-access.json` 会被忽略（无论其中是允许还是拒绝记录），既不报错也不拦截调用。
+AI 工具调用默认直接放行，不再要求首次授权或重连审批。连接目标仍由宿主统一解析；离线连接不再在入口按 `hasPassword` 预检，而是直接尝试用已保存的凭据自动重连，能否成功由连接层实际解析保存密码决定；`db_status` 会返回 `hasPassword` 供模型判断，确实未保存密码或解密失败时回执归类为 `no-password`，提示用户在工作台重新登录并勾选「记住密码」。旧工作区里的 `ai-access.json` 会被忽略（无论其中是允许还是拒绝记录），既不报错也不拦截调用。
 
 此默认放行不扩展 AI 写入权限：**AI 在 SIT 可直接执行 DML/DDL，不弹审批、不拦截；UAT/PVT 及未设置环境对 AI 保持只读**。Nacos 变更预览、字段脱敏和未知结果防自动重放继续生效；人工连接和人工 SQL 与 AI 调用一致，不增加审批步骤。执行历史可按 `taskId` 回查，结果按存档原样返回，不二次脱敏、不封顶行数。

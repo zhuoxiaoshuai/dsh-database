@@ -1,5 +1,5 @@
 import { CONNECTION_REQUEST_MAX_BYTES } from '../shared/limits.ts'
-import { validExecutionReply, validSteps } from './execution-reply.ts'
+import { validExecutionReply, validPartialDdlSteps, validSteps } from './execution-reply.ts'
 import { executeKnowledgeRequest } from './knowledge-sql-request.ts'
 import type { MaintenanceRequest, MaintenanceReceipt } from '../shared/maintenance-contract.ts'
 import type { CatalogResult, Connection, ConnectionStateReceipt, ConnectionTest, ConnectionWorkbench, DatabaseWorkspaceSnapshot, ImportConnectionSkip, ImportQueryResult, NavicatSyncResult, Result, TableStatsResult, VisibleSchemasReceipt, WorkspaceBridge } from '../shared/workbench.ts'
@@ -8,6 +8,7 @@ import type { NavicatScanResult } from '../shared/navicat.ts'
 import { ConnectionRequestError, inferConnectionErrorCode, transportRequestError } from '../shared/connection-errors.ts'
 import { acceptsManualSqlPayload, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES } from '../shared/database-actions.ts'
 import type { RedisResponse } from '../shared/redis-result.ts'
+
 
 export function connectionBridge(conversationId: string, base: WorkspaceBridge, preview = false, windowMode = false): WorkspaceBridge {
   const path = preview ? '/api/database/connections' : windowMode ? '/plugins/database/window/connections' : '/plugins/database/connections'
@@ -20,26 +21,26 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     const nacosWrite = nacosOperation === 'nacos-write'
     // 实例上下线与配置写入同属 Nacos 写操作：成功响应必须带执行回执，否则按结果未知处理。
     const nacosInstanceWrite = nacosOperation === 'nacos-instance-write'
-    const executing = nacosWrite || nacosInstanceWrite || ['query', 'manual-query', 'source-execute', 'execution-document-run', 'shared-query-run', 'shared-query-explain', 'explain'].includes(input?.action || '')
-      || input?.action === 'maintenance' && input.input?.kind === 'execute'
+    const maintenanceExecute = input?.action === 'maintenance' && input.input?.kind === 'execute'
+    const executing = nacosWrite || nacosInstanceWrite || maintenanceExecute || ['query', 'manual-query', 'source-execute', 'execution-document-run', 'explain'].includes(input?.action || '')
     const sqlPayload = acceptsManualSqlPayload(input?.action)
     const json = body ? JSON.stringify(body) : undefined
     if (json && new TextEncoder().encode(json).byteLength > (sqlPayload ? SQL_PAYLOAD_MAX_BYTES : CONNECTION_REQUEST_MAX_BYTES)) throw new Error(sqlPayload ? '请求超过 16 MiB，不能提交。' : '请求超过 512 KiB，不能提交。')
-    if (signal?.aborted) throw transportRequestError('未派发，请求已取消。', connectionId, 'before-fetch')
+    if (signal?.aborted) throw transportRequestError('请求已取消，未发出。', connectionId, 'before-fetch')
     let response: Response
     try { response = await fetch(url, { signal, method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json', ...(sqlPayload ? { [SQL_PAYLOAD_HEADER]: '1' } : {}) } : undefined, body: json }) }
-    catch { throw transportRequestError('未收到可信回执，请求结果未知；写入须先核验，不能重试原写入。', connectionId, 'fetch') }
+    catch { throw transportRequestError('请求失败：未收到服务端响应。', connectionId, 'fetch') }
     let parsed: unknown
-    try { parsed = await response.json() } catch { throw transportRequestError('响应体不完整或不是有效 JSON，请求结果未知。', connectionId, 'response') }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw transportRequestError('响应结构无效，请求结果未知。', connectionId, 'response')
-    const value = parsed as { error?: string; code?: string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; executionId?: string; status?: string; steps?: unknown; batch?: unknown; statementsComplete?: boolean;
+    try { parsed = await response.json() } catch { throw transportRequestError('请求失败：响应不是有效 JSON。', connectionId, 'response') }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw transportRequestError('请求失败：响应结构无效。', connectionId, 'response')
+    const value = parsed as { error?: string; message?: unknown; code?: string; effect?: string; phase?: string; category?: string; connectionCategory?: string; databaseCode?: string; executionId?: string; status?: string; steps?: unknown; batch?: unknown; statementsComplete?: boolean;
       generation?: string; schema?: string; context?: Record<string, string>; documentText?: string; executedSql?: string; queryRevision?: number; initiator?: 'user' | 'ai' }
     if (!response.ok) {
       const trustedReceipt = typeof value.error === 'string' && ['none', 'unknown', 'committed'].includes(value.effect || '')
         && ['check', 'execute', 'commit', 'receipt'].includes(value.phase || '') && validSteps(value.steps)
       const reported = typeof value.error === 'string' ? value.error.trim() : ''
       if (executing && !trustedReceipt) {
-        if (!reported) throw transportRequestError('HTTP 错误缺少可信执行回执，请求结果未知。', connectionId, 'response')
+        if (!reported) throw transportRequestError(`请求失败：HTTP ${response.status} 未返回错误信息。`, connectionId, 'response')
         const code = value.code || inferConnectionErrorCode(reported)
         throw Object.assign(new ConnectionRequestError(reported, code, connectionId), {
           trustedReceipt: false, requestPhase: 'response', effect: 'unknown', phase: 'receipt', category: value.category, databaseCode: value.databaseCode,
@@ -55,9 +56,16 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
       throw Object.assign(new ConnectionRequestError(message, code, connectionId), { ...value, trustedReceipt, requestPhase: 'response', effect: value.effect, phase: value.phase, category: value.category, databaseCode: value.databaseCode, executionId: value.executionId, executionStatus: value.status, steps: value.steps, batch: value.batch, statementsComplete: value.statementsComplete,
         generation: value.generation, schema: value.schema, context: value.context, documentText: value.documentText, executedSql: value.executedSql, queryRevision: value.queryRevision, initiator: value.initiator })
     }
-    const nacosReceipt=((nacosWrite && (value as any).saved===true) || (nacosInstanceWrite && typeof (value as any).ip==='string')) && (value as any).executionStatus==='succeeded'
-    const maintenanceReceipt = input?.action === 'maintenance' && ['success', 'failed', 'unknown', 'cancelled'].includes(String(value.status))
-    if (executing && !nacosReceipt && !maintenanceReceipt && !validExecutionReply(value, input?.action)) throw transportRequestError('成功响应缺少有效执行回执，请求结果未知。', connectionId, 'response')
+    if (executing) {
+      const nacosReceipt=((nacosWrite && (value as any).saved===true) || (nacosInstanceWrite && typeof (value as any).ip==='string')) && (value as any).executionStatus==='succeeded'
+      // DDL reports step states separately from the SQL execution envelope.
+      const validReceipt = maintenanceExecute && value.status === 'partial'
+        ? validPartialDdlSteps(value.steps) && (value.message === undefined || typeof value.message === 'string')
+        : nacosReceipt
+          || maintenanceExecute && ['success', 'failed', 'unknown', 'cancelled'].includes(String(value.status))
+          || validExecutionReply(value, input?.action)
+      if (!validReceipt) throw transportRequestError('请求失败：响应缺少有效执行回执。', connectionId, 'response')
+    }
     return value
   }
   const sourceRequest = (connection: Connection, action: string, input: object, signal?: AbortSignal) =>
@@ -78,14 +86,15 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     tables: connection => connection.live ? [] : base.tables(connection),
     execute: (connection, sql, signal) => connection.live ? sourceRequest(connection, 'query', { sql, schema: executionTargetSchema(connection) }, signal) as Promise<Result> : base.execute(connection, sql, signal),
     executeManual: (connection, sql, signal, options) => connection.live
-      ? sourceRequest(connection, 'manual-query', { sql, schema: executionTargetSchema(connection, options?.schema), ...(options?.page ? { page: options.page } : {}) }, signal) as Promise<Result>
+      ? sourceRequest(connection, 'manual-query', { sql, schema: executionTargetSchema(connection, options?.schema), ...(options?.page ? { page: options.page } : {}), ...(options?.commitEach ? { commitEach: true } : {}) }, signal) as Promise<Result>
       : (base.executeManual || base.execute)(connection, sql, signal),
     testConnection: (input, id, signal) => request({ action: 'test', input, ...(id ? { id } : {}) }, signal) as Promise<ConnectionTest>,
-    startConnection: async (input, operationId, id) => {
+    startConnection: async (input, operationId, id, folderId) => {
       try {
         // wait：请宿主在受理后顺带等一小段，本地库建连常在一个往返内完成，免去轮询快照。
         // failure 只是确定性失败的透传，不在这里抛出：表单/连接树按原 UX 呈现失败状态。
-        const reply = await request({ action: 'connection-start', input, operationId, wait: 3000, ...(id ? { id } : {}) }) as import('../shared/connection-lifecycle.ts').ConnectionStart & { connection?: Connection; failure?: string; revision?: number; structureRevision?: number }
+        // folderId：新建时由 Host 首次写入即归位，避免先显示在根目录再移动。
+        const reply = await request({ action: 'connection-start', input, operationId, wait: 3000, ...(id ? { id } : {}), ...(folderId ? { folderId } : {}) }) as import('../shared/connection-lifecycle.ts').ConnectionStart & { connection?: Connection; failure?: string; revision?: number; structureRevision?: number }
         if (typeof reply.connectionId !== 'string' || !reply.connectionId || reply.operationId !== operationId) throw transportRequestError('缺少可信的连接接受回执，请核对连接状态。', id, 'response')
         return reply
       }
@@ -103,7 +112,7 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     stopRecovery: async id => await request({action:'connection-stop-recovery',id}) as ConnectionStateReceipt,
     resumeRecovery: async id => await request({action:'connection-resume-recovery',id}) as ConnectionStateReceipt,
     cancelConnection: async (id, operationId) => await request({ action: 'connection-cancel', id, operationId }) as ConnectionStateReceipt,
-    connect: input => request({ action: 'connect', input }) as Promise<Connection>,
+    connect: (input, folderId) => request({ action: 'connect', input, ...(folderId ? { folderId } : {}) }) as Promise<Connection>,
     updateConnection: (id, input) => request({ action: 'update', id, input }) as Promise<Connection>,
     listWorkspace: async () => await request(undefined, undefined, true) as DatabaseWorkspaceSnapshot,
     connectionState: async id => await request({action:'connection-state',id}) as ConnectionStateReceipt,
@@ -111,8 +120,11 @@ export function connectionBridge(conversationId: string, base: WorkspaceBridge, 
     moveConnection: async input => await request({ action: 'connection-move', input }) as ConnectionStateReceipt,
     navicatScan: async () => await request({ action: 'navicat-scan' }) as NavicatScanResult,
     pickSqliteFile: async input => await request({ action: 'sqlite-pick', ...input }) as import('../shared/workbench.ts').SqlitePickResult,
+    importPreview: async items => await request({ action: 'import-preview', connections: items }) as import('../shared/workbench.ts').ImportPreviewResult,
     importConnections: async items => await request({ action: 'import-connections', connections: items }) as { created: Connection[]; skipped: ImportConnectionSkip[] },
     syncNavicat: async items => await request({ action: 'sync-navicat', connections: items }) as NavicatSyncResult,
+    dbeaverScan: async () => await request({ action: 'dbeaver-scan' }) as NavicatScanResult,
+    syncDbeaver: async items => await request({ action: 'sync-dbeaver', connections: items }) as NavicatSyncResult,
     importQueries: async items => await request({ action: 'import-queries', queries: items }) as ImportQueryResult,
     disconnectConnection: async id => await request({ action: 'disconnect', id }) as ConnectionStateReceipt,
     removeConnection: async id => await request({ action: 'remove', id }) as ConnectionStateReceipt,

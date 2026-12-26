@@ -1,3 +1,4 @@
+import { SAVED_CONNECTION_LIMIT } from './connection-settings.ts'
 import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -188,7 +189,7 @@ export class SavedDatabaseConnections {
       if (stored.folderId && !knownFolders.has(stored.folderId)) delete stored.folderId
       return stored
     })
-    if (rows.length > 100) throw new Error('保存的数据库连接数量已达上限。')
+    if (rows.length > SAVED_CONNECTION_LIMIT) throw new Error('保存的数据库连接数量已达上限。')
     if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('数据库连接标识重复。')
     const lastActiveId = file.lastActiveId && rows.some(row => row.id === file.lastActiveId) ? file.lastActiveId : undefined
     writeJsonFile(this.path, {
@@ -329,7 +330,7 @@ export class SavedDatabaseConnections {
   }
 
   private parseFile(value: WorkspaceFileShape): WorkspaceFile {
-    if (![1, 2, 3, 4].includes(value.version || 0) || !Array.isArray(value.connections) || value.connections.length > 100) throw new Error()
+    if (![1, 2, 3, 4].includes(value.version || 0) || !Array.isArray(value.connections) || value.connections.length > SAVED_CONNECTION_LIMIT) throw new Error()
     const folders = readConnectionFolders(value.folders)
     const knownFolders = folderIdSet(folders)
     const connections: StoredDatabaseConnection[] = []

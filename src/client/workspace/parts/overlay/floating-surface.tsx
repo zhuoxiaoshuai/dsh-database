@@ -5,13 +5,19 @@ import {useLayoutEffect, useRef, useState, type RefObject} from 'react'
 import {useWorkbenchTheme} from '../theme/use-workbench-theme.ts'
 
 export type MenuAnchor = {element: HTMLElement | null; x?: number; y?: number}
-export function useFloatingSurface({open, anchor, surface, close, width = 260, point, focus = false, exclusive = false, fit = false, align = 'end', swallowDismissClick = false, includeAnchor = true}: {
+export function useFloatingSurface({open, anchor, surface, close, width = 260, point, focus = false, exclusive = false, fit = false, align = 'end', swallowDismissClick = false, includeAnchor = true, gap = 4, placement = 'auto', offsetX = 0}: {
   open: boolean; anchor: RefObject<HTMLElement | null>; surface: RefObject<HTMLElement | null>; close(restore?: boolean): void;
   width?: number; point?: {x:number;y:number}; focus?: boolean; exclusive?: boolean; fit?: boolean; align?: 'start' | 'end';
   /** 点浮层外关闭时，是否拦掉这次 click 不传给下层元素（选择器浮层需要，普通菜单保持原行为）。 */
   swallowDismissClick?: boolean;
   /** 锚点自身是否算「浮层内」。右键菜单的锚点是正文容器，点在正文里必须关闭，故传 false。 */
   includeAnchor?: boolean;
+  /** 浮层与锚点/行之间的间距；默认 4，保持既有菜单/选择器行为。 */
+  gap?: number;
+  /** 显式指定展开方向；默认 auto 沿用「下方优先、不足上翻」。 */
+  placement?: 'auto' | 'top' | 'bottom';
+  /** 在 align 计算结果上追加的水平微调（px）。 */
+  offsetX?: number;
 }) {
   const latest = useRef(close); latest.current = close
   useOverlayEvents({open,anchor,surface,close,exclusive,swallowDismissClick,includeAnchor})
@@ -33,27 +39,28 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
       // fit 面板宽度由内容决定，右对齐必须按实测宽度算：用 width=260 反推会让贴边的锚点把面板推到左侧。
       const surfaceWidth = fit ? (surface.current?.getBoundingClientRect().width ?? 0) : 0
       const anchorWidth = fit ? (surfaceWidth || actualWidth) : actualWidth
-      const x = point?.x ?? (align === 'start' ? (rect?.left ?? left) : (rect?.right ?? right)-anchorWidth)
+      const x = point?.x ?? (align === 'start' ? (rect?.left ?? left) : (rect?.right ?? right)-anchorWidth) + offsetX
       let actualTop: number, maxHeight: number
       if (point) {
         actualTop = Math.max(top,Math.min(point.y+desired>bottom ? bottom-desired : point.y,Math.max(top,bottom-desired)))
         maxHeight = Math.max(0,bottom-actualTop)
       } else if (rect) {
         // 下拉默认在触发控件下方展开；下方实在不够才上翻，且面板底边不越过触发控件。
-        const gap = 4
         // 触发控件所在行（如工具栏）的 padding 不能被面板压住：行底落在间隙内时从行底继续下移。
         let startTop = rect.bottom + gap
         const row = trigger?.parentElement?.getBoundingClientRect()
         if (row && row.bottom > rect.bottom && row.bottom <= startTop + 3) startTop = row.bottom + 2
         const below = Math.max(0,bottom-startTop)
         const above = Math.max(0,rect.top-gap-top)
-        const opensDown = below >= Math.min(desired,72) || above <= below
+        const opensDown = placement === 'bottom' || (placement === 'auto' && (below >= Math.min(desired,72) || above <= below))
         if (opensDown) {
           actualTop = Math.max(top,startTop)
           maxHeight = Math.min(desired,below)
         } else {
           maxHeight = Math.min(desired,above)
-          actualTop = Math.max(top,rect.top-gap-maxHeight)
+          // 显式向上展开时按实际渲染高定位底边：滚动高度可能把 ::after 尖角/溢出算进去，导致悬空多出几像素。
+          const placeHeight = placement === 'top' ? Math.min(maxHeight,surface.current.getBoundingClientRect().height) : maxHeight
+          actualTop = Math.max(top,rect.top-gap-placeHeight)
         }
       }
       // 必须在 setPosition 之外量宽：updater 由 React 在**后续渲染**里执行（basicStateReducer），
@@ -93,6 +100,6 @@ export function useFloatingSurface({open, anchor, surface, close, width = 260, p
       observer.disconnect();mutations.disconnect();contentObserver.disconnect()
       window.removeEventListener('resize',place); window.removeEventListener('scroll',scroll,true)
     }
-  },[open,width,point?.x,point?.y,focus,exclusive,fit,align])
+  },[open,width,point?.x,point?.y,focus,exclusive,fit,align,gap,placement,offsetX])
   return {theme,position}
 }

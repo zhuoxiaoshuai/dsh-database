@@ -7,7 +7,7 @@ import { isSqlDataSourceId } from '../../shared/data-sources/registry.ts'
 type ConnectionExecutionAction = Extract<ExecutionApiAction,
   'execution-list' | 'execution-get' | 'execution-cancel' | 'execution-wait' |
   'execution-latest' |
-  `shared-query-${string}` | `execution-document-${string}`>
+  `execution-document-${string}`>
 
 export type ConnectionWorkspaceBridge = Pick<WorkspaceBridge,
   'mode' | 'tables' | 'execute' | 'executeManual' | 'executeKnowledge' | 'catalog' | 'tableStats' |
@@ -48,7 +48,7 @@ export function createConnectionWorkspaceBridge(bridge: WorkspaceBridge, owner: 
   if (bridge.executions) scoped.executions = async (action: ConnectionExecutionAction, body?: Record<string, unknown>, signal?: AbortSignal) => {
     assertConnectionAction(family, 'execution', action)
     const scopedBody: Record<string, unknown> = {...body, connectionId:owner.id}
-    if (action === 'execution-latest' || action === 'execution-get' || action === 'execution-cancel' || action.startsWith('shared-query') || action.startsWith('execution-document')) {
+    if (action === 'execution-latest' || action === 'execution-get' || action === 'execution-cancel' || action.startsWith('execution-document')) {
       scopedBody.id = owner.id
       scopedBody.generation = owner.generation
     }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ConnectionInput } from '../../../shared/workbench.ts'
+import { ConnectionField } from './connection-form-ui.tsx'
 
 export { hostPortConnectionInput } from './connection-form-host-port-input.ts'
 
@@ -10,8 +11,8 @@ export { hostPortConnectionInput } from './connection-form-host-port-input.ts'
  */
 export function endpointRow(input: ConnectionInput, patch: (value: Partial<ConnectionInput>) => void, key?: ReactNode) {
   return <div className="db-form-row db-form-endpoint">
-    <label className="db-form-label">主机地址<input required value={input.host} maxLength={253} onChange={event => patch({ host: event.target.value })} placeholder="localhost 或数据库服务器地址" autoComplete="off" /></label>
-    <label className="db-form-label db-port">端口<input required type="number" min={1} max={65535} value={input.port || ''} onChange={event => patch({ port: Number(event.target.value) })} /></label>
+    <ConnectionField label="主机地址"><input required value={input.host} maxLength={253} onChange={event => patch({ host: event.target.value })} placeholder="localhost 或数据库服务器地址" autoComplete="off" /></ConnectionField>
+    <ConnectionField label="端口" className="db-port"><input required type="number" min={1} max={65535} value={input.port || ''} onChange={event => patch({ port: Number(event.target.value) })} /></ConnectionField>
     {key}
   </div>
 }

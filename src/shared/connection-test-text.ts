@@ -31,7 +31,28 @@ export function singleLineText(value: unknown, max = FAILURE_MAX): string {
   return line.length > max ? `${line.slice(0, max)}…` : line
 }
 
-/** 失败文案只保留首行：驱动会把多行堆栈、连接串片段塞进 message，弹窗不展示第二行。 */
+/** 失败文案里最值得保留的定位信息：`'user'@'host'` 或 `user@host`。 */
+const FAILURE_IDENTITY = /(?:'[^']+'|[\w.-]+)@(?:'[^']+'|[\w.:-]+)/
+
+/**
+ * 失败文案只保留首行：驱动会把多行堆栈、连接串片段塞进 message，弹窗不展示第二行。
+ * 超长时优先保住 `user@host` 段并把它压到前部（`前缀…user@host`）：
+ * 界面是单行 text-overflow:ellipsis，若把定位段留在 120 字符尾部，浏览器省略号仍会把它吃掉。
+ */
 export function connectionFailureText(error: unknown): string {
-  return singleLineText(error) || '连接失败，请检查连接信息。'
+  const raw = error instanceof Error ? error.message : String(error ?? '')
+  const line = raw.split(/[\r\n]+/).map(item => item.replace(/\s+/g, ' ').trim()).find(Boolean) ?? ''
+  if (!line) return '连接失败，请检查连接信息。'
+  if (line.length <= FAILURE_MAX) return line
+  const identity = line.match(FAILURE_IDENTITY)
+  if (identity && identity[0].length <= 80) {
+    const segment = identity[0]
+    const end = (identity.index ?? 0) + segment.length
+    if (end > FAILURE_MAX) {
+      const before = line.slice(0, identity.index ?? 0).trimEnd()
+      const head = before.slice(0, Math.min(16, Math.max(0, FAILURE_MAX - segment.length - 1))).trimEnd()
+      return head ? `${head}…${segment}` : segment
+    }
+  }
+  return `${line.slice(0, FAILURE_MAX)}…`
 }

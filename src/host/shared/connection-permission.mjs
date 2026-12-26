@@ -1,1 +1,1 @@
-export { environmentLabel, normalizeEnvironment, canManualWrite, canAiWrite, isConnectionReadOnly } from '../../shared/connection-permission.mjs'
+export { environmentLabel, environmentOptionLabel, normalizeEnvironment, canManualWrite, canAiWrite, aiWritePolicy, aiUnmaskPolicy, isConnectionReadOnly } from '../../shared/connection-permission.mjs'

@@ -3,17 +3,26 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ConnectionService } from './connection-service.ts'
 import type { ExecutionStore } from './execution-store.ts'
 import type { CatalogRequest } from '../shared/workbench.ts'
-import { parseBrowserQueryInitiator } from './sql-browser-request.ts'
 import { httpStatusForConnectionError, inferConnectionErrorCode, CONNECTION_ERROR_CODES } from '../shared/connection-errors.ts'
 import { acceptsManualSqlPayload, CONNECTION_API_ACTIONS, SQL_PAYLOAD_HEADER, SQL_PAYLOAD_MAX_BYTES, type ConnectionApiAction, type ServiceRequestAction } from '../shared/database-actions.ts'
 import type { MaintenanceRequest } from '../shared/maintenance-contract.ts'
 import { knowledgeExecutionApi } from './knowledge-execution-api.ts'
 import { pickSqliteFile } from './sqlite-picker.ts'
+import { planSqlScript } from './data-sources/sql-script-plan.mjs'
+import { SQL_SCRIPT_MAX_BYTES } from '../shared/sql-script-plan.ts'
 
 const CONNECTION_API_ACTION_SET = new Set<string>(CONNECTION_API_ACTIONS)
 
 function isConnectionApiAction(value: unknown): value is ConnectionApiAction {
   return typeof value === 'string' && CONNECTION_API_ACTION_SET.has(value)
+}
+
+/** 浏览器文档写入口只接受明确字段，拒绝旧协议字段或伪造的结果/控制字段。 */
+function assertOnlyFields(input: Record<string, unknown>, allowed: string[]) {
+  const accepted = new Set(allowed)
+  for (const key of Object.keys(input)) {
+    if (!accepted.has(key)) throw new Error(`文档请求包含不支持的字段：${key}`)
+  }
 }
 
 function scopedExecutionPage<T extends {items?: unknown[]; events?: unknown[]}>(page: T, connectionId?: string): T {
@@ -91,7 +100,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
     const openConnection = (test: boolean): ActionHandler => async input => {
       const result = test
         ? await withResponseAbort(res, signal => service.open(input.input, true, typeof input.id === 'string' ? input.id : undefined, signal))
-        : await service.open(input.input, false)
+        : await service.open(input.input, false, undefined, undefined, typeof input.folderId === 'string' ? input.folderId : undefined)
       send(200, result)
     }
     const handlers = {
@@ -146,6 +155,17 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'table-stats': serviceRequest('table-stats'),
       query: serviceRequest('query'),
       'manual-query': serviceRequest('manual-query'),
+      'sql-dump': serviceRequest('sql-dump'),
+      'sql-script-plan': async input => {
+        const id = requireId(input)
+        if (id === undefined) return
+        const payload = input.input && typeof input.input === 'object' && !Array.isArray(input.input) ? input.input as Record<string, unknown> : undefined
+        if (!payload || typeof payload.sql !== 'string') { unsupported(); return }
+        if (Buffer.byteLength(payload.sql, 'utf8') > SQL_SCRIPT_MAX_BYTES) { send(413, { error: 'SQL 文件超过 8 MiB 上限。' }); return }
+        const settings = service.connectionSettings(id)
+        const database = 'database' in settings ? settings.database : ''
+        send(200, await planSqlScript(settings.dialect, { sql: payload.sql, schema: typeof payload.schema === 'string' ? payload.schema : database, readOnly: settings.readOnly === true }))
+      },
       'sql-knowledge-run': async input => { await knowledgeExecutionApi(service, executions, input, res) },
       browse: serviceRequest('browse'),
       maintenance: async input => {
@@ -178,10 +198,6 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
         if (!input.input || typeof input.input !== 'object' || Array.isArray(input.input) || typeof (input.input as { ref?: unknown }).ref !== 'string') { unsupported(); return }
         send(200, await withResponseAbort(res, signal => service.explorerRead(id, input.generation, input.input as import('../shared/explorer.ts').ExplorerReadInput, signal)))
       },
-      'shared-query-get': async input => {
-        const id = requireId(input)
-        if (id !== undefined) send(200, { sharedQuery: service.getSharedQuery(id) })
-      },
       'execution-document-get': async input => {
         const id = requireId(input)
         if (id !== undefined) send(200, { document: service.getExecutionDocument(id, input.generation) })
@@ -195,6 +211,7 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'execution-document-context': async input => {
         const id = requireId(input)
         if (id === undefined) return
+        assertOnlyFields(input, ['action', 'id', 'connectionId', 'generation', 'revision', 'context', 'database'])
         service.assertBrowserDocumentRequest(id, input.generation, input.revision)
         const context = input.context ?? (typeof input.database === 'string' ? { database: input.database } : undefined)
         if (!context || typeof context !== 'object' || Array.isArray(context)) { unsupported(); return }
@@ -203,48 +220,16 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'execution-document-control': async input => {
         const id = requireId(input)
         if (id === undefined) return
+        assertOnlyFields(input, ['action', 'id', 'connectionId', 'generation', 'revision', 'controller', 'reason'])
         service.assertBrowserDocumentRequest(id, input.generation, input.revision)
         send(200, { document: service.controlExecutionDocument(id, input.controller === 'ai' ? 'ai' : 'user', typeof input.reason === 'string' ? input.reason : 'user-takeover', input.generation, input.revision as number) })
       },
       'execution-document-run': async input => {
         const id = requireId(input)
         if (id === undefined) return
+        assertOnlyFields(input, ['action', 'id', 'connectionId', 'generation', 'revision', 'text'])
         if (typeof input.revision !== 'number') { unsupported(); return }
         send(200, await withResponseAbort(res, signal => service.runExecutionDocument(id, input.generation, input.revision as number, signal, typeof input.text === 'string' ? input.text : undefined)))
-      },
-      'shared-query-update': async input => {
-        const id = requireId(input)
-        if (id === undefined) return
-        send(200, { sharedQuery: service.updateSharedQueryFromBrowser(id, input) })
-      },
-      'shared-query-control': async input => {
-        const id = requireId(input)
-        if (id === undefined) return
-        service.assertBrowserDocumentRequest(id, input.generation, input.revision)
-        service.controlExecutionDocument(id, input.controller === 'ai' ? 'ai' : 'user', typeof input.reason === 'string' ? input.reason : 'user-takeover', input.generation, input.revision as number)
-        send(200, { sharedQuery: service.getSharedQuery(id) })
-      },
-      'shared-query-run': async input => {
-        const id = requireId(input)
-        if (id === undefined) return
-        service.assertBrowserDocumentRequest(id, input.generation, input.revision)
-        const request = {
-          connectionId: id,
-          generation: input.generation,
-          schema: String(input.schema || ''),
-          sql: String(input.sql || ''),
-          revision: typeof input.revision === 'number' ? input.revision : undefined,
-          initiator: parseBrowserQueryInitiator(input.initiator),
-          purpose: input.purpose === 'verify' || input.purpose === 'result' ? input.purpose : undefined,
-        }
-        send(200, await withResponseAbort(res, signal => service.runSharedQuery(request, signal)))
-      },
-      'shared-query-explain': async input => {
-        const id = requireId(input)
-        if (id === undefined) return
-        if (typeof input.revision !== 'number') { send(400, { error: '缺少文档修订，请刷新。' }); return }
-        const explainInput = { schema: String(input.schema || ''), sql: String(input.sql || ''), revision: input.revision, initiator: 'user' as const }
-        send(200, await withResponseAbort(res, signal => service.explainPlan(id, input.generation, explainInput, signal)))
       },
       activate: async input => {
         service.activate(typeof input.id === 'string' ? input.id : undefined)
@@ -281,6 +266,9 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       'navicat-scan': async () => {
         send(200, await service.navicatScan())
       },
+      'dbeaver-scan': async () => {
+        send(200, await service.dbeaverScan())
+      },
       'sqlite-pick': async input => {
         // 系统文件框由宿主弹：浏览器侧拿不到本机绝对路径，只能回传用户选中的结果。
         send(200, await pickSqliteFile({
@@ -290,6 +278,12 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       },
       'sync-navicat': async input => {
         send(200, await service.syncNavicat(input.connections))
+      },
+      'sync-dbeaver': async input => {
+        send(200, await service.syncDbeaver(input.connections))
+      },
+      'import-preview': async input => {
+        send(200, service.importPreview(input.connections))
       },
       'import-connections': async input => {
         send(200, service.importConnections(input.connections))
@@ -315,9 +309,10 @@ async function dispatchConnectionApi(service: ConnectionService, executions: Exe
       },
       'connection-start': async input => {
         if (typeof input.operationId !== 'string' || input.id !== undefined && typeof input.id !== 'string') { unsupported(); return }
+        if (input.folderId !== undefined && typeof input.folderId !== 'string') { unsupported(); return }
         // 可选等待窗口（上限 5s）：本地库建连常在几百毫秒内完成，等到就随受理回执直接回最终结果。
         const wait = typeof input.wait === 'number' && Number.isFinite(input.wait) ? Math.min(Math.max(Math.trunc(input.wait), 0), 5000) : 0
-        send(202, await service.startConnectionWait(input.input, input.operationId, typeof input.id === 'string' ? input.id : undefined, wait))
+        send(202, await service.startConnectionWait(input.input, input.operationId, typeof input.id === 'string' ? input.id : undefined, wait, input.folderId))
       },
       'connection-stop-recovery': async input => {
         const id=requireId(input)

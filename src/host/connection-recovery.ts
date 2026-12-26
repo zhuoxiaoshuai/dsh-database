@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Worker } from 'node:worker_threads'
 import type { Connection, CatalogResult, ConnectionTest } from '../shared/workbench.ts'
-import type { ConnectionAttempt, ConnectionEntry as Entry, ConnectionRuntimeState } from './connection-runtime.ts'
+import type { ConnectionAttempt, ConnectionEntry as Entry, ConnectionRuntime } from './connection-runtime.ts'
 import type { ConnectionFailureCategory } from '../shared/connection-lifecycle.ts'
 import type { StoredDatabaseConnection } from './saved-connections.ts'
 import { publicConnection } from './saved-connections.ts'
@@ -18,20 +18,16 @@ export interface ConnectionRecoveryHost {
   closed: boolean
   inflight: number
   rows?: Map<string, StoredDatabaseConnection>
-  requests: Map<string, Map<unknown, unknown>>
   requestDepth(id: string): number
   sharedWorkers: Map<string, { worker: Worker; refs: number }>
   maintaining: Set<string>
   readSlots: { active(id: string): number }
   catalogSlots: { active(id: string): number }
   laneMetrics: { tracing: boolean; record(sample: LaneSample): void }
-  record(id: string): ConnectionRuntimeState
-  clearRetry(id: string): boolean
-  entry(id: string): Entry | undefined
+  runtime: Pick<ConnectionRuntime, 'record' | 'entry' | 'isChanging' | 'clearRetry'>
   bump(): void
   layout(rows: Map<string, StoredDatabaseConnection>): { workbenches: Record<string, unknown> }
-  isChanging(id: string): boolean
-  beginConnection(raw: unknown, operationId: string, replaceId?: string, kind?: 'recover', reconnectOffline?: boolean): { promise: Promise<Connection> }
+  reconnect(id: string, settings: StoredDatabaseConnection['settings']): void
   idleGap(worker: Worker): number | undefined
   markIdle(worker: Worker): void
   busyAdd(entry: Entry): void
@@ -76,7 +72,7 @@ export class ConnectionRecovery {
     epochs.set(resource.id,resource.epoch)
     const resources = [...previous.filter(item => item.id !== resource.id), ...(resource.state === 'retired' ? [] : [resource])]
     const damaged = resources.filter(item => item.state !== 'ready')
-    const runtime=this.host.record(entry.connection.id)
+    const runtime=this.host.runtime.record(entry.connection.id)
     if (resource.state === 'degraded' || resource.state === 'offline') runtime.recentFault = {
       stage:'resource', resource:resource.id, resourceEpoch:resource.epoch, generation:entry.connection.generation,
       reason:connectionFailure({category:resource.category}), at:Date.now(),
@@ -91,7 +87,7 @@ export class ConnectionRecovery {
     else if (!damaged.length) { this.markStable(entry.connection.id); this.clearRevive(entry.connection.id) }
   }
   applyHealth(entry: Entry, health: Connection['health'], category?: ConnectionFailureCategory, fromRequest = false): void {
-    const id = entry.connection.id, runtime = this.host.record(id)
+    const id = entry.connection.id, runtime = this.host.runtime.record(id)
     if (!health || runtime.entry !== entry || this.host.rows?.get(id)?.desiredState !== 'online') return
     // A successful query is not proof that the catalog/control transport recovered.
     if (health === 'ready' && fromRequest && entry.connection.health !== 'ready') return
@@ -100,10 +96,10 @@ export class ConnectionRecovery {
     if (health === 'ready') { this.clearRevive(id); this.markStable(id) }
     else if (!runtime.recoveryBlocked && (health === 'degraded' || health === 'offline')) this.scheduleRevive(id)
   }
-  clearRevive(id: string): void { if (this.host.clearRetry(id)) this.host.bump() }
+  clearRevive(id: string): void { if (this.host.runtime.clearRetry(id)) this.host.bump() }
   /** Backoff restarts only after the connection has stayed fully ready for STABLE_RECOVERY_MS; a connect that drops at once keeps growing the delay. */
   markStable(id: string): void {
-    const runtime = this.host.record(id)
+    const runtime = this.host.runtime.record(id)
     if (runtime.stableTimer) return
     runtime.stableTimer = setTimeout(() => {
       runtime.stableTimer = undefined
@@ -113,36 +109,90 @@ export class ConnectionRecovery {
     runtime.stableTimer.unref()
   }
   clearStable(id: string): void {
-    const runtime = this.host.record(id)
+    const runtime = this.host.runtime.record(id)
     if (runtime.stableTimer) clearTimeout(runtime.stableTimer)
     runtime.stableTimer = undefined
   }
+
+  // 排队和定时器触发时都要重新核对用户意图，不能沿用排队时的状态。
+  private recoveryTarget(id: string) {
+    const runtime = this.host.runtime.record(id)
+    const row = this.host.rows?.get(id)
+    if (this.host.closed || !row || row.desiredState !== 'online') return
+    if (runtime.recoveryPaused || runtime.closing || runtime.recoveryBlocked || this.host.runtime.isChanging(id)) return
+    return { runtime, row }
+  }
+
   scheduleRevive(id: string): void {
     this.clearStable(id)
-    const runtime = this.host.record(id), row = this.host.rows?.get(id)
-    if (this.host.closed || !row || row.desiredState !== 'online' || !runtime.everReady || runtime.recoveryPaused || runtime.closing || runtime.recoveryBlocked || runtime.timer || this.host.isChanging(id) || runtime.entry?.connection.health === 'ready') return
+    const target = this.recoveryTarget(id)
+    if (!target) return
+    const { runtime, row } = target
+    if (!runtime.everReady || runtime.timer || runtime.entry?.connection.health === 'ready') return
     if (!runtime.entry && !canReuseSavedLogin({ dialect: row.settings.dialect, hasPassword: !!row.protectedPassword })) {
-      if (runtime.attempt) { runtime.attempt.projection.category = 'authentication'; runtime.attempt.projection.message = '连接已关闭，请重新输入密码连接。'; this.host.bump() }
+      if (runtime.attempt) {
+        runtime.attempt.projection.category = 'authentication'
+        runtime.attempt.projection.message = '连接已关闭，请重新输入密码连接。'
+        this.host.bump()
+      }
       runtime.recoveryBlocked = true
       return
     }
-    if (runtime.entry?.connection.resources && !runtime.entry.connection.resources.some(item => item.state !== 'ready' && item.category === 'network')) {this.clearRevive(id); return}
-    const retryTimes=[...runtime.resourceRetries.values()].map(item=>item.next)
-    const delay = runtime.entry?.connection.resources && retryTimes.length ? Math.max(0,Math.min(...retryTimes)-Date.now()) : recoveryDelay(runtime.retryAttempts)
+    const resources = runtime.entry?.connection.resources
+    if (resources && !resources.some(item => item.state !== 'ready' && item.category === 'network')) {
+      this.clearRevive(id)
+      return
+    }
+    const retryTimes = [...runtime.resourceRetries.values()].map(item => item.next)
+    const delay = resources && retryTimes.length
+      ? Math.max(0, Math.min(...retryTimes) - Date.now())
+      : recoveryDelay(runtime.retryAttempts)
     if (runtime.attempt) runtime.attempt.projection.nextRetryAt = Date.now() + delay
-    runtime.timer = setTimeout(() => { runtime.timer = undefined; this.runRevive(id) }, delay)
-    runtime.timer.unref(); this.host.bump()
+    runtime.timer = setTimeout(() => {
+      runtime.timer = undefined
+      this.runRevive(id)
+    }, delay)
+    runtime.timer.unref()
+    this.host.bump()
   }
+
   runRevive(id: string): void {
-    const runtime = this.host.record(id), row = this.host.rows?.get(id)
-    if (this.host.closed || !row || row.desiredState !== 'online' || runtime.recoveryPaused || runtime.closing || runtime.recoveryBlocked || this.host.isChanging(id)) return
-    if (!runtime.entry?.connection.resources && (runtime.entry?.busy || this.host.maintaining.has(id) || this.host.readSlots.active(id) || this.host.catalogSlots.active(id))) { this.scheduleRevive(id); return }
-    if (runtime.entry?.cancelling && runtime.attempt?.projection.kind === 'recover') {this.scheduleRevive(id);return}
+    const target = this.recoveryTarget(id)
+    if (!target) return
+    const { runtime, row } = target
+    const entry = runtime.entry
+    // 只有整条连接恢复才等待空闲，局部恢复允许健康通道继续工作。
+    if (!entry?.connection.resources && (entry?.busy || this.host.maintaining.has(id)
+      || this.host.readSlots.active(id) || this.host.catalogSlots.active(id))) {
+      this.scheduleRevive(id)
+      return
+    }
+    if (entry?.cancelling && runtime.attempt?.projection.kind === 'recover') {
+      this.scheduleRevive(id)
+      return
+    }
     runtime.retryAttempts++
-    if(runtime.entry?.connection.resources){runtime.recoveryResources=[...runtime.resourceRetries].filter(([,retry])=>retry.next<=Date.now()).map(([resource,retry])=>{retry.attempts++;retry.next=Date.now()+recoveryDelay(retry.attempts);return resource});if(!runtime.recoveryResources.length){this.scheduleRevive(id);return}}
-    try { this.host.beginConnection({ ...row.settings, password: '', useSavedPassword: true, rememberPassword: true }, randomUUID(), id, 'recover') }
-    catch (error) { runtime.recoveryBlocked = ['authentication','configuration'].includes(connectionFailure(error)); this.scheduleRevive(id) }
+    if (entry?.connection.resources) {
+      runtime.recoveryResources = [...runtime.resourceRetries]
+        .filter(([, retry]) => retry.next <= Date.now())
+        .map(([resource, retry]) => {
+          retry.attempts++
+          retry.next = Date.now() + recoveryDelay(retry.attempts)
+          return resource
+        })
+      if (!runtime.recoveryResources.length) {
+        this.scheduleRevive(id)
+        return
+      }
+    }
+    try {
+      this.host.reconnect(id, row.settings)
+    } catch (error) {
+      runtime.recoveryBlocked = ['authentication', 'configuration'].includes(connectionFailure(error))
+      this.scheduleRevive(id)
+    }
   }
+
   async rpc(entry: Entry, action: string, input: Record<string, unknown>, timeout: number, signal?: AbortSignal): Promise<CatalogResult & ConnectionTest & { health?: string; databaseKeyCounts?: Record<string, number> }> {
     const requestId = randomUUID()
     const channel = workerChannel(action, input)
@@ -165,7 +215,7 @@ export class ConnectionRecovery {
         exit:()=>finish(fail('连接已关闭。',CONNECTION_ERROR_CODES.closed)),
         message:reply=>{
           if(reply.cleanup)return
-          if (this.host.entry(entry.connection.id) !== entry || signal?.aborted) { finish(fail('连接载体已断开，请重试。', CONNECTION_ERROR_CODES.carrierDropped)); return }
+          if (this.host.runtime.entry(entry.connection.id) !== entry || signal?.aborted) { finish(fail('连接载体已断开，请重试。', CONNECTION_ERROR_CODES.carrierDropped)); return }
           if(reply.health && !reply.resourceId)this.applyHealth(entry,reply.health === 'closed' ? 'offline' : reply.health,
             reply.connectionCategory || reply.category ? connectionFailure({ category: reply.connectionCategory || reply.category }) : undefined)
           const cleanup=reply.cleanupPending?this.host.quarantineRequest(entry,requestId):undefined
@@ -175,12 +225,12 @@ export class ConnectionRecovery {
         timeout:()=>{const cleanup=this.host.quarantineRequest(entry,requestId);entry.worker.postMessage({cancel:true,requestId,connectionId:entry.connection.id});finish(Object.assign(fail(connectTimeoutMessage(false),CONNECTION_ERROR_CODES.timeout),{cleanup}))},
         abort:()=>{
           const error=fail('连接操作已取消。',CONNECTION_ERROR_CODES.cancelled)
-          if(this.host.record(entry.connection.id).recoveryPaused){finish(error);return}
+          if(this.host.runtime.record(entry.connection.id).recoveryPaused){finish(error);return}
           const cleanup=this.host.quarantineRequest(entry,requestId)
           entry.worker.postMessage({cancel:true,requestId,connectionId:entry.connection.id})
           finish(Object.assign(error,{cleanup}))
         },
-        send:()=>{ dispatchedAt = performance.now(); entry.worker.postMessage({requestId,action,channel,connectionId:entry.connection.id,input:{...input,resources:this.host.record(entry.connection.id).attempt?.projection.kind==='recover' ? this.host.record(entry.connection.id).recoveryResources : entry.connection.resources?.filter(item=>item.state!=='ready' && item.category==='network').map(item=>item.id)}}) },
+        send:()=>{ dispatchedAt = performance.now(); entry.worker.postMessage({requestId,action,channel,connectionId:entry.connection.id,input:{...input,resources:this.host.runtime.record(entry.connection.id).attempt?.projection.kind==='recover' ? this.host.runtime.record(entry.connection.id).recoveryResources : entry.connection.resources?.filter(item=>item.state!=='ready' && item.category==='network').map(item=>item.id)}}) },
       }))
       record(false, result)
       return result
@@ -190,14 +240,14 @@ export class ConnectionRecovery {
     } finally { this.host.markIdle(entry.worker); this.host.busyDone(entry); this.host.inflight = Math.max(0, this.host.inflight - 1) }
   }
   async recover(id: string, attempt?: ConnectionAttempt, epoch?: number): Promise<Connection> {
-    const entry = this.host.entry(id)
+    const entry = this.host.runtime.entry(id)
     const stored = this.host.rows!.get(id)
     if (!entry || !stored) throw fail('连接不存在或当前对话已失效。', CONNECTION_ERROR_CODES.offline)
     if (attempt) { attempt.worker = entry.worker; this.host.assertAttempt(id, attempt, epoch!) }
     try {
       const result = await this.rpc(entry, 'revive', {}, HOST_TIMEOUTS.connect, attempt?.controller.signal)
       await (result as {cleanup?:Promise<void>}).cleanup
-      if(this.host.entry(id)!==entry || entry.unexpectedlyClosed)throw fail('恢复期间连接已关闭。',CONNECTION_ERROR_CODES.closed)
+      if(this.host.runtime.entry(id)!==entry || entry.unexpectedlyClosed)throw fail('恢复期间连接已关闭。',CONNECTION_ERROR_CODES.closed)
       if (attempt) this.host.assertAttempt(id, attempt, epoch!)
       entry.connection = {
         ...entry.connection,
@@ -212,7 +262,7 @@ export class ConnectionRecovery {
       this.host.bump()
       return structuredClone(publicConnection(stored, entry.connection, this.host.layout(this.host.rows!).workbenches[id] as never))
     } catch (error) {
-      if (!attempt?.controller.signal.aborted && this.host.entry(id)===entry) entry.connection = { ...entry.connection, live: !!entry.connection.resources, health: entry.connection.resources ? 'degraded' : 'offline' }
+      if (!attempt?.controller.signal.aborted && this.host.runtime.entry(id)===entry) entry.connection = { ...entry.connection, live: !!entry.connection.resources, health: entry.connection.resources ? 'degraded' : 'offline' }
       this.clearRevive(id)
       this.host.bump()
       throw error

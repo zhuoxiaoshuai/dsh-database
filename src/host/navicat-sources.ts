@@ -44,10 +44,10 @@ function empty(): NavicatSourceFile {
   return { version: 1, connections: {}, queries: {}, groups: {} }
 }
 
-/** Navicat 源对象与插件对象的对应关系；旁路存储，删文件即可重置对账。 */
+/** 导入来源与插件对象的对应关系；旁路存储，删文件即可重置对账。 */
 export class NavicatSourceStore {
   readonly path: string
-  constructor(root: string) { this.path = join(root, 'navicat-sources.json') }
+  constructor(root: string, fileName = 'navicat-sources.json') { this.path = join(root, fileName) }
 
   load(): NavicatSourceFile {
     if (!existsSync(this.path)) return empty()

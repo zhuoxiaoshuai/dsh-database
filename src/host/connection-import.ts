@@ -2,13 +2,12 @@
  * 连接导入 / Navicat 对账 / 文件夹组织的纯计算层。
  *
  * 边界约定：这里只做「快照进、快照出」的对账与校验，不碰 store / worker / 运行时。
- * 落盘（commitConnections / navicatSources.save）与断连等副作用留在 ConnectionService。
+ * 配置提交、来源映射和断开旧会话由 ConnectionImport 协调。
  * 唯一的外部函数端口是模板查找（ImportLookup）与查询发布（publish），其余全是值进值出。
  */
 import { randomUUID, createHash } from 'node:crypto'
-import { hostModules } from './data-sources/modules.ts'
-import type { DataSourceId } from '../shared/data-sources/types.ts'
-import type { ConnectionFolder, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
+import { normalizeSourceConnection, sourceFingerprint, withoutCredentials, SAVED_CONNECTION_LIMIT } from './connection-settings.ts'
+import type { ConnectionFolder, ImportConnectionSkip, ImportPreviewItem, SourceConnectionInput, SourceConnectionSettings } from '../shared/workbench.ts'
 import type { StoredDatabaseConnection } from './saved-connections.ts'
 import type { NavicatSourceFile } from './navicat-sources.ts'
 import type { SqlTemplate } from './sql-template-store.ts'
@@ -19,9 +18,6 @@ import { folderPathOf } from './connection-folder-view.ts'
 
 export { folderPathOf }
 
-export function sourceFingerprint(input: SourceConnectionSettings | SourceConnectionInput): string {
-  return hostModules.get(input.dialect).connection.fingerprint(input)
-}
 export function sha256RawText(text: string): string { return createHash('sha256').update(text).digest('hex') }
 /** 导入/同步共用的拒绝条目摘要；extra 的 reason 字面量类型经交叉保留，调用方窄类型数组不受影响。 */
 export function summarizeImportEntry<E extends { reason: string; message?: string }>(value: Record<string, unknown>, extra: E): { name: string; host: string; port?: number; username: string; database: string } & E {
@@ -55,10 +51,6 @@ export function navicatLoginChanged(stored: SourceConnectionSettings, input: Sou
     || (a.dialect === 'oracle' && String(a.oracleMode ?? 'service') !== String(b.oracleMode ?? 'service'))
     || !!a.tls !== !!b.tls
 }
-export function normalizeSourceConnection(raw: unknown, options?: { passwordOptional?: boolean }): SourceConnectionInput {
-  const id = raw && typeof raw === 'object' ? (raw as { dialect?: unknown }).dialect : undefined
-  return hostModules.get(id as DataSourceId).connection.validate(raw, options)
-}
 export function navicatInput(item: NavicatImportItem): SourceConnectionInput {
   return normalizeSourceConnection({
     name: item.name, dialect: item.dialect, host: item.host, port: item.port,
@@ -75,65 +67,149 @@ export type ImportLookup = {
 /** 查询发布端口：把一条查询写入知识/模板存储，返回回执。 */
 export type ImportPublish = (dialect: 'mysql' | 'oracle', connectionId: string, body: Record<string, unknown>) => Promise<{ id?: unknown; title?: unknown; merged?: unknown; version?: unknown }>
 
-type ImportSkipped = { name: string; host: string; port?: number; username: string; database: string; reason: 'duplicate' | 'invalid'; message?: string }
-type SyncSkipped = { name: string; host: string; port?: number; username: string; database: string; reason: 'duplicate' | 'conflict' | 'invalid'; message?: string }
+const IMPORT_BATCH_LIMIT = 50
+const CREDENTIAL_KEY = /(password|passwd|passphrase|secret|token|accesskey|privatekey|private_key|jaas|capem|ca_cert|cacert|clientcert|client_cert|certificate)/i
+const CONFLICT_FIELDS = [
+  'host', 'port', 'database', 'tenant', 'cluster', 'oracleMode', 'username', 'tls', 'redisMode', 'sentinelMaster',
+  'brokers', 'saslMechanism', 'protocol', 'contextPath', 'sslmode', 'instanceName', 'authentication', 'domain', 'encrypt', 'trustServerCertificate',
+] as const
+const FIELD_LABELS: Record<string, string> = {
+  host: '主机', port: '端口', database: '库', tenant: '租户', cluster: '集群', oracleMode: '连接方式', username: '用户名',
+  tls: 'TLS', redisMode: 'Redis 模式', sentinelMaster: '哨兵主节点', brokers: 'Broker 列表', saslMechanism: 'SASL 机制',
+  protocol: '协议', contextPath: '上下文路径', sslmode: 'SSL 模式', instanceName: '实例名', authentication: '认证方式',
+  domain: '域', encrypt: '加密连接', trustServerCertificate: '信任服务器证书',
+}
 
-/** 批量导入连接：去重 / 上限 / 凭据拒绝。rows 为工作副本，会被原地更新。 */
+function rejectsImportCredential(raw: Record<string, unknown>): boolean {
+  return Object.entries(raw).some(([key, value]) =>
+    key !== 'trustServerCertificate' && CREDENTIAL_KEY.test(key) && value !== undefined && value !== null && value !== '' && value !== false)
+}
+
+function importInput(raw: Record<string, unknown>): SourceConnectionInput {
+  return normalizeSourceConnection({
+    name: typeof raw.name === 'string' ? raw.name : '',
+    dialect: raw.dialect,
+    host: raw.host,
+    port: raw.port,
+    database: typeof raw.database === 'string' ? raw.database : '',
+    tenant: raw.tenant,
+    cluster: raw.cluster,
+    oracleMode: raw.oracleMode === 'sid' ? 'sid' : 'service',
+    username: typeof raw.username === 'string' ? raw.username : '',
+    password: '',
+    environment: raw.environment,
+    tls: raw.tls,
+    redisMode: raw.redisMode,
+    sentinelMaster: raw.sentinelMaster,
+    brokers: raw.brokers,
+    saslMechanism: raw.saslMechanism,
+    protocol: raw.protocol,
+    contextPath: raw.contextPath,
+    sslmode: raw.sslmode,
+    instanceName: raw.instanceName,
+    authentication: raw.authentication,
+    domain: raw.domain,
+    encrypt: raw.encrypt,
+    trustServerCertificate: raw.trustServerCertificate,
+  }, { passwordOptional: true })
+}
+
+function compareField(settings: SourceConnectionSettings, field: typeof CONFLICT_FIELDS[number]): unknown {
+  const value = (settings as unknown as Record<string, unknown>)[field]
+  if (field === 'brokers') return Array.isArray(value) ? [...value].sort().join(',') : ''
+  if (field === 'tls') return value === true
+  if (field === 'encrypt' || field === 'trustServerCertificate') return value !== false
+  if (field === 'oracleMode') return value === 'sid' ? 'sid' : 'service'
+  if (field === 'redisMode') return value === 'sentinel' || value === 'cluster' ? value : 'standalone'
+  if (field === 'protocol') return value ?? 'http'
+  if (field === 'contextPath') return value ?? '/nacos'
+  if (field === 'authentication') return value === 'ntlm' ? 'ntlm' : 'sql'
+  if (field === 'sslmode') return value ?? 'disable'
+  if (field === 'port') return Number.isFinite(Number(value)) ? Number(value) : 0
+  if (field === 'saslMechanism') return value ?? 'none'
+  return String(value ?? '').trim()
+}
+
+function conflictFields(stored: SourceConnectionSettings, input: SourceConnectionInput): string[] {
+  return CONFLICT_FIELDS.filter(field => compareField(stored, field) !== compareField(input, field)).map(field => FIELD_LABELS[field])
+}
+
+type ImportResolution =
+  | { status: 'importable'; input: SourceConnectionInput; settings: SourceConnectionSettings }
+  | { status: 'existing' | 'conflict' | 'invalid'; message: string }
+
+function resolveImportItem(raw: Record<string, unknown>, buckets: Map<string, SourceConnectionSettings[]>, state: { count: number }): ImportResolution {
+  try {
+    if (rejectsImportCredential(raw)) throw new Error('导入不接收密码或凭据，请在连接时输入。')
+    const input = importInput(raw)
+    const key = sourceFingerprint(input)
+    const matches = buckets.get(key) || []
+    if (matches.length) {
+      if (matches.some(settings => conflictFields(settings, input).length === 0)) return { status: 'existing', message: '已存在相同连接。' }
+      const diff = conflictFields(matches[0], input)
+      const message = `已存在相同端点的连接，但 ${diff.join('、')} 不同，未覆盖。`
+      return { status: 'conflict', message: message.length > 120 ? `${message.slice(0, 119)}…` : message }
+    }
+    if (state.count >= SAVED_CONNECTION_LIMIT) return { status: 'invalid', message: '保存的数据库连接数量已达上限。' }
+    const settings = withoutCredentials(input)
+    buckets.set(key, [settings])
+    state.count += 1
+    return { status: 'importable', input, settings }
+  } catch (error) {
+    return { status: 'invalid', message: error instanceof Error ? error.message : '连接字段无效。' }
+  }
+}
+
+function importBuckets(rows: Iterable<StoredDatabaseConnection>): Map<string, SourceConnectionSettings[]> {
+  const buckets = new Map<string, SourceConnectionSettings[]>()
+  for (const row of rows) {
+    const key = sourceFingerprint(row.settings)
+    const list = buckets.get(key)
+    if (list) list.push(row.settings)
+    else buckets.set(key, [row.settings])
+  }
+  return buckets
+}
+
+export function previewImportConnections(items: unknown, rows: Map<string, StoredDatabaseConnection> | Iterable<StoredDatabaseConnection>): ImportPreviewItem[] {
+  if (!Array.isArray(items)) throw new Error('请提供要导入的连接列表。')
+  const existing = rows instanceof Map ? [...rows.values()] : [...rows]
+  const buckets = importBuckets(existing)
+  const state = { count: existing.length }
+  return items.map((item, index) => {
+    if (index >= IMPORT_BATCH_LIMIT) return { index, status: 'invalid', message: '单次最多导入 50 条。' }
+    const raw = item && typeof item === 'object' ? item as Record<string, unknown> : {}
+    const result = resolveImportItem(raw, buckets, state)
+    return { index, status: result.status, ...('message' in result ? { message: result.message } : {}) }
+  })
+}
+
+/** 批量导入连接：去重 / 冲突 / 上限 / 凭据拒绝。rows 为工作副本，会被原地更新。 */
 export function reconcileImportConnections(items: unknown, rows: Map<string, StoredDatabaseConnection>): {
   nextRows: Map<string, StoredDatabaseConnection>
   created: StoredDatabaseConnection[]
-  skipped: ImportSkipped[]
+  skipped: ImportConnectionSkip[]
 } {
   if (!Array.isArray(items)) throw new Error('请提供要导入的连接列表。')
-  const seen = new Set([...rows.values()].map(row => sourceFingerprint(row.settings)))
+  const buckets = importBuckets(rows.values())
+  const state = { count: rows.size }
   const created: StoredDatabaseConnection[] = []
-  const skipped: ImportSkipped[] = []
-  const summarize = summarizeImportEntry
-  const incoming = items.slice(0, 50)
-  for (const extra of items.slice(50)) {
-    skipped.push(summarize(extra && typeof extra === 'object' ? extra as Record<string, unknown> : {}, { reason: 'invalid', message: '单次最多导入 50 条。' }))
-  }
-  for (const item of incoming) {
+  const skipped: ImportConnectionSkip[] = []
+  for (const [index, item] of items.entries()) {
     const raw = item && typeof item === 'object' ? item as Record<string, unknown> : {}
-    try {
-      if (['password', 'caPem', 'rememberPassword', 'useSavedPassword'].some(key => raw[key] !== undefined && raw[key] !== '' && raw[key] !== false)) throw new Error('导入不接收密码或凭据，请在连接时输入。')
-      const rawInput = {
-        name: typeof raw.name === 'string' ? raw.name : '',
-        dialect: raw.dialect,
-        host: raw.host,
-        port: raw.port,
-        database: typeof raw.database === 'string' ? raw.database : '',
-        tenant: raw.tenant,
-        cluster: raw.cluster,
-        oracleMode: raw.oracleMode === 'sid' ? 'sid' : 'service',
-        username: raw.username,
-        password: '',
-        environment: raw.environment,
-        tls: raw.tls,
-        redisMode: raw.redisMode,
-        sentinelMaster: raw.sentinelMaster,
-        brokers: raw.brokers,
-        saslMechanism: raw.saslMechanism,
-      }
-      const input = normalizeSourceConnection(rawInput, { passwordOptional: true })
-      const key = sourceFingerprint(input)
-      if (seen.has(key)) {
-        skipped.push(summarize(raw, { reason: 'duplicate', message: '已存在相同主机、端口、用户名和数据库的连接。' }))
-        continue
-      }
-      if (rows.size >= 100) {
-        skipped.push(summarize(raw, { reason: 'invalid', message: '保存的数据库连接数量已达上限。' }))
-        continue
-      }
-      seen.add(key)
-      const { password: _password, caPem: _caPem, rememberPassword: _remember, useSavedPassword: _saved, ...settings } = input
-      const id = randomUUID()
-      const stored: StoredDatabaseConnection = { id, settings, desiredState: 'offline' }
-      rows.set(id, stored)
-      created.push(stored)
-    } catch (error) {
-      skipped.push(summarize(raw, { reason: 'invalid', message: error instanceof Error ? error.message : '连接字段无效。' }))
+    if (index >= IMPORT_BATCH_LIMIT) {
+      skipped.push(summarizeImportEntry(raw, { reason: 'invalid', message: '单次最多导入 50 条。' }))
+      continue
     }
+    const result = resolveImportItem(raw, buckets, state)
+    if (result.status === 'importable') {
+      const stored: StoredDatabaseConnection = { id: randomUUID(), settings: result.settings, desiredState: 'offline' }
+      rows.set(stored.id, stored)
+      created.push(stored)
+      continue
+    }
+    const reason = result.status === 'existing' ? 'duplicate' : result.status
+    skipped.push(summarizeImportEntry(raw, { reason, message: result.message }))
   }
   return { nextRows: rows, created, skipped }
 }
@@ -228,13 +304,13 @@ export function reconcileSyncNavicat(items: unknown, rows: Map<string, StoredDat
   updated: StoredDatabaseConnection[]
   unchanged: number
   foldersCreated: number
-  skipped: SyncSkipped[]
+  skipped: ImportConnectionSkip[]
   loginChangedIds: string[]
 } {
   if (!Array.isArray(items)) throw new Error('请提供要导入的连接列表。')
   const created: StoredDatabaseConnection[] = []
   const updated: StoredDatabaseConnection[] = []
-  const skipped: SyncSkipped[] = []
+  const skipped: ImportConnectionSkip[] = []
   const loginChangedIds: string[] = []
   let unchanged = 0
   // 文件夹：按 Navicat 分组路径创建/复用，连接落到对应层级。
@@ -284,10 +360,10 @@ export function reconcileSyncNavicat(items: unknown, rows: Map<string, StoredDat
     return parentId
   }
   const summarize = summarizeImportEntry
-  for (const extra of items.slice(50)) {
+  for (const extra of items.slice(IMPORT_BATCH_LIMIT)) {
     skipped.push(summarize(extra && typeof extra === 'object' ? extra as Record<string, unknown> : {}, { reason: 'invalid', message: '单次最多导入 50 条。' }))
   }
-  for (const value of items.slice(0, 50)) {
+  for (const value of items.slice(0, IMPORT_BATCH_LIMIT)) {
     const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
     try {
       if (['password', 'caPem', 'rememberPassword', 'useSavedPassword'].some(key => raw[key] !== undefined && raw[key] !== '' && raw[key] !== false)) throw new Error('导入不接收密码或凭据，请在连接时输入。')
@@ -313,7 +389,7 @@ export function reconcileSyncNavicat(items: unknown, rows: Map<string, StoredDat
           mapping.connections[sourceKey] = { connectionId: row.id, fingerprint: current, name: input.name, updatedAt: new Date().toISOString() }
           continue
         }
-        const { password: _password, caPem: _caPem, rememberPassword: _remember, useSavedPassword: _saved, name: inputName, environment: _environment, ...settings } = input
+        const { name: inputName, environment: _environment, ...settings } = withoutCredentials(input)
         // 插件内改过名就保留原名，其余字段同步 Navicat。
         const nextName = row.settings.name === rec!.name ? inputName : row.settings.name
         const nextRow: StoredDatabaseConnection = { ...row, settings: { ...row.settings, ...settings, name: nextName } }
@@ -347,8 +423,8 @@ export function reconcileSyncNavicat(items: unknown, rows: Map<string, StoredDat
         if (sourceKey) mapping.connections[sourceKey] = { connectionId: existing.id, fingerprint, name: input.name, updatedAt: new Date().toISOString() }
         continue
       }
-      if (rows.size >= 100) { skipped.push(summarize(raw, { reason: 'invalid', message: '保存的数据库连接数量已达上限。' })); continue }
-      const { password: _password, caPem: _caPem, rememberPassword: _remember, useSavedPassword: _saved, ...settings } = input
+      if (rows.size >= SAVED_CONNECTION_LIMIT) { skipped.push(summarize(raw, { reason: 'invalid', message: '保存的数据库连接数量已达上限。' })); continue }
+      const settings = withoutCredentials(input)
       const id = randomUUID()
       const stored: StoredDatabaseConnection = { id, settings, desiredState: 'offline', ...(targetFolder ? { folderId: targetFolder } : {}) }
       rows.set(id, stored)

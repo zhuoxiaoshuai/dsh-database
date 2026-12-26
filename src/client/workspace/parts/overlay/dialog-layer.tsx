@@ -10,6 +10,7 @@
  * 共享同一套键盘堆栈。
  */
 let layer: HTMLDivElement | undefined
+let compareLayer: HTMLDivElement | undefined
 
 export function dialogLayer(): HTMLDivElement {
   if (layer?.isConnected) return layer
@@ -18,5 +19,20 @@ export function dialogLayer(): HTMLDivElement {
   next.dataset.dbDialogLayer = ''
   document.body.appendChild(next)
   layer = next
+  return next
+}
+
+/**
+ * 比对弹框独占更高一层：变更对比自身是视口级浮层（z-index 200），
+ * 挂在普通 dialogLayer 里会被压在下面，放大后的详情比对就不可见了。
+ */
+export function compareDialogLayer(): HTMLDivElement {
+  if (compareLayer?.isConnected) return compareLayer
+  const next = document.createElement('div')
+  next.className = 'db-workbench db-dialog-layer db-compare-dialog-layer'
+  next.dataset.dbDialogLayer = ''
+  next.dataset.dbCompareDialogLayer = ''
+  document.body.appendChild(next)
+  compareLayer = next
   return next
 }

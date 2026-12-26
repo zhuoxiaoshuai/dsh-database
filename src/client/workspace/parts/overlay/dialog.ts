@@ -33,18 +33,19 @@ export function useBackdropDismiss(close: () => void) {
  */
 const stack: HTMLElement[] = []
 /** Modal keyboard ownership is shared document-wide; only the topmost layer handles Escape/Tab. */
-export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void, active = true, returnFocus?: RefObject<HTMLElement | null>) {
+export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void, active = true, returnFocus?: RefObject<HTMLElement | null>, ownerOverride?: HTMLElement | null) {
   const latestClose = useRef(close); latestClose.current = close
   useEffect(() => {
     const node=ref.current
     if(!node||!active)return
     stack.push(node)
     const previous=document.activeElement as HTMLElement|null
-    // 弹框本体在 `.db-dialog-layer` 里（它也带 .db-workbench 类），作用域必须越过这一层取真正的面板。
-    const owner=node.closest<HTMLElement>('.db-workbench:not(.db-dialog-layer):not(.db-popover-layer):not(.db-grid-menu-layer):not(.db-search-select-menu)')
+    // portal 出来的弹框在 DOM 上不位于真实工作台内部，必须由调用方显式传 owner；其余入口按最近的面板回退。
+    const owner=ownerOverride !== undefined ? ownerOverride : node.closest<HTMLElement>('.db-workbench:not(.db-dialog-layer):not(.db-popover-layer):not(.db-grid-menu-layer):not(.db-search-select-menu)')
     const owned=()=>[node,...Array.from(document.querySelectorAll<HTMLElement>('[data-db-parent-dialog]')).filter(el=>el.dataset.dbParentDialog===node.dataset.dbDialogId)]
     const controls=()=>owned().flatMap(el=>Array.from(el.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]'))).filter(el=>el.getClientRects().length&&!el.closest('[aria-hidden="true"],[inert]'))
-    ;(controls()[0]??node).focus({preventScroll:true})
+    const initial=()=>node.querySelector<HTMLElement>('[data-autofocus]')??controls()[0]??node
+    ;(initial()).focus({preventScroll:true})
     const holdsFocus=()=>owned().some(el=>el.contains(document.activeElement))
     const keyboard=(event:KeyboardEvent)=>{
       if(stack.filter(item=>isRendered(item)).at(-1)!==node)return
@@ -57,8 +58,8 @@ export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void,
       if(event.key!=='Tab')return
       const items=controls(),first=items[0],last=items.at(-1)
       if(!first){event.preventDefault();node.focus();return}
-      if(event.shiftKey&&(document.activeElement===first||document.activeElement===node)){event.preventDefault();last?.focus()}
-      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}
+      if(event.shiftKey&&(document.activeElement===first||document.activeElement===node)){event.preventDefault();last?.focus({preventScroll:true})}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus({preventScroll:true})}
     }
     const focus=(event:FocusEvent)=>{
       if(stack.filter(item=>isRendered(item)).at(-1)!==node)return
@@ -66,7 +67,7 @@ export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void,
       if(owned().some(el=>el.contains(target)))return
       // 焦点移到工作台之外（宿主自己的控件）时放行，不再抢回弹框。
       if(owner&&!owner.contains(target))return
-      ;(controls()[0]??node).focus({preventScroll:true})
+      ;(initial()).focus({preventScroll:true})
     }
     document.addEventListener('keydown',keyboard);document.addEventListener('focusin',focus)
     return()=>{
@@ -80,5 +81,5 @@ export function useDialog(ref: RefObject<HTMLElement | null>, close: () => void,
         if(top){const next=top.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]')??top;next.focus({preventScroll:true})}
       }
     }
-  },[ref,active])
+  },[ref,active,ownerOverride])
 }

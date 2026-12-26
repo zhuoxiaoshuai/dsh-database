@@ -5,7 +5,8 @@
  * 因此这里产出的候选项永远不含凭据；真正的落盘由 Host 的 importConnections 统一校验去重。
  */
 
-export type NavicatDialect = 'mysql' | 'oracle'
+export type NavicatDialect = 'mysql' | 'oracle' | 'postgresql' | 'sqlserver'
+export type NavicatQueryDialect = 'mysql' | 'oracle'
 
 /** 对账结论：新增、配置/内容有变更、与上次一致、插件内已手改、配置本身无效。 */
 export type NavicatChangeStatus = 'new' | 'updated' | 'unchanged' | 'conflict' | 'invalid'
@@ -42,7 +43,7 @@ export type NavicatGroupItem = {
 export type NavicatQueryItem = {
   /** Navicat 里所属连接的名称，用于与已导入连接对应。 */
   connectionName: string
-  dialect: NavicatDialect
+  dialect: NavicatQueryDialect
   /** 查询所属库；文件直接放在连接目录下时为空。 */
   schema: string
   /** 查询名，默认取文件名。 */
@@ -120,7 +121,7 @@ const DIALECT_BY_PRODUCT: Record<string, NavicatDialect> = {
   oracle: 'oracle',
 }
 
-const DEFAULT_PORT: Record<NavicatDialect, number> = { mysql: 3306, oracle: 1521 }
+const DEFAULT_PORT: Record<NavicatDialect, number> = { mysql: 3306, oracle: 1521, postgresql: 5432, sqlserver: 1433 }
 
 const NAME_LIMIT = 80
 const HOST_LIMIT = 253
@@ -138,19 +139,19 @@ function utf8Bytes(value: string): number {
   return UTF8_ENCODER.encode(value).byteLength
 }
 
-function text(value: unknown, limit: number): string {
+export function importText(value: unknown, limit: number): string {
   if (typeof value === 'number') return String(value).slice(0, limit)
   return typeof value === 'string' ? value.trim().slice(0, limit) : ''
 }
 
-function portOf(value: unknown, fallback: number): number | undefined {
+export function importPortOf(value: unknown, fallback: number): number | undefined {
   if (value === undefined || value === null || value === '') return fallback
   const port = typeof value === 'number' ? value : /^\d+$/.test(String(value)) ? Number(value) : Number.NaN
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined
 }
 
 /** 与连接表单同源的主机校验：支持域名、IPv4 与方括号 IPv6。 */
-function hostValid(host: string): boolean {
+export function importHostValid(host: string): boolean {
   return /^[a-zA-Z0-9._:\-]+$/.test(host) || /^\[(?=[^\]]*:)[0-9a-fA-F:.]+\]$/.test(host)
 }
 
@@ -169,7 +170,7 @@ export function normalizeNavicatScan(value: Partial<NavicatScanResult> | undefin
   }
 }
 
-const SERVER_TYPE_DIALECT: Record<string, NavicatDialect> = { MYSQL: 'mysql', MARIADB: 'mysql', ORACLE: 'oracle' }
+const SERVER_TYPE_DIALECT: Record<string, NavicatQueryDialect> = { MYSQL: 'mysql', MARIADB: 'mysql', ORACLE: 'oracle' }
 
 /**
  * Navicat vgroup.json → 分组路径与成员。
@@ -177,9 +178,9 @@ const SERVER_TYPE_DIALECT: Record<string, NavicatDialect> = { MYSQL: 'mysql', MA
  */
 export function mapNavicatGroups(value: unknown): {
   groups: NavicatGroupItem[]
-  members: { dialect: NavicatDialect; connectionName: string; path: string }[]
+  members: { dialect: NavicatQueryDialect; connectionName: string; path: string }[]
 } {
-  const empty = { groups: [] as NavicatGroupItem[], members: [] as { dialect: NavicatDialect; connectionName: string; path: string }[] }
+  const empty = { groups: [] as NavicatGroupItem[], members: [] as { dialect: NavicatQueryDialect; connectionName: string; path: string }[] }
   if (!value || typeof value !== 'object') return empty
   const rawGroups = (value as { vgroups?: unknown }).vgroups
   if (!Array.isArray(rawGroups)) return empty
@@ -214,7 +215,7 @@ export function mapNavicatGroups(value: unknown): {
     return chain
   }
   const groups: NavicatGroupItem[] = []
-  const members: { dialect: NavicatDialect; connectionName: string; path: string }[] = []
+  const members: { dialect: NavicatQueryDialect; connectionName: string; path: string }[] = []
   for (const name of defs.keys()) {
     const chain = chainOf(name)
     if (!chain || chain.length > 5) continue
@@ -258,32 +259,32 @@ export function mapNavicatRows(rows: unknown): { items: NavicatImportItem[]; ski
   if (!Array.isArray(rows)) return { items, skipped }
   for (const value of rows) {
     const row = value && typeof value === 'object' ? value as NavicatRegistryRow : {}
-    const name = text(row.name, NAME_LIMIT)
+    const name = importText(row.name, NAME_LIMIT)
     const label = name || '未命名连接'
-    const dialect = DIALECT_BY_PRODUCT[text(row.product, PRODUCT_LIMIT)]
+    const dialect = DIALECT_BY_PRODUCT[importText(row.product, PRODUCT_LIMIT)]
     if (!dialect) {
       skipped.push({ name: label, reason: 'unsupported', message: '插件不支持这个 Navicat 连接类型。' })
       continue
     }
-    const host = text(row.host, HOST_LIMIT)
-    if (!hostValid(host)) {
+    const host = importText(row.host, HOST_LIMIT)
+    if (!importHostValid(host)) {
       skipped.push({ name: label, reason: 'invalid', message: '主机为空或格式不正确。' })
       continue
     }
-    const port = portOf(row.port, DEFAULT_PORT[dialect])
+    const port = importPortOf(row.port, DEFAULT_PORT[dialect])
     if (port === undefined) {
       skipped.push({ name: label, reason: 'invalid', message: '端口不在 1–65535 范围内。' })
       continue
     }
-    const username = text(row.username, USER_LIMIT)
-    const service = text(row.serviceName, DATABASE_LIMIT)
-    const sid = text(row.sid, DATABASE_LIMIT)
+    const username = importText(row.username, USER_LIMIT)
+    const service = importText(row.serviceName, DATABASE_LIMIT)
+    const sid = importText(row.sid, DATABASE_LIMIT)
     // Navicat 17 把 Oracle 服务名放在 Database / InitialDatabase / TNS 之一，字段名随版本不同。
-    const rawDatabase = text(row.database, DATABASE_LIMIT)
-      || text(row.initialDatabase, DATABASE_LIMIT)
-      || text(row.tns, DATABASE_LIMIT)
+    const rawDatabase = importText(row.database, DATABASE_LIMIT)
+      || importText(row.initialDatabase, DATABASE_LIMIT)
+      || importText(row.tns, DATABASE_LIMIT)
     const database = dialect === 'oracle' ? normalizeOracleTarget(rawDatabase || service || sid) : rawDatabase
-    const oraType = text(row.oraServiceNameType, 40).toLowerCase()
+    const oraType = importText(row.oraServiceNameType, 40).toLowerCase()
     const oracleMode = oraType.includes('sid') || (!!sid && !service && !rawDatabase) ? 'sid' as const : 'service' as const
     const key = [dialect, host.toLowerCase(), port, username, database].join('\0')
     if (seen.has(key)) {
@@ -318,9 +319,9 @@ export function mapNavicatQueries(rows: unknown): { queries: NavicatQueryItem[];
   if (!Array.isArray(rows)) return { queries, skipped }
   for (const value of rows) {
     const row = value && typeof value === 'object' ? value as NavicatQueryRow : {}
-    const name = text(row.name, NAME_LIMIT) || '未命名查询'
-    const connectionName = text(row.connectionName, NAME_LIMIT)
-    const dialect = text(row.dialect, PRODUCT_LIMIT)
+    const name = importText(row.name, NAME_LIMIT) || '未命名查询'
+    const connectionName = importText(row.connectionName, NAME_LIMIT)
+    const dialect = importText(row.dialect, PRODUCT_LIMIT)
     if (!connectionName || (dialect !== 'mysql' && dialect !== 'oracle')) {
       skipped.push({ name, reason: 'unsupported', message: '插件不支持这个 Navicat 查询类型。' })
       continue
@@ -343,8 +344,8 @@ export function mapNavicatQueries(rows: unknown): { queries: NavicatQueryItem[];
       skipped.push({ name, reason: 'invalid', message: '本次迁移的查询总量超过上限，请分批导入。' })
       continue
     }
-    const schema = text(row.schema, DATABASE_LIMIT)
-    const sourceKey = text(row.sourceKey, 512)
+    const schema = importText(row.schema, DATABASE_LIMIT)
+    const sourceKey = importText(row.sourceKey, 512)
     const key = sourceKey ? `source:${sourceKey}` : [dialect, connectionName, schema, name, sql].join('\0')
     if (seen.has(key)) {
       skipped.push({ name, reason: 'invalid', message: '与本次扫描到的另一条查询重复。' })
@@ -352,9 +353,9 @@ export function mapNavicatQueries(rows: unknown): { queries: NavicatQueryItem[];
     }
     seen.add(key)
     total += sqlBytes
-    const host = text(row.host, HOST_LIMIT)
-    const port = portOf(row.port, 0)
-    const username = text(row.username, USER_LIMIT)
+    const host = importText(row.host, HOST_LIMIT)
+    const port = importPortOf(row.port, 0)
+    const username = importText(row.username, USER_LIMIT)
     queries.push({
       connectionName,
       dialect,

@@ -1,5 +1,6 @@
-import type { Connection, ConnectionFolder, ConnectionWorkbench, SharedQueryLastRun } from '../shared/workbench.ts'
-import { defaultExecutionSchema } from '../shared/workbench.ts'
+import type { Connection, ConnectionFolder, ConnectionWorkbench, SharedQueryLastRun, SourceConnectionInput } from '../shared/workbench.ts'
+import { initialSettings, editMetadata } from './connection-settings.ts'
+import { coerceVisibleSchemas, defaultExecutionSchema } from '../shared/workbench.ts'
 import type { ExecutionRecord } from '../shared/execution.ts'
 import type { ConversationLayout, ConversationWorkbenchStore } from './conversation-workbench-store.ts'
 import { sanitizeConversationWorkbench } from './conversation-workbench-store.ts'
@@ -10,16 +11,15 @@ import type { ExecutionDocument } from '../shared/execution-document.ts'
 import { legacySharedQueryDocument } from '../shared/workbench.ts'
 import { isSqlDataSourceId } from '../shared/data-sources/registry.ts'
 import type { SqlTemplateStore } from './sql-template-store.ts'
-import type { ConnectionRuntimeState, ConnectionEntry } from './connection-runtime.ts'
+import { connectionForView, type ConnectionRuntimeState } from './connection-runtime.ts'
 
-type RuntimeRecords = Map<string, ConnectionRuntimeState>
+type RuntimeRecords = ReadonlyMap<string, ConnectionRuntimeState>
 
 export interface ConnectionStateHost {
   store: SavedDatabaseConnections
   conversations: ConversationWorkbenchStore
   templates: SqlTemplateStore
   records: RuntimeRecords
-  record(id: string): ConnectionRuntimeState
   document(id: string): ExecutionDocument
   lastRun(id: string, document: ExecutionDocument, records: readonly ExecutionRecord[]): { lastExecutionId: string; lastRun: SharedQueryLastRun } | undefined
 }
@@ -82,12 +82,50 @@ export class ConnectionStateStore {
     this.bump()
   }
 
+  /** 单行更新保留其他行的对象身份，写盘成功后再发布新快照。 */
+  saveRow(row: StoredDatabaseConnection): void {
+    const rows = new Map(this.ensure())
+    const created = !rows.has(row.id)
+    rows.set(row.id, row)
+    this.commit(rows, this.folders, created)
+  }
+
+  /** 先保存新连接的坐标。编辑只更新意图，握手成功前继续保留原配置。 */
+  accept(id: string, input: SourceConnectionInput, folderId?: string): void {
+    const previous = this.ensure().get(id)
+    if (previous) {
+      this.saveRow({ ...previous, desiredState: 'online' })
+      return
+    }
+    const settings = initialSettings(input, input.caPem || '')
+    this.saveRow({ id, settings, ...(folderId ? { folderId } : {}), desiredState: 'online' })
+  }
+
+  saveMetadata(row: StoredDatabaseConnection, input: SourceConnectionInput): StoredDatabaseConnection {
+    const updated = editMetadata(row, input)
+    this.saveRow(updated)
+    return updated
+  }
+
+  saveVisibleSchemas(id: string, value: unknown): StoredDatabaseConnection {
+    const row = this.ensure().get(id)
+    if (!row) throw new Error('连接不存在。')
+    const next = { ...row }
+    const visible = coerceVisibleSchemas(value)
+    if (visible.length) next.visibleSchemas = visible
+    else delete next.visibleSchemas
+    this.saveRow(next)
+    return next
+  }
+
   setDesiredState(id: string, desiredState: 'online' | 'offline'): void {
-    const candidate = new Map(this.ensure())
-    const row = candidate.get(id)
-    if (!row) return
-    candidate.set(id, { ...row, desiredState })
-    this.commit(candidate)
+    const row = this.ensure().get(id)
+    if (row) this.saveRow({ ...row, desiredState })
+  }
+
+  remove(id: string): void {
+    const rows = new Map(this.ensure())
+    if (rows.delete(id)) this.commit(rows, this.folders, true)
   }
 
   layout(rows: Map<string, StoredDatabaseConnection>): ConversationLayout {
@@ -115,14 +153,10 @@ export class ConnectionStateStore {
 
   bump(): void { this.revision += 1 }
 
-  entry(id: string): ConnectionEntry | undefined { return this.host.records.get(id)?.entry }
-  hasEntry(id: string): boolean { return !!this.entry(id) }
-  isChanging(id: string): boolean { const state = this.host.records.get(id)?.attempt?.projection.status; return state === 'queued' || state === 'running' }
-
   projectConnection(row: StoredDatabaseConnection, layout: ConversationLayout, records: readonly ExecutionRecord[], includeSharedQuerySql = true): Connection {
     const runtime = this.host.records.get(row.id)
     const projection = runtime?.attempt?.projection
-    const live = this.entry(row.id)?.connection ?? runtime?.lastConnection
+    const live = connectionForView(runtime)
     return { ...toConnectionView(row, live, layout.workbenches[row.id], this.lastRunForView(row.id, records), { includeSharedQuerySql }), lifecycle: projection ? { ...projection } : undefined, recoveryPaused: runtime?.recoveryPaused, closing: runtime?.closing, recentFault: runtime?.recentFault ? { ...runtime.recentFault } : undefined }
   }
 

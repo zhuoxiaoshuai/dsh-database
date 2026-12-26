@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { normalizeEnvironment } from '../../shared/connection-permission.ts'
 import type { KafkaConnectionInput } from '../../shared/workbench.ts'
 import type { ConnectionFormSource } from '../workspace/connection/connection-form-types.ts'
+import { ConnectionCheck, ConnectionField, ConnectionSelect } from '../workspace/connection/connection-form-ui.tsx'
 import { kafkaSource } from '../../shared/data-sources/kafka.ts'
 import { kafkaText } from '../../shared/connection-text.ts'
 
@@ -66,19 +67,19 @@ export const kafkaConnectionForm: ConnectionFormSource = {
   fields(input, patch) {
     if (input.dialect !== 'kafka') return null
     return <>
-      <label className="db-form-label db-form-span">Broker 地址 · 每行一个<KafkaBrokersField brokers={input.brokers} onChange={brokers => patch({ brokers })} /></label>
-      <label className="db-form-label">认证机制<select value={input.saslMechanism} onChange={event => patch({ saslMechanism: event.target.value as KafkaConnectionInput['saslMechanism'], ...(event.target.value === 'none' ? { username: '', password: '' } : {}) })}>
+      <ConnectionField label="Broker 地址 · 每行一个" className="db-form-span"><KafkaBrokersField brokers={input.brokers} onChange={brokers => patch({ brokers })} /></ConnectionField>
+      <ConnectionField label="认证机制"><ConnectionSelect value={input.saslMechanism} onChange={event => patch({ saslMechanism: event.target.value as KafkaConnectionInput['saslMechanism'], ...(event.target.value === 'none' ? { username: '', password: '' } : {}) })}>
         <option value="none">无认证</option><option value="plain">SASL PLAIN</option><option value="scram-sha-256">SCRAM-SHA-256</option><option value="scram-sha-512">SCRAM-SHA-512</option>
-      </select></label>
+      </ConnectionSelect></ConnectionField>
       {input.saslMechanism === 'plain' && !input.tls && <p className="db-form-warn db-form-span" role="status">凭据会通过未加密连接传输，仅用于可信网络。</p>}
     </>
   },
   flags(input, patch) {
     if (input.dialect !== 'kafka') return null
-    return <label className="db-form-check"><input type="checkbox" checked={input.tls} onChange={event => patch({ tls: event.target.checked, ...(!event.target.checked ? { caPem: '' } : {}) })} />使用 TLS（验证服务器证书）</label>
+    return <ConnectionCheck label="使用 TLS（验证服务器证书）" checked={input.tls} onChange={checked => patch({ tls: checked, ...(!checked ? { caPem: '' } : {}) })} />
   },
   afterFlags(input, patch) {
     if (input.dialect !== 'kafka' || !input.tls) return null
-    return <label className="db-form-label db-form-span">自定义 CA 证书 · 可选<textarea rows={4} value={input.caPem || ''} onChange={event => patch({ caPem: event.target.value })} placeholder="-----BEGIN CERTIFICATE-----" /></label>
+    return <ConnectionField label="自定义 CA 证书" optional className="db-form-span"><textarea rows={4} value={input.caPem || ''} onChange={event => patch({ caPem: event.target.value })} placeholder="-----BEGIN CERTIFICATE-----" /></ConnectionField>
   },
 }

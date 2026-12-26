@@ -1,5 +1,5 @@
 import React from 'react'
-import { Copy, Ellipsis, FolderInput, LoaderCircle, Pencil, Plug, Plus, Power, RefreshCw, Settings2, Trash2 } from 'lucide-react'
+import { CirclePlay, Copy, Ellipsis, FolderInput, LoaderCircle, Pencil, Plug, Plus, Power, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import { TreeBranch } from '../tree/tree-branch.tsx'
 import { TreePick } from '../tree/tree-pick.tsx'
 import { visibleCatalogChildren, type Connection } from '../../../shared/workbench.ts'
@@ -22,7 +22,7 @@ import { ConnectionPreview } from '../parts/controls/connection-preview.tsx'
 
 export function ConnectionTreeBranch({
   item, depth, sourceTree, selected, picked, connecting, actionBlocked, treeBusy, search, catalogRoot, expanded, overflow, drag, onMove,
-  onPick, onOpenConnection, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onNewQuery, newQueryLabel, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
+  onPick, onOpenConnection, onTogglePick, onConnect, onCancelConnect, onRecovery, onEdit, onCopy, onDisconnect, onDelete, onToggleExpanded, onRefresh, onNewQuery, newQueryLabel, onRunSqlFile, onFilter, onActivateRoot, onOpenOverflow, onCloseOverflow,
 }: {
   depth: number
   sourceTree?: React.ReactNode
@@ -56,6 +56,8 @@ export function ConnectionTreeBranch({
   /** 在该连接上新开一个服务页签（SQL 查询 / Redis 命令台 / Kafka 查询），文案见 newQueryLabel。 */
   onNewQuery?(): void
   newQueryLabel?: string
+  /** SQL 连接：打开「运行 SQL 文件」对话框。 */
+  onRunSqlFile?(): void
   onFilter(): void
   onActivateRoot(id: string): void
   onOpenOverflow(next: MenuAnchor): void
@@ -77,6 +79,7 @@ export function ConnectionTreeBranch({
   const filterNoun = showsSchemaTree ? sqlCatalogFilterCopy.noun : (tree?.filterNoun || '项')
   const canFilterChildren = showsSchemaTree || catalogRoots.length > 0
   const visibleRoots = visibleCatalogChildren(catalogRoots, item.workbench?.visibleSchemas, { currentId: catalogRoot, search })
+  const hasUseMenu = !!onNewQuery || !!onRunSqlFile
   const blocked = !!actionBlocked || !!item.closing
   const blockedReason = item.closing ? '连接正在关闭' : actionBlocked
   // 仅当设置能还原成可解析命令时才提供复制；哨兵/集群、TLS、自定义 CA 等无法完整表达的情况不出现该菜单项。
@@ -131,7 +134,7 @@ export function ConnectionTreeBranch({
       className="db-tree-conn"
       expanded={open}
       selected={selected}
-      showTwist={canExpand || open || (!item.live && !isConnecting && !isFailed)}
+      showTwist={canExpand || open}
       twistLabel={open ? `折叠 ${item.name}` : `展开 ${item.name}`}
       onToggle={onToggleExpanded}
       onSelect={() => onPick()}
@@ -161,7 +164,7 @@ export function ConnectionTreeBranch({
         </span>
         <span className="db-tree-conn-main">
           <span className="db-tree-conn-head">
-            <span className="db-tree-label" data-title={item.name}><HighlightText text={item.name} query={search}/></span>
+            <span className="db-tree-label"><HighlightText text={item.name} query={search}/></span>
             {settings?.readOnly === true && <ResourceStatus title="只读锁优先于 SIT/UAT/PVT 环境分级，开启后所有写入被拒绝">只读</ResourceStatus>}
           </span>
         </span>
@@ -176,18 +179,20 @@ export function ConnectionTreeBranch({
       {!showsSchemaTree && open && catalogRoots.length > 0 && !visibleRoots.length && <p className="db-muted db-tree-hint">{catalogFilterCopy(filterNoun).emptyTree}</p>}
     </TreeBranch>
     {overflow && capabilities.menu && <TreeMenu anchor={overflow} label={`${item.name} 操作`} close={onCloseOverflow}>
+      {onNewQuery && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onNewQuery() }}><Plus size={14}/>{newQueryLabel || '新建查询'}</button>}
+      {onRunSqlFile && <button type="button" role="menuitem" disabled={!item.live || blocked} title={!item.live ? '请先连接数据库' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onRunSqlFile() }}><CirclePlay size={14}/>运行 SQL 文件…</button>}
+      {hasUseMenu && <TreeMenuSeparator />}
+      <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onEdit() }}><Pencil size={14} />编辑</button>
+      {canFilterChildren && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onFilter() }}><Settings2 size={14} />显示的{filterNoun}</button>}
+      {onMove && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onMove() }}><FolderInput size={14} />移动到文件夹</button>}
+      {copyCommand && <><TreeMenuSeparator /><button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onCopy?.(copyCommand) }}><Copy size={14} />复制导入命令</button></>}
+      <TreeMenuSeparator />
       {item.live && <button type="button" role="menuitem" disabled={treeBusy} title={treeBusy ? '目录正在刷新' : undefined} onClick={()=>{onCloseOverflow();onPick();onRefresh()}}><RefreshCw size={14}/>刷新</button>}
-      {item.live && onNewQuery && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onNewQuery() }}><Plus size={14}/>{newQueryLabel || '新建查询'}</button>}
-      {item.recoveryPaused && item.desiredState==='online' && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={()=>{onCloseOverflow();onRecovery?.(true)}}><RefreshCw size={14}/>恢复自动恢复</button>}
+      {item.recoveryPaused && item.desiredState==='online' && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={()=>{onCloseOverflow();onRecovery?.(true)}}><RefreshCw size={14}/>继续自动恢复</button>}
       {!item.live && <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onConnect() }}><Plug size={14} />连接</button>}
       {(connecting || !!item.lifecycle?.nextRetryAt) && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); cancel() }}><Power size={14} />{cancelLabel}</button>}
-      {canFilterChildren && <><TreeMenuSeparator /><button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onFilter() }}><Settings2 size={14} />显示的{filterNoun}</button></>}
-      <TreeMenuSeparator />
-      <button type="button" role="menuitem" disabled={connecting || blocked} title={connecting ? '正在连接' : blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onEdit() }}><Pencil size={14} />编辑</button>
-      {onMove && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onMove() }}><FolderInput size={14} />移动到文件夹</button>}
-      {copyCommand && <button type="button" role="menuitem" onClick={() => { onCloseOverflow(); onCopy?.(copyCommand) }}><Copy size={14} />复制导入命令</button>}
-      <TreeMenuSeparator />
       {(item.live || item.desiredState === 'online') && <button type="button" role="menuitem" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDisconnect?.() }}><Power size={14} />断开</button>}
+      <TreeMenuSeparator />
       <button type="button" role="menuitem" className="db-stop" disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => { onCloseOverflow(); onDelete?.() }}><Trash2 size={14} />删除</button>
     </TreeMenu>}
   </div></ConnectionPreview>

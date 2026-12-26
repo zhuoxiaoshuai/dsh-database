@@ -94,6 +94,7 @@ export class ConnectionCatalogGateway {
     }
     if (action === 'catalog') {
       const entry = this.validateDispatch(id, generation, action, input, signal)
+      if (input.refresh) this.directory.invalidateRefresh(id, generation, input)
       const hit = this.cachedCatalog(entry, input)
       // 落盘快照只标 stale 交回调用方；刷新由能看到“刷新中/重试”的上层驱动。
       if (hit) return hit.stale ? { ...hit.value, stale: true } : hit.value
@@ -112,6 +113,11 @@ export class ConnectionCatalogGateway {
   }
   assertSchemaOwned(entry: Entry, input: ServiceRequest): void {
     if (typeof input.schema === 'string' && input.schema.trim() && !connectionOwnsSchema(entry.connection, input.schema)) throw new Error('当前连接无权访问此数据库。')
+    if (Array.isArray(input.schemas)) {
+      for (const schema of input.schemas) {
+        if (typeof schema === 'string' && schema.trim() && !connectionOwnsSchema(entry.connection, schema)) throw new Error('当前连接无权访问此数据库。')
+      }
+    }
   }
   validateDispatch(id: string, generation: unknown, action: string, input: ServiceRequest, signal?: AbortSignal) {
     if (signal?.aborted) throw fail('请求已取消。', CONNECTION_ERROR_CODES.cancelled)

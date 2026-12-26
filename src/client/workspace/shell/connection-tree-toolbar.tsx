@@ -1,21 +1,20 @@
-import { ChevronLeft, ExternalLink, FoldVertical, FolderPlus, Plus, RefreshCw, SquareArrowOutDownLeft, UnfoldVertical } from 'lucide-react'
+import { ChevronLeft, ExternalLink, FoldVertical, RefreshCw, SquareArrowOutDownLeft, UnfoldVertical } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 /**
- * 连接树头部：标题行（我的连接 + 一键展开/折叠 + 新建连接/新建文件夹/刷新目录）+ 搜索行，两行纵向排布。
+ * 连接树头部：标题行（我的连接 + 一键展开/折叠 + 刷新目录）+ 搜索行，两行纵向排布。
+ * 新建连接/文件夹已移到树底部固定栏（只作用于根目录），头部不再放新增入口。
  *
  * 结构对齐设计 ui-redesign-main-v2.html L110-119：`.side-head` 26 高、`.side-search` 24 高独占一行。
  * `{searchNotice}` 与树根（`data-drop-*`、`onMouseDown`、`onClickCapture`）
  * 仍在 connection-tree-list 内，因为它们直接参与拖拽与搜索结果呈现。
  */
 export function ConnectionTreeToolbar({
-  count, searchControl, onAddConnection, onCreateFolder, expandedAll, onExpandAll, onCollapseAll, onRefreshCatalog, onCollapse, onOpenBrowser, onReturnDsh,
+  count, searchControl, expandedAll, onExpandAll, onCollapseAll, onRefreshCatalog, onCollapse, onOpenBrowser, onReturnDsh,
 }: {
   /** 连接总数，标题按 exec 显示「我的连接 · N」。 */
   count: number
   searchControl?: ReactNode
-  onAddConnection(): void
-  onCreateFolder(): void
   /** 文件夹与连接子树是否已全部展开：决定一键按钮是「折叠」还是「展开」。 */
   expandedAll: boolean
   onExpandAll(): void
@@ -34,8 +33,6 @@ export function ConnectionTreeToolbar({
       <span className="db-sidebar-title">我的连接 · {count}</span>
       <div className="db-sidebar-tools">
         <button type="button" className="db-icon-button" aria-label={toggleLabel} title={toggleLabel} onClick={expandedAll ? onCollapseAll : onExpandAll}>{expandedAll ? <FoldVertical size={13}/> : <UnfoldVertical size={13}/>}</button>
-        <button type="button" className="db-icon-button" aria-label="新建连接" title="新建连接" onClick={onAddConnection}><Plus size={13}/></button>
-        <button type="button" className="db-icon-button" aria-label="新建文件夹" title="新建文件夹" onClick={onCreateFolder}><FolderPlus size={13}/></button>
         {onRefreshCatalog && <button type="button" className="db-icon-button" aria-label="刷新目录" title="刷新目录" onClick={onRefreshCatalog}><RefreshCw size={13}/></button>}
         {onReturnDsh
           ? <button type="button" className="db-icon-button" aria-label="收回 DSH" title="收回 DSH：关闭独立窗口，回到侧边栏工作台" onClick={onReturnDsh}><SquareArrowOutDownLeft size={13}/></button>

@@ -4,6 +4,7 @@ import { connectionFailure } from './connection-failure.mjs'
 import { parentPort } from './data-sources/oracle/runtime-port.mjs'
 import { oracleValues } from './data-sources/oracle/resources.mjs'
 import { catalog, tableStats } from './catalog.mjs'
+import { executeSqlDump } from './dump.mjs'
 import { executeSql, executeSelect, createDatabaseQueryPool } from './query.mjs'
 import { annotateSqlResult } from './sql-result-source.mjs'
 import { hostTimeoutMessage } from './request-timeouts.mjs'
@@ -138,7 +139,7 @@ parentPort.once('message', async ({ input, testOnly }) => {
     const execute = async (message, { controller, policy }) => {
       const inCatalog = fn => exclusive(fn, controller.signal)
       const run = async () => {
-        if (!['catalog', 'table-stats', 'query', 'browse', 'maintenance', 'manual-query', 'oracle-value', 'reconnect', 'revive'].includes(message.action)) throw new Error('此操作尚未开放。')
+        if (!['catalog', 'table-stats', 'query', 'browse', 'maintenance', 'manual-query', 'sql-dump', 'oracle-value', 'reconnect', 'revive'].includes(message.action)) throw new Error('此操作尚未开放。')
         if (controller.signal.aborted) throw cancelledError()
         const executionCredentials={...credentials,environment:policy?.environment || credentials.environment,readOnly:policy?.readOnly === true || credentials.readOnly === true}
         let result
@@ -173,6 +174,8 @@ parentPort.once('message', async ({ input, testOnly }) => {
           if(message.input?.refresh)maintenance.invalidate()
           // 取表语句由 catalog 内的能力探测决定（SHOW 主路径，字典只做缺项回退）。
           result = await inCatalog(() => sessions.withCatalog(conn => {bindSourceResource(controller.signal,'catalog',sessions.stats().catalogId);return catalog(conn, input.dialect, message.input, controller.signal)}, controller.signal))
+        } else if (message.action === 'sql-dump') {
+          result = await executeSqlDump(message.input, executionCredentials, controller.signal, sessions.queryPool(), fn => sessions.withCatalog(fn, controller.signal), catalog)
         } else if (message.action === 'query' || message.action === 'manual-query') {
           const { lane: _ignored, ...rest } = message.input || {}
           const authorized = trustedAuthorization(message.authorized, rest.sql)
