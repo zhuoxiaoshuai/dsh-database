@@ -8,7 +8,7 @@ import { oceanbaseOracleRuntime } from './runtime.mjs'
 const fatal=e=>e?.code==='OB_BRIDGE_CLOSED'||/^08/.test(e?.sqlState||'')
 export const oceanbaseOracleProvider=Object.freeze({
   id:'oceanbase-oracle',family:'sql',runtime:oceanbaseOracleRuntime,
-  capabilities: Object.freeze({ ...sqlProviderCapabilities('oceanbase-oracle'), showStatement: false }),
+  capabilities: Object.freeze({ ...sqlProviderCapabilities('oceanbase-oracle'), showStatement: true }),
   connection,catalog,maintenance,policy,driver:oceanbaseOracleDialect,
   recovery:Object.freeze({discardOnCancel:true,discardOnTimeout:e=>e?.code==='OB_BRIDGE_TIMEOUT',isFatalCatalog:fatal,
     isFatalQuery:(e,flags={})=>flags.aborted||flags.cancelled||flags.truncated||fatal(e),}),

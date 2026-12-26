@@ -322,6 +322,7 @@ export function projectResultForAi(result: Result, executionId: string, controlL
       rowCount: step.result?.rows.length || 0,
       ...(step.result?.affectedRows !== undefined ? { affectedRows: step.result.affectedRows } : {}),
       ...(step.error ? { error: step.error } : {}),
+      ...(step.scope ? { scope: step.scope } : {}),
     }))
     : sets.map(item => ({
       ...(item.sql ? { sql: item.sql } : {}),
@@ -333,7 +334,7 @@ export function projectResultForAi(result: Result, executionId: string, controlL
       ...(item.affectedRows !== undefined ? { affectedRows: item.affectedRows } : {}),
     }))
   const steps = result.steps?.slice(0, 16).map(step => ({ index: step.index, sql: step.sql.slice(0, 2048), status: step.status,
-    ...(step.affectedRows !== undefined ? { affectedRows: step.affectedRows } : {}), ...(step.message ? { message: step.message.slice(0, 300) } : {}) }))
+    ...(step.affectedRows !== undefined ? { affectedRows: step.affectedRows } : {}), ...(step.message ? { message: step.message.slice(0, 300) } : {}), ...(step.scope ? { scope: step.scope } : {}) }))
   const message = sets.length > 1 ? `已执行 ${sets.length} 条` : result.message
   const envelope: Record<string, unknown> = {
     columns: columns.slice(),
@@ -368,7 +369,7 @@ export function projectResultForAi(result: Result, executionId: string, controlL
 export function clipResultPreview(result?: Result): Result | undefined {
   if (!result) return
   const clipped = clipOneResultPreview(result)
-  if (Array.isArray(result.steps)) clipped.steps = result.steps.slice(0, 16).map(step => ({ index: step.index, sql: step.sql.slice(0, 2048), status: step.status, ...(step.affectedRows !== undefined ? { affectedRows: step.affectedRows } : {}), ...(step.message ? { message: step.message.slice(0, 300) } : {}) }))
+  if (Array.isArray(result.steps)) clipped.steps = result.steps.slice(0, 16).map(step => ({ index: step.index, sql: step.sql.slice(0, 2048), status: step.status, ...(step.affectedRows !== undefined ? { affectedRows: step.affectedRows } : {}), ...(step.message ? { message: step.message.slice(0, 300) } : {}), ...(step.scope ? { scope: step.scope } : {}) }))
   if (Array.isArray(result.batch) && result.batch.length) {
     clipped.batch = result.batch.slice(0, 8).map(item => clipOneResultPreview(item))
   }

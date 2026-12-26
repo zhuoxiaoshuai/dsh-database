@@ -2,8 +2,8 @@ export const SQL_PAYLOAD_HEADER = 'x-dsh-sql-payload'
 export const SQL_PAYLOAD_MAX_BYTES = 16 * 1024 * 1024
 
 export function acceptsManualSqlPayload(action: unknown): boolean {
-  return typeof action === 'string' && ['query', 'manual-query', 'sql-knowledge-run', 'source-execute',
-    'shared-query-update', 'shared-query-run', 'shared-query-explain', 'execution-document-update', 'execution-document-run', 'workbench', 'workbench-tabs'].includes(action)
+  return typeof action === 'string' && ['query', 'manual-query', 'sql-script-plan', 'sql-knowledge-run', 'source-execute',
+    'execution-document-update', 'execution-document-run', 'workbench', 'workbench-tabs'].includes(action)
 }
 
 /** Actions exposed through WorkspaceBridge.executions. */
@@ -14,11 +14,6 @@ export const EXECUTION_API_ACTIONS = [
   'execution-wait',
   'execution-latest',
   'execution-persistence-retry',
-  'shared-query-get',
-  'shared-query-update',
-  'shared-query-control',
-  'shared-query-run',
-  'shared-query-explain',
   'execution-document-get',
   'execution-document-update',
   'execution-document-context',
@@ -32,7 +27,7 @@ export const CONNECTION_EXECUTION_API_ACTIONS = EXECUTION_API_ACTIONS.filter(act
 
 /** `sourceRequest` 允许的动作；与 CONNECTION_API_ACTIONS 同源，客户端不再手抄。 */
 export const CONNECTION_SOURCE_API_ACTIONS = [
-  'catalog', 'table-stats', 'query', 'manual-query', 'sql-knowledge-run', 'browse', 'maintenance', 'oracle-value',
+  'catalog', 'table-stats', 'query', 'manual-query', 'sql-script-plan', 'sql-knowledge-run', 'browse', 'maintenance', 'oracle-value', 'sql-dump',
   'nacos-request', 'source-execute', 'explorer-list', 'explorer-read',
 ] as const
 
@@ -46,6 +41,8 @@ export const CONNECTION_API_ACTIONS = [
   'table-stats',
   'query',
   'manual-query',
+  'sql-script-plan',
+  'sql-dump',
   'sql-knowledge-run',
   'browse',
   'maintenance',
@@ -67,7 +64,10 @@ export const CONNECTION_API_ACTIONS = [
   'organize',
   'connection-move',
   'import-connections',
+  'import-preview',
   'sync-navicat',
+  'dbeaver-scan',
+  'sync-dbeaver',
   'import-queries',
   'navicat-scan',
   'sqlite-pick',
@@ -81,7 +81,7 @@ export const CONNECTION_API_ACTIONS = [
 ] as const
 export type ConnectionApiAction = typeof CONNECTION_API_ACTIONS[number]
 
-export const SERVICE_REQUEST_ACTIONS = ['catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance', 'oracle-value'] as const
+export const SERVICE_REQUEST_ACTIONS = ['catalog', 'table-stats', 'query', 'manual-query', 'browse', 'maintenance', 'oracle-value', 'sql-dump'] as const
 export type ServiceRequestAction = typeof SERVICE_REQUEST_ACTIONS[number]
 
 /** Database operations recorded in AI execution history. */

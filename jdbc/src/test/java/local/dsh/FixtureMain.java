@@ -69,14 +69,18 @@ public final class FixtureMain implements Driver {
       if(sql.contains("FIXTURE_BLOCK")){while(!cancel.get()&&!state.closed)Thread.sleep(10);throw new SQLException("cancelled", "57014",1013);}
       if(sql.contains("FIXTURE_REJECT"))throw new SQLException("sensitive SQL and bind value", "23000",1);
       if(sql.startsWith("UPDATE")){state.commitLost=sql.contains("COMMIT_LOST")||binds.contains("COMMIT_LOST");state.pending=binds.isEmpty()?"updated":binds.get(0);if(state.auto){state.value=state.pending;state.pending=null;}if(sql.contains("FIXTURE_UNKNOWN"))throw new SQLException("receipt lost", "08006");return false;}
-      if(!sql.startsWith("SELECT")&&!sql.startsWith("SHOW")&&!sql.startsWith("EXPLAIN"))return false;
+      if(!sql.startsWith("SELECT")&&!sql.startsWith("SHOW")&&!sql.startsWith("EXPLAIN")&&!sql.startsWith("DESC"))return false;
       String[] names={"VALUE"};int[] types={Types.VARCHAR};List<Object[]> rows=new ArrayList<>();
       if(sql.contains("SYS_CONTEXT")){rows.add(new Object[]{"APP"});}
+      else if(sql.startsWith("SHOW CREATE TABLE")){names=new String[]{"TABLE","CREATE TABLE"};types=new int[]{Types.VARCHAR,Types.CLOB};rows.add(new Object[]{"OB_FIXTURE","CREATE TABLE \"OB_FIXTURE\" (\"ID\" NUMBER, \"NAME\" VARCHAR2(200))"});}
       else if(sql.startsWith("SHOW")){names=new String[]{"Variable_name","Value"};types=new int[]{Types.VARCHAR,Types.VARCHAR};rows.add(new Object[]{"ob_compatibility_mode","ORACLE"});}
-      else if(sql.contains("ALL_TAB_COLS")){names=new String[]{"COLUMN_NAME","VIRTUAL_COLUMN","HIDDEN_COLUMN"};types=chars(3);rows.add(new Object[]{"ID","NO","NO"});rows.add(new Object[]{"NAME","NO","NO"});}
-      else if(sql.contains("ALL_TAB_COLUMNS")){names=new String[]{"NAME","TYPE","NULLABLE","DEFAULTVALUE","COMMENT","EXTRA","PRECISION","SCALE","LENGTH"};types=chars(9);rows.add(new Object[]{"ID","NUMBER","N",null,"","unverified","38","0",null});rows.add(new Object[]{"NAME","VARCHAR2","Y",null,"","unverified",null,null,"200"});}
-      else if(sql.contains("ALL_INDEXES")){names=new String[]{"INDEX_NAME","UNIQUENESS","INDEX_TYPE","COLUMN_NAME","COLUMN_POSITION"};types=chars(5);rows.add(new Object[]{"PK_OB_FIXTURE","UNIQUE","NORMAL","ID","1"});}
-      else if(sql.contains("ALL_CONSTRAINTS")){names=new String[]{"CONSTRAINT_NAME","CONSTRAINT_TYPE","STATUS","COLUMN_NAME","POSITION"};types=chars(5);rows.add(new Object[]{"PK_OB_FIXTURE","P","ENABLED","ID","1"});}
+      else if(sql.startsWith("DESC")){names=new String[]{"FIELD","TYPE","NULL","KEY","DEFAULT","EXTRA"};types=chars(6);rows.add(new Object[]{"ID","NUMBER(38)","N","PRI",null,""});rows.add(new Object[]{"NAME","VARCHAR2(200)","Y","",null,""});}
+      else if(sql.contains("DBMS_METADATA.GET_DDL")){names=new String[]{"DDL"};types=new int[]{Types.CLOB};rows.add(new Object[]{"CREATE TABLE \"OB_FIXTURE\" (\"ID\" NUMBER, \"NAME\" VARCHAR2(200))"});}
+      else if(sql.contains("USER_TAB_COLS C")){names=new String[]{"NAME","TYPE","NULLABLE","DEFAULTVALUE","COMMENT","VIRTUAL_COLUMN","HIDDEN_COLUMN","PRECISION","SCALE","LENGTH"};types=chars(10);rows.add(new Object[]{"ID","NUMBER","N",null,"","NO","NO","38","0",null});rows.add(new Object[]{"NAME","VARCHAR2","Y",null,"","NO","NO",null,null,"200"});}
+      else if(sql.contains("ALL_TAB_COLS")||sql.contains("USER_TAB_COLS")){names=new String[]{"COLUMN_NAME","VIRTUAL_COLUMN","HIDDEN_COLUMN"};types=chars(3);rows.add(new Object[]{"ID","NO","NO"});rows.add(new Object[]{"NAME","NO","NO"});}
+      else if(sql.contains("ALL_TAB_COLUMNS")||sql.contains("USER_TAB_COLUMNS")){names=new String[]{"NAME","TYPE","NULLABLE","DEFAULTVALUE","COMMENT","EXTRA","PRECISION","SCALE","LENGTH"};types=chars(9);rows.add(new Object[]{"ID","NUMBER","N",null,"","unverified","38","0",null});rows.add(new Object[]{"NAME","VARCHAR2","Y",null,"","unverified",null,null,"200"});}
+      else if(sql.contains("ALL_INDEXES")||sql.contains("USER_INDEXES")){names=new String[]{"INDEX_NAME","UNIQUENESS","INDEX_TYPE","COLUMN_NAME","COLUMN_POSITION"};types=chars(5);rows.add(new Object[]{"PK_OB_FIXTURE","UNIQUE","NORMAL","ID","1"});}
+      else if(sql.contains("ALL_CONSTRAINTS")||sql.contains("USER_CONSTRAINTS")){names=new String[]{"CONSTRAINT_NAME","CONSTRAINT_TYPE","STATUS","COLUMN_NAME","POSITION"};types=chars(5);rows.add(new Object[]{"PK_OB_FIXTURE","P","ENABLED","ID","1"});}
       else if(sql.contains("FROM ALL_USERS")&&sql.contains("EXISTS")){names=new String[]{"NAME"};types=chars(1);rows.add(new Object[]{"APP"});}
       else if(sql.contains("ALL_OBJECTS")){
         if(sql.contains("OBJECT_TYPE FROM")){names=new String[]{"OBJECT_TYPE"};rows.add(new Object[]{"TABLE"});}

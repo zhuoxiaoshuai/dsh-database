@@ -179,7 +179,7 @@ public final class ObBridge {
           names.add(meta.getColumnLabel(i));
           int t = meta.getColumnType(i);
           columnMeta.add(object("jdbcType",t,"typeName",meta.getColumnTypeName(i),"precision",meta.getPrecision(i),"scale",meta.getScale(i)));
-          if (t==Types.BLOB || t==Types.CLOB || t==Types.NCLOB || t==Types.SQLXML || t==Types.ARRAY || t==Types.STRUCT) throw new BridgeException("LOB and complex results are not supported; select ordinary columns");
+          if (t==Types.BLOB || t==Types.SQLXML || t==Types.ARRAY || t==Types.STRUCT) throw new BridgeException("LOB and complex results are not supported; select ordinary columns");
           if (t==Types.BINARY || t==Types.VARBINARY || t==Types.LONGVARBINARY) binary.add(i-1);
         }
         return object("columns",names,"binaryColumns",binary,"columnMeta",columnMeta);
@@ -200,7 +200,7 @@ public final class ObBridge {
             } else {
               // NUMBER never passes through double; Oracle session formats preserve fractional seconds.
               String value = s.cursor.getString(i);
-              if (!s.manual && value != null && value.length()>1024*1024) throw new BridgeException("Cell exceeds result limit");
+              if ((!s.manual || type==Types.CLOB || type==Types.NCLOB) && value != null && value.length()>1024*1024) throw new BridgeException("Cell exceeds result limit");
               row.add(value);
             }
           }

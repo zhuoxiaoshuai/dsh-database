@@ -1,8 +1,8 @@
 export async function step(stage,operation,fn) {
   try{return await fn()}catch(error){
-    const labels={'java-start':'Java 启动','jdbc-login':'JDBC 登录',probe:'基础探测',schema:'Schema 配置',session:'会话初始化',mode:'模式探测'}
+    const native=typeof error?.message==='string'?error.message.trim():''
     error.stage=stage;error.operation=operation
-    error.message=`${labels[stage]}失败 · ${operation}`+(error.vendorCode?` · 数据库错误 ${error.vendorCode}`:'')+(error.sqlState?` · SQLState ${error.sqlState}`:'')
+    error.message=native || '数据库操作失败。'
     throw error
   }
 }

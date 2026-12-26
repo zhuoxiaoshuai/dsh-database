@@ -7,30 +7,34 @@ import { oracleType, validateOracleType } from '../../../shared/oracle-types.mjs
 import { bindOracleValue, oracleColumnDescriptor, hydrateOracleBinds } from './values.mjs'
 import { oracleValues } from './resources.mjs'
 import { writeDriverError } from '../sql-write-error.mjs'
-import { ORACLE_MAX_IDENTIFIER_BYTES, oracleLimitClause, oracleQuote, oracleWritableObjectStatement } from './sql-shared.mjs'
+import { ORACLE_MAX_IDENTIFIER_BYTES, oracleBatchInsert, oracleLimitClause, oracleQuote, oracleWritableObjectStatement } from './sql-shared.mjs'
 import { appendManualRow, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
 
-/** 单次切换；ORA-01435 用返回值表示“这个名字不是有效用户”，其它错误照旧抛出。 */
+/** 单次切换；ORA-01435 用返回错误表示“这个名字不是有效用户”，其它错误照旧抛出。 */
 async function switchSchema(connection, name) {
   try {
     await connection.execute('ALTER SESSION SET CURRENT_SCHEMA = ' + oracleQuote(name))
     return true
   } catch (error) {
     if (error?.errorNum !== 1435) throw error
-    return false
+    return error
   }
 }
 
 /** 切换当前 Schema。Oracle 未加引号的标识符按大写存储，界面/连接里的自身用户名却常是小写，
  *  直接引用原文会得到 ORA-01435 而会话仍停在登录默认 Schema；因此第一次失败后按 Oracle 规则
- *  再试一次大写。两次都失败必须中止，避免业务 SQL 静默执行在错误 Schema。 */
+ *  再试一次大写。两次都失败必须中止，避免业务 SQL 静默执行在错误 Schema；错误正文保持数据库原文。 */
 async function applyCurrentSchema(connection, schema) {
   const name = typeof schema === 'string' ? schema.trim() : ''
   if (!name) return
-  if (await switchSchema(connection, name)) return
+  const first = await switchSchema(connection, name)
+  if (first === true) return
   const upper = name.toUpperCase()
-  if (upper !== name && await switchSchema(connection, upper)) return
-  throw Object.assign(new Error(`无法切换当前 Schema「${name}」：Oracle 里不存在该用户（ORA-01435）。请确认执行目标不是 Service Name/SID；要用登录用户的 Schema，把目标留空即可。`), { code: 'ORA-01435', errorNum: 1435 })
+  const last = upper !== name ? await switchSchema(connection, upper) : first
+  if (last === true) return
+  const failure = last instanceof Error ? last : new Error('ORA-01435')
+  if (!failure.message) failure.message = 'ORA-01435'
+  throw Object.assign(failure, { code: failure.code || 'ORA-01435', ...(failure.errorNum === undefined ? { errorNum: 1435 } : {}) })
 }
 
 export const sql = Object.freeze({
@@ -39,6 +43,7 @@ export const sql = Object.freeze({
   quote: oracleQuote,
   bindPlaceholder: position => ':' + position,
   limitClause: oracleLimitClause,
+  batchInsert: oracleBatchInsert,
   equality: (left, placeholder) => `${left}=${placeholder}`,
   columnTypePattern: { test: type => { try { validateOracleType(type); return true } catch { return false } } },
   validateColumnType: validateOracleType,
@@ -53,6 +58,7 @@ export const sql = Object.freeze({
   commentTable: (target, literal) => `COMMENT ON TABLE ${target} IS ${literal}`,
   columnDefinition: definition => `(${definition})`,
   alterColumn: (target, columnDefinition, _column) => `ALTER TABLE ${target} MODIFY ${columnDefinition}`,
+  renameColumn: (target, identifier, next) => `ALTER TABLE ${target} RENAME COLUMN ${identifier} TO ${next}`,
   commentColumn: (target, identifier, literal) => `COMMENT ON COLUMN ${target}.${identifier} IS ${literal}`,
   indexName: (_identifier, qualified) => qualified,
   dropIndex: (_target, _identifier, qualified) => `DROP INDEX ${qualified}`,

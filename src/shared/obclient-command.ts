@@ -13,7 +13,8 @@ export function parseObclientCommand(command: string) {
   }
   if(quote)throw new Error('命令引号未闭合。')
   if(started)tokens.push(value)
-  if(!/(^|[\\/])obclient(?:\.exe)?$/i.test(tokens.shift()||''))throw new Error('请输入 obclient 连接命令。')
+  const exe=(tokens.shift()||'').split(/[\\/]/).pop()?.replace(/\.exe$/i,'').toLowerCase()
+  if(exe!=='obclient'&&exe!=='mysql')throw new Error('请输入 obclient 或 mysql 连接命令。')
   const values:Record<string,string>={};const names:Record<string,string>={h:'host',P:'port',u:'user',p:'password',D:'database',host:'host',port:'port',user:'user',password:'password',database:'database'}
   for(let i=0;i<tokens.length;i++){
     const token=tokens[i];if(token==='-A'||token==='--no-auto-rehash')continue

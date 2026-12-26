@@ -94,6 +94,11 @@ function executionSessionId(agent: unknown): string | undefined {
   return typeof id === 'string' && id ? id : undefined
 }
 
+/** 对外暴露会话归属解析：人工即时授权按主会话归属待审条目。 */
+export function approvalSessionId(agent: unknown): string | undefined {
+  return executionSessionId(agent)
+}
+
 /** 只接受带 session.header 的完整 Agent，其余一律视为不可解析。 */
 function asSessionAgent(value: unknown): AgentLike | undefined {
   if (!value || typeof value !== 'object') return undefined

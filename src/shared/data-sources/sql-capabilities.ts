@@ -10,6 +10,9 @@ type StaticSqlCapabilities = {
   showIndex: boolean
   supportsColumnComment: boolean
   inlineColumnComment: boolean
+  supportsColumnDefaultEdit?: boolean
+  supportsColumnExtra?: boolean
+  supportsColumnRename?: boolean
 } & (
   { supportsBatchInsert: true; batchParameterLimit: number }
   | { supportsBatchInsert: false; batchParameterLimit?: never }
@@ -18,7 +21,7 @@ type StaticSqlCapabilities = {
 const sqlCapabilities: Record<SqlDataSourceId, StaticSqlCapabilities> = {
   mysql: {
     identifierCase: 'preserve', dataMaintenance: true, structureMaintenance: true, showIndex: true,
-    supportsColumnComment: false, inlineColumnComment: true,
+    supportsColumnComment: false, inlineColumnComment: true, supportsColumnDefaultEdit: true, supportsColumnExtra: true, supportsColumnRename: true,
     supportsBatchInsert: true, batchParameterLimit: DEFAULT_BATCH_PARAMETER_LIMIT,
   },
   'oceanbase-mysql': {
@@ -28,11 +31,13 @@ const sqlCapabilities: Record<SqlDataSourceId, StaticSqlCapabilities> = {
   },
   oracle: {
     identifierCase: 'upper', dataMaintenance: true, structureMaintenance: true, showIndex: false,
-    supportsColumnComment: true, inlineColumnComment: false, supportsBatchInsert: false,
+    supportsColumnComment: true, inlineColumnComment: false, supportsColumnRename: true,
+    supportsBatchInsert: true, batchParameterLimit: DEFAULT_BATCH_PARAMETER_LIMIT,
   },
   'oceanbase-oracle': {
     identifierCase: 'upper', dataMaintenance: true, structureMaintenance: false, showIndex: false,
-    supportsColumnComment: true, inlineColumnComment: false, supportsBatchInsert: false,
+    supportsColumnComment: true, inlineColumnComment: false,
+    supportsBatchInsert: true, batchParameterLimit: DEFAULT_BATCH_PARAMETER_LIMIT,
   },
   sqlite: {
     identifierCase: 'preserve', dataMaintenance: true, structureMaintenance: true, showIndex: true,
@@ -40,11 +45,11 @@ const sqlCapabilities: Record<SqlDataSourceId, StaticSqlCapabilities> = {
   },
   sqlserver: {
     identifierCase: 'preserve', dataMaintenance: true, structureMaintenance: true, showIndex: true,
-    supportsColumnComment: true, inlineColumnComment: false, supportsBatchInsert: true, batchParameterLimit: 2000,
+    supportsColumnComment: true, inlineColumnComment: false, supportsColumnRename: true, supportsBatchInsert: true, batchParameterLimit: 2000,
   },
   postgresql: {
     identifierCase: 'lower', dataMaintenance: true, structureMaintenance: true, showIndex: false,
-    supportsColumnComment: true, inlineColumnComment: false,
+    supportsColumnComment: true, inlineColumnComment: false, supportsColumnDefaultEdit: true, supportsColumnRename: true,
     supportsBatchInsert: true, batchParameterLimit: DEFAULT_BATCH_PARAMETER_LIMIT,
   },
 }
@@ -54,10 +59,13 @@ export function hasStaticSqlCapabilities(id: string): id is SqlDataSourceId {
 }
 
 export function sqlClientCapabilities(id: SqlDataSourceId) {
-  const { identifierCase, structureMaintenance, showIndex, supportsColumnComment, inlineColumnComment, supportsBatchInsert, batchParameterLimit } = sqlCapabilities[id]
+  const { identifierCase, structureMaintenance, showIndex, supportsColumnComment, inlineColumnComment, supportsColumnDefaultEdit, supportsColumnExtra, supportsColumnRename, supportsBatchInsert, batchParameterLimit } = sqlCapabilities[id]
   return {
     identifierCase, supportsStructureMaintenance: structureMaintenance, supportsShowIndex: showIndex,
     supportsColumnComment, inlineColumnComment,
+    ...(supportsColumnDefaultEdit ? { supportsColumnDefaultEdit } : {}),
+    ...(supportsColumnExtra ? { supportsColumnExtra } : {}),
+    ...(supportsColumnRename ? { supportsColumnRename } : {}),
     ...(supportsBatchInsert ? { supportsBatchInsert, batchParameterLimit } : {}),
   }
 }

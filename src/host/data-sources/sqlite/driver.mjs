@@ -205,6 +205,12 @@ function executeSqliteManual(connection, statement, params, context = {}) {
 export const sqliteDialect = Object.freeze({
   id: 'sqlite',
   sql,
+  splitManualScript(text) {
+    const source = String(text ?? '')
+    if (!source.trim()) return { statements: [], fallback: false }
+    const statements = splitSqliteScript(source)
+    return { statements: statements.length ? statements : [source], fallback: false }
+  },
   explainMessage: 'EXPLAIN QUERY PLAN · 未发送 AI',
   openCatalog(credentials) {
     return openSession(credentials)

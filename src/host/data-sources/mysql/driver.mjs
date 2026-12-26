@@ -6,27 +6,18 @@ import { formatMysqlValue, mysqlBinaryField } from '../../cell-value.mjs'
 import { writeDriverError } from '../sql-write-error.mjs'
 import { nativeDriverError, nativeErrorText } from '../../connect-error.mjs'
 import { appendManualRow, MANUAL_READ_MAX_BYTES, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
+import { splitMysqlManualScript } from '../manual-script.mjs'
 
 import { mysqlQuote } from './sql-shared.mjs'
 export { MANUAL_TRUNCATED_MESSAGE }
 /** 单条只读语句才走流式；多语句保持原有逐条缓冲语义。 */
 const MANUAL_READ_STATEMENT = /^\s*(?:\(\s*)?(select|with|table|values|show|describe|desc|explain)\b/i
-// 库级前置失败（没有选定库 / 库不存在）必然发生在任何语句执行之前；
-// 多语句批里前缀可能已提交，服务端拒绝第二条无法证明整体无副作用，按未知处理。
-const NO_DATABASE_CODES = new Set(['ER_NO_DB_ERROR', 'ER_BAD_DB_ERROR'])
-function manualDriverError(error, conservative = false) {
-  const failure = writeDriverError(error, nativeErrorText(error, '数据库没有返回错误说明。'))
-  // 单条语句失败：服务端拒绝（ER_*）就是没执行，直接沿用 writeDriverError 的 none；
-  // 只有多语句批量才把确定拒绝升级成 unknown。
-  if (conservative && failure.effect === 'none' && !NO_DATABASE_CODES.has(failure.code)) failure.effect = 'unknown'
-  // 库级前置拒绝给可操作提示：用户下一步该选库或补连接默认库，而不是读英文 1046。
-  if (failure.code === 'ER_NO_DB_ERROR') failure.message = `未选择数据库（MySQL 1046）：请在左侧选择一个库，或在该连接的「默认库」中填写。原始错误：${failure.message}`
-  if (failure.code === 'ER_BAD_DB_ERROR') failure.message = `数据库不存在（MySQL 1049）：请检查连接设置里的「默认库」是否正确。原始错误：${failure.message}`
-  return failure
-}
-/** 去掉末尾分号后仍含分号即视为多语句串（方向保守：字符串字面量里的分号会被算成多条）。 */
-function hasMultipleStatements(statement) {
-  return typeof statement !== 'string' || /;/.test(statement.trim().replace(/;+\s*$/, ''))
+/**
+ * 数据库报错直接保留原文；只有完全拿不到错误文本时才用兜底。
+ * 是否判为未知只看错误形态，不再因为脚本里可能有分号而改写。
+ */
+function manualDriverError(error) {
+  return writeDriverError(error, nativeErrorText(error, '数据库没有返回错误说明。'))
 }
 function isSingleManualRead(statement) {
   if (typeof statement !== 'string') return false
@@ -100,6 +91,7 @@ export const sql = Object.freeze({
   commentTable: (target, literal) => `ALTER TABLE ${target} COMMENT = ${literal}`,
   columnDefinition: definition => 'COLUMN ' + definition,
   alterColumn: (target, columnDefinition, _column) => `ALTER TABLE ${target} MODIFY ${columnDefinition}`,
+  renameColumn: (target, identifier, next) => `ALTER TABLE ${target} RENAME COLUMN ${identifier} TO ${next}`,
   // MySQL 的字段注释只能内联在列定义里，独立语句入口必须明确拒绝。
   commentColumn: () => { throw new Error('该方言不支持独立的字段注释语句，请通过修改字段保存完整定义。') },
   indexName: identifier => identifier,
@@ -125,6 +117,7 @@ async function openCallback(credentials, options = {}) {
 export const mysqlDialect = Object.freeze({
   id: 'mysql',
   sql,
+  splitManualScript: splitMysqlManualScript,
   watchConnection,
   explainMessage: 'EXPLAIN 执行计划 · 只读会话 · 未发送 AI',
   openCatalog(credentials, options = {}) {
@@ -144,6 +137,8 @@ export const mysqlDialect = Object.freeze({
       supportBigNumbers: true,
       bigNumberStrings: true,
       dateStrings: true,
+      // 仅结构维护连接允许一次发送多条由本插件编译的 DML；手动 SQL 连接保持原样。
+      multipleStatements: true,
       ...options,
     })
   },
@@ -217,7 +212,7 @@ export const mysqlDialect = Object.freeze({
       }
       return normalize(raw, metadata)
     } catch (error) {
-      throw manualDriverError(error, hasMultipleStatements(statement))
+      throw manualDriverError(error)
     }
   },
   cancelManual(connection) {

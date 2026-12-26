@@ -1,31 +1,13 @@
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import {
+  expandPluginChatHome,
+  pluginChatHomeFromModuleUrl,
+  resolvePluginChatDshHome,
+} from '../chat-kit/host/dsh-home.ts'
 
-/** 向上查找 `profiles` 目录的最大层数，避免异常路径下无限回溯。 */
-const MAX_PROFILE_LOOKUP_DEPTH = 12
-
-/**
- * 从插件模块路径反推宿主 home。
- * 命中 `.../profiles/<name>/...` 时返回 `profiles` 的父目录，否则 undefined。
- * 兼容 pnpm hoisted（`profiles/<name>/node_modules`）与 generation（`profiles/<name>/.generations`）布局。
- */
-export function homeFromModuleUrl(moduleUrl: string): string | undefined {
-  let current: string
-  try {
-    current = dirname(fileURLToPath(moduleUrl))
-  } catch {
-    return undefined
-  }
-  for (let depth = 0; depth < MAX_PROFILE_LOOKUP_DEPTH; depth += 1) {
-    const parent = dirname(current)
-    if (parent === current) return undefined
-    if (basename(parent) === 'profiles') return dirname(parent)
-    current = parent
-  }
-  return undefined
-}
+/** 从插件模块路径反推宿主 home（兼容 pnpm hoisted 与 generation 布局）。 */
+export const homeFromModuleUrl = pluginChatHomeFromModuleUrl
 
 /**
  * 解析宿主 home，供数据库落盘使用。
@@ -33,23 +15,7 @@ export function homeFromModuleUrl(moduleUrl: string): string | undefined {
  * 反推优先于 APPDATA，保证 Desktop 换 profile（harness / ~/.dsh）时数据跟随宿主，而不是硬绑某个根。
  */
 export function resolveDshHome(env: NodeJS.ProcessEnv = process.env, moduleUrl: string = import.meta.url): string {
-  const configured = env.DSH_HOME?.trim()
-  if (configured) return expandHome(configured)
-  const fromProfile = homeFromModuleUrl(moduleUrl)
-  if (fromProfile) return fromProfile
-  const appdata = env.APPDATA?.trim()
-  if (appdata) {
-    const desktop = join(appdata, 'dsh-desktop', 'harness')
-    if (existsSync(desktop)) return desktop
-  }
-  return join(homedir(), '.dsh')
-}
-
-/** 展开 `~` / `~/x` / `~\x`，其余按当前工作目录解析为绝对路径。 */
-function expandHome(value: string): string {
-  if (value === '~') return homedir()
-  if (value.startsWith('~/') || value.startsWith('~\\')) return join(homedir(), value.slice(2))
-  return resolve(value)
+  return resolvePluginChatDshHome(env, moduleUrl)
 }
 
 export function databaseWorkspaceRoot(directory?: string): string {
@@ -62,7 +28,7 @@ export function databaseWorkspaceRoot(directory?: string): string {
  */
 export function sharedDatabaseRoot(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.DSH_HOME?.trim()
-  return join(configured ? expandHome(configured) : join(homedir(), '.dsh'), 'database')
+  return join(configured ? expandPluginChatHome(configured) : join(homedir(), '.dsh'), 'database')
 }
 
 /**
@@ -72,7 +38,7 @@ export function sharedDatabaseRoot(env: NodeJS.ProcessEnv = process.env): string
 export function localDatabaseRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   const configured = env.DSH_HOME?.trim()
   const roots = new Set<string>([sharedDatabaseRoot(env)])
-  if (configured) roots.add(join(expandHome(configured), 'database'))
+  if (configured) roots.add(join(expandPluginChatHome(configured), 'database'))
   else roots.add(join(homedir(), '.dsh', 'database'))
   const appdata = env.APPDATA?.trim()
   if (appdata) roots.add(join(appdata, 'dsh-desktop', 'harness', 'database'))

@@ -59,9 +59,18 @@ ORDER BY con.conname, k.ord`
 const TABLE_KINDS = new Set(['indexes', 'constraints', 'table', 'columns', 'browse', 'storage', 'definition'])
 
 export function statement(input) {
-  catalogOptions(input)
+  const { offset, search } = catalogOptions(input)
   if (input.kind === 'schemas') {
     return { sql: `SELECT n.nspname AS name FROM pg_catalog.pg_namespace n WHERE ${SCHEMA_FILTER} ORDER BY n.nspname`, params: [] }
+  }
+  if (input.kind === 'tables' && Array.isArray(input.schemas)) {
+    const schemas = [...new Set(input.schemas.map(boundedName))]
+    if (!schemas.length) throw new Error('请提供至少一个 schema。')
+    const filter = search ? ' AND pg_catalog.strpos(pg_catalog.lower(c.relname), pg_catalog.lower($2)) > 0' : ''
+    return {
+      sql: `SELECT n.nspname AS schema, c.relname AS name, ${RELKIND} AS kind, COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), '') AS comment FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ANY($1::text[]) AND c.relkind IN ('r', 'p', 'f', 'v', 'm')${filter} ORDER BY n.nspname, c.relname LIMIT 101 OFFSET ${offset}`,
+      params: search ? [schemas, search] : [schemas],
+    }
   }
   const schema = boundedName(input.schema)
   if (input.kind === 'tables') {

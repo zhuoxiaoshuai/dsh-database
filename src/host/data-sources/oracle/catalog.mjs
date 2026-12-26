@@ -1,15 +1,15 @@
 import { connectionFailure } from '../../connection-failure.mjs'
-import { METADATA_BUDGET_MS, OPTIONAL_METADATA_BUDGET_MS, sourceContext } from '../../source-runtime.mjs'
 import {oracleType} from '../../../shared/oracle-types.mjs'
 import { resolvePrimaryKeys } from '../../../shared/primary-keys.mjs'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { nativeErrorText } from '../../connect-error.mjs'
 import { boundedName, catalogOptions, checkCatalogAbort, normalizeConstraints, normalizeIndexes, numberish } from '../catalog-common.mjs'
+import { createConnectionMemo, createMetadataBudget } from '../catalog-runtime.mjs'
 
-const sharedMetadata = new WeakMap()
+const sharedMetadata = createConnectionMemo({ ttlMs: 60_000, maxEntries: 100 })
 // ALL_TAB_COLUMNS 在所有版本都不提供 VIRTUAL_COLUMN，该列只存在于 ALL_TAB_COLS。
 // 连接级记录探测结果：false 表示该库字典不支持虚拟列标记，后续不再重复探测。
-const virtualColumnSupport = new WeakMap()
+const virtualColumnSupport = createConnectionMemo()
 const VIRTUAL_COLUMNS_SQL = 'SELECT column_name,virtual_column FROM all_tab_cols WHERE owner=:1 AND table_name=:2 ORDER BY column_id FETCH FIRST 501 ROWS ONLY'
 // 索引字典 SQL 与 catalog-statement.mjs 共用同一常量，避免两处文本漂移。
 
@@ -33,16 +33,15 @@ export async function read(connection, input, signal) {
   checkCatalogAbort(signal)
   const request = statement(input)
   const collectedAt = new Date().toISOString()
-  const schema = input.kind === 'schemas' ? '' : boundedName(input.schema)
+  const schema = input.kind === 'schemas' || (input.kind === 'tables' && Array.isArray(input.schemas)) ? '' : boundedName(input.schema)
   const table = ['table','columns','indexes','browse'].includes(input.kind) ? boundedName(input.table) : ''
-  const context=sourceContext(signal)
-  const expires = context?.deadline || Date.now() + METADATA_BUDGET_MS
-  const softExpires=Math.min(expires,context?.optionalDeadline || Date.now()+OPTIONAL_METADATA_BUDGET_MS)
+  const budget=createMetadataBudget({signal})
+  const softExpires=budget.optionalDeadline
   let optionalMode=false
   const remaining = () => {
     checkCatalogAbort(signal)
-    const ms = (optionalMode?softExpires:expires) - Date.now()
-    if (ms <= 0) throw Object.assign(new Error('元数据读取预算已用完。'), {code:'METADATA_BUDGET'})
+    const ms = budget.remaining(optionalMode)
+    budget.check(optionalMode)
     connection.callTimeout = Math.max(1, Math.min(DRIVER_TIMEOUTS.metadata, ms))
     return ms
   }
@@ -59,14 +58,11 @@ export async function read(connection, input, signal) {
     }
     const reusable = async (text, params) => {
       if (!/all_types|all_coll_types|v\$parameter|all_objects WHERE owner IN/i.test(text)) return query(text, params)
-      let cache = sharedMetadata.get(connection)
-      if (!cache) {cache = new Map(); sharedMetadata.set(connection, cache)}
       const key = JSON.stringify([text, params])
-      const existing = cache.get(key)
-      if (!input.refresh && existing && Date.now() - existing.at < 60000) return structuredClone(existing.rows)
+      const existing = sharedMetadata.read(connection, key, { refresh: input.refresh })
+      if (existing) return structuredClone(existing)
       const rows = await query(text, params)
-      if (cache.size >= 100) cache.delete(cache.keys().next().value)
-      cache.set(key, {at:Date.now(), rows:structuredClone(rows)})
+      sharedMetadata.write(connection, key, structuredClone(rows))
       return rows
     }
     const optional = async (text, params) => {
@@ -81,6 +77,20 @@ export async function read(connection, input, signal) {
       const rows = await query(request.sql, request.params)
       return { items: rows.slice(0, 100), more: rows.length > 100, collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'ALL_OBJECTS · 当前账号可见 Schema 及表/视图数量' }
     }
+    if (input.kind === 'tables' && Array.isArray(input.schemas)) {
+      let rows
+      try {
+        rows = await query(request.sql, request.params)
+      } catch (error) {
+        checkCatalogAbort(signal)
+        const code = String(error?.code || '')
+        if (code === 'BATCH_UNSUPPORTED' || code === 'ORA-00904') {
+          return { batchUnsupported: true, collectedAt, source: 'ALL_OBJECTS · 批量不可用' }
+        }
+        throw error
+      }
+      return { items: rows.slice(0, 100), more: rows.length > 100, collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'ALL_OBJECTS · 批量按组查询' }
+    }
     if (input.kind === 'tables') {
       const rows = await query(request.sql, request.params)
       return { items: rows.slice(0, 100), more: rows.length > 100, collectedAt, estimated: true, sql: request.sql, params: request.params, source: 'ALL_TABLES / ALL_OBJECTS · 最近统计行数' }
@@ -94,17 +104,17 @@ export async function read(connection, input, signal) {
     if (!['table','columns','browse'].includes(input.kind)) throw new Error('不支持的目录操作。')
     const columns = (await query(request.sql, request.params)).map(column => ({ ...column, precision: numberish(column.precision), scale: numberish(column.scale), length: numberish(column.length), byteLength:numberish(column.bytelength), charUsed:column.charused, characterSet:column.characterset, typeOwner:column.typeowner }))
     // 仅表详情需要虚拟列标记（决定可编辑性）；补全只取名称/类型，不额外打库。
-    if (input.kind === 'table' && virtualColumnSupport.get(connection) !== false) {
+    if (input.kind === 'table' && virtualColumnSupport.read(connection, 'virtual', { refresh: Boolean(input.refresh) }) !== false) {
       const virtual = await optional(VIRTUAL_COLUMNS_SQL, [schema, table])
       if (virtual.status === 'actual') {
-        virtualColumnSupport.set(connection, true)
+        virtualColumnSupport.write(connection, 'virtual', true)
         for (const column of columns) {
           const entry = virtual.values.find(item => item.column_name === column.name)
           if (entry && ['YES','NO'].includes(entry.virtual_column)) column.virtualColumn = entry.virtual_column
         }
       } else if (virtual.code === 'ORA-00904' && /VIRTUAL_COLUMN|HIDDEN_COLUMN/i.test(virtual.reason)) {
         // 能力探测结果：老版本字典无该列，退回不含虚拟列标记的 ALL_TAB_COLUMNS 结果。
-        virtualColumnSupport.set(connection, false)
+        virtualColumnSupport.write(connection, 'virtual', false)
       }
     }
     if (input.kind === 'columns' || input.detailScope === 'columns') return {columns,collectedAt,source:'ALL_TAB_COLUMNS',sql:request.sql,params:request.params,truncated:columns.length>500}

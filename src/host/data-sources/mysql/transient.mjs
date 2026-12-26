@@ -66,6 +66,14 @@ export function isConnectionLostError(error) {
  */
 export const STATEMENT_TIMEOUT_CODES = new Set(['PROTOCOL_SEQUENCE_TIMEOUT'])
 
+/** 瞬时语句超时（含 TiDB PD 超时）：只影响当前批次，不应永久熔断能力或字典路径。 */
+export function isStatementTimeoutError(error) {
+  if (!error || typeof error !== 'object') return false
+  if (isPdTimeout(error)) return true
+  const code = String(error.code || '')
+  return STATEMENT_TIMEOUT_CODES.has(code) || code === 'ER_QUERY_TIMEOUT'
+}
+
 /** 字典本身不可用：表/列不存在、被服务端拒绝计算等。 */
 export const DICTIONARY_ERRNOS = new Set([1051, 1054, 1105, 1109, 1146, 3024])
 const DICTIONARY_CODES = new Set([
@@ -83,6 +91,15 @@ export function canFallbackToShow(error) {
   if (isPermissionError(error) || isConnectionLostError(error)) return false
   if (isPdTimeout(error)) return true
   if (STATEMENT_TIMEOUT_CODES.has(String(error.code || ''))) return true
+  if (DICTIONARY_ERRNOS.has(Number(error.errno))) return true
+  if (DICTIONARY_CODES.has(String(error.code || ''))) return true
+  return DICTIONARY_TEXT.test(String(error.sqlMessage || error.message || ''))
+}
+
+/** 确定性字典不可用：只有这类错误才允许熔断字典路径；瞬时超时/权限/断连不在其中。 */
+export function isDictionaryUnavailableError(error) {
+  if (!error || typeof error !== 'object' || error.cancelled) return false
+  if (isPermissionError(error) || isConnectionLostError(error) || isStatementTimeoutError(error)) return false
   if (DICTIONARY_ERRNOS.has(Number(error.errno))) return true
   if (DICTIONARY_CODES.has(String(error.code || ''))) return true
   return DICTIONARY_TEXT.test(String(error.sqlMessage || error.message || ''))

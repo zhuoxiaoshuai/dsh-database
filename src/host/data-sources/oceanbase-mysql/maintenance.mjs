@@ -1,7 +1,7 @@
 import { oceanbaseMysqlDialect } from './driver.mjs'
 
 export {
-  inspect, privileges, verifyIdentity, dependencies, sqlMode, prepareDml, executeDml,
+  inspect, privileges, verifyIdentity, dependencies, sqlMode, prepareDml, executeDml, executeDmlBatch,
   commit, rollback, prepareDdl, readDdl, executeDdl, peekDdl, isUncertainDdlError,
 } from '../mysql/maintenance.mjs'
 

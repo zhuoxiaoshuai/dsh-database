@@ -10,6 +10,7 @@ import { getDialect, getSqlDialect } from './dialects/registry.mjs'
 import { getDataSource } from './data-sources/sql-registry.mjs'
 import { oracleManualStatements } from './manual-sql.mjs'
 import { stripLeadingComments } from '../shared/sql-text.ts'
+import { enumerateStatements, lexProfileOf, scanRegion } from '../shared/sql-lex.ts'
 
 
 export function createDatabaseQueryPool(credentials, {onUnsafe,onResource} = {}) {
@@ -77,7 +78,7 @@ export async function executeShow(input, credentials, signal, authorized, pool) 
   const policy = authorized || await authorizeStatement(credentials.dialect, input.sql, input.schema)
   if (policy.kind !== 'show') throw new Error('此入口仅执行 SHOW INDEX / SHOW TABLE STATUS。')
   const dialect = getDialect(credentials.dialect)
-  if (!getDataSource(credentials.dialect).capabilities.showStatement || typeof dialect.executeShow !== 'function') throw new Error('SHOW 仅支持 MySQL。')
+  if (!getDataSource(credentials.dialect).capabilities.showStatement || typeof dialect.executeShow !== 'function') throw new Error('当前数据源不支持 SHOW。')
   let db, lease, sessionUncertain = false
   const abort = () => { try { dialect.cancel(db) } catch { /* best-effort */ } }
   if (!pool) signal?.addEventListener('abort', abort, { once: true })
@@ -295,20 +296,51 @@ export async function executeSql(input, credentials, signal, pool, trustedAuthor
 }
 
 /**
- * 窄口径自动分页：只认「单表、无任何附加子句的 select *」——它等价于对象页浏览。
- * 其余人工 SQL 一律逐字执行，靠流式字节预算截断兜底。
+ * 人工 SELECT 的自动分页：单条普通 SELECT（可带 WHERE/JOIN/GROUP/ORDER 等）自动追加方言分页子句，
+ * 让任意查询都获得逐页查看与「导出全部」。带显式 LIMIT/OFFSET/FETCH/TOP、集合运算、锁或导出的语句保持原样，
+ * 避免改写语义；多语句脚本也不分页。仅扫描顶层词法，字符串/注释/子查询内的关键字不影响判断。
  */
-const MANUAL_PAGE_SHAPE = /^\s*select\s+\*\s+from\s+(?:`[^`]+`|[A-Za-z_$][\w$]*)(?:\s*\.\s*(?:`[^`]+`|[A-Za-z_$][\w$]*))?\s*$/i
+const MANUAL_PAGE_FORBIDDEN = new Set(['LIMIT', 'OFFSET', 'FETCH', 'UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'INTO', 'FOR', 'TOP', 'ROWNUM', 'LOCK', 'PROCEDURE'])
+
+function topLevelManualWords(sql, dialect) {
+  const profile = lexProfileOf(dialect)
+  const words = []
+  let depth = 0
+  let index = 0
+  while (index < sql.length) {
+    const region = scanRegion(sql, index, profile)
+    if (region.kind) { index = Math.max(region.index, index + 1); continue }
+    const char = sql[index]
+    if (char === '(') { depth += 1; index += 1; continue }
+    if (char === ')') { depth = Math.max(0, depth - 1); index += 1; continue }
+    if (/[A-Za-z_]/.test(char)) {
+      let cursor = index + 1
+      while (cursor < sql.length && /[A-Za-z0-9_$]/.test(sql[cursor])) cursor += 1
+      if (depth === 0) words.push(sql.slice(index, cursor).toUpperCase())
+      index = cursor
+      continue
+    }
+    index += 1
+  }
+  return words
+}
+
 export function manualPageStatement(sql, page, dialect) {
   const trimmed = String(sql ?? '').trim().replace(/;\s*$/, '')
-  if (!MANUAL_PAGE_SHAPE.test(trimmed)) return undefined
+  if (!trimmed) return undefined
   const source = getSqlDialect(dialect)
   const limitClause = source?.limitClause
   if (typeof limitClause !== 'function') return undefined
-  // 该形状不含任何子句，因此没有排序；SQL Server 等 OFFSET/FETCH 方言必须自带 ORDER BY。
-  const orderTail = source.pageClauseNeedsOrder === true ? ' ORDER BY (SELECT NULL)' : ''
-  // 多取一行用于判断「还有下一页」，返回前再裁掉。
-  return `${trimmed}${orderTail} ${limitClause(DEFAULT_QUERY_PAGE_SIZE + 1, page * DEFAULT_QUERY_PAGE_SIZE)}`
+  let statements
+  try { statements = enumerateStatements(trimmed, dialect) } catch { return undefined }
+  if (statements.filter(range => stripLeadingComments(range.sql).trim()).length !== 1) return undefined
+  const words = topLevelManualWords(trimmed, dialect)
+  if (words[0] !== 'SELECT') return undefined
+  if (words.some(word => MANUAL_PAGE_FORBIDDEN.has(word))) return undefined
+  // SQL Server 的 OFFSET/FETCH 必须带 ORDER BY；原语句已有顶层 ORDER 时直接追加 OFFSET/FETCH。
+  const orderTail = source.pageClauseNeedsOrder === true && !words.includes('ORDER') ? ' ORDER BY (SELECT NULL)' : ''
+  // 追加子句另起一行，避免被原来末尾的 `--` 行注释吞掉；多取一行用于判断是否还有下一页。
+  return `${trimmed}${orderTail}\n${limitClause(DEFAULT_QUERY_PAGE_SIZE + 1, page * DEFAULT_QUERY_PAGE_SIZE)}`
 }
 
 // Human SQL is sent to the driver verbatim. The database owns syntax and permissions.
@@ -324,6 +356,8 @@ export async function executeManualSql(input, credentials, signal, progress) {
   if (isConnectionReadOnly(credentials) && sqlTextWrites(input.sql, credentials.dialect)) throw Object.assign(new Error('该连接已开启只读锁，不能提交写入。'),
     { code: 'POLICY_DENIED', effect: 'none', phase: 'check', sent: false })
   const start = Date.now(), driver = getDialect(credentials.dialect)
+  // Oracle 族「每个执行单元提交」：每条语句成功后立即提交，失败只影响当前单元；默认仍整段收尾提交。
+  const commitEach = input.commitEach === true && (credentials.dialect === 'oracle' || credentials.dialect === 'oceanbase-oracle')
   let db, dispatched = false, retained = false, currentIndex = -1, steps
   const completed = []
   const publishProgress = () => progress?.({ steps, batch: completed.slice(0, 8).map(item => ({ ...item, rows: (item.rows || []).slice(0, 20) })) })
@@ -334,11 +368,13 @@ export async function executeManualSql(input, credentials, signal, progress) {
     if (signal?.aborted) throw cancelledError('执行已取消。')
     await driver.prepareManual(db, input.schema)
     if (signal?.aborted) throw cancelledError('执行已取消。')
-    // 方言可声明自己的脚本拆分：SQLite 的触发器体不能被体内的 `;` 切开。
-    const statements = typeof driver.sql?.splitScript === 'function'
-      ? await driver.sql.splitScript(input.sql)
-      : credentials.dialect === 'mysql' ? [input.sql] : await oracleManualStatements(input.sql)
-    steps = statements.map((sql, index) => ({ index, sql, status: 'not-run' }))
+    // 方言可声明脚本拆分：普通脚本逐条执行；复杂脚本整段回退，由驱动原生批处理执行。
+    const split = typeof driver.splitManualScript === 'function'
+      ? await driver.splitManualScript(input.sql, credentials.dialect)
+      : { statements: await oracleManualStatements(input.sql), fallback: false }
+    const fallback = split?.fallback === true
+    const statements = Array.isArray(split?.statements) && split.statements.length ? split.statements : [input.sql]
+    steps = statements.map((sql, index) => ({ index, sql, status: 'not-run', scope: fallback ? 'script' : 'statement' }))
     const page = Number.isInteger(input.page) && input.page >= 0 && input.page <= 10_000 ? input.page : 0
     if (credentials.dialect === 'oracle' && statements.length === 1 && /^EXPLAIN\s+PLAN\s+FOR\b/i.test(stripLeadingComments(statements[0]))) {
       dispatched = true
@@ -349,7 +385,7 @@ export async function executeManualSql(input, credentials, signal, progress) {
       if (signal?.aborted) throw cancelledError('执行已取消。')
       currentIndex = index
       dispatched = true
-      steps[index] = { index, sql, status: 'unknown' }
+      steps[index] = { ...steps[index], status: 'unknown' }
       publishProgress()
       if (signal?.aborted) throw cancelledError('执行已取消。')
       // 只有单条语句才分页；多语句仍按原顺序逐条执行。
@@ -358,7 +394,8 @@ export async function executeManualSql(input, credentials, signal, progress) {
         connectionId: input._retainValues === false ? undefined : input.connectionId, signal,
       })
       completed.push(Object.assign(result, { sql, elapsedMs: Date.now() - start, ...(paged ? { paged: true, page } : {}) }))
-      steps[index] = { index, sql, status: 'succeeded', affectedRows: result.affectedRows }
+      if (commitEach) await (driver.commit ? driver.commit(db) : db.commit())
+      steps[index] = { ...steps[index], status: 'succeeded', affectedRows: result.affectedRows }
       publishProgress()
     }
     if (signal?.aborted) throw cancelledError('执行已取消。')

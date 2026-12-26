@@ -63,11 +63,28 @@ WHERE cc.parent_object_id = OBJECT_ID(@p1 + '.' + @p2)
 ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION`
 
 export function statement(input) {
-  catalogOptions(input)
+  const { offset, search } = catalogOptions(input)
   if (input.kind === 'schemas') {
     return {
       sql: "SELECT s.name AS name FROM sys.schemas s WHERE s.name NOT IN ('sys','INFORMATION_SCHEMA','guest') ORDER BY s.name",
       params: [],
+    }
+  }
+  if (input.kind === 'tables' && Array.isArray(input.schemas)) {
+    const schemas = [...new Set(input.schemas.map(boundedName))]
+    if (!schemas.length) throw new Error('请提供至少一个 schema。')
+    const start = search ? 2 : 1
+    const placeholders = schemas.map((_, index) => `@p${start + index}`).join(',')
+    const filter = search ? ' AND CHARINDEX(LOWER(@p1), LOWER(o.name)) > 0' : ''
+    return {
+      sql: `SELECT s.name AS schema, o.name AS name, CASE WHEN o.type = 'V' THEN 'VIEW' ELSE 'TABLE' END AS kind,
+  CAST(ep.value AS nvarchar(4000)) AS comment
+FROM sys.objects o
+JOIN sys.schemas s ON s.schema_id = o.schema_id
+LEFT JOIN sys.extended_properties ep ON ep.class = 1 AND ep.major_id = o.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
+WHERE s.name IN (${placeholders}) AND o.type IN ('U','V') AND o.is_ms_shipped = 0${filter}
+ORDER BY s.name, o.name OFFSET ${offset} ROWS FETCH NEXT 101 ROWS ONLY`,
+      params: search ? [search, ...schemas] : schemas,
     }
   }
   const schema = boundedName(input.schema)

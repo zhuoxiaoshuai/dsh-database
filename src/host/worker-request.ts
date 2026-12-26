@@ -23,7 +23,6 @@ export interface WorkerRequestHost {
   markIdle(worker: Worker): void
   busyAdd(entry: Entry): void
   busyDone(entry: Entry): void
-  hasEntry(id: string): boolean
   dropEntry(id: string, entry: Entry, reason: 'disconnect' | 'removed' | 'closed', cause?: string): void
   quarantineRequest(entry: Entry, requestId: string): Promise<void>
   recovery: { markStable(id: string): void; clearRevive(id: string): void; releaseWorker(worker: Worker, id: string, cooperative?: boolean): Promise<void> }
@@ -113,7 +112,8 @@ export async function dispatchWorkerRequest(host: WorkerRequestHost, request: Wo
         settle(error ? preserveReceipt(error) : undefined,value)
       }
       const terminateWorker = (text: string) => {
-        if (progress && (host.entry(id) === entry || (entry.unexpectedlyClosed && !host.hasEntry(id))) && (session === undefined || host.sessionValid(session))) finish(undefined, interruptedMaintenanceProgress(progress, text))
+        const current = host.entry(id)
+        if (progress && (current === entry || (entry.unexpectedlyClosed && !current)) && (session === undefined || host.sessionValid(session))) finish(undefined, interruptedMaintenanceProgress(progress, text))
         else finish(new Error(text))
         if (host.entry(id) === entry) { host.dropEntry(id, entry, 'closed') }
         void host.recovery.releaseWorker(entry.worker, id, false).catch(() => {})
@@ -156,7 +156,7 @@ export async function dispatchWorkerRequest(host: WorkerRequestHost, request: Wo
         else if (reply.progress || reply.sqlProgress) { progress = reply.progress || reply.sqlProgress; return }
         else if (!reply.error && (reply.cancelled || signal?.aborted)) finish(redisInterruption.cancelMessage ? new Error(redisInterruption.cancelMessage) : fail('读取已取消。', CONNECTION_ERROR_CODES.cancelled))
         else if (reply.error) finish(executionError(reply, id, generation))
-        else if (reply.result === undefined) finish(Object.assign(new Error('缺少有效执行回执，结果未知。'), { effect: 'unknown', phase: 'receipt' }))
+        else if (reply.result === undefined) finish(Object.assign(new Error('缺少有效执行回执。'), { effect: 'unknown', phase: 'receipt' }))
         else finish(undefined, reply.result)
       }
       const timeout = () => {
@@ -165,7 +165,7 @@ export async function dispatchWorkerRequest(host: WorkerRequestHost, request: Wo
         // 只有真的没 postMessage（dispatchedAt 为空）才能证明未派发：
         // SQLite 这类同步驱动的写入一旦发出，超时终止载体也无法证明没生效。
         const unknownWrite = write && dispatchedAt !== undefined
-        const writeTimeoutMessage = `写入超过 ${Math.round(deadline / 1000)} 秒，结果未知，请核验，勿重复提交。`
+        const writeTimeoutMessage = `写入超过 ${Math.round(deadline / 1000)} 秒，未收到执行回执。`
         // 同步驱动无法线程内打断：超时即终止载体，只读请求没有副作用，按 none/check 上报。
         if (shouldTerminateCarrier(entry)) {
           terminateCarrier()

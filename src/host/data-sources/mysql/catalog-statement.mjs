@@ -9,8 +9,18 @@ const useShow = input => input.forceShow === true || input.showTables !== false
 /** SHOW ... LIKE 的模式字面量：先转义反斜杠，再把单引号写成 ''（MySQL 两种模式都安全）。 */
 export const likeLiteral = value => `'${String(value).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`
 export function statement(input) {
-  catalogOptions(input)
+  const { offset, search } = catalogOptions(input)
   if (input.kind === 'schemas') return { sql: 'SHOW DATABASES', params: [] }
+  if (input.kind === 'tables' && Array.isArray(input.schemas)) {
+    const schemas = [...new Set(input.schemas.map(boundedName))]
+    if (!schemas.length) throw new Error('请提供至少一个 schema。')
+    const placeholders = schemas.map(() => '?').join(',')
+    const filter = search ? ' AND LOCATE(LOWER(?), LOWER(TABLE_NAME)) > 0' : ''
+    return {
+      sql: `SELECT TABLE_SCHEMA AS schema,TABLE_NAME AS name,TABLE_TYPE AS kind,TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA IN (${placeholders})${filter} ORDER BY TABLE_SCHEMA,TABLE_NAME LIMIT 101 OFFSET ${offset}`,
+      params: search ? [...schemas, search] : schemas,
+    }
+  }
   const schema = boundedName(input.schema)
   // 首屏只取名字/类型/注释；统计列走独立的 table-stats 后台通道，不阻塞表名可用时间。
   if (input.kind === 'tables') {

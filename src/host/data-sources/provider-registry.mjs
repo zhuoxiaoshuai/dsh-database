@@ -27,7 +27,7 @@ const SQL_STRUCTURE_HOOKS = {
   dropConstraint: value => typeof value === 'function',
   analyzeTable: value => typeof value === 'function',
 }
-const SQL_OPTIONAL_FUNCTIONS = ['columnCapabilities', 'projectColumn', 'validateColumnType']
+const SQL_OPTIONAL_FUNCTIONS = ['columnCapabilities', 'projectColumn', 'validateColumnType', 'batchInsert', 'renameColumn']
 const SQL_IDENTIFIER_CASES = new Set(['upper', 'lower', 'preserve'])
 
 function mismatchedCapabilities(actual, expected, keys) {
@@ -48,6 +48,7 @@ function assertSqlDriverContract(provider) {
   }
   invalid.push(...SQL_OPTIONAL_FUNCTIONS.filter(hook => sql[hook] !== undefined && typeof sql[hook] !== 'function'))
   if (sql.supportsLobWrite !== undefined && typeof sql.supportsLobWrite !== 'boolean') invalid.push('supportsLobWrite')
+  if (sql.batchInsertFallback !== undefined && typeof sql.batchInsertFallback !== 'boolean') invalid.push('batchInsertFallback')
   if (sql.supportsBatchInsert !== undefined && typeof sql.supportsBatchInsert !== 'boolean') invalid.push('supportsBatchInsert')
   if (sql.batchParameterLimit !== undefined && (!Number.isSafeInteger(sql.batchParameterLimit) || sql.batchParameterLimit <= 0)) invalid.push('batchParameterLimit')
   if (hasStaticSqlCapabilities(provider.id)) {

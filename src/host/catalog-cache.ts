@@ -29,7 +29,7 @@ export class CatalogCache {
   persistKey(entry: Entry, input: ServiceRequest): string | undefined {
     const kind = input.kind || ''
     if (kind !== 'tables' && kind !== 'schemas') return
-    if (input.search) return
+    if (input.search || Array.isArray(input.schemas)) return
     const { background: _background, refresh: _refresh, ...rest } = input
     const settings = entry.connection.settings as { host?: unknown; port?: unknown; username?: unknown; database?: unknown; tenant?: unknown; cluster?: unknown; protocol?: unknown; contextPath?: unknown; oracleMode?: unknown } | undefined
     const identity = [
@@ -48,7 +48,7 @@ export class CatalogCache {
     return catalogPersistKey(identity, rest)
   }
   cachedCatalog(entry: Entry, input: ServiceRequest): { value: CatalogResult; stale: boolean } | undefined {
-    if (input.refresh) return
+    if (input.refresh || Array.isArray(input.schemas)) return
     const key = this.catalogCacheKey(entry.connection.id, entry.connection.generation, input)
     const cached = this.host.cache.get(key)
     if (cached && Date.now() - cached.time < 60000) {
@@ -72,14 +72,23 @@ export class CatalogCache {
     this.host.catalogPersist.set(persistKey, result, { connectionId: entry.connection.id, kind: input.kind || '', ...(input.schema ? { schema: input.schema } : {}) })
   }
 
-  /** 等待目录名额时可能已有结果。显式刷新在取得名额后才失效。 */
+  /** 显式刷新在入队前失效：排队超时/读取失败也不能让旧结果继续充当有效缓存。 */
+  invalidateRefresh(id: string, generation: unknown, input: ServiceRequest): void {
+    this.host.dropCache(id, typeof generation === 'string' ? generation : undefined, input)
+    this.host.catalogPersist.drop?.({
+      connectionId: id,
+      ...(typeof input.schema === 'string' && input.schema.trim() ? { schema: input.schema } : {}),
+    })
+  }
+  /** 只负责生成缓存键与检查命中；显式刷新的失效已在 request() 入队前完成。 */
   prepare(id: string, generation: unknown, entry: Entry, input: ServiceRequest) {
     const key = this.catalogCacheKey(id, generation, input)
-    if (input.refresh) this.host.dropCache(id, typeof generation === 'string' ? generation : undefined, input)
     return { key, hit: this.cachedCatalog(entry, input)?.value }
   }
 
   publish(key: string, entry: Entry, input: ServiceRequest, result: CatalogResult): void {
+    // 批量目录结果按请求里的库列表临时取得，不写内存/持久缓存，也不更新连接的库清单。
+    if (Array.isArray(input.schemas)) return
     const cache = this.host.cache
     if (cache.size >= 64) {
       // 优先淘汰占用最多的连接中最久未命中的一项，保持并列时的遍历顺序。

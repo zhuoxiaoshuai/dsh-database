@@ -63,6 +63,11 @@ export interface SqlClientDescriptor {
   supportsConstraints?: boolean
   /** 为 false 时隐藏「修改字段」；SQLite 改列需要重建表。 */
   supportsAlterColumn?: boolean
+  /** 为 true 时已有字段的默认值可以行内修改/清空。 */
+  supportsColumnDefaultEdit?: boolean
+  /** 为 true 时已有字段的 Extra（auto_increment / on update）可用下拉修改。 */
+  supportsColumnExtra?: boolean
+  supportsColumnRename?: boolean
   supportsShowIndex: boolean
   supportsColumnComment: boolean
   inlineColumnComment: boolean

@@ -155,10 +155,47 @@ async function privilegesOnce(connection, schema, table) {
   return maintenancePrivileges(allowed, unresolved)
 }
 
+const missingDictionaryTable = (error, name) => {
+  const code = String(error?.code || '').toUpperCase()
+  const message = String(error?.message || '')
+  return message.toLowerCase().includes(name.toLowerCase())
+    && (code === 'ER_NO_SUCH_TABLE' || code === 'ER_UNKNOWN_TABLE' || error?.errno === 1146 || error?.errno === 1109)
+}
+
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function viewReferencesTable(definition, schema, table) {
+  const text = String(definition || '').toLowerCase()
+  const schemaText = escapeRegExp(schema.toLowerCase())
+  const tableText = escapeRegExp(table.toLowerCase())
+  const qualified = new RegExp(`(?:\`${schemaText}\`|${schemaText})\\s*\\.\\s*(?:\`${tableText}\`|${tableText})(?![a-z0-9_$])`, 'i')
+  const bare = new RegExp(`(?:\`${tableText}\`|\\b${tableText}\\b)(?![a-z0-9_$])`, 'i')
+  return qualified.test(text) || bare.test(text)
+}
+
+async function dependentViews(db, schema, table) {
+  try {
+    const [views] = await db.execute('SELECT VIEW_NAME FROM information_schema.VIEW_TABLE_USAGE WHERE TABLE_SCHEMA=? AND TABLE_NAME=? LIMIT 1', [schema, table])
+    return views || []
+  } catch (error) {
+    if (!missingDictionaryTable(error, 'VIEW_TABLE_USAGE')) throw error
+  }
+  // MySQL 5.7 / 部分 OceanBase 版本没有 VIEW_TABLE_USAGE，退回 VIEWS 定义做包含性核验。
+  try {
+    const [views] = await db.query('SELECT TABLE_NAME AS name, VIEW_DEFINITION AS definition FROM information_schema.VIEWS WHERE TABLE_SCHEMA=? AND VIEW_DEFINITION LIKE ?', [schema, `%${table}%`])
+    return (views || [])
+      .filter(row => viewReferencesTable(row?.definition ?? row?.VIEW_DEFINITION, schema, table))
+      .slice(0, 1)
+  } catch (error) {
+    if (missingDictionaryTable(error, 'VIEWS')) throw new MaintenanceError('无法核验视图依赖，结构维护暂不开放。')
+    throw error
+  }
+}
+
 export async function dependencies(db, schema, table, creating = false) {
   if (creating) return []
   const [foreign] = await db.execute('SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA=? AND REFERENCED_TABLE_NAME=? LIMIT 1', [schema, table])
-  const [views] = await db.execute('SELECT VIEW_NAME FROM information_schema.VIEW_TABLE_USAGE WHERE TABLE_SCHEMA=? AND TABLE_NAME=? LIMIT 1', [schema, table])
+  const views = await dependentViews(db, schema, table)
   const [routines] = await db.query("SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA NOT IN ('mysql','sys','performance_schema','information_schema') LIMIT 1")
   if (foreign.length || views.length || routines.length) throw new MaintenanceError('存在外键、视图或无法完整核验的例程依赖，结构维护暂不开放。')
   return []
@@ -180,6 +217,29 @@ export async function prepareDml(db, plan) {
 export async function executeDml(db, plan) {
   const [result] = await db.execute(plan.sql, plan.params)
   return Number(result.affectedRows)
+}
+
+/**
+ * 批量 DML 单次往返：预览里的多条语句原样拼成一次多语句提交，逐条返回影响行数。
+ * NO_BACKSLASH_ESCAPES 下客户端转义可能失真，回退到预处理逐条执行。
+ */
+export async function executeDmlBatch(db, statements) {
+  if (/NO_BACKSLASH_ESCAPES/i.test(await sqlMode(db))) {
+    const counts = []
+    for (const statement of statements) {
+      const [result] = await db.execute(statement.sql, statement.params || [])
+      counts.push(Number(result.affectedRows))
+    }
+    return counts
+  }
+  const [results] = await db.query(
+    statements.map(statement => statement.sql).join(';\n'),
+    statements.flatMap(statement => statement.params || []),
+  )
+  if (!Array.isArray(results) || results.length !== statements.length) {
+    throw new MaintenanceError('批量执行返回结果数量异常，本次已回滚；请保留草稿并刷新。')
+  }
+  return results.map(result => Number(result?.affectedRows))
 }
 
 export const commit = db => db.commit()

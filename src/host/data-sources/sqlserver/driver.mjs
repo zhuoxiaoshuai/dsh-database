@@ -1,4 +1,5 @@
 import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
+import { splitStatements as splitCommonStatements } from '../../../shared/sql-lex.ts'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { formatFetchedValue } from '../../cell-value.mjs'
 import { appendManualRow, MANUAL_READ_MAX_BYTES, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
@@ -127,6 +128,7 @@ WHERE s.name = @p1 AND o.name = @p2 AND o.is_ms_shipped = 0`,
     }
     return `ALTER TABLE ${target} ALTER COLUMN ${columnDefinition}`
   },
+  renameColumn: (_target, identifier, _next, schema, table, bare) => `EXEC sp_rename N'${schema}.${table}.${bareIdentifier(identifier)}', N'${bare}', N'COLUMN'`,
   indexName: identifier => identifier,
   dropIndex: (target, identifier) => `DROP INDEX ${identifier} ON ${target}`,
   dropConstraint: (target, identifier) => `ALTER TABLE ${target} DROP CONSTRAINT ${identifier}`,
@@ -174,6 +176,13 @@ async function openPool(credentials, options = {}) {
 export const sqlserverDialect = Object.freeze({
   id: 'sqlserver',
   sql,
+  splitManualScript(text) {
+    const source = String(text ?? '')
+    if (!source.trim()) return { statements: [], fallback: false }
+    const batches = splitGoBatches(source)
+    const parts = batches.flatMap(part => splitCommonStatements(part, 'sqlserver'))
+    return { statements: [source], fallback: batches.length > 1 || parts.length > 1 }
+  },
   explainMessage: 'SET SHOWPLAN_XML · 只读查询 · 未发送 AI',
   openCatalog(credentials, options = {}) {
     return openPool(credentials, { connectTimeout: options.connectTimeout ?? DRIVER_TIMEOUTS.connect, requestTimeout: DRIVER_TIMEOUTS.metadata })

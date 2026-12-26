@@ -35,6 +35,11 @@ export function catalogOptions(input) {
   return { offset, search: typeof input.search === 'string' ? input.search.slice(0, 64) : '' }
 }
 
+/** 数据库已按 LIMIT/OFFSET 取回最多 101 行时，切出本页并判断是否还有下一页。 */
+export function limitedPageRows(rows) {
+  return { items: rows.slice(0, 100), more: rows.length > 100 }
+}
+
 export function pageRows(rows, offset, search, nameOf) {
   const needle = String(search || '').toLowerCase()
   const filtered = needle ? rows.filter(row => nameOf(row).toLowerCase().includes(needle)) : rows

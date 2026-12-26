@@ -8,26 +8,30 @@ import { formatByteValue } from '../../cell-value.mjs'
 import { DRIVER_TIMEOUTS } from '../../request-timeouts.mjs'
 import { appendManualRow, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
 
-/** 单次切换；ORA-01435 用返回值表示“这个名字不是有效用户”，其它错误照旧抛出。 */
+/** 单次切换；ORA-01435 用返回错误表示“这个名字不是有效用户”，其它错误照旧抛出。 */
 async function switchSchema(db, name) {
   try {
     await db.execute('ALTER SESSION SET CURRENT_SCHEMA = ' + sql.quote(name))
     return true
   } catch (error) {
     if (error?.vendorCode !== 1435 && !/ORA-01435/.test(String(error?.message || ''))) throw error
-    return false
+    return error
   }
 }
 
 /** 与 Oracle 一致：未引号标识符按大写存储，第一次失败后按大写再试一次；两次都失败
- *  必须中止，避免业务 SQL 静默执行在登录默认 Schema。 */
+ *  必须中止，避免业务 SQL 静默执行在登录默认 Schema；错误正文保持数据库原文。 */
 async function applyCurrentSchema(db, schema) {
   const name = typeof schema === 'string' ? schema.trim() : ''
   if (!name) return
-  if (await switchSchema(db, name)) return
+  const first = await switchSchema(db, name)
+  if (first === true) return
   const upper = name.toUpperCase()
-  if (upper !== name && await switchSchema(db, upper)) return
-  throw Object.assign(new Error(`无法切换当前 Schema「${name}」：租户里不存在该用户（ORA-01435）。请检查连接设置里的「默认 Schema」是否误填了租户名或服务名；留空即使用登录用户。`), { code: 'ORA-01435', vendorCode: 1435 })
+  const last = upper !== name ? await switchSchema(db, upper) : first
+  if (last === true) return
+  const failure = last instanceof Error ? last : new Error('ORA-01435')
+  if (!failure.message) failure.message = 'ORA-01435'
+  throw Object.assign(failure, { code: failure.code || 'ORA-01435', ...(failure.vendorCode === undefined ? { vendorCode: 1435 } : {}) })
 }
 
 let bridge
@@ -102,11 +106,14 @@ async function open(credentials,timeout,manual = false) {
   try { await initialize(db,credentials); return db } catch(e){await db.close().catch(()=>{});throw e}
 }
 export function writeError(error) {
-  const definitive=error.code==='OB_JDBC' && /^(?:22|23|42)/.test(error.sqlState || '')
-  return Object.assign(error,{category:definitive?'database-rejection':error.category || 'transport-or-interruption',effect:definitive?'none':'unknown',phase:'execute',databaseCode:error.vendorCode?String(error.vendorCode):error.code})
+  const sqlState = String(error?.sqlState || '')
+  const vendorCode = Number(error?.vendorCode || 0)
+  const definitive = error?.code === 'OB_JDBC' && (/^(?:22|23|42)/.test(sqlState) || vendorCode > 0 && ![1013, 3113, 3114, 3135].includes(vendorCode))
+  return Object.assign(error, { category: definitive ? 'database-rejection' : error.category || 'transport-or-interruption', effect: definitive ? 'none' : 'unknown', phase: 'execute', databaseCode: vendorCode ? String(vendorCode) : sqlState || error.code })
 }
 export const oceanbaseOracleDialect=Object.freeze({
   id:'oceanbase-oracle', sql, closeRuntime:shutdownBridge,
+  isHealthy(db){return !db.closed && !db.retired},
   explainMessage:'OceanBase EXPLAIN · 未发送 AI',
   openCatalog:c=>open(c,DRIVER_TIMEOUTS.connectProbe),
   openMaintenance:c=>open(c,DRIVER_TIMEOUTS.maintenanceCall),
@@ -150,10 +157,14 @@ export const oceanbaseOracleDialect=Object.freeze({
     }finally{await r.resultSet.close()}
   },
   async executeExplain(db,text){const r=await db.execute(text);return {columns:r.metaData.map(m=>m.name),rows:r.rows,binaryColumns:r.binaryColumns}},
+  async executeShow(db,text){const r=await db.execute(text);return {columns:r.metaData.map(m=>m.name),rows:r.rows,binaryColumns:r.binaryColumns}},
   async verifyWritableTargets(db,targets,assertTargets){return assertTargets('oceanbase-oracle',targets,async(text,params)=>(await db.execute(text,params)).rows)},
   async executeWrite(db,text){
     try {
-      const affected=(await db.execute(text)).rowsAffected
+      const result=await db.execute(text)
+      const affected=result.rowsAffected
+      // ALTER SESSION / CALL 维护语句可能没有更新计数或返回结果集，驱动正常返回即视为已执行。
+      if(/^\s*(?:ALTER\s+SESSION|CALL)\b/i.test(text))return Number.isSafeInteger(affected)&&affected>=0?affected:0
       if(!Number.isSafeInteger(affected) || affected<0)throw new Error('写入缺少可靠的影响行数回执，请核验数据库。')
       return affected
     }catch(e){throw writeError(e)}

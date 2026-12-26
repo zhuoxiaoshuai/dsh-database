@@ -11,7 +11,22 @@ export async function inspect(db,schema,table) {
 }
 export async function verifyIdentity(db,c){if((await oceanbaseOracleDialect.probe(db,c)).identity!==c.identity)throw new MaintenanceError('数据库租户或账号已变化，审批失效。')}
 export async function prepareDml(db){await db.autoCommit(false)}
-export async function executeDml(db,plan){try{return Number((await db.execute(plan.sql,plan.params)).rowsAffected)}catch(e){throw writeError(e)}}
+export async function executeDml(db,plan){
+  try{return Number((await db.execute(plan.sql,plan.params)).rowsAffected)}
+  catch(error){
+    if(!plan.batchFallback)throw writeError(error)
+    // INSERT ALL 不被当前 OB 版本/租户接受时在同一事务内逐行 INSERT；任一失败由上层统一回滚本批。
+    try{
+      const { singleRowSql, rowWidth }=plan.batchFallback
+      let affected=0
+      for(let offset=0;offset<plan.params.length;offset+=rowWidth){
+        const result=await db.execute(singleRowSql,plan.params.slice(offset,offset+rowWidth))
+        affected+=Number(result.rowsAffected||0)
+      }
+      return affected
+    }catch(fallbackError){throw writeError(fallbackError)}
+  }
+}
 export const commit=async db=>{try{return await db.commit()}catch(e){throw writeError(e)}}
 export const rollback=db=>db.rollback()
 export const open=c=>oceanbaseOracleDialect.openMaintenance(c)

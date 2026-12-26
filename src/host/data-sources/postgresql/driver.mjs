@@ -7,6 +7,7 @@ import { nativeDriverError, nativeErrorText } from '../../connect-error.mjs'
 import { appendManualRow, MANUAL_READ_MAX_BYTES, MANUAL_TRUNCATED_MESSAGE } from '../result-budget.mjs'
 import { pgConnectionConfig, pgSslConfig } from './connection.mjs'
 import { postgresQuote } from './sql-shared.mjs'
+import { splitPostgresManualScript } from '../manual-script.mjs'
 
 export { MANUAL_TRUNCATED_MESSAGE }
 
@@ -95,15 +96,24 @@ const literal = value => `'${String(value).replaceAll("'", "''")}'`
  * 改列必须拆子命令：PostgreSQL 不接受 MySQL 的「重述整条列定义」。
  * 未显式给出的 nullable / default 保持原状，避免把「只改类型」放大成整列重写。
  */
+const DEFAULT_EXPRESSION = /^(?:CURRENT_TIMESTAMP(?:\(\d+\))?|CURRENT_DATE|CURRENT_TIME(?:\(\d+\))?|LOCALTIME(?:\(\d+\))?|LOCALTIMESTAMP(?:\(\d+\))?|NOW(?:\(\d+\))?|UUID\(\))$/i
+
 function alterColumnCommands(target, column) {
   const name = postgresQuote(column.name)
   const commands = [`ALTER COLUMN ${name} TYPE ${String(column.type).trim()}`]
   if (column.nullable === false) commands.push(`ALTER COLUMN ${name} SET NOT NULL`)
   else if (column.nullable === true) commands.push(`ALTER COLUMN ${name} DROP NOT NULL`)
   if (Object.hasOwn(column, 'default')) {
+    let value = ''
+    if (column.default !== null && column.default !== undefined) {
+      if (column.defaultExpression === true) {
+        if (typeof column.default !== 'string' || !DEFAULT_EXPRESSION.test(column.default.trim())) throw new Error('默认值表达式尚未验证。')
+        value = column.default.trim()
+      } else value = literal(column.default)
+    }
     commands.push(column.default === null || column.default === undefined
       ? `ALTER COLUMN ${name} DROP DEFAULT`
-      : `ALTER COLUMN ${name} SET DEFAULT ${literal(column.default)}`)
+      : `ALTER COLUMN ${name} SET DEFAULT ${value}`)
   }
   return `ALTER TABLE ${target} ${commands.join(', ')}`
 }
@@ -136,6 +146,7 @@ export const sql = Object.freeze({
     if (!column || typeof column.name !== 'string' || typeof column.type !== 'string') throw new Error('改列需要目标字段定义。')
     return alterColumnCommands(target, column)
   },
+  renameColumn: (target, identifier, next) => `ALTER TABLE ${target} RENAME COLUMN ${identifier} TO ${next}`,
   commentColumn: (target, identifier, value) => `COMMENT ON COLUMN ${target}.${identifier} IS ${value}`,
   indexName: identifier => identifier,
   dropIndex: (_target, _identifier, qualified) => `DROP INDEX ${qualified}`,
@@ -160,6 +171,7 @@ function mapRows(result) {
 export const postgresqlDialect = Object.freeze({
   id: 'postgresql',
   sql,
+  splitManualScript: splitPostgresManualScript,
   watchConnection,
   explainMessage: 'EXPLAIN 执行计划 · 只读会话 · 未发送 AI',
   openCatalog(credentials, options = {}) {

@@ -1,6 +1,6 @@
 import { sqlDriverCapabilities } from '../../../shared/data-sources/sql-capabilities.ts'
 import { canonicalizeOracleTemporal, classifyOracleTemporal, oracleTemporalExpression } from '../../../shared/oracle-temporal.mjs'
-import { ORACLE_MAX_IDENTIFIER_BYTES, oracleLimitClause, oracleQuote, oracleWritableObjectStatement } from '../oracle/sql-shared.mjs'
+import { ORACLE_MAX_IDENTIFIER_BYTES, oracleBatchInsert, oracleLimitClause, oracleQuote, oracleWritableObjectStatement } from '../oracle/sql-shared.mjs'
 export function columnCapabilities(column={}) {
   const ordinary=/^(?:NUMBER|NUMERIC|DECIMAL|FLOAT|BINARY_FLOAT|BINARY_DOUBLE|INTEGER|CHAR|NCHAR|VARCHAR2?|NVARCHAR2|DATE|TIMESTAMP)(?:\b|\()/i.test(String(column.type||''))
   return {writable:ordinary && !/generated|virtual|hidden|unverified/i.test(column.extra || ''),comparable:ordinary,sortable:ordinary,filters:ordinary?['eq','ne','gt','lt','gte','lte','contains','null']:['null'],reason:ordinary?'':'此字段类型暂不支持编辑。'}
@@ -15,6 +15,9 @@ function bindValue(column,value,placeholder) {
 export const sql=Object.freeze({
   id:'oceanbase-oracle', ...sqlDriverCapabilities('oceanbase-oracle'), quote:oracleQuote,bindPlaceholder:()=>'?',supportsLobWrite:false,columnCapabilities,
   limitClause: oracleLimitClause,
+  batchInsert: oracleBatchInsert,
+  // OB Oracle 的 INSERT ALL 受租户/版本影响，失败时同一事务内改用单行 INSERT 逐行提交批内数据。
+  batchInsertFallback: true,
   equality:(left,placeholder)=>`${left}=${placeholder}`,
   writableObjectStatement: oracleWritableObjectStatement,
   maxIdentifierBytes: ORACLE_MAX_IDENTIFIER_BYTES, bindValue,

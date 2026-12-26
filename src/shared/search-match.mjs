@@ -7,6 +7,18 @@
 
 const WORD_BOUNDARY = /[._\s]/
 
+/** 匹配强度等级：排序只按等级分层，不用分数阈值猜测匹配类型。 */
+export const MATCH_TIER = Object.freeze({
+  NONE: 0,
+  COMMENT: 1,
+  SUBSEQUENCE: 2,
+  CONTAINS: 3,
+  BOUNDARY: 4,
+  PREFIX: 5,
+  EXACT: 6,
+  NEUTRAL: 7,
+})
+
 /**
  * Unicode 安全的逐字符小写映射，同时记录小写单元到原文本 UTF-16 区间的映射。
  * @param {string} text
@@ -53,22 +65,22 @@ function mergeRanges(ranges) {
  * @param {string} query 已小写的单词
  * @param {string} lower 已小写的目标文本
  * @param {((from: number, to: number) => number[]) | null} rangeOf
- * @returns {{score: number, ranges: number[]}}
+ * @returns {{score: number, ranges: number[], tier: number}}
  */
 function scoreLower(query, lower, rangeOf) {
-  if (lower === query) return { score: 20000, ranges: rangeOf ? rangeOf(0, lower.length) : [] }
-  if (lower.startsWith(query)) return { score: 15000 - Math.min(lower.length - query.length, 500), ranges: rangeOf ? rangeOf(0, query.length) : [] }
+  if (lower === query) return { score: 20000, ranges: rangeOf ? rangeOf(0, lower.length) : [], tier: MATCH_TIER.EXACT }
+  if (lower.startsWith(query)) return { score: 15000 - Math.min(lower.length - query.length, 500), ranges: rangeOf ? rangeOf(0, query.length) : [], tier: MATCH_TIER.PREFIX }
   const idx = lower.indexOf(query)
   if (idx >= 0) {
     const boundary = WORD_BOUNDARY.test(lower[idx - 1])
-    return { score: (boundary ? 12000 : 8000) - idx - Math.min(lower.length - query.length, 500), ranges: rangeOf ? rangeOf(idx, idx + query.length) : [] }
+    return { score: (boundary ? 12000 : 8000) - idx - Math.min(lower.length - query.length, 500), ranges: rangeOf ? rangeOf(idx, idx + query.length) : [], tier: boundary ? MATCH_TIER.BOUNDARY : MATCH_TIER.CONTAINS }
   }
-  if (query.length < 2) return { score: 0, ranges: [] }
+  if (query.length < 2) return { score: 0, ranges: [], tier: MATCH_TIER.NONE }
   let from = 0, score = 3000, consecutive = 0
   const ranges = rangeOf ? [] : null
   for (const ch of query) {
     const found = lower.indexOf(ch, from)
-    if (found === -1) return { score: 0, ranges: [] }
+    if (found === -1) return { score: 0, ranges: [], tier: MATCH_TIER.NONE }
     if (found === from) consecutive += 1
     else consecutive = 0
     if (found === 0 || WORD_BOUNDARY.test(lower[found - 1])) score += 80
@@ -77,14 +89,14 @@ function scoreLower(query, lower, rangeOf) {
     if (ranges) ranges.push(...rangeOf(found, found + ch.length))
     from = found + ch.length
   }
-  return { score: Math.max(1, score - Math.min(lower.length - query.length, 400)), ranges: ranges ? mergeRanges(ranges) : [] }
+  return { score: Math.max(1, score - Math.min(lower.length - query.length, 400)), ranges: ranges ? mergeRanges(ranges) : [], tier: MATCH_TIER.SUBSEQUENCE }
 }
 
 /**
  * 补全用：query 已小写，text 为 lowerText 结果，返回分数与显示 label 上的命中区间（扁平 [start, end, ...]）。
  * @param {string} query
  * @param {{text: string, starts: number[], ends: number[]}} text
- * @returns {{score: number, ranges: number[]}}
+ * @returns {{score: number, ranges: number[], tier: number}}
  */
 export function scoreTextMatch(query, text) {
   const rangeOf = (from, to) => {
@@ -108,11 +120,11 @@ export function searchTerms(query) {
  * 单字段模糊匹配：返回分数与命中区间；空词或空文本不命中。
  * @param {string} term
  * @param {string} text
- * @returns {{score: number, ranges: number[]}}
+ * @returns {{score: number, ranges: number[], tier: number}}
  */
 export function scoreSearchTerm(term, text) {
   const query = String(term ?? '').trim().toLocaleLowerCase()
-  if (!query) return { score: 0, ranges: [] }
+  if (!query) return { score: 0, ranges: [], tier: MATCH_TIER.NONE }
   return scoreTextMatch(query, lowerText(String(text ?? '')))
 }
 

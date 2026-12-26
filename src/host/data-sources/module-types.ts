@@ -13,6 +13,8 @@ export interface HostSourceModule {
   runtime: {
     id: DataSourceId
     workerEntry: string
+    /** 仅支持按 connectionId 隔离、接管和释放的 Worker 可声明共享，默认独占。 */
+    sharedWorker?: boolean
     requiredResources?: readonly string[]
     transport?(input: SourceConnectionInput): 'worker' | 'process'
     requiresPassword: boolean
