@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Plus, RefreshCw } from 'lucide-react'
 import { SolidDatabase, SolidTable, SolidView } from './workspace/tree/solid-icons.tsx'
 import { TreeBranch } from './workspace/tree/tree-branch.tsx'
 import { TreeRetryHint, TreeTypeIcon } from './workspace/tree/tree-loading-icon.tsx'
-import { TreeMenu } from './workspace/tree/tree-menu.tsx'
+import { TreeMenu, TreeMenuSeparator } from './workspace/tree/tree-menu.tsx'
 import { useTreeCapabilities } from './workspace/tree/tree-capabilities.tsx'
 import type { MenuAnchor } from './workspace/parts/overlay/floating-surface.tsx'
 import { refreshCatalogLayer } from './schema/refresh.ts'
@@ -17,7 +17,7 @@ type ObjectKind = 'table' | 'view'
 
 export function SchemaTreeNode({
   name, connection, cache, active, search, treeFocus, historical, queryGroup,
-  onFocus, onOpen, onMenu,
+  onFocus, onOpen, onMenu, onNewQuery,
 }: {
   name: string
   connection: Connection
@@ -31,9 +31,11 @@ export function SchemaTreeNode({
   onFocus(next: TreeFocus): void
   onOpen(schemaName: string, tableName: string, kind: ObjectKind): void
   onMenu(event: React.MouseEvent, schemaName: string, tableName: string, kind: ObjectKind): void
+  /** 数据库行右键「新建查询」：传入库名，由工作台按目标库创建空查询。 */
+  onNewQuery?(schemaName: string): void
 }) {
   const [open, setOpen] = useState(false)
-  const [menu, setMenu] = useState<MenuAnchor & {title: string}>()
+  const [menu, setMenu] = useState<MenuAnchor & {title: string; scope: 'schema' | 'group'}>()
   const capabilities = useTreeCapabilities()
   // 分类层常驻：表/视图默认折叠，双击行展开或收回；两者都不随数据是否为空而消失。
   const [tablesOpen, setTablesOpen] = useState(false)
@@ -73,6 +75,16 @@ export function SchemaTreeNode({
     // 折叠不取消在途读取：重新展开时直接命中同一任务，不再出现二次加载态。
     void cache.loadTables(connection, name).catch(() => {})
   }, [open, live, connection.id, connection.generation, cache, name])
+  // 展开后若表目录来自落盘快照/换代缓存，在线时静默刷新一次，避免常驻过期提示。
+  const autoRefreshed = useRef('')
+  useEffect(() => {
+    if (!open || !live) { autoRefreshed.current = ''; return }
+    if (!tablesStale || tablesLoading || tablesError) return
+    const token = `${connection.id}\0${connection.generation || ''}\0${name}`
+    if (autoRefreshed.current === token) return
+    autoRefreshed.current = token
+    void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {})
+  }, [open, live, tablesStale, tablesLoading, tablesError, cache, connection.id, connection.generation, name])
   // 统计延后：表名/类型先渲染，统计从空闲窗口开始、按批补；列表增长时重排但已就绪的行不会重复请求。
   useEffect(() => {
     if (!live || !tables.length) return
@@ -94,11 +106,11 @@ export function SchemaTreeNode({
   />
 
   /** 只在右键落在本行时开菜单，避免子行事件冒泡覆盖。 */
-  const openMenu = (event: React.MouseEvent, title: string) => {
+  const openMenu = (event: React.MouseEvent, title: string, scope: 'schema' | 'group' = 'group') => {
     if (!capabilities.menu) return
     if ((event.target as Element).closest('.db-tree-row') !== event.currentTarget) return
     event.preventDefault()
-    setMenu({element: event.currentTarget as HTMLElement, x: event.clientX, y: event.clientY, title})
+    setMenu({element: event.currentTarget as HTMLElement, x: event.clientX, y: event.clientY, title, scope})
   }
   const refresh = () => { void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {}) }
 
@@ -112,7 +124,8 @@ export function SchemaTreeNode({
     onSelect={() => {
       onFocus({ kind: 'schema', schema: name })
     }}
-    onContextMenu={event => openMenu(event, name)}
+    onContextMenu={event => openMenu(event, name, 'schema')}
+    rowData={{ 'data-tree-connection': connection.id, 'data-tree-schema': name }}
     row={<>
       <span className="db-tree-mark">
         <TreeTypeIcon loading={(expanded) && tablesLoading} loadingLabel={loadingLabel}>
@@ -145,8 +158,8 @@ export function SchemaTreeNode({
     >
       {tables.map(table => tableNode(table, 'table'))}
       {tablesLoading && !tables.length && <p className="db-muted db-tree-hint">正在读取表…</p>}
-      {/* 缓存快照（重连/落盘恢复）不会自动重读：明确标出可能过期，并给同一行的刷新入口。 */}
-      {tablesStale && !tablesLoading && !tablesError && <TreeRetryHint text="显示上次读取的目录，可能已过期。" onRetry={refresh} action="刷新" />}
+      {/* 在线展开时 stale 表目录会自动刷新一次；只有离线仍复用上次目录时才保留提示。 */}
+      {tablesStale && !tablesLoading && !tablesError && !live && <TreeRetryHint text="显示上次读取的目录，可能已过期。" onRetry={refresh} action="刷新" />}
       {tablesError && <TreeRetryHint text={tablesError} onRetry={() => { void refreshCatalogLayer(cache, connection, { layer: 'database', schema: name }).catch(() => {}) }} />}
       {!searching && !tablesLoading && !tablesError && !tables.length && <p className="db-muted db-tree-hint">没有匹配的表</p>}
     </TreeBranch>
@@ -172,6 +185,10 @@ export function SchemaTreeNode({
     {queryGroup}
   </TreeBranch>
   {menu && capabilities.menu && <TreeMenu anchor={menu} label={`${menu.title} 操作`} close={() => setMenu(undefined)}>
+    {menu.scope === 'schema' && onNewQuery && <>
+      <button type="button" role="menuitem" onClick={() => { setMenu(undefined); onNewQuery(name) }}><Plus size={14} />新建查询</button>
+      <TreeMenuSeparator />
+    </>}
     <button type="button" role="menuitem" disabled={tablesLoading} title={tablesLoading ? '目录正在刷新' : undefined} onClick={() => { setMenu(undefined); refresh() }}><RefreshCw size={14} />刷新</button>
   </TreeMenu>}
   </>}

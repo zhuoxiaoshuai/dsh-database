@@ -30,7 +30,7 @@ export type DetailStatsState = ReturnType<SchemaCache['statsStatus']>
 export function statText(state: DetailStatsState, value: unknown, format: (value: unknown) => string): ReactNode {
   if (value != null && value !== '') return format(value)
   if (state?.status === 'loading') return <span className="db-stat-null" title="统计加载中" aria-label="统计加载中">…</span>
-  return <span className="db-stat-null" title="统计未知">—</span>
+  return <span className="db-stat-null" title={state?.notice || '统计未知'}>—</span>
 }
 
 export function formatDate(value: unknown): string {
@@ -42,8 +42,8 @@ export function formatDate(value: unknown): string {
 
 /**
  * 右栏状态：宽度 / 当前段 / 收起 / 抽屉，两个宿主共用。
- * defaultCollapsed=false（对象页）时跟随 ≤1024 断点默认收窄；=true（工作区 dock）本身就默认收起，
- * 不再让断点回写，避免用户手动展开后被窗口尺寸变化重置。
+ * defaultCollapsed=true（默认收起，对象页与工作区 dock 都通过图标轨或动作显式展开）；
+ * 需要默认跟随 ≤1024 断点收窄的宿主才传 false，避免用户手动展开后被窗口尺寸变化重置。
  */
 export function useObjectDetailState({ defaultCollapsed, containerWidth, defaultWidth = DETAIL_WIDTH }: {
   defaultCollapsed: boolean

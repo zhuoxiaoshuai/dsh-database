@@ -38,7 +38,8 @@ export class MaintenancePlans {
     if (!item || item.expiresAt <= Date.now()) throw new MaintenanceError('审批已失效或已经消费，请重新预览。')
     if (item.plan.kind === 'ddl') {
       if (structureMaintenance === false) throw new MaintenanceError('此数据源不支持结构维护。')
-      if (item.plan.destructive && input.targetName !== item.plan.table) throw new MaintenanceError('请输入完整目标表名确认破坏性操作。')
+      const needsTypedTarget = (item.plan.operations || []).some(operation => operation?.kind === 'dropTable' || operation?.kind === 'truncateTable')
+      if (needsTypedTarget && input.targetName !== item.plan.table) throw new MaintenanceError('请输入完整目标表名确认破坏性操作。')
     }
     this.#pending.delete(input.id)
     return item

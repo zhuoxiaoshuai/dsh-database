@@ -4,8 +4,10 @@ import {ResourceError} from './workspace/parts/feedback/resource-error.tsx'
 import {Columns3, Key, RefreshCw, Table2} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Connection } from '../shared/workbench.ts'
+import { supportsTableStats } from '../shared/workbench.ts'
 import { useDragResize } from './workspace/parts/hooks/use-drag-resize.ts'
 import type { SchemaCache } from './schema/schema-cache.ts'
+import { tableDefinitionPayload, tableDefinitionReason, tableDefinitionText } from './table-definition.ts'
 
 const PANE_DEFAULT = 460
 const PANE_MIN = 180
@@ -27,7 +29,6 @@ function fieldComment(column: Record<string, unknown>): string {
 }
 
 type StructureTab = 'fields' | 'definition'
-type TableDefinitionPayload = { status?: string; values?: { ddl?: unknown }[]; reason?: string }
 
 export function TableStructurePane({
   cache, connection, schema, table, onClose, embedded = false,
@@ -111,11 +112,25 @@ export function TableStructurePane({
   }, [cache, connection, schema, table, tab, reloadVersion])
   useEffect(() => { reloadTarget.current = null }, [reloadVersion])
   const detail = cache.detailSnapshot(connection, schema, table)
+  const tableRow = cache.tablesSnapshot(connection, schema)?.find(item => item.name.toLowerCase() === table.toLowerCase())
+  const tableStats = cache.statsSnapshot(connection, schema, table)
+  const tableComment = (String(detail?.tableComment ?? detail?.comment ?? '') || tableRow?.comment || tableStats?.comment || '').trim()
+  // 表注释统一来自表列表；MySQL 系列表不返回注释，由表统计通道补 Comment 并回写缓存。
+  useEffect(() => {
+    if (!connection.live) return
+    if (cache.tablesSnapshot(connection, schema) === undefined) {
+      void cache.loadTables(connection, schema, { quiet: true, background: true }).catch(() => {})
+      return
+    }
+    if (tableComment || !supportsTableStats(connection.dialect)) return
+    if (cache.statsStatus(connection, schema, table)?.status === 'ready') return
+    cache.loadTableStats(connection, schema, [table], { priority: true })
+  }, [cache, connection, schema, table, tableComment, tableRow])
   const columns = detail?.columns || []
-  const definitionPayload = cache.definitionSnapshot(connection, schema, table)?.definition as TableDefinitionPayload | undefined
-  const ddlText = definitionPayload?.status === 'actual'
-    ? (definitionPayload.values || []).map(item => String(item?.ddl ?? '').trim()).filter(Boolean).join('\n\n')
-    : ''
+  const definitionCatalog = cache.definitionSnapshot(connection, schema, table)
+  const definitionPayload = tableDefinitionPayload(definitionCatalog)
+  const ddlText = tableDefinitionText(definitionCatalog)
+  const ddlReason = tableDefinitionReason(definitionCatalog)
   const requestReload = () => {
     reloadTarget.current = tab
     setReloadVersion(n => n + 1)
@@ -124,7 +139,10 @@ export function TableStructurePane({
     {!embedded && <div className="db-structure-pane-resizer" role="separator" aria-orientation="vertical" aria-label="拖拽调整表结构宽度" onPointerDown={event => { origin.current = widthRef.current; onResize(event) }} />}
     <div className="db-structure-head">
       <span className="db-structure-icon" aria-hidden="true"><Table2 size={13}/></span>
-      <span className="db-structure-name" title={table}>{table}</span>
+      <span className="db-structure-heading">
+        <span className="db-structure-name" title={table}>{table}</span>
+        {tableComment && <span className="db-structure-table-comment" title={tableComment}>{tableComment}</span>}
+      </span>
       <span className="db-structure-actions">
         <IconButton label="重新读取表结构" disabled={busy || definitionBusy} onClick={requestReload}><RefreshCw size={13}/></IconButton>
         <DrawerClose label="关闭表结构" close={onClose}/>
@@ -135,7 +153,8 @@ export function TableStructurePane({
       <button type="button" role="tab" aria-selected={tab === 'definition'} className={tab === 'definition' ? 'is-active' : ''} onClick={() => setTab('definition')}>建表语句</button>
     </div>
     {tab === 'fields' && <>
-      {busy && <p className="db-info-note db-structure-note" role="status">正在读取字段…</p>}
+      {busy && !detail && <p className="db-info-note db-structure-note" role="status">正在读取字段…</p>}
+      {detail?.preview === true && busy && <p className="db-info-note db-structure-note" role="status">正在补全字段详情…</p>}
       {error && <div className="db-structure-note"><ResourceError message={error}/></div>}
       {detail && (narrow
         ? <div className="db-structure-body db-structure-compact" role="tabpanel" aria-label="字段">
@@ -202,7 +221,7 @@ export function TableStructurePane({
       {definitionError && <div className="db-structure-note"><ResourceError message={definitionError}/></div>}
       {ddlText && <pre className="db-structure-ddl">{ddlText}</pre>}
       {!definitionError && !ddlText && definitionPayload?.status === 'actual' && <p className="db-info-note db-structure-note">建表语句为空。</p>}
-      {!definitionError && !ddlText && definitionPayload && definitionPayload.status !== 'actual' && <p className="db-info-note db-structure-note">{definitionPayload.reason || '当前数据源不提供建表语句。'}</p>}
+      {!definitionError && !ddlText && definitionPayload && definitionPayload.status !== 'actual' && <p className="db-info-note db-structure-note">{ddlReason}</p>}
       {!definitionError && !ddlText && !definitionPayload && !definitionBusy && <p className="db-info-note db-structure-note">当前数据源不提供建表语句。</p>}
     </div>}
   </div>

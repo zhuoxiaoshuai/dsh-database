@@ -1,6 +1,8 @@
 import { quoteIdentifier } from './query-policy.mjs'
 import { getSqlDialect } from './dialects/registry.mjs'
 
+const DEFAULT_EXPRESSION = /^(?:CURRENT_TIMESTAMP(?:\(\d+\))?|CURRENT_DATE|CURRENT_TIME(?:\(\d+\))?|LOCALTIME(?:\(\d+\))?|LOCALTIMESTAMP(?:\(\d+\))?|NOW(?:\(\d+\))?|UUID\(\))$/i
+
 export function createDdlPlan(dialect, schema, table, operations, metadata, sqlMode = '') {
   const sqlDialect = getSqlDialect(dialect)
   if (!Array.isArray(operations) || !operations.length || operations.length > 20) throw new Error('一次结构保存需要 1 到 20 个有序步骤。')
@@ -17,16 +19,83 @@ export function createDdlPlan(dialect, schema, table, operations, metadata, sqlM
   const incomplete = section => section?.status === 'partial' || section?.truncated === true
   const requireComplete = (section, label) => { if (incomplete(section)) throw new Error(`${label}字典不完整，无法确认结构变更目标。`) }
   const qualified = name => identifier(schema) + '.' + identifier(name)
-  const definition = column => {
-    if (!column || typeof column.type !== 'string') throw new Error('请指定字段类型。')
-    const type = sqlDialect.validateColumnType ? sqlDialect.validateColumnType(column.type, metadata?.typeContext || {}) : column.type.trim().toUpperCase()
-    if (!sqlDialect.columnTypePattern.test(type)) throw new Error('字段类型尚未验证。')
-    let text = `${identifier(column.name)} ${type}`
-    if (column.identity) text += sqlDialect.identityClause
-    if (Object.hasOwn(column, 'default')) text += column.default === null ? ' DEFAULT NULL' : ' DEFAULT ' + literal(column.default)
+  const defaultClauseSql = column => {
+    if (!Object.hasOwn(column, 'default') || column.default === null || column.default === undefined) return ''
+    if (column.defaultExpression === true) {
+      if (typeof column.default !== 'string' || !DEFAULT_EXPRESSION.test(column.default.trim())) throw new Error('默认值表达式尚未验证。')
+      return ` DEFAULT ${column.default.trim()}`
+    }
+    if (typeof column.default === 'number' && Number.isFinite(column.default)) return ' DEFAULT ' + String(column.default)
+    return ' DEFAULT ' + literal(column.default)
+  }
+  const extraClause = column => {
+    if (!Object.hasOwn(column, 'extra')) return { identity: undefined, onUpdate: '' }
+    const extra = column.extra === undefined || column.extra === null ? '' : String(column.extra).trim()
+    if (!extra) return { identity: false, onUpdate: '' }
+    if (dialect !== 'mysql') throw new Error('该方言不支持额外字段属性。')
+    if (/^auto_increment$/i.test(extra)) return { identity: true, onUpdate: '' }
+    if (/^on\s+update\s+current_timestamp$/i.test(extra)) return { identity: false, onUpdate: ' ON UPDATE CURRENT_TIMESTAMP' }
+    throw new Error('字段额外属性尚未验证。')
+  }
+  const preservedDefinition = (column, preserved = {}) => {
+    const extra = extraClause(column)
+    const identity = extra.identity !== undefined ? extra.identity : (column.identity || preserved.identity)
+    const onUpdate = extra.onUpdate || (extra.identity !== undefined ? '' : (preserved.onUpdate || ''))
+    let text = `${identifier(column.name)} ${validateType(column)}`
+    if (preserved.collation) text += ` COLLATE ${preserved.collation}`
+    if (identity) text += sqlDialect.identityClause
+    if (preserved.defaultClause) text += preserved.defaultClause
+    else text += defaultClauseSql(column)
+    if (onUpdate) text += onUpdate
     text += column.nullable === false ? ' NOT NULL' : ' NULL'
     if (sqlDialect.inlineColumnComment && column.comment !== undefined) text += ' COMMENT ' + literal(column.comment)
     return text
+  }
+  const validateType = column => {
+    if (!column || typeof column.type !== 'string') throw new Error('请指定字段类型。')
+    const type = sqlDialect.validateColumnType ? sqlDialect.validateColumnType(column.type, metadata?.typeContext || {}) : column.type.trim().toUpperCase()
+    if (!sqlDialect.columnTypePattern.test(type)) throw new Error('字段类型尚未验证。')
+    return type
+  }
+  const definition = column => preservedDefinition(column)
+  const generatedColumn = row => {
+    if (!row) return false
+    if (row.generated === true || row.generated === 1 || row.generated === '1') return true
+    if (typeof row.generated === 'string' && row.generated.trim() && !/^(?:0|no|false)$/i.test(row.generated.trim())) return true
+    if (String(row.virtualColumn || '').toUpperCase() === 'YES') return true
+    return /generated/i.test(String(row.extra || '').replace(/default_generated/ig, ''))
+  }
+  const preservedModifyColumn = (dialect, column) => {
+    const original = (metadata?.columns || []).find(row => row?.name === column.name)
+    if (!original) return {}
+    if (generatedColumn(original)) throw new Error('该字段包含生成列属性，暂不支持通过界面修改。')
+    if (dialect !== 'mysql') return {}
+    const extra = String(original.extra || '')
+    const remainingExtra = extra.replace(/auto_increment/ig, '').replace(/default_generated/ig, '').replace(/on\s+update\s+current_timestamp(?:\(\d+\))?/ig, '').trim()
+    if (remainingExtra) throw new Error('该字段包含额外属性，暂不支持通过界面修改。')
+    const extraOwned = Object.hasOwn(column, 'extra')
+    const preserved = {}
+    if (!extraOwned) {
+      preserved.identity = /auto_increment/i.test(extra)
+      if (/on\s+update\s+current_timestamp/i.test(extra)) preserved.onUpdate = ' ON UPDATE CURRENT_TIMESTAMP'
+    }
+    if (!Object.hasOwn(column, 'default') && original.defaultValue !== undefined && original.defaultValue !== null) {
+      const raw = String(original.defaultValue)
+      if (/default_generated/i.test(extra)) {
+        if (!/^(?:CURRENT_TIMESTAMP(?:\(\d\))?|CURRENT_DATE|CURRENT_TIME(?:\(\d\))?|LOCALTIME(?:\(\d\))?|LOCALTIMESTAMP(?:\(\d\))?|NOW(?:\(\d\))?|UUID\(\))$/i.test(raw.trim())) {
+          throw new Error('该字段的默认值表达式暂不支持通过界面修改。')
+        }
+        preserved.defaultClause = ` DEFAULT ${raw.trim()}`
+      } else {
+        preserved.defaultClause = ` DEFAULT ${/^-?\d+(?:\.\d+)?$/.test(raw) ? raw : literal(raw)}`
+      }
+    }
+    if (original.collation) {
+      const collation = String(original.collation)
+      if (!/^[A-Za-z0-9_]{1,64}$/.test(collation)) throw new Error('字段排序规则尚未验证。')
+      preserved.collation = collation
+    }
+    return preserved
   }
   const nestedStorage = (column,index=0) => {
     if(!sqlDialect.validateColumnType || !metadata?.typeContext?.nestedTableTypes?.includes(column.type.trim().toUpperCase()))return ''
@@ -50,7 +119,20 @@ export function createDdlPlan(dialect, schema, table, operations, metadata, sqlM
       case 'comment': sql = sqlDialect.commentTable(target, literal(operation.comment), schema, current); break
       case 'columnComment': if (!existing.has(operation.name) || !sqlDialect.supportsColumnComment) throw new Error('该方言不支持独立的字段注释语句，请通过修改字段保存完整定义。'); sql = sqlDialect.commentColumn(target, identifier(operation.name), literal(operation.comment), schema, current); break
       case 'addColumn': if (existing.has(operation.column?.name)) throw new Error('字段已存在。'); sql = `ALTER TABLE ${target} ADD ${sqlDialect.columnDefinition(definition(operation.column))}${nestedStorage(operation.column,existing.size)}`; existing.add(operation.column.name); break
-      case 'modifyColumn': if (!existing.has(operation.column?.name)) throw new Error('字段不存在。'); destructive = true; sql = sqlDialect.alterColumn(target, sqlDialect.columnDefinition(definition(operation.column)), operation.column); break
+      case 'renameColumn': {
+        if (!existing.has(operation.name) || typeof operation.rename !== 'string' || !operation.rename || existing.has(operation.rename)) throw new Error('字段不存在或新名称已存在。')
+        if (typeof sqlDialect.renameColumn !== 'function') throw new Error('该方言暂不支持修改字段名称。')
+        sql = sqlDialect.renameColumn(target, identifier(operation.name), identifier(operation.rename), schema, current, operation.rename)
+        existing.delete(operation.name); existing.add(operation.rename); break
+      }
+      case 'modifyColumn': {
+        if (!existing.has(operation.column?.name)) throw new Error('字段不存在。')
+        const preserved = preservedModifyColumn(dialect, operation.column)
+        destructive = true
+        const columnDefinition = dialect === 'mysql' ? preservedDefinition(operation.column, preserved) : definition(operation.column)
+        sql = sqlDialect.alterColumn(target, sqlDialect.columnDefinition(columnDefinition), operation.column)
+        break
+      }
       case 'dropColumn': if (!existing.has(operation.name) || existing.size === 1) throw new Error('字段不存在或为最后一个字段。'); destructive = true; sql = `ALTER TABLE ${target} DROP COLUMN ${identifier(operation.name)}`; existing.delete(operation.name); break
       case 'addIndex': requireComplete(metadata?.indexes, '索引'); if (indexes.has(operation.name)) throw new Error('索引已存在。'); sql = `CREATE ${operation.unique ? 'UNIQUE ' : ''}INDEX ${sqlDialect.indexName(identifier(operation.name), qualified(operation.name))} ON ${typeof sqlDialect.indexOnTable === 'function' ? sqlDialect.indexOnTable(schema, current, target) : target} (${columns(operation.columns)})`; indexes.add(operation.name); break
       case 'dropIndex': requireComplete(metadata?.indexes, '索引'); if (!indexes.has(operation.name)) throw new Error('该索引不属于目标表。'); sql = sqlDialect.dropIndex(target, identifier(operation.name), qualified(operation.name)); indexes.delete(operation.name); break

@@ -19,7 +19,8 @@ export function StructureForm({ bridge, connection, schema, table, metadata, exe
   const capabilities = dialectCapabilities(connection.dialect)
   const direct = intent !== undefined
   const [name, setName] = useState(table || ''), [enabled, setEnabled] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [review, setReview] = useState<DdlPreviewReceipt>(), [outcome, setOutcome] = useState<MaintenanceExecuteReceipt>()
-  const [operations, setOperations] = useState<Record<string, unknown>[]>([]), [kind, setKind] = useState(intent === 'rename' ? 'renameTable' : intent === 'truncate' ? 'truncateTable' : intent === 'drop' ? 'dropTable' : 'addColumn'), [objectName, setObjectName] = useState(''), [type, setType] = useState(capabilities.defaultColumnType), [nullable, setNullable] = useState(true)
+  const [operations, setOperations] = useState<Record<string, unknown>[]>([])
+  const [kind, setKind] = useState(intent === 'rename' ? 'renameTable' : intent === 'truncate' ? 'truncateTable' : intent === 'drop' ? 'dropTable' : 'addColumn'), [objectName, setObjectName] = useState(''), [type, setType] = useState(capabilities.defaultColumnType), [nullable, setNullable] = useState(true)
   const [comment, setComment] = useState(''), [columns, setColumns] = useState(''), [unique, setUnique] = useState(false), [constraint, setConstraint] = useState('unique'), [refTable, setRefTable] = useState(''), [refColumns, setRefColumns] = useState(''), [checkColumn, setCheckColumn] = useState(''), [checkValue, setCheckValue] = useState('0'), [checkOperator, setCheckOperator] = useState('gte')
   const [newColumns, setNewColumns] = useState<{ name: string; type: string; nullable: boolean; primary: boolean }[]>([{ name: 'id', type: capabilities.defaultPrimaryKeyType, nullable: false, primary: true }]), [targetName, setTargetName] = useState('')
   const pending = useRef(false)

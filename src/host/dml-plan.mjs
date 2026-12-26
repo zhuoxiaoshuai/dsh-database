@@ -4,6 +4,9 @@ import { quoteIdentifier } from './query-policy.mjs'
 import { getSqlDialect } from './dialects/registry.mjs'
 import { isBinaryColumnType } from './cell-value.mjs'
 import { isGeneratedColumn } from '../shared/column-write-policy.mjs'
+import { DEFAULT_BATCH_PARAMETER_LIMIT, MAINTENANCE_BATCH_ROW_LIMIT } from '../shared/data-sources/sql-capabilities.ts'
+// 仅 MySQL 系只有行级触发器，合并连续 INSERT 不改变触发次数；其它方言保持一条操作一条语句。
+const MERGE_INSERT_DIALECTS = new Set(['mysql', 'oceanbase-mysql'])
 // 生成/虚拟列不可赋值；auto_increment 允许显式写入，交给数据库处理。
 const generated = column => isGeneratedColumn(column) && !/auto_increment/i.test(String(column?.extra || ''))
 const typeOf = column => String(column.type || '')
@@ -14,7 +17,107 @@ export function comparableColumn(dialect, column) {
   const sqlDialect = getSqlDialect(dialect)
   return sqlDialect.columnCapabilities ? sqlDialect.columnCapabilities(column).comparable : comparable(column)
 }
+/**
+ * 单个操作生成一条参数化 DML；批量保存把多个操作合成一个审批计划，同一事务内顺序执行。
+ * 这样一次保存只需 1 次预览 + 1 次执行、1 次元数据校验与 1 次提交。
+ */
 export function createDmlPlan(dialect, schema, table, operation, metadata) {
+  if (operation?.kind !== 'batch') return createSingleDmlPlan(dialect, schema, table, operation, metadata)
+  const operations = operation.operations
+  if (!Array.isArray(operations) || operations.length < 1 || operations.length > MAINTENANCE_BATCH_ROW_LIMIT) {
+    throw new Error(`单次批量保存需为 1–${MAINTENANCE_BATCH_ROW_LIMIT} 项。`)
+  }
+  const compiled = operations.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !['insert', 'update', 'delete'].includes(item.kind)) {
+      throw new Error(`第 ${index + 1} 项记录操作无效。`)
+    }
+    if (item.rows !== undefined) throw new Error('批量保存不支持嵌套批量插入。')
+    try {
+      const plan = createSingleDmlPlan(dialect, schema, table, item, metadata)
+      return {
+        item,
+        statement: {
+          kind: plan.operation,
+          sql: plan.sql,
+          params: plan.params,
+          expectedRows: plan.expectedRows,
+          ...(plan.batchFallback ? { batchFallback: plan.batchFallback } : {}),
+          ...(plan.valueChecks?.length ? { valueChecks: plan.valueChecks } : {}),
+        },
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(operations.length > 1 ? `第 ${index + 1} 项：${message}` : message)
+    }
+  })
+  const compiledParams = compiled.flatMap(({ statement }) => statement.params)
+  if (Buffer.byteLength(JSON.stringify(compiledParams)) > 256 * 1024) throw new Error('批量变更内容超过 256 KiB，请分批保存。')
+  const statements = mergeInsertStatements(dialect, schema, table, metadata, compiled)
+  const params = statements.flatMap(statement => statement.params)
+  const valueChecks = statements.flatMap(statement => statement.valueChecks || [])
+  return {
+    kind: 'dml',
+    operation: 'batch',
+    schema,
+    table,
+    sql: statements.map(statement => statement.sql).join(';\n'),
+    params,
+    statements,
+    operationCount: operations.length,
+    expectedRows: statements.reduce((sum, statement) => sum + statement.expectedRows, 0),
+    maxRows: MAINTENANCE_BATCH_ROW_LIMIT,
+    ...(valueChecks.length ? { valueChecks } : {}),
+  }
+}
+const insertKeySignature = values => JSON.stringify(Object.keys(values).sort())
+const mergeableInsert = ({ item, statement }) => item.kind === 'insert'
+  && item.rows === undefined
+  && statement.kind === 'insert'
+  && statement.expectedRows === 1
+  && !statement.valueChecks?.length
+  && !statement.batchFallback
+/**
+ * 连续且字段集合相同的 INSERT 复用已有 rows 多行 INSERT 路径；单条 INSERT 与其它方言保持原样。
+ * 参数预算已在外层统一校验，这里只按方言参数上限与 100 行拆块。
+ */
+function mergeInsertStatements(dialect, schema, table, metadata, entries) {
+  if (!MERGE_INSERT_DIALECTS.has(dialect)) return entries.map(entry => entry.statement)
+  const sqlDialect = getSqlDialect(dialect)
+  if (!sqlDialect.supportsBatchInsert) return entries.map(entry => entry.statement)
+  const limit = sqlDialect.batchParameterLimit ?? DEFAULT_BATCH_PARAMETER_LIMIT
+  const result = []
+  let index = 0
+  while (index < entries.length) {
+    const entry = entries[index]
+    if (!mergeableInsert(entry)) {
+      result.push(entry.statement)
+      index += 1
+      continue
+    }
+    const keys = Object.keys(entry.item.values)
+    const signature = insertKeySignature(entry.item.values)
+    const maxRows = Math.min(MAINTENANCE_BATCH_ROW_LIMIT, Math.floor(limit / keys.length))
+    let end = index + 1
+    while (maxRows > 1 && end < entries.length && end - index < maxRows
+      && mergeableInsert(entries[end]) && insertKeySignature(entries[end].item.values) === signature) end += 1
+    if (end - index < 2) {
+      result.push(entry.statement)
+      index += 1
+      continue
+    }
+    const plan = createSingleDmlPlan(dialect, schema, table, { kind: 'insert', rows: entries.slice(index, end).map(item => item.item.values) }, metadata)
+    result.push({
+      kind: plan.operation,
+      sql: plan.sql,
+      params: plan.params,
+      expectedRows: plan.expectedRows,
+      ...(plan.batchFallback ? { batchFallback: plan.batchFallback } : {}),
+    })
+    index = end
+  }
+  return result
+}
+export function createSingleDmlPlan(dialect, schema, table, operation, metadata) {
   const sqlDialect = getSqlDialect(dialect)
   const columns = metadata.columns || []
   if (sqlDialect.supportsLobWrite === false && Object.keys(operation?.values || {}).some(name => /^(?:N?CLOB|BLOB|LONG)\b/i.test(String(columns.find(c => c.name === name)?.type || '')))) throw new Error('此数据源不支持 LOB 编辑。')
@@ -47,6 +150,7 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
   if (!sqlDialect.columnCapabilities && Object.keys(values).some(name => isBinaryColumnType(byName.get(name)?.type))) throw new Error('二进制字段只支持查看，不支持文本写回。')
   if (!values || typeof values !== 'object' || Array.isArray(values) || Object.keys(values).some(k => !names.has(k))) throw new Error('写入字段不存在。')
   let sql
+  let batchFallback
   const valueChecks=[]
   // CSV 批量导入：一次一条多行 INSERT，单批仍受 100 行与独立参数预算约束。
   const rows = Array.isArray(operation?.rows) ? operation.rows : undefined
@@ -76,8 +180,16 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
         throw new Error(`第 ${index + 1} 行字段集合与其它行不一致。`)
       }
     }
-    const tuple = row => keys.map(key => bind(row[key], byName.get(key))).join(', ')
-    sql = `INSERT INTO ${target} (${keys.map(quote).join(', ')}) VALUES ${rows.map(row => `(${tuple(row)})`).join(', ')}`
+    const rowTuples = rows.map(row => keys.map(key => bind(row[key], byName.get(key))))
+    sql = typeof sqlDialect.batchInsert === 'function'
+      ? sqlDialect.batchInsert(target, keys, rowTuples, quote)
+      : `INSERT INTO ${target} (${keys.map(quote).join(', ')}) VALUES ${rowTuples.map(row => `(${row.join(', ')})`).join(', ')}`
+    if (sqlDialect.batchInsertFallback === true) {
+      batchFallback = {
+        singleRowSql: `INSERT INTO ${target} (${keys.map(quote).join(', ')}) VALUES (${keys.map((_, index) => sqlDialect.bindPlaceholder(index + 1)).join(', ')})`,
+        rowWidth: keys.length,
+      }
+    }
   } else if (operation.kind === 'insert') {
     const keys = Object.keys(values)
     if (!keys.length) throw new Error('请至少填写一个字段。')
@@ -149,6 +261,5 @@ export function createDmlPlan(dialect, schema, table, operation, metadata) {
     const limit = sqlDialect.batchParameterLimit ?? DEFAULT_BATCH_PARAMETER_LIMIT
     if (params.length > limit) throw new Error(`单批绑定参数超过 ${limit} 个，请减少列数或拆分文件后重试。`)
   }
-  return { kind: 'dml', operation: operation.kind, schema, table, sql, params, maxRows: MAINTENANCE_BATCH_ROW_LIMIT, expectedRows: rows ? rows.length : 1, ...(valueChecks.length?{valueChecks}: {}) }
+  return { kind: 'dml', operation: operation.kind, schema, table, sql, params, maxRows: MAINTENANCE_BATCH_ROW_LIMIT, expectedRows: rows ? rows.length : 1, ...(batchFallback ? { batchFallback } : {}), ...(valueChecks.length?{valueChecks}: {}) }
 }
-import { DEFAULT_BATCH_PARAMETER_LIMIT, MAINTENANCE_BATCH_ROW_LIMIT } from '../shared/data-sources/sql-capabilities.ts'

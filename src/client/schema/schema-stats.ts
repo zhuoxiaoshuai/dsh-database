@@ -2,7 +2,7 @@ import { supportsTableStats, type Connection, type TableStatsResult, type Worksp
 import { delayTimer, idleWindow, unrefTimer } from './schema-cache-support.ts'
 
 export type TableStats = TableStatsResult['items'][number]
-export type TableStatsLoadState = { status: 'loading' | 'ready' | 'error'; value?: TableStats; error?: string; epoch: number; failedAt?: number }
+export type TableStatsLoadState = { status: 'loading' | 'ready' | 'error'; value?: TableStats; error?: string; notice?: string; epoch: number; failedAt?: number }
 type StatsQueue = { connection: Connection; schema: string; pending: string[]; running: boolean; attempts: number }
 type VisibleLane = { connection: Connection; schema: string; names: Set<string>; timer?: ReturnType<typeof setTimeout> }
 
@@ -64,16 +64,19 @@ export class SchemaStats {
    */
   loadTableStats(connection: Connection, schema: string, tables: readonly string[], options: { priority?: boolean; force?: boolean } = {}): void {
     if (!schema || !tables.length || !this.#tableStats || !supportsTableStats(connection.dialect)) return
+    if (this.#host.isRetired(this.#host.generationKey(connection))) return
     const queueKey = this.#host.tablesKey(connection, schema)
-    let queue = this.#queues.get(queueKey)
-    if (!queue) { queue = { connection, schema, pending: [], running: false, attempts: 0 }; this.#queues.set(queueKey, queue) }
+    const existing = this.#queues.get(queueKey)
+    const queue: StatsQueue = existing ?? { connection, schema, pending: [], running: false, attempts: 0 }
     const queued = new Set(queue.pending.map(name => name.toLowerCase()))
     const added: string[] = []
+    const seen = new Set<string>()
     for (const raw of tables) {
       const name = String(raw || '').trim()
       if (!name) continue
       const lower = name.toLowerCase()
-      if (added.some(item => item.toLowerCase() === lower)) continue
+      if (seen.has(lower)) continue
+      seen.add(lower)
       const key = this.#host.detailKey(connection, schema, name)
       const state = this.#stats.get(key)
       // force 用于用户点错误图标重试：绕过 8s 退避，但已成功/在飞的行依旧不动。
@@ -87,6 +90,8 @@ export class SchemaStats {
       queue.pending = [...queue.pending.filter(name => focused.has(name.toLowerCase())), ...queue.pending.filter(name => !focused.has(name.toLowerCase()))]
     }
     queue.pending.push(...added)
+    if (!queue.pending.length) return
+    if (!existing) this.#queues.set(queueKey, queue)
     if (added.length || options.priority) {
       this.#revision += 1
       this.#host.emitSoon()
@@ -141,13 +146,16 @@ export class SchemaStats {
   /** 视口优先：同一合并窗口内的多次可见回调合成一条统计请求。 */
   prioritizeTableStats(connection: Connection, schema: string, tables: readonly string[]): void {
     if (!schema || !tables.length || !this.#tableStats || !supportsTableStats(connection.dialect)) return
+    if (this.#host.isRetired(this.#host.generationKey(connection))) return
     const key = this.#host.tablesKey(connection, schema)
     let lane = this.#visibleLanes.get(key)
     if (!lane) { lane = { connection, schema, names: new Set() }; this.#visibleLanes.set(key, lane) }
     for (const raw of tables) { const name = String(raw || '').trim(); if (name) lane.names.add(name) }
     if (lane.timer) return
     lane.timer = setTimeout(() => {
+      if (this.#visibleLanes.get(key) !== lane) return
       lane!.timer = undefined
+      this.#visibleLanes.delete(key)
       const names = [...lane!.names]
       lane!.names.clear()
       if (names.length) this.loadTableStats(lane!.connection, lane!.schema, names, { priority: true })
@@ -191,6 +199,11 @@ export class SchemaStats {
             if (this.#stats.get(key)?.status === 'ready') continue
             this.#stats.set(key, { status: 'error', epoch, failedAt: this.#host.now(), error: error instanceof Error ? error.message : '无法读取表统计' })
           }
+          // 队列停止时，缩批退回和后来入队的表都不能遗留 loading 占位。
+          for (const name of queue.pending) {
+            const key = this.#host.detailKey(queue.connection, queue.schema, name)
+            if (this.#stats.get(key)?.status === 'loading') this.#stats.delete(key)
+          }
           queue.pending = []
           queue.attempts = 0
           this.#revision += 1
@@ -204,7 +217,10 @@ export class SchemaStats {
           const key = this.#host.detailKey(queue.connection, queue.schema, name)
           const state = this.#stats.get(key)
           if (state && state.epoch > epoch) continue
-          this.#stats.set(key, { status: 'ready', value: byName.get(name.toLowerCase()), epoch })
+          const value = byName.get(name.toLowerCase())
+          // 后端读到统计但被权限/字典熔断拒绝时 source 会以「统计不可用」开头：保留原因，右栏不再只显示 —。
+          const notice = !value && /^统计不可用/.test(String(reply.source || '')) ? String(reply.source) : undefined
+          this.#stats.set(key, { status: 'ready', value, epoch, ...(notice ? { notice } : {}) })
         }
         this.#host.mergeComments(queue.connection, queue.schema, byName)
         queue.attempts = 0
@@ -215,6 +231,7 @@ export class SchemaStats {
       }
     } finally {
       queue.running = false
+      if (this.#queues.get(queueKey) === queue && (!queue.pending.length || this.#host.isRetired(this.#host.generationKey(queue.connection)))) this.#queues.delete(queueKey)
       // 只有当前这一泵能释放占位：cancelPending 之后旧泵的 await 才返回。
       if (pump === this.#pumpSeq) {
         this.#active = false
@@ -229,18 +246,32 @@ export class SchemaStats {
   }
   cancelPending(): void {
     // 统计批次不强杀在飞请求：清空队列后，回包会因队列身份不匹配被丢弃。
+    this.#dropAllLanes()
     this.#queues.clear()
     this.#pumpSeq++
     this.#active = false
   }
   retireGeneration(generation: string): void {
+    this.#dropGenerationLanes(generation)
     for (const queueKey of [...this.#queues.keys()]) if (queueKey.startsWith(generation + '\0')) this.#queues.delete(queueKey)
     for (const key of [...this.#stats.keys()]) if (key === generation || key.startsWith(generation + '\0')) this.#stats.delete(key)
     this.#revision += 1
   }
   carryGeneration(from: string): void {
+    this.#dropGenerationLanes(from)
     for (const key of [...this.#queues.keys()]) if (key.startsWith(from + '\0')) this.#queues.delete(key)
     this.#revision += 1
+  }
+  #dropAllLanes(): void {
+    for (const lane of this.#visibleLanes.values()) if (lane.timer) clearTimeout(lane.timer)
+    this.#visibleLanes.clear()
+  }
+  #dropGenerationLanes(generation: string): void {
+    for (const [key, lane] of [...this.#visibleLanes]) {
+      if (key !== generation && !key.startsWith(generation + '\0')) continue
+      if (lane.timer) clearTimeout(lane.timer)
+      this.#visibleLanes.delete(key)
+    }
   }
   invalidateTable(connection: Connection, schema: string, table: string): void {
     this.#stats.delete(this.#host.detailKey(connection, schema, table))

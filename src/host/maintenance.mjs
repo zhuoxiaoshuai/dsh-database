@@ -141,6 +141,15 @@ export class Maintenance {
   async #preview(input, enabled) {
     this.#plans.assertCapacity()
     const ddl = input.kind === 'ddl-preview', creating = ddl && input.operations?.[0]?.kind === 'createTable'
+    const batch = !ddl && input.operation?.kind === 'batch' ? input.operation.operations : undefined
+    if (!ddl && input.operation?.kind === 'batch') {
+      if (!Array.isArray(batch) || batch.length < 1 || batch.length > MAINTENANCE_BATCH_ROW_LIMIT) {
+        throw new MaintenanceError(`单次批量保存需为 1–${MAINTENANCE_BATCH_ROW_LIMIT} 项。`)
+      }
+      if (batch.some(op => !op || typeof op !== 'object' || Array.isArray(op) || !['insert', 'update', 'delete'].includes(op.kind) || op.rows !== undefined)) {
+        throw new MaintenanceError('批量保存包含无效或嵌套的记录操作。')
+      }
+    }
     // 批量插入在读取元数据前先卡形状与行数：CSV 单批与 DML 共用 100 行上限。
     if (!ddl && input.operation?.rows !== undefined) {
       const rows = input.operation.rows
@@ -148,15 +157,18 @@ export class Maintenance {
       if (rows.length < 1 || rows.length > MAINTENANCE_BATCH_ROW_LIMIT) throw new MaintenanceError(`单次批量插入需为 1–${MAINTENANCE_BATCH_ROW_LIMIT} 行。`)
     }
     if (!ddl && enabled !== true) {
-      const operation = input.operation?.kind
       if (enabled.schema !== input.schema || enabled.table !== input.table) throw new MaintenanceError('维护目标已经变化，请重新开启维护。')
-      if (operation === 'insert' && !enabled.canInsert) throw new MaintenanceError(enabled.insertReason || '当前结果不允许新增。')
-      if (operation === 'update' && !enabled.canUpdate) throw new MaintenanceError(enabled.updateReason || '当前结果不允许修改。')
-      if (operation === 'delete' && !enabled.canDelete) throw new MaintenanceError(enabled.deleteReason || '当前结果不允许删除。')
-      const allowed = new Set((operation==='insert'?enabled.insertColumns:enabled.updateColumns) || enabled.columns.filter(column=>operation==='insert' || column.editable).map(column=>column.sourceColumn).filter(Boolean))
-      const rows = Array.isArray(input.operation?.rows) ? input.operation.rows : []
-      const written = new Set([...Object.keys(input.operation?.values || {}), ...rows.flatMap(row => Object.keys(row || {}))])
-      if ([...written].some(column => !allowed.has(column))) throw new MaintenanceError('写入字段不在当前维护能力范围内。')
+      const operations = batch || [input.operation]
+      for (const operation of operations) {
+        const kind = operation?.kind
+        if (kind === 'insert' && !enabled.canInsert) throw new MaintenanceError(enabled.insertReason || '当前结果不允许新增。')
+        if (kind === 'update' && !enabled.canUpdate) throw new MaintenanceError(enabled.updateReason || '当前结果不允许修改。')
+        if (kind === 'delete' && !enabled.canDelete) throw new MaintenanceError(enabled.deleteReason || '当前结果不允许删除。')
+        const allowed = new Set((kind === 'insert' ? enabled.insertColumns : enabled.updateColumns) || enabled.columns.filter(column => kind === 'insert' || column.editable).map(column => column.sourceColumn).filter(Boolean))
+        const rows = Array.isArray(operation?.rows) ? operation.rows : []
+        const written = new Set([...Object.keys(operation?.values || {}), ...rows.flatMap(row => Object.keys(row || {}))])
+        if ([...written].some(column => !allowed.has(column))) throw new MaintenanceError('写入字段不在当前维护能力范围内。')
+      }
     }
     const metadata = await this.#inspect(this.connection, input.schema, input.table, creating)
     let plan
@@ -188,14 +200,42 @@ export class Maintenance {
       const metadata = await this.#inspect(db, plan.schema, plan.table)
       if (revisionOf(metadata) !== revision) throw new MaintenanceError('表结构已经变化，请重新预览。')
       check()
-      const affected = await this.operations.executeDml(db, plan)
-      assertExpectedAffectedRows(affected, plan.expectedRows)
+      const statements = Array.isArray(plan.statements) && plan.statements.length ? plan.statements : [plan]
+      const { statements: _statements, valueChecks: _valueChecks, ...base } = plan
+      let affected = 0
+      const executeBatch = this.operations.executeDmlBatch
+      if (statements.length > 1 && typeof executeBatch === 'function') {
+        check()
+        const counts = await executeBatch(db, statements)
+        if (!Array.isArray(counts) || counts.length !== statements.length) {
+          throw new MaintenanceError('批量执行返回结果数量异常，本次已回滚；请保留草稿并刷新。')
+        }
+        for (let index = 0; index < statements.length; index += 1) {
+          const rows = counts[index]
+          assertExpectedAffectedRows(rows, statements[index].expectedRows ?? 1)
+          affected += rows
+        }
+      } else {
+        for (const statement of statements) {
+          check()
+          const subPlan = statement === plan ? plan : { ...base, ...statement }
+          const rows = await this.operations.executeDml(db, subPlan)
+          assertExpectedAffectedRows(rows, subPlan.expectedRows ?? 1)
+          affected += rows
+        }
+      }
+      assertExpectedAffectedRows(affected, plan.expectedRows ?? 1)
       check()
       commitStarted = true
       await this.operations.commit(db)
       committed = true
       this.#plans.clear()
-      return { status: 'success', affectedRows: affected, message: '已提交 1 行变更。' }
+      const count = plan.operationCount ?? statements.length
+      return {
+        status: 'success',
+        affectedRows: affected,
+        message: count > 1 ? `已提交 ${count} 项变更。` : '已提交 1 行变更。',
+      }
     } catch (error) {
       let rollbackConfirmed = false
       if (!committed) {

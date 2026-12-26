@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react'
-import { DetailAiHint, ObjectDetailResizer, ObjectDetailSurface, useObjectDetailState } from './object-detail-pane.tsx'
+import { ObjectDetailResizer, ObjectDetailSurface, useObjectDetailState } from './object-detail-pane.tsx'
+import { DatabaseChatPanelHost } from './database-chat.tsx'
 import { EmptyState } from './workspace/parts/feedback/empty-state.tsx'
 import { TableStructurePane } from './table-structure-pane.tsx'
 import { useWorkspaceStructure } from './workspace-structure-context.tsx'
@@ -17,15 +18,15 @@ export function WorkspaceDetailDock({ scope, cache, containerWidth }: {
   cache: SchemaCache
   containerWidth: number
 }): React.ReactElement {
-  // 默认收起：与对象页（默认展开）刻意分开；表结构面板默认 470 与旧独立结构面板同宽。
-  const detail = useObjectDetailState({ defaultCollapsed: true, containerWidth, defaultWidth: 470 })
+  // 默认收起，由图标轨或动作显式展开；表结构 470 / AI 聊天 480，与设计稿一致。
+  const detail = useObjectDetailState({ defaultCollapsed: true, containerWidth, defaultWidth: 480 })
   const structure = useWorkspaceStructure(scope.tabId)
   const target = resolveDockTarget(scope, structure)
   const lastReveal = useRef<Record<string, number>>({})
   useEffect(() => {
     const previous = lastReveal.current[scope.key] ?? 0
     if (structure.reveal > previous) {
-      // 跨库右键「显示表格」会先切库再写入目标：这里按原始目标决定展开，别等 schema 同步后再开。
+      // 跨库右键「查看详情」会先切库再写入目标：这里按原始目标决定展开，别等 schema 同步后再开。
       const raw = structure.target
       if (raw && raw.connectionId === scope.connection.id) detail.reveal('structure')
       else detail.hidePanel()
@@ -39,6 +40,6 @@ export function WorkspaceDetailDock({ scope, cache, containerWidth }: {
       ? target
         ? <TableStructurePane key={`${scope.connection.id}:${target.schema}.${target.table}`} embedded cache={cache} connection={scope.connection} schema={target.schema} table={target.table} onClose={() => detail.hidePanel()}/>
         : <div className="db-detail-empty"><EmptyState>在 SQL 工具栏选择表，或在左侧、对象列表选中表查看表结构。</EmptyState></div>
-      : <DetailAiHint/>}/>
+      : <DatabaseChatPanelHost/>}/>
   </>
 }

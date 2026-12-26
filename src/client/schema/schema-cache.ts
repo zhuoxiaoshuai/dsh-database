@@ -22,6 +22,8 @@ export type SchemaCacheOptions = {
   errorBackoffMs?: number
   prefetchConcurrency?: number
   emitCoalesceMs?: number
+  /** 表级元数据（列/详情/建表语句）每类最多保留最近使用的表数，超出后按 LRU 淘汰。 */
+  metadataCacheLimit?: number
   /** 后台统计通道；缺省时统计层保持 unknown，不影响表名/列链路。 */
   tableStats?: NonNullable<WorkspaceBridge['tableStats']>
 }
@@ -30,6 +32,7 @@ const DEFAULT_ERROR_BACKOFF_MS = 8000
 /** 目录预取并发上限；对象搜索复用同一条上限，避免为了快而抬高并发。 */
 export const DEFAULT_PREFETCH_CONCURRENCY = 4
 const DEFAULT_EMIT_COALESCE_MS = 120
+const DEFAULT_METADATA_CACHE_LIMIT = 512
 /** 后台补全重试上限：同一批统计 / 同一张表的列结构最多尝试 3 次，之后把错误留在状态里。 */
 const COMPLETION_ATTEMPTS = 3
 const COLUMN_RETRY_MS = 400
@@ -47,6 +50,36 @@ function isStaleValue(value: unknown): boolean {
   return (value as { stale?: unknown }).stale === true
 }
 
+function sectionReady(section: unknown): boolean {
+  const status = (section as { status?: string } | undefined)?.status
+  return status === 'actual' || status === 'partial'
+}
+
+function sectionSettled(section: unknown): boolean {
+  const status = (section as { status?: string } | undefined)?.status
+  return status === 'actual' || status === 'partial' || status === 'unavailable' || status === 'ok'
+}
+
+/**
+ * 判断已缓存的整表详情能否直接满足本次 detailScope 请求。
+ * 关键约束：MySQL 等方言的整表详情只带字段（索引/约束为 omitted），不能当作 keys 命中；
+ * 反过来 keys 结果也不能冒充整表详情，否则字段/索引/约束会在页面间互相污染。
+ */
+function detailSatisfiesScope(value: CachedDetail, requested?: string): boolean {
+  const scope = value.detailScope
+  if (!requested || requested === 'full') return !scope || scope === 'full'
+  if (requested === 'keys') {
+    if (scope === 'keys') return true
+    if (scope && scope !== 'full') return false
+    const constraints = value.constraints as { status?: string } | undefined
+    return !value.columnsUnavailable && sectionSettled(value.indexes) && (!constraints || constraints.status === 'omitted' || sectionSettled(constraints))
+  }
+  if (scope === requested) return true
+  if (scope && scope !== 'full') return false
+  if (requested === 'indexes') return sectionReady(value.indexes)
+  return false
+}
+
 export class SchemaCache {
   #schemas = new Map<string, LoadState<Record<string, unknown>[]>>()
   #summaries = new Map<string, LoadState<CatalogResult>>()
@@ -61,6 +94,8 @@ export class SchemaCache {
   #errorBackoffMs: number
   #prefetchConcurrency: number
   #emitCoalesceMs: number
+  #metadataCacheLimit: number
+  #boundedMaps = new WeakSet<object>()
   #active = 0
   #jobs: PrefetchJob[] = []
   #running = new Set<PrefetchJob>()
@@ -79,6 +114,10 @@ export class SchemaCache {
     this.#errorBackoffMs = options.errorBackoffMs ?? DEFAULT_ERROR_BACKOFF_MS
     this.#prefetchConcurrency = Math.max(1, options.prefetchConcurrency ?? DEFAULT_PREFETCH_CONCURRENCY)
     this.#emitCoalesceMs = options.emitCoalesceMs ?? DEFAULT_EMIT_COALESCE_MS
+    this.#metadataCacheLimit = Math.max(1, options.metadataCacheLimit ?? DEFAULT_METADATA_CACHE_LIMIT)
+    this.#boundedMaps.add(this.#columns)
+    this.#boundedMaps.add(this.#details)
+    this.#boundedMaps.add(this.#definitions)
     this.#statsModel = new SchemaStats({
       tableStats: options.tableStats,
       now: () => this.#now(),
@@ -168,21 +207,22 @@ export class SchemaCache {
     return this.#tables.get(this.#tablesKey(connection, schema))
   }
   detailSnapshot(connection: Connection, schema: string, table: string): CachedDetail | undefined {
-    return this.#details.get(this.#detailKey(connection, schema, table))?.value
+    return this.#touch(this.#details, this.#detailKey(connection, schema, table))?.value
   }
   detailStatus(connection: Connection, schema: string, table: string): LoadState<CachedDetail> | undefined {
-    return this.#details.get(this.#detailKey(connection, schema, table))
+    return this.#touch(this.#details, this.#detailKey(connection, schema, table))
   }
   definitionSnapshot(connection: Connection, schema: string, table: string): CatalogResult | undefined {
-    return this.#definitions.get(this.#detailKey(connection, schema, table))?.value
+    return this.#touch(this.#definitions, this.#detailKey(connection, schema, table))?.value
   }
   columnsSnapshot(connection: Connection, schema: string, table: string): CatalogResult | undefined {
-    const detail = this.detailSnapshot(connection, schema, table)
-    return this.#columns.get(this.#detailKey(connection, schema, table))?.value || (detail?.detailScope === 'indexes' ? undefined : detail)
+    const key = this.#detailKey(connection, schema, table)
+    const detail = this.#touch(this.#details, key)?.value
+    return this.#touch(this.#columns, key)?.value || (detail?.detailScope === 'indexes' ? undefined : detail)
   }
   /** 后台列补全状态：最终失败保留 error，展开时可显示并重试，而不是静默丢弃。 */
   columnsStatus(connection: Connection, schema: string, table: string): LoadState<CatalogResult> | undefined {
-    return this.#columns.get(this.#detailKey(connection, schema, table))
+    return this.#touch(this.#columns, this.#detailKey(connection, schema, table))
   }
   statsSnapshot(connection: Connection, schema: string, table: string): TableStats | undefined {
     return this.#statsModel.statsSnapshot(connection, schema, table)
@@ -208,6 +248,27 @@ export class SchemaCache {
    */
   deferTableStats(connection: Connection, schema: string, tables: readonly string[], options: { first?: number; chunk?: number; idle?: (run: () => void) => () => void } = {}): () => void {
     return this.#statsModel.deferTableStats(connection, schema, tables, options)
+  }
+  /** 注释搜索等表目录分页完成后再排批，取消只停止本次搜索的后续调度。 */
+  deferTableComments(connection: Connection, schema: string): (() => void) | undefined {
+    if (!schema || !supportsTableStats(connection.dialect)) return
+    const schedule = (tables: CachedTable[]) => {
+      // 连续输入时上一轮的请求可能还在飞。保留这些表的等待状态，统计队列会跳过重复派发。
+      const names = tables.filter(item => {
+        if (item.comment) return false
+        const state = this.statsStatus(connection, schema, item.name)
+        return !state || state.status === 'loading'
+      }).map(item => item.name)
+      return names.length ? this.deferTableStats(connection, schema, names) : undefined
+    }
+    const state = this.tablesStatus(connection, schema)
+    if (state?.status === 'ready' && state.value) return schedule(state.value)
+    let cancelled = false
+    let stop: (() => void) | undefined
+    void this.loadTables(connection, schema, { background: true, batched: true }).then(tables => {
+      if (!cancelled && !this.#retired.has(this.#generationKey(connection))) stop = schedule(tables)
+    }, () => { /* 目录加载状态由 loadTables 维护，补全不自行重试。 */ })
+    return () => { cancelled = true; stop?.() }
   }
   /**
    * 视口优先：行进入视口就补该表统计，并以 priority 插到空闲批次前面。
@@ -368,6 +429,25 @@ export class SchemaCache {
   #revoke<T>(map:Map<string,LoadState<T>>,key:string):void {
     const entry=map.get(key);map.delete(key);entry?.task?.controller.abort()
   }
+  #touch<T>(map: Map<string, LoadState<T>>, key: string): LoadState<T> | undefined {
+    const entry = map.get(key)
+    if (!entry) return undefined
+    map.delete(key)
+    map.set(key, entry)
+    return entry
+  }
+  #store<T>(map: Map<string, LoadState<T>>, key: string, entry: LoadState<T>): void {
+    map.delete(key)
+    map.set(key, entry)
+    if (this.#boundedMaps.has(map) && map.size > this.#metadataCacheLimit) this.#trimMetadata(map as Map<string, LoadState<unknown>>)
+  }
+  #trimMetadata(map: Map<string, LoadState<unknown>>): void {
+    for (const [key, entry] of map) {
+      if (map.size <= this.#metadataCacheLimit) break
+      if (entry.task || entry.status === 'loading') continue
+      map.delete(key)
+    }
+  }
   async #waitTask<T>(task:LoadTask<T>,signal?:AbortSignal):Promise<T> {
     this.#throwIfAborted(signal);task.waiters++
     let abort:(()=>void)|undefined
@@ -387,6 +467,7 @@ export class SchemaCache {
     work:(signal:AbortSignal,epoch:number)=>Promise<T>,accepts:(value:T)=>boolean=()=>true):Promise<T> {
     this.#throwIfAborted(options.signal)
     const previous=map.get(key)
+    if(previous && this.#boundedMaps.has(map)) this.#touch(map,key)
     if(!options.refresh&&previous?.task&&!previous.task.settled&&!previous.task.controller.signal.aborted){
       const joined=await this.#waitTask(previous.task,options.signal)
       if(accepts(joined))return joined
@@ -401,11 +482,11 @@ export class SchemaCache {
     const notify=()=>options.batched?this.#emitSoon():this.#emit()
     const epoch=++this.#loadEpoch,controller=new AbortController()
     const task:LoadTask<T>={controller,waiters:0,settled:false,promise:undefined!}
-    map.set(key,{status:'loading',value:previous?.value,epoch,task,stale:previous?.stale,refreshing:previous?.refreshing})
+    this.#store(map,key,{status:'loading',value:previous?.value,epoch,task,stale:previous?.stale,refreshing:previous?.refreshing})
     task.promise=work(controller.signal,epoch).then(value=>{
       this.#throwIfAborted(controller.signal)
       if(map.get(key)?.task!==task)throw Object.assign(new Error('目录请求已失效。'),{name:'AbortError'})
-      map.set(key,{status:'ready',value,epoch,...(isStaleValue(value)?{stale:true}:{})});notify();return value
+      this.#store(map,key,{status:'ready',value,epoch,...(isStaleValue(value)?{stale:true}:{})});notify();return value
     }).catch(error=>{
       if(map.get(key)?.task===task){
         // 失败/中止只能附加错误：永远保留当前已渲染的值，绝不清空或回退成更旧的快照。
@@ -414,9 +495,9 @@ export class SchemaCache {
           if(previous?.value!==undefined){
             const restored={...previous,epoch,task:undefined,refreshing:false}
             if(previous.status==='loading')restored.status='ready'
-            map.set(key,restored)
+            this.#store(map,key,restored)
           }else map.delete(key)
-        }else map.set(key,{status:'error',value:kept,epoch,failedAt:this.#now(),error:describeCatalogError(error,fallback)})
+        }else this.#store(map,key,{status:'error',value:kept,epoch,failedAt:this.#now(),error:describeCatalogError(error,fallback)})
         notify()
       }
       throw error
@@ -464,10 +545,10 @@ export class SchemaCache {
   }
   async loadColumns(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CatalogResult>{
     this.#prune(connection);this.#throwIfAborted(options.signal)
-    const key=this.#detailKey(connection,schema,table),detail=this.#details.get(key)
+    const key=this.#detailKey(connection,schema,table),detail=this.#touch(this.#details,key)
     // 补全、树展开、对象页共用 #details 这一条权威链路：命中整表详情时直接复用列。
-    if(!options.refresh&&detail?.status==='ready'&&detail.value&&(!detail.value.detailScope||detail.value.detailScope==='full')&&detail.epoch>=(this.#columns.get(key)?.epoch||0))return detail.value
-    const mirrored=this.#columns.get(key)
+    if(!options.refresh&&detail?.status==='ready'&&detail.value&&(!detail.value.detailScope||detail.value.detailScope==='full')&&detail.epoch>=(this.#touch(this.#columns,key)?.epoch||0))return detail.value
+    const mirrored=this.#touch(this.#columns,key)
     if(!options.refresh&&mirrored?.status==='ready'&&mirrored.value)return mirrored.value
     // 后台预取正在拉纯列时，补全直接并入同一任务，避免为同一张表再开一路详情。
     if(!options.refresh&&mirrored?.task&&!mirrored.task.settled&&!mirrored.task.controller.signal.aborted)return this.#waitTask(mirrored.task,options.signal)
@@ -483,7 +564,7 @@ export class SchemaCache {
   #loadColumnsThin(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CatalogResult>{
     const key=this.#detailKey(connection,schema,table)
     if(!options.refresh){
-      const detail=this.#details.get(key)
+      const detail=this.#touch(this.#details,key)
       // 整表详情已就绪或已在飞：直接并到同一路，避免同表再发一次纯列请求。
       if(detail?.status==='ready'&&detail.value)return Promise.resolve(detail.value)
       if(detail?.task&&!detail.task.settled&&!detail.task.controller.signal.aborted)return this.#waitTask(detail.task,options.signal)
@@ -494,17 +575,30 @@ export class SchemaCache {
   async loadTable(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CachedDetail>{
     this.#prune(connection);const key=this.#detailKey(connection,schema,table)
     // 单表同一时刻只允许一个 job：纯列预取在飞时先等它收敛，再决定是否补整表详情。
-    const thin=this.#columns.get(key)?.task
+    const thin=this.#touch(this.#columns,key)?.task
     if(!options.refresh&&thin&&!thin.settled&&!thin.controller.signal.aborted){
       try{await this.#waitTask(thin,options.signal)}catch(error){if(options.signal?.aborted)throw error}
     }
     return this.#load<CachedDetail>(this.#details,key,options,'无法读取结构',async(signal,epoch)=>{
+      // OB Oracle：首载先用 DESC（路径独立于字典虚表）发布字段骨架，再让完整字典详情异步覆盖。
+      if(connection.dialect==='oceanbase-oracle'&&(!options.detailScope||options.detailScope==='full')&&this.#details.get(key)?.value===undefined){
+        try{
+          const preview=await this.#fetchCatalog(connection,{kind:'table',schema,table,refresh:options.refresh,detailScope:'preview',background:options.background},signal)
+          if(!signal.aborted&&Array.isArray(preview.columns)&&preview.columns.length){
+            const value:CachedDetail={...preview,columns:preview.columns,detailScope:'preview',preview:true,primaryKeys:Array.isArray(preview.primaryKeys)?preview.primaryKeys.map(String):[]}
+            if(this.#publishPartial(this.#details,key,epoch,value)&&(!options.quiet||options.refresh))this.#emit()
+          }
+        }catch(error){
+          if(this.#aborted(error,signal))throw error
+          // 预览失败不阻塞完整字典详情。
+        }
+      }
       const detail=await this.#fetchCatalog(connection,{kind:'table',schema,table,refresh:options.refresh,detailScope:options.detailScope,background:options.background},signal)
       const primaryKeys=Array.isArray(detail.primaryKeys)?detail.primaryKeys.map(String):resolvePrimaryKeys(connection.dialect,{columns:detail.columns,indexes:detail.indexes as {values?:Record<string,unknown>[]},constraints:detail.constraints as {values?:Record<string,unknown>[]}})
       if(this.#details.get(key)?.epoch===epoch&&!signal.aborted&&(this.#columns.get(key)?.epoch||0)<epoch)
-        this.#columns.set(key,{status:'ready',value:{columns:detail.columns,collectedAt:detail.collectedAt,source:detail.source,detailScope:'columns'},epoch})
+        this.#store(this.#columns,key,{status:'ready',value:{columns:detail.columns,collectedAt:detail.collectedAt,source:detail.source,detailScope:'columns'},epoch})
       return {...detail,primaryKeys}
-    },value=>!value.detailScope||value.detailScope==='full'||value.detailScope===options.detailScope)
+    },value=>detailSatisfiesScope(value,options.detailScope))
   }
   /** 建表语句单独缓存，不能复用 #details 键：definition 只是单类详情，会覆盖整表结构快照。 */
   async loadTableDefinition(connection: Connection, schema: string, table: string, options: LoadOptions = {}): Promise<CatalogResult> {
@@ -516,14 +610,14 @@ export class SchemaCache {
   async loadIndexes(connection:Connection,schema:string,table:string,options:LoadOptions={}):Promise<CachedDetail>{
     this.#prune(connection);const key=this.#detailKey(connection,schema,table)
     return this.#load<CachedDetail>(this.#details,key,options,'无法读取索引',async signal=>{
-      const existing=this.#details.get(key)?.value
+      const existing=this.#touch(this.#details,key)?.value
       const page=await this.#fetchCatalog(connection,{kind:'indexes',schema,table,refresh:options.refresh,background:options.background},signal)
       const merged:CachedDetail={...(existing||{detailScope:'indexes' as const,collectedAt:page.collectedAt,source:page.source}),indexes:page.indexes,
         collectedAt:page.collectedAt||existing?.collectedAt||'',source:page.source||existing?.source||'',
         primaryKeys:existing?.primaryKeys||resolvePrimaryKeys(connection.dialect,{columns:existing?.columns,indexes:page.indexes as {values?:Record<string,unknown>[]}})}
       // 字段可能只存在于纯列镜像（预取/整表详情超限退化只写 #columns，不写 #details）：
       // 索引回执必须把这份字段带上，否则结构页「字段 + 索引」会把字段表清空。
-      if(!merged.columns){const thin=this.#columns.get(key)?.value?.columns;if(thin)merged.columns=thin}
+      if(!merged.columns){const thin=this.#touch(this.#columns,key)?.value?.columns;if(thin)merged.columns=thin}
       return merged
     },value=>['actual','partial'].includes((value.indexes as {status?:string}|undefined)?.status||''))
   }
@@ -569,6 +663,7 @@ export class SchemaCache {
   invalidateConnection(connection: Connection): void {
     const key = this.#generationKey(connection)
     this.#retireGeneration(key)
+    if (this.#currentGeneration.get(connection.id) === key) this.#currentGeneration.delete(connection.id)
     const prefix = key + '\0'
     for (const map of [this.#schemas, this.#summaries, this.#tables, this.#details, this.#columns, this.#definitions] as const) {
       for (const key of [...map.keys()]) if (key.startsWith(prefix) || key === this.#generationKey(connection)) this.#revoke(map as Map<string,LoadState<unknown>>,key)
