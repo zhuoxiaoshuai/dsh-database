@@ -20,11 +20,6 @@ export function useTabVisible(): boolean {
   return useContext(TabContext)?.visible ?? true
 }
 
-export function useForgetTabMemory() {
-  const scope = useContext(TabContext)
-  return (key: string) => scope?.runtime.memory.delete(key)
-}
-
 export function useTabMemory<T>(key: string): { value: T | undefined; save(value: T): void } {
   const scope = useContext(TabContext)
   return {
@@ -149,11 +144,9 @@ export function TabHost({ tabs, active, navigation, revision, renderTab }: {
   useEffect(() => {
     const usage = new Map<string, { bytes: number; pending: boolean; dirty: boolean }[]>()
     const touched = new Map<string, number>()
-    const warmIds = new Set<string>()
     for (const [id, runtime] of navigation.runtimeMap.current) {
       usage.set(id, [...runtime.usage.values()])
       touched.set(id, runtime.touched)
-      if (runtime.saveHandle) warmIds.add(id)
     }
     const ids = new Set(mounted)
     if (active) ids.add(active)
@@ -163,7 +156,6 @@ export function TabHost({ tabs, active, navigation, revision, renderTab }: {
       mountedIds: ids,
       usage,
       touched,
-      warmIds,
       maxMounted: TAB_MOUNT_LIMIT,
       maxBytes: TAB_RESULT_BYTES,
     })

@@ -25,6 +25,7 @@ export function SearchSelect({
   loading = false,
   onOpen,
   allowCustom = false,
+  disabled = false,
   onSearch,
   onMore,
   hasMore = false,
@@ -35,6 +36,7 @@ export function SearchSelect({
   'aria-invalid': ariaInvalid,
   leadingIcon,
   trailingIcon,
+  inputWidth,
   menuWidth = 280,
   keysHint,
   openOnHover = false,
@@ -55,6 +57,8 @@ export function SearchSelect({
   loading?: boolean
   onOpen?(): void
   allowCustom?: boolean
+  /** 禁用态：保留显示但不可展开、输入或选择。 */
+  disabled?: boolean
   onSearch?(query: string): void
   onMore?(): void
   hasMore?: boolean
@@ -62,6 +66,9 @@ export function SearchSelect({
   onRetry?(): void
   leadingIcon?: React.ReactNode
   trailingIcon?: React.ReactNode
+  /** 输入框目标宽度（px）。仅挂到根节点的 CSS 变量 --db-search-select-input-width，
+      由消费方样式决定是否采用（SQL 作用域胶囊按当前选中值自适应，窄档/紧凑档仍走 CSS 分档）。 */
+  inputWidth?: number
   /** 浮层宽度（px）。默认 280；SQL 命令条按设计 main-v2 L382 传 186。 */
   menuWidth?: number
   /** 浮层底部键盘页脚文案（main-v2 L386 .pm-key）。文案由调用方给，组件不判断选择器类型；
@@ -83,6 +90,11 @@ export function SearchSelect({
   const theme = useWorkbenchTheme(box.current)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState(value)
+  useEffect(() => {
+    if (!disabled) return
+    if (hoverTimer.current) { window.clearTimeout(hoverTimer.current); hoverTimer.current = 0 }
+    setOpen(false)
+  }, [disabled])
   useEffect(() => { if (!open) setQuery(value) }, [value, open])
   const needle = query.trim().toLocaleLowerCase()
   const items = options.map(optionOf)
@@ -101,6 +113,7 @@ export function SearchSelect({
   }
   const close = (restore = false) => { setOpen(false); setQuery(value); if (restore) restoreFocus() }
   const openList = () => {
+    if (disabled) return
     const wasOpen = open
     // 打开下拉立即收起整段文本提示：输入框 title 随 open 移除，但提示宿主需主动 hide 才不残留。
     if (input.current) {
@@ -143,8 +156,9 @@ export function SearchSelect({
     </div>,
     document.body,
   ) : null
-  return <div className={`db-menu-owner db-search-select ${onClear && value ? 'has-clear' : ''} ${className}`.trim()} ref={box}
-    onMouseEnter={openOnHover ? () => {
+  const inputWidthStyle = inputWidth ? ({'--db-search-select-input-width': `${inputWidth}px`} as React.CSSProperties) : undefined
+  return <div className={`db-menu-owner db-search-select ${onClear && value ? 'has-clear' : ''} ${disabled ? 'is-disabled' : ''} ${className}`.trim()} ref={box} style={inputWidthStyle}
+    onMouseEnter={openOnHover && !disabled ? () => {
       if (open || hoverTimer.current) return
       // 停留 260ms 才摊开：鼠标横向扫过工具条时不会连环弹层。
       hoverTimer.current = window.setTimeout(() => { hoverTimer.current = 0; openList() }, 260)
@@ -159,7 +173,8 @@ export function SearchSelect({
       aria-invalid={ariaInvalid}
       className="db-search-select-input"
       aria-label={ariaLabel}
-      aria-expanded={open}
+      aria-expanded={disabled ? false : open}
+      disabled={disabled}
       placeholder={placeholder}
       title={open || !value ? undefined : value}
       data-db-tooltip-delay="0"
@@ -172,6 +187,7 @@ export function SearchSelect({
         if (allowCustom && !menu.current?.contains(event.relatedTarget as Node)) onPick(query)
       }}
       onChange={e => {
+        if (disabled) return
         const wasOpen = open
         setQuery(e.target.value)
         setOpen(true)
@@ -187,7 +203,7 @@ export function SearchSelect({
       // Esc 关闭后焦点仍在输入框，再点一次必须能重新展开。
       onClick={() => { if (!open) openList() }}
     />
-    {onClear && value && <button
+    {onClear && value && !disabled && <button
       type="button"
       className="db-search-select-clear"
       aria-label={clearLabel}

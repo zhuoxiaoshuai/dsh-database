@@ -9,7 +9,10 @@ export function registerNavigationGuard(id: string, guard: Guard, connectionId?:
 }
 export async function allowNavigation(target?: NavigationScope, reason:NavigationReason=target?'delete-connection':'close-workspace'): Promise<boolean> {
   if(reason==='switch-connection')return true
-  for (const [id,guard] of guards.entries()) {
+  // 快照当前登记：等待某个 guard（例如确认弹窗）期间组件重渲染可能替换 guard，
+  // 不能把替换后重新登记的同页 guard 再执行一遍，否则第二次调用会被当成重复请求直接拒绝。
+  const entries = [...guards.entries()]
+  for (const [id,guard] of entries) {
     if(target && target.connectionId!==guard.connectionId)continue
     if(reason==='close-page' && target?.pageId!==id)continue
     if (!await guard.guard()) return false

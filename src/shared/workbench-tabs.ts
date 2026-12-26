@@ -1,4 +1,3 @@
-import { SQL_FIELD_MAX_LENGTH } from './limits.ts'
 import { executionTargetSchema, sanitizeTabBinding, type Connection, type ConnectionWorkbench, type KnowledgeTabBinding } from './workbench.ts'
 
 /**
@@ -98,7 +97,7 @@ function sanitizeTab(value: unknown): PersistedWorkbenchTab | undefined {
   return {
     id,
     name: typeof tab.name === 'string' && tab.name.trim() ? tab.name.trim().slice(0, TAB_NAME_MAX) : '未命名查询',
-    sql: typeof tab.sql === 'string' ? tab.sql.slice(0, SQL_FIELD_MAX_LENGTH) : '',
+    sql: typeof tab.sql === 'string' ? tab.sql : '',
     target: {
       connectionId,
       schema: typeof tab.target?.schema === 'string' ? tab.target.schema.trim().slice(0, SCHEMA_MAX) : '',

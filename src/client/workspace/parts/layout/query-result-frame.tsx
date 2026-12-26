@@ -38,6 +38,8 @@ export type QueryResultFrameProps = {
   /** 结果头右端的导出动作（CSV/JSON）：由调用方按序放入动作组，与复制/收起同一容器渲染。 */
   exportActions?: React.ReactNode
   actions?: React.ReactNode
+  /** 页脚左侧常驻动作（编辑态操作组）；传入后 actions 与摘要收进同一行内，编辑组居左。 */
+  leadingActions?: React.ReactNode
   footClassName?: string
   secondaryHeader?: React.ReactNode
   children?: React.ReactNode
@@ -45,6 +47,8 @@ export type QueryResultFrameProps = {
   empty?: React.ReactNode
   /** 无 summary/actions 时也保留底栏轨道，避免运行开始/结束时结果区内部高度跳变。 */
   keepFoot?: boolean
+  /** 底栏上方常驻提示条（例如直接保存失败时原位展示数据库原始报错）。 */
+  footNotice?: React.ReactNode
   /** 固定底栏高度：摘要/导出按钮出现前后同一高度，避免底栏轨道伸缩。 */
   footHeight?: number
   /** 切换消息/摘要/图表时不卸载结果主体：保留网格滚动位置、查找条件与列宽，避免切换时滚动条跳动。 */
@@ -72,18 +76,20 @@ export function QueryResultFrame({
   summary,
   exportActions,
   actions,
+  leadingActions,
   footClassName,
   secondaryHeader,
   children,
   message,
   empty = <EmptyState>运行查询后在此显示结果。</EmptyState>,
+  footNotice,
   keepFoot = false,
   footHeight,
   keepBody = false,
 }: QueryResultFrameProps): React.ReactElement {
   const body = pane === 'message' ? message : pane === 'summary' ? summaryView : pane === 'chart' ? chartView : children
   const tabs = resultTabs && resultTabs.length > 1 ? resultTabs : undefined
-  const hasFoot = !!(summary || actions)
+  const hasFoot = !!(summary || actions || leadingActions)
   // 底栏只属于结果网格：切到消息/摘要/图表时整条隐藏，避免留一条空轨道压在页面底部。
   const showFoot = (hasFoot || keepFoot) && pane === 'result'
   // 结果头右侧动作按裁决顺序渲染（2026-11-15）：收起结果 → 复制 → CSV/JSON（调用方传入）。
@@ -173,14 +179,23 @@ export function QueryResultFrame({
         <div className="db-query-result-keep" hidden={pane !== 'result'}>{children ?? empty}</div>
       </> : body ?? empty}
     </div>
+    {showFoot && footNotice && <div className="db-query-result-foot-notice">{footNotice}</div>}
     {/* 固定底栏高度（含空态占位）：摘要/导出按钮出现前后底栏不伸缩，结果网格不被挤动。 */}
     {showFoot && <footer className={`db-query-result-foot${footClassName ? ' ' + footClassName : ''}`}
       style={footHeight ? { height: footHeight, minHeight: footHeight, ...(hasFoot ? null : { visibility: 'hidden' as const }) } : hasFoot ? undefined : { visibility: 'hidden' }}
       aria-hidden={hasFoot ? undefined : true}>
       <div className="db-query-result-search-slot" />
-      {/* 摘要/消息/图表页不显示结果集的「行数 + 行操作」底栏：那组动作只对结果网格有意义。 */}
-      {pane === 'result' && summary && <div className="db-query-result-summary">{summary}</div>}
-      {pane === 'result' && actions && <div className="db-query-result-actions">{actions}</div>}
+      {/* 有左侧编辑组时整条底栏收进同一个 actions 容器：编辑组居左，摘要承接中间留白，右侧动作贴右。 */}
+      {leadingActions
+        ? <div className="db-query-result-actions is-leading">
+            {leadingActions}
+            {pane === 'result' && summary && <div className="db-query-result-summary">{summary}</div>}
+            {pane === 'result' && actions}
+          </div>
+        : <>
+            {pane === 'result' && summary && <div className="db-query-result-summary">{summary}</div>}
+            {pane === 'result' && actions && <div className="db-query-result-actions">{actions}</div>}
+          </>}
     </footer>}
     </section>
     </ResultRowDeleteContext.Provider>

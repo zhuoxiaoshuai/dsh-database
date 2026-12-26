@@ -12,6 +12,7 @@ export type WorkspaceAction = WorkspaceTarget & {actionId:number;payload:
   | {kind:'menu';schema:string;name:string;objectKind:'table'|'view';event:{clientX:number;clientY:number;currentTarget:EventTarget|null}}
   /** 左树「查询」分组：点分组切到对象页签的查询分类；scope 决定列表里只看哪个库。 */
   | {kind:'queries';scope:QueriesScope}
-  | {kind:'new-query'}
+  /** 数据库 / 查询分组右键新建空查询；schema 固定目标库。 */
+  | {kind:'new-query';schema?:string}
   /** 左树查询条目的动作；只带 id，具体条目由工作区按当前连接取。 */
   | {kind:'knowledge';id:string;action:KnowledgeTreeAction}}

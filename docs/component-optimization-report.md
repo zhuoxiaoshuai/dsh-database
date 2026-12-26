@@ -46,5 +46,7 @@
 6. **钉住页签「对象 / AI」缺少设计稿图标**：按组件稿补 `Table2` / `Sparkles` 14px 图标与 4px 间距，激活时图标随主色；文字仍为 12px，保持 28px 页签高度。
 7. **标题「MySQL」贴住返回键**：标题槽的 `margin-left:-4px` 原为无返回键时对齐卡片左缘，存在返回键时使标题输入框反向压进返回键 4px，文字与按钮几乎连在一起且侵占返回键点击区。现给卡头 `.db-tab-back` 加 `margin-right:8px`，标题槽 -4px 抵消后净距 4px；窄档隐藏标题时返回键与「运行」仍有 8px 间隔，无返回键场景保持原左对齐。
 8. **查询卡片上下圆角不一致**：卡头已是 8px 上圆角，编辑器仍残留旧值 `0 0 12px 12px`，上下拼不出一张 8px 卡片；统一为 `0 0 8px 8px`。
+9. **页签条左侧「＋」只有图标，指向不明**：单动作入口改为「＋ 查询」可见文案（`shortLabel: '查询'`），按钮宽自适应、12px 弱化文字色、悬停出 `--db-hover`；`aria-label` / `title` 仍保留「新建任务 / 新建查询」，Nacos 占位隐藏逻辑不变。
+10. **切换页签时宽度跳动**：激活态 400→700 字重会改变拉丁文字自然宽度，页签按内容自适应时整排随之位移。现给页签文本统一加 `.db-task-fit`：用隐藏的 700 字重 `::after` 副本预留激活态宽度，序号固定 400，所有页签（查询、钉住、普通文本）切换时宽度与位置保持稳定；`labelText` 同步提供 `aria-label`，避免读屏重复朗读测量副本。
 
 复查结果：`style:build` / `style:build:check`、`typecheck`、`test:style-gate`（0 违规）、`test:style-gate:exemptions`（2 通过 / 0 失败）、`public-components-ui-acceptance`、`connection-tree-acceptance`、`connection-tree-v2-parity` 全部通过。连接块 M6 26px 两行与 8/9px 第二行、10/14px「唯一」徽章为既有验收锁定值，本次未改动（曾试抬到 12px 会破坏 `connection-tree-acceptance` 断言，已回退）。

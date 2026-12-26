@@ -5,7 +5,7 @@ import type {MenuAnchor} from '../parts/overlay/floating-surface.tsx'
 /**
  * 树内右键菜单 / 溢出菜单的统一外壳。
  * 定位、方向键与 Home/End、贴边翻转、Esc 后焦点归还触发行全部复用 MenuSurface；
- * 这里只补 `db-classic-menu` 标记，让连接树/对象树共用经典菜单规格。
+ * 外观与其它右键 / 「更多」菜单共用 .db-menu-card 小卡片规格（见 style.css 末尾）。
  */
 export function TreeMenu({anchor, label, close, children, includeAnchor = true}: {
   anchor: MenuAnchor
@@ -15,8 +15,8 @@ export function TreeMenu({anchor, label, close, children, includeAnchor = true}:
   /** 锚点自身是否算「点击内部」。正文容器（编辑器）作锚点时要传 false，否则点正文不关菜单。 */
   includeAnchor?: boolean
 }): React.ReactElement {
-  // 经典菜单规格：不显示作用对象标题，目标由 aria-label 与触发位置承担。
-  return <MenuSurface anchor={anchor} close={close} label={label} className="db-classic-menu" includeAnchor={includeAnchor}>{children}</MenuSurface>
+  // 目标由 aria-label 与触发位置承担，不再单独显示作用对象标题。
+  return <MenuSurface anchor={anchor} close={close} label={label} includeAnchor={includeAnchor}>{children}</MenuSurface>
 }
 
 /** 菜单分组分隔线：纯视觉元素，不参与键盘导航。 */

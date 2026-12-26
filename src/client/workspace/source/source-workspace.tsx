@@ -15,7 +15,7 @@ import { CommandQueriesPage } from '../knowledge/command-queries-page.tsx'
 import { useCommandQuerySave } from '../knowledge/command-query-save.tsx'
 import { bumpKnowledge, useKnowledgeRevision } from '../knowledge/knowledge-revision.ts'
 import { useTabMemory, useTabUsage } from '../tab-host.tsx'
-import { TabBackButton, useTabBackLocation } from '../tab-back.tsx'
+import { TabBackButton } from '../tab-back.tsx'
 import type { NavigationItem, WorkspaceNavigation } from './workspace-navigation.ts'
 import { newQueryTabId } from './object-list.ts'
 import { nextQueryTabName, nextConnectionTabSequence } from '../../../shared/workbench-tabs.ts'
@@ -145,7 +145,6 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
   const revision = useKnowledgeRevision(connection.id)
   const [resultOpen, setResultOpen] = useState(true)
   const epochRef = useRef(contentEpoch || 0)
-  useTabUsage(batch && steps.length ? steps : queryResult, busy)
   const pending = useRef<{ controller: AbortController; sequence: number } | null>(null)
   const sequence = useRef(0)
   const requestIdentity = `${connection.id}\0${connection.generation || ''}\0${executionContextKey}`
@@ -159,7 +158,10 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
   const remoteSeq = useRef(0)
+  // 卸载或改绑后，旧读取不能再更新页签的版本和标题。
+  useEffect(() => () => { remoteSeq.current++ }, [binding?.entryId, binding?.version])
   const save = useCommandQuerySave(bridge, connection, item => acceptSaved(item))
+  useTabUsage(batch && steps.length ? steps : queryResult, busy || save.busy || save.boundBusy)
   const saveBoundRef = useRef<() => Promise<boolean>>(async () => false)
 
   function bindTabToItem(item: KnowledgeItem): void {
@@ -180,6 +182,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
     setRemoteNotice(undefined)
     setUnavailable(false)
     setQueryError('')
+    save.clearBoundError()
     bumpKnowledge(connection.id)
   }
 
@@ -191,6 +194,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
     onChange(text)
     setRemoteNotice(undefined)
     setUnavailable(false)
+    save.clearBoundError()
     navigation.patchTab(tabId, current => ({
       ...current,
       name: item.title || current.name,
@@ -218,6 +222,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
           bindTabToItem(item)
           setRemoteNotice(undefined)
           setUnavailable(false)
+          save.clearBoundError()
         } else if (dirtyRef.current) setRemoteNotice({ title: item.title, version: item.version, item })
         else applyRemote(item)
       } else {
@@ -244,7 +249,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
       setRemoteNotice(undefined)
       setUnavailable(false)
       bumpKnowledge(connection.id)
-      return true
+      return queryTextRef.current === snapshot
     } catch {
       if (requestIdentityRef.current === owner) void checkRemote()
       return false
@@ -267,6 +272,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
     setUnavailable(false)
     setQueryResult(undefined)
     setQueryError('')
+    save.clearBoundError()
     setSteps([])
     setActiveStep(0)
   }, [contentEpoch])
@@ -431,7 +437,7 @@ function DefaultManualQuery({ bridge, connection, value: initialValue, onChange,
   return <>
     {confirmation}
     <ExecutionWorkbench className="db-sql-run-workspace db-command-console" resultKey={batchActive ? `batch-${activeStep}-${steps.map(step => step.status).join('')}` : queryResult ? String(sequence.current) : queryError || undefined} resultOpen={resultOpen} onResultOpenChange={setResultOpen}
-      toolbar={<div className="db-catalog-tools db-sql-toolbar"><ResourceActions items={[
+      toolbar={<div className="db-catalog-tools db-sql-toolbar"><TabBackButton /><ResourceActions items={[
         { id: 'run', label: '执行', icon: <Play size={14} />, priority: 'primary', disabled: busy || !connection.live, onClick: () => void run(queryText) },
         { id: 'save', label: '保存', icon: <Save size={14} />, disabled: saveDisabled, onClick: () => { if (hasBinding) void saveBoundRef.current(); else save.open(queryText) } },
         { id: 'stop', label: '停止', icon: <Square size={14} />, visible: busy, onClick: stop },
@@ -470,20 +476,6 @@ export function CommandObjectListTab({ connection, host, config, active, overvie
   const [scope, setScope] = useState<'objects' | 'queries'>(showQueries ? (memory.value || 'objects') : 'objects')
   const changeScope = (next: 'objects' | 'queries') => { memory.save(next); setScope(next) }
   const queriesActive = showQueries && scope === 'queries'
-  const backSnapshot = showQueries ? {
-    key: scope,
-    data: { connectionId: connection.id, scope },
-    label: scope === 'queries' ? '查询' : '对象',
-  } : undefined
-  useTabBackLocation('object-list:command-scope', backSnapshot, data => {
-    const target = data as { connectionId?: string; scope?: unknown } | undefined
-    if (!showQueries || target?.connectionId !== connection.id) return false
-    if (target.scope !== 'objects' && target.scope !== 'queries') return false
-    const next = target.scope
-    memory.save(next)
-    setScope(next)
-    return true
-  })
   const scopeTabs = showQueries ? <div className="db-object-scope-tabs" role="tablist" aria-label="对象分类">
     <button type="button" role="tab" aria-selected={scope === 'objects'} className={scope === 'objects' ? 'db-text-button is-active' : 'db-text-button'} onClick={() => changeScope('objects')}>对象</button>
     <button type="button" role="tab" aria-selected={scope === 'queries'} className={scope === 'queries' ? 'db-text-button is-active' : 'db-text-button'} onClick={() => changeScope('queries')}>查询</button>
@@ -546,15 +538,33 @@ export function CommandAiTab({ connection, host, config, createCommandQuery }: {
 
 /** 命令页签构造：新查询永远新建页签，不覆盖旧页签；文本写入 tab runtime。 */
 export function createCommandQueryTab(navigation: WorkspaceNavigation, connection: Connection, text = '', connectionNameOf?: (connectionId: string) => string | undefined): NavigationItem {
+  return openQueryTab(navigation, connection, { kind: 'query', schema: '', text, connectionNameOf })
+}
+
+export function openQueryTab(navigation: WorkspaceNavigation, connection: Connection, options: {
+  kind: 'sql' | 'query'
+  schema: string
+  text: string
+  title?: string
+  binding?: NavigationItem['binding']
+  fromTabId?: string
+  connectionNameOf?: (connectionId: string) => string | undefined
+}): NavigationItem {
+  const { kind, schema, text, binding, fromTabId, connectionNameOf } = options
   const previous = navigation.currentTabs()
   const names = previous.map(item => item.name || '')
   const { name } = nextQueryTabName(connection.name, 1, names)
   const id = newQueryTabId()
   const resolveConnectionName = connectionNameOf ?? (connectionId => connectionId === connection.id ? connection.name : undefined)
   const sequence = nextConnectionTabSequence(previous, { connectionId: connection.id, connectionName: connection.name }, resolveConnectionName)
-  const tab: NavigationItem = { id, kind: 'query', name, sequence, ownerConnectionId: connection.id, target: { connectionId: connection.id, schema: '' } }
+  const tab: NavigationItem = {
+    id, kind, name: options.title || name, sequence,
+    ownerConnectionId: connection.id,
+    target: { connectionId: connection.id, schema },
+    ...(binding ? { binding, bindingConnectionId: connection.id, savedExperience: true, dirty: false } : {}),
+  }
   navigation.writeDraft(id, text)
-  navigation.open(tab)
+  navigation.open(tab, { fromTabId })
   return tab
 }
 

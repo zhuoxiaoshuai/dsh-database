@@ -1,27 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { closeFallbackId } from './navigation-policy.ts'
 import type { ObjectListState } from './object-list.ts'
-import {
-  backSnapshot as runtimeBackSnapshot,
-  backTitle as runtimeBackTitle,
-  beginBackTransition as beginRuntimeTransition,
-  clearOriginsFor,
-  clearPendingBack,
-  clearTransitionTimer,
-  endBackTransition as endRuntimeTransition,
-  finalizeBackTransition,
-  newTabBackRuntime,
-  popBackEntry,
-  registerBackProvider as registerRuntimeBackProvider,
-  setPendingBack,
-  setTabOrigin,
-  syncBackSnapshot as syncRuntimeBackSnapshot,
-  unregisterBackProvider as unregisterRuntimeBackProvider,
-  type TabBackController,
-  type TabBackRestore,
-  type TabBackRuntime,
-  type TabBackSnapshot,
-} from './tab-history.ts'
+import { clearOriginsFor, newTabBackRuntime, setTabOrigin, type TabBackController, type TabBackRuntime } from './tab-history.ts'
 
 /** 页签结构记录：只放轻量元数据；草稿、结果、选区、保存句柄都在 tab runtime。 */
 export type NavigationItem = {
@@ -34,6 +14,8 @@ export type NavigationItem = {
   target?: { connectionId: string; schema: string }
   sequence?: number
   dirty?: boolean
+  gridDirty?: boolean
+  unverified?: boolean
   binding?: { entryId: string; version: number; title: string }
   bindingConnectionId?: string
   savedExperience?: boolean
@@ -80,7 +62,6 @@ export function useWorkspaceNavigation() {
   const draftListeners = useRef(new Set<() => void>())
   const statusListeners = useRef(new Set<() => void>())
   const backListeners = useRef(new Map<string, Set<() => void>>())
-  const pendingWaiters = useRef(new Map<number, (consumed: boolean) => void>())
 
   const notifyBack = useCallback((tabId: string) => {
     const listeners = backListeners.current.get(tabId)
@@ -100,13 +81,6 @@ export function useWorkspaceNavigation() {
       if (!current.size && backListeners.current.get(tabId) === current) backListeners.current.delete(tabId)
     }
   }, [])
-  const resolvePendingWaiter = useCallback((token: number, consumed: boolean) => {
-    const resolve = pendingWaiters.current.get(token)
-    if (!resolve) return
-    pendingWaiters.current.delete(token)
-    resolve(consumed)
-  }, [])
-
   const runtimeFor = useCallback((id: string): TabRuntime => {
     let runtime = runtimeMap.current.get(id)
     if (!runtime) {
@@ -216,9 +190,12 @@ export function useWorkspaceNavigation() {
     notifyDraft()
   }, [notifyDraft, runtimeFor])
   const registerSaveHandle = useCallback((id: string, handler?: () => Promise<boolean>) => {
-    const runtime = runtimeFor(id)
-    if (handler) runtime.saveHandle = handler
-    else delete runtime.saveHandle
+    // 子组件可能在 close 删除运行状态之后才注销。
+    if (handler) runtimeFor(id).saveHandle = handler
+    else {
+      const runtime = runtimeMap.current.get(id)
+      if (runtime) delete runtime.saveHandle
+    }
   }, [runtimeFor])
   const subscribeBudget = useCallback((listener: () => void) => {
     budgetListeners.current.add(listener)
@@ -239,123 +216,22 @@ export function useWorkspaceNavigation() {
   const currentActive = useCallback(() => activeRef.current, [])
 
   // ---- 页签返回（辅助功能）：独立于 tabs/active 状态，不触发 WorkbenchShell 重渲染 ----
-  const backSnapshot = useCallback((tabId: string): string => {
-    const runtime = runtimeMap.current.get(tabId)
-    return runtime ? runtimeBackSnapshot(runtime.back) : ''
-  }, [])
-  const backTitle = useCallback((tabId: string): string => {
-    const runtime = runtimeMap.current.get(tabId)
-    return runtime ? runtimeBackTitle(runtime.back) : '返回上一页'
-  }, [])
-  const scheduleTransitionFinalize = useCallback((tabId: string, delay: number) => {
-    const runtime = runtimeMap.current.get(tabId)
-    if (!runtime) return
-    clearTransitionTimer(runtime.back)
-    runtime.back.transitionTimer = setTimeout(() => {
-      runtime.back.transitionTimer = undefined
-      if (!runtime.back.closingTransition) return
-      if (finalizeBackTransition(runtime.back)) notifyBack(tabId)
-    }, delay)
-  }, [notifyBack])
-  const registerBackProvider = useCallback((tabId: string, provider: string, restore: TabBackRestore) => {
-    const runtime = runtimeFor(tabId)
-    registerRuntimeBackProvider(runtime.back, provider, restore)
+  const back = useCallback((tabId: string) => {
+    const state = runtimeMap.current.get(tabId)?.back
+    const source = state?.origin?.tabId
+    if (!state || !source) return false
+    setTabOrigin(state, undefined)
     notifyBack(tabId)
-  }, [notifyBack, runtimeFor])
-  const unregisterBackProvider = useCallback((tabId: string, provider: string, restore?: TabBackRestore) => {
-    const runtime = runtimeMap.current.get(tabId)
-    if (!runtime || !runtime.back.providers.has(provider)) return
-    unregisterRuntimeBackProvider(runtime.back, provider, restore)
-    notifyBack(tabId)
-  }, [notifyBack])
-  const syncBackSnapshot = useCallback((tabId: string, provider: string, snapshot: TabBackSnapshot) => {
-    const runtime = runtimeMap.current.get(tabId)
-    if (!runtime) return
-    const outcome = syncRuntimeBackSnapshot(runtime.back, provider, snapshot)
-    if (outcome.consumed !== undefined) resolvePendingWaiter(outcome.consumed, true)
-    if (outcome.changed) notifyBack(tabId)
-    if (outcome.scheduledFinalize && runtime.back.closingTransition) scheduleTransitionFinalize(tabId, 0)
-  }, [notifyBack, resolvePendingWaiter, scheduleTransitionFinalize])
-  const beginTransition = useCallback((tabId: string) => {
-    beginRuntimeTransition(runtimeFor(tabId).back)
-  }, [runtimeFor])
-  const endTransition = useCallback((tabId: string) => {
-    const runtime = runtimeMap.current.get(tabId)
-    if (!runtime) return
-    if (endRuntimeTransition(runtime.back)) scheduleTransitionFinalize(tabId, 160)
-  }, [scheduleTransitionFinalize])
-  const back = useCallback(async (tabId: string): Promise<boolean> => {
-    const runtime = runtimeMap.current.get(tabId)
-    if (!runtime) return false
-    const state = runtime.back
-    if (state.applying) return false
-    while (true) {
-      while (state.history.length) {
-        const entry = state.history[state.history.length - 1]
-        const provider = state.providers.get(entry.provider)
-        if (!provider) {
-          popBackEntry(state)
-          notifyBack(tabId)
-          continue
-        }
-        popBackEntry(state)
-        const { token } = setPendingBack(state, entry.provider, entry.key)
-        notifyBack(tabId)
-        let waiterResolve: ((consumed: boolean) => void) | undefined
-        const waiter = new Promise<boolean>(resolve => {
-          waiterResolve = resolve
-          pendingWaiters.current.set(token, resolve)
-        })
-        let result: boolean | void
-        try {
-          result = await provider.restore(entry.data)
-        } catch {
-          result = false
-        }
-        if (result === false) {
-          pendingWaiters.current.delete(token)
-          waiterResolve?.(false)
-          clearPendingBack(state, token)
-          notifyBack(tabId)
-          continue
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const consumed = await Promise.race([
-          waiter,
-          new Promise<boolean>(resolve => {
-            timer = setTimeout(() => resolve(false), 300)
-          }),
-        ])
-        if (timer !== undefined) clearTimeout(timer)
-        pendingWaiters.current.delete(token)
-        if (!consumed) {
-          clearPendingBack(state, token)
-          notifyBack(tabId)
-        }
-        return true
-      }
-      const origin = state.origin
-      if (!origin) return false
-      const exists = tabsRef.current.some(tab => tab.id === origin.tabId)
-      setTabOrigin(state, undefined)
-      notifyBack(tabId)
-      if (!exists) return false
-      setActive(origin.tabId)
-      return true
-    }
+    if (!tabsRef.current.some(tab => tab.id === source)) return false
+    setActive(source)
+    return true
   }, [notifyBack, setActive])
 
   const backController = useMemo<TabBackController>(() => ({
     back,
     subscribeBack,
-    snapshot: backSnapshot,
-    title: backTitle,
-    register: registerBackProvider,
-    unregister: unregisterBackProvider,
-    sync: syncBackSnapshot,
-    beginTransition,
-    endTransition,
-  }), [back, backSnapshot, backTitle, beginTransition, endTransition, registerBackProvider, subscribeBack, syncBackSnapshot, unregisterBackProvider])
+    snapshot: tabId => runtimeMap.current.get(tabId)?.back.origin,
+  }), [back, subscribeBack])
 
   return {
     tabs, setTabs, active, setActive, open, ensure, close, patchTab,

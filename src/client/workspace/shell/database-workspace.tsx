@@ -5,8 +5,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CircleAlert, Check, Database, Info, Plus, Power, Trash2, X } from 'lucide-react'
 import { WorkbenchShell } from './workbench-shell.tsx'
 import { openWorkbenchWindow, returnWorkbenchToDsh } from './browser-window.ts'
-import { ConnectionForm } from '../connection/connection-form.tsx'
-import { NavicatImportDialog } from '../connection/navicat-import.tsx'
+import { ConnectionForm, type DiscoveredPrefill } from '../connection/connection-form.tsx'
+import { ImportSourceDialog } from '../connection/import-source-dialog.tsx'
 import { connectionBridge } from '../../connection-bridge.ts'
 import { mergeSnapshotConnections, blendLiveConnection } from '../../schema/refresh.ts'
 import { coerceVisibleSchemas, unavailableBridge, type Connection, type ConnectionFolder, type ConnectionStateReceipt, type ConnectionWorkbench, type WorkspaceBridge } from '../../../shared/workbench.ts'
@@ -21,6 +21,7 @@ import {DialogFrame} from '../parts/overlay/dialog-frame.tsx'
 import {Button} from '../parts/controls/button.tsx'
 import { connectionMoveFromArrangement, removeConnectionFolder } from './connection-tree-model.ts'
 import { mergeRecentDialects, parseRecentDialects, pushRecentDialect, RECENT_DIALECTS_KEY } from './recent-dialects.ts'
+import {AiGrantWatcher} from '../../ai-grant-watcher.tsx'
 
 type ToastKind = 'error' | 'ok' | 'info'
 type WorkspaceToast = { text: string; kind: ToastKind }
@@ -114,7 +115,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   const lastTabSaveAt = useRef(0)
   const [workbenchActiveTabId, setWorkbenchActiveTabId] = useState<string>()
   /** folderId：从这个文件夹里发起新建连接（建好后自动归位）。 */
-  const [form, setForm] = useState<{ editing?: Connection; folderId?: string }>()
+  const [form, setForm] = useState<{ editing?: Connection; folderId?: string; prefill?: DiscoveredPrefill }>()
   const [importOpen, setImportOpen] = useState(false)
   /** 批量删除目标：连接与文件夹可同时存在。 */
   const [deleteTargets, setDeleteTargets] = useState<{ connections: Connection[]; folders: ConnectionFolder[] }>()
@@ -168,14 +169,20 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
   }, [])
   toastRef.current = showToast
   /** 工作台级页签保存：整份替换，页签与连接无关。 */
-  const saveWorkbenchTabs = useCallback((input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }) => {
+  const saveWorkbenchTabs = useCallback(async (input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }) => {
     lastTabSaveAt.current = Date.now()
-    void bridge.saveWorkbenchTabs?.(input).then(reply => {
+    if (!bridge.saveWorkbenchTabs) return false
+    try {
+      const reply = await bridge.saveWorkbenchTabs(input)
       // 服务端裁剪后的结果作为下一轮恢复值；当前页签状态仍以工作台为准。
       workbenchTabsRef.current = reply.tabs
       setWorkbenchTabs(reply.tabs)
       setWorkbenchActiveTabId(reply.activeTabId)
-    }).catch(error => showToast(error instanceof Error ? error.message : '无法保存查询页签。', 'error'))
+      return true
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '无法保存查询页签。', 'error')
+      return false
+    }
   }, [bridge, showToast])
   const rememberActive = useCallback((id?: string) => {
     setActiveId(id)
@@ -295,6 +302,14 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     return () => { document.removeEventListener('visibilitychange', onVisible); sync?.stop() }
   }, [visible])
   useEffect(() => { onDialogChange?.(!!form || !!deleteTargets || !!disconnectTarget || importOpen) }, [form, deleteTargets, disconnectTarget, importOpen, onDialogChange])
+  useEffect(() => {
+    if (visible) return
+    // 工作台被切走/收起时关闭本地弹框状态，避免隐藏面板里残留的弹框在再次可见时凭空复活。
+    setForm(undefined)
+    setImportOpen(false)
+    setDeleteTargets(undefined)
+    setDisconnectTarget(undefined)
+  }, [visible])
   useEffect(() => { onActive?.(visible ? activeId : undefined) }, [activeId, visible, onActive])
 
   const active = connections.find(row => row.id === activeId)
@@ -412,7 +427,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
     if (!alive.current) return
     showToast(copied ? '已复制导入命令，可粘贴到连接表单的「导入命令」解析填入。' : '复制失败，请检查剪贴板权限。', copied ? 'ok' : 'error')
   }
-  /** 新建表单不带 folderId，建好后只提交这一行的归位变化。 */
+  /** 旧宿主没有首次落位能力时，建好后再单行归位；新宿主已在创建时归位，这里只核对并同步状态，不再发 move。 */
   const placeInFolder = async (connectionId: string, folderId?: string) => {
     if (!folderId || !bridge.moveConnection || !folders.some(folder => folder.id === folderId)) return
     try {
@@ -423,6 +438,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
           return snapshot ? { connection:snapshot.connections.find(row => row.id === connectionId), revision:snapshot.revision, structureRevision:snapshot.structureRevision } : undefined
         })()
       if (!alive.current || !state?.connection) return
+      if (state.connection.folderId === folderId) { applyReceipt(connectionId, state); return }
       if (typeof state.structureRevision !== 'number' || !Number.isSafeInteger(state.structureRevision)) throw new Error('连接树版本缺失，请刷新后重试。')
       advanceStructureRevision(state.structureRevision)
       const moved = await bridge.moveConnection({ id: connectionId, revision: structureRevisionRef.current, beforeId: null, folderId })
@@ -567,6 +583,7 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
 
   return <div className={`db-workbench ${dark ? 'db-dark' : ''}`} {...theme.attributes} data-conversation={conversationId} style={{ ...theme.style, height: '100%', containerType: 'inline-size' }}>
     <WorkbenchTooltips/>
+    <AiGrantWatcher visible={visible}/>
     {toast && <div
       className={`db-toast db-workspace-toast db-toast-${toast.kind}`}
       role={toast.kind === 'error' ? 'alert' : 'status'}
@@ -599,11 +616,13 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
       if (alive.current) applyReceipt(id, receipt)
     }} onUnavailable={reportUnavailable} onWorkbench={(id, patch) => patchWorkbench(id, patch)} />
       : <EmptyState align="center" title="选择或添加数据库连接" icon={<Database size={24}/>} action={<button className="db-primary" onClick={()=>setForm({})}><Plus size={15}/>添加连接</button>}>连接登录在工作区共享，可在不同对话中使用。</EmptyState>}
-    {form && <ConnectionForm bridge={bridge} editing={form.editing} passwordStorage={passwordStorage} recentDialects={recentDialects} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId, !!form.editing) }}     onStarted={started => {
-      const folderId = form.folderId
+    {form && <ConnectionForm bridge={bridge} editing={form.editing} folderId={form.editing ? undefined : form.folderId} prefill={form.prefill} passwordStorage={passwordStorage} recentDialects={recentDialects} onImport={() => { setForm(undefined); setImportOpen(true) }} onClose={() => setForm(undefined)} onConnected={connection => { void connected(connection, form.folderId, !!form.editing) }}     onStarted={started => {
+      const folderId = form.editing ? undefined : form.folderId
       applyStarted(started)
       if (!started.failure) showToast(form.editing ? '已更新连接，正在重连…' : '已加入连接列表，正在连接…', 'ok')
-      if (folderId && started.connection) updateConnection({ ...started.connection, folderId })
+      // 新宿主创建时已把新连接写入目标文件夹，此时无需任何本地改挂或二次 move。
+      const needsPlacement = !!folderId && started.connection?.folderId !== folderId
+      if (needsPlacement && started.connection) updateConnection({ ...started.connection, folderId })
       if (!started.connection) {
         if (!started.failure) markStarting(started.connectionId, started.operationId)
         syncRef.current?.follow(started.connectionId, () => {
@@ -611,9 +630,9 @@ export function DatabaseWorkspace({ conversationId, visible = true, preview = fa
           if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
         })
       }
-      else if (folderId) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
+      else if (needsPlacement) void placeInFolder(started.connectionId, folderId).catch(error => showToast(error instanceof Error ? error.message : '无法读取连接状态。', 'error'))
     }} />}
-    {importOpen && <NavicatImportDialog bridge={bridge} onClose={() => setImportOpen(false)} onImported={() => { reload() }} />}
+    {importOpen && <ImportSourceDialog bridge={bridge} onClose={() => setImportOpen(false)} onImported={() => { reload() }} onPrefill={prefill => { setImportOpen(false); setForm({ prefill }) }} />}
     {disconnectTarget && <ConfirmDialog
       label="断开共享连接"
       title={`断开“${disconnectTarget.name}”的共享登录？`}

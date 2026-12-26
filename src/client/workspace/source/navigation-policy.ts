@@ -48,7 +48,7 @@ export function selectStripTabs<T extends NavigationTab, R>(tabs: readonly T[], 
       if (described !== undefined) result.push(described)
       continue
     }
-    const owner = tab.target?.connectionId || tab.ownerConnectionId
+    const owner = tabConnectionId(tab)
     if (owner !== options.browsingConnectionId && !(owner && !options.knownConnectionIds.has(owner))) continue
     const described = options.describe(tab)
     if (described !== undefined) result.push(described)
@@ -123,15 +123,14 @@ export function selectTabEvictions(params: {
   mountedIds: ReadonlySet<string>
   usage: ReadonlyMap<string, { bytes: number; pending: boolean; dirty: boolean }[]>
   touched: ReadonlyMap<string, number>
-  warmIds?: ReadonlySet<string>
   maxMounted: number
   maxBytes: number
 }): string[] {
-  const { tabs, activeId, mountedIds, usage, touched, warmIds, maxMounted, maxBytes } = params
+  const { tabs, activeId, mountedIds, usage, touched, maxMounted, maxBytes } = params
   const byteTotal = (id: string) => (usage.get(id) || []).reduce((sum, item) => sum + item.bytes, 0)
   const warm = (tab: NavigationTab & { id: string; dirty?: boolean }) => {
     const used = usage.get(tab.id) || []
-    return tab.id === activeId || !!tab.dirty || !!warmIds?.has(tab.id) || used.some(item => item.pending || item.dirty)
+    return tab.id === activeId || !!tab.dirty || !!used.some(item => item.pending || item.dirty)
   }
   let bytes = [...mountedIds].reduce((sum, id) => sum + byteTotal(id), 0)
   let mounted = mountedIds.size
@@ -145,4 +144,21 @@ export function selectTabEvictions(params: {
     evicted.push(tab.id)
   }
   return evicted
+}
+
+/** 查询保存只覆盖查询条目。表格改动必须由用户自行提交或明确放弃。 */
+export function tabCloseMode(
+  tab: { kind?: string; dirty?: boolean; gridDirty?: boolean; binding?: unknown },
+  draft: string,
+  canSave: boolean,
+): 'close' | 'guard' | 'grid' | 'discard' | 'save' {
+  if (tab.kind === 'sql' && tab.gridDirty) return 'grid'
+  if (tab.kind === 'sql' && !tab.binding) return draft.trim() ? 'discard' : 'close'
+  if (!tab.dirty) return 'close'
+  if (tab.kind === 'object') return 'guard'
+  if (tab.kind === 'query' || tab.kind === 'sql') {
+    if (!tab.binding) return 'close'
+    return canSave ? 'save' : 'discard'
+  }
+  return 'discard'
 }

@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, List, Plus, X } from 'lucide-react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, List, ListX, PanelLeftClose, PanelRightClose, Plus, X } from 'lucide-react'
 import { ActionMenu } from '../overlay/action-menu.tsx'
 import { MenuSurface } from '../overlay/menu.tsx'
+import { allocateTabWidths, type TabWidthMetrics } from './tab-widths.ts'
 
 /** 拖动超过该距离才视为滑页签，避免轻微抖动吞掉点击。 */
 const DRAG_THRESHOLD = 4
@@ -11,13 +12,14 @@ const DRAG_THRESHOLD = 4
  */
 const RIGHT_RAIL_RESERVE = 40
 
-export type WorkspaceTab = { id: string; label: React.ReactNode; title?: string; closable?: boolean; dirty?: boolean; kind?: string; pinned?: boolean }
-export type WorkspaceTaskAction = { id: string; label: string; disabled?: boolean; /** 只保留位置不显示（如 Nacos 没有新建入口，切换连接时避免页签条跳动）。 */ hidden?: boolean; onOpen(): void }
+export type WorkspaceTab = { id: string; label: React.ReactNode; /** JSX 标签的纯文本内容：用于无障碍名称，并避免加粗测量副本被读屏重复朗读。 */ labelText?: string; title?: string; closable?: boolean; dirty?: boolean; kind?: string; pinned?: boolean }
+export type WorkspaceTaskAction = { id: string; label: string; /** 单动作按钮的可见短文案（如「查询」），缺省用 label。 */ shortLabel?: string; disabled?: boolean; /** 只保留位置不显示（如 Nacos 没有新建入口，切换连接时避免页签条跳动）。 */ hidden?: boolean; onOpen(): void }
 
 /**
- * 工作区页签条。结构固定为「新建入口 + 钉住区 + 滚动区 + 溢出动作」：
+ * 工作区页签条。结构固定为「新建入口 + 钉住区 + 服务页签区 + 溢出动作」：
  * - 钉住区（pinned）放对象、AI 这类常驻页签，不参与横向滚动，查询再多也钉在最左；
- * - 滚动区放查询/详情等服务页签，放不下时先平均压缩，压到一屏十个为止，再多才出左右按钮。
+ * - 服务页签区按文字区宽度做水填分配：固定 chrome 不压缩，短文字保持完整，只压长文字；
+ *   只比上限多一个字以内的页签尽量保留原宽，差额由明显更长的页签承担；一屏十个以内不出现滚动，超出才出左右按钮。
  */
 export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, actions = [], label = '工作区页签', reorderable = false, onReorder }: {
   tabs: readonly WorkspaceTab[]
@@ -33,7 +35,7 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   /** 松手提交：只含可见（非钉住）页签 id 的新顺序，顺序未变时不调用。 */
   onReorder?(orderedIds: string[]): void
 }): React.ReactElement {
-  // list 承载 tablist 语义与键盘导航；scroll 只负责服务页签的横向滚动与溢出测量。
+  // list 承载 tablist 语义与键盘导航；scroll 承载服务页签区的宽度分配与溢出测量。
   const list = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
@@ -46,6 +48,8 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   const dragAbort = useRef<AbortController | null>(null)
   const pinned = tabs.filter(tab => tab.pinned)
   const scrolling = tabs.filter(tab => !tab.pinned)
+  const naturalCache = useRef<{ key: string; metrics: TabWidthMetrics[]; gap: number; grace: number }>({ key: '', metrics: [], gap: 0, grace: 0 })
+  const layoutKey = scrolling.map(tab => `${tab.id}\u0000${tab.labelText ?? (typeof tab.label === 'string' ? tab.label : '')}\u0000${tab.closable ? 1 : 0}${tab.dirty ? 1 : 0}`).join('\u0001')
   useEffect(() => () => { dragAbort.current?.abort() }, [])
 
   /** 溢出与两端边界：值没变就保持原 state，避免滚动事件引发无谓重渲染。 */
@@ -60,15 +64,48 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
     setEdges(current => current.start === start && current.end === end ? current : { start, end })
   }, [])
 
+  /** 量一次自然宽度并缓存；窗口缩放只重算分配，不重复强制排版。 */
+  const layoutTabs = useCallback(() => {
+    const node = scroll.current
+    const available = node?.clientWidth ?? 0
+    if (!node || available <= 0) return
+    const items = Array.from(node.querySelectorAll<HTMLElement>(':scope > .db-query-tab[data-tab-id]'))
+    if (!items.length) return
+    let cache = naturalCache.current
+    if (cache.key !== layoutKey || cache.metrics.length !== items.length) {
+      node.classList.add('is-measuring')
+      const metrics = items.map(item => {
+        const width = item.getBoundingClientRect().width
+        const label = item.querySelector<HTMLElement>('.db-task-fit')
+        return { width, textWidth: label ? label.getBoundingClientRect().width : width }
+      })
+      const sample = items[0].querySelector<HTMLElement>('.db-task-fit-text') ?? items[0]
+      const gap = Number.parseFloat(getComputedStyle(node).columnGap) || 0
+      const grace = Number.parseFloat(getComputedStyle(sample).fontSize) || 12
+      node.classList.remove('is-measuring')
+      cache = { key: layoutKey, metrics, gap, grace }
+      naturalCache.current = cache
+    }
+    const widths = allocateTabWidths(cache.metrics, available, cache.gap, { grace: cache.grace })
+    items.forEach((item, index) => {
+      const width = `${widths[index]}px`
+      if (item.style.width !== width) item.style.width = width
+    })
+  }, [layoutKey])
+
+  useLayoutEffect(() => { layoutTabs(); measure() }, [layoutTabs, measure])
+
   useEffect(() => {
     const node = scroll.current
     if (!node) return
-    const observer = new ResizeObserver(measure)
+    const onResize = () => { layoutTabs(); measure() }
+    const observer = new ResizeObserver(onResize)
     observer.observe(node)
     node.addEventListener('scroll', measure, { passive: true })
+    layoutTabs()
     measure()
     return () => { observer.disconnect(); node.removeEventListener('scroll', measure) }
-  }, [measure, tabs.length])
+  }, [layoutTabs, measure])
 
   // 激活页签滚进视口：只改滚动区自己的 scrollLeft。scrollIntoView 会连带滚动祖先容器。
   useEffect(() => {
@@ -202,23 +239,34 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   const close = (tab: WorkspaceTab) => {
     onClose?.(tab.id)
   }
+  // DOM 按钉住区、滚动区排列，跨连接保留的活动 AI 可能位于输入数组尾部。
+  const activateButton = (button?: HTMLButtonElement) => {
+    const id = button?.closest<HTMLElement>('[data-tab-id]')?.dataset.tabId
+    if (!button || !id) return
+    button.focus()
+    onActivate(id)
+  }
   // Ctrl+Tab / Ctrl+Shift+Tab 循环切换页签（E 段 I3）；焦点不在页签上时从首/末个开始。
   const cycle = (step: 1 | -1) => {
     const buttons = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]') || [])
     if (!buttons.length) return
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
     const next = current < 0 ? (step > 0 ? 0 : buttons.length - 1) : (current + step + buttons.length) % buttons.length
-    const target = tabs[next]
-    if (!target) return
-    buttons[next]?.focus()
-    onActivate(target.id)
+    activateButton(buttons[next])
   }
   const canCloseTab = (tab: WorkspaceTab) => tab.closable === true && !tab.pinned
-  const renderTab = (tab: WorkspaceTab) => <div key={tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind} role="presentation" className={`db-query-tab ${active === tab.id ? 'is-active' : ''} ${sorting?.sourceId === tab.id ? 'is-drag-source' : ''}`}
-    onContextMenu={canCloseTab(tab) ? event => { event.preventDefault(); event.stopPropagation(); setTabMenu({ id: tab.id, x: event.clientX, y: event.clientY }) } : undefined}>
-    <button type="button" role="tab" tabIndex={active === tab.id ? 0 : -1} aria-selected={active === tab.id} aria-description={tab.dirty ? '未保存' : undefined} title={tab.title || (typeof tab.label === 'string' ? tab.label : undefined)} onClick={() => onActivate(tab.id)}><span className="db-task-label">{tab.label}</span>{tab.dirty && <span className="db-unsaved-dot" aria-hidden="true" title="未保存" />}</button>
-    {tab.closable && <button type="button" className="db-icon-button" aria-label="关闭页签" title={`关闭 ${tab.title || (typeof tab.label === 'string' ? tab.label : '页签')}`} onClick={() => close(tab)}><X size={14} /></button>}
-  </div>
+  const renderTab = (tab: WorkspaceTab) => {
+    const label = typeof tab.label === 'string'
+      ? <span className="db-task-fit" data-label={tab.label}><span className="db-task-fit-text">{tab.label}</span></span>
+      : tab.label
+    // 宽度测量用 ::after 在视觉上复制一份加粗文本，需显式 aria-label 避免读屏重复朗读。
+    const accessibleLabel = tab.labelText ?? (typeof tab.label === 'string' ? tab.label : undefined)
+    return <div key={tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind} role="presentation" className={`db-query-tab ${active === tab.id ? 'is-active' : ''} ${sorting?.sourceId === tab.id ? 'is-drag-source' : ''}`}
+      onContextMenu={canCloseTab(tab) ? event => { event.preventDefault(); event.stopPropagation(); setTabMenu({ id: tab.id, x: event.clientX, y: event.clientY }) } : undefined}>
+      <button type="button" role="tab" tabIndex={active === tab.id ? 0 : -1} aria-selected={active === tab.id} aria-description={tab.dirty ? '未保存' : undefined} aria-label={accessibleLabel} title={tab.title || (typeof tab.label === 'string' ? tab.label : undefined)} onClick={() => onActivate(tab.id)}><span className="db-task-label">{label}</span>{tab.dirty && <span className="db-unsaved-dot" aria-hidden="true" title="未保存" />}</button>
+      {tab.closable && <button type="button" className="db-icon-button" aria-label="关闭页签" title={`关闭 ${tab.title || (typeof tab.label === 'string' ? tab.label : '页签')}`} onClick={() => close(tab)}><X size={14} /></button>}
+    </div>
+  }
   // 新建入口只剩一个动作时直接执行：只有一个选项的菜单没有意义。
   const single = actions.length === 1 ? actions[0] : undefined
   // 右键菜单只作用于可关闭的非钉住页签；批量关闭按当前可见顺序收集，钉住页签永不参与。
@@ -240,7 +288,7 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   return <div className="db-task-strip" style={{ paddingRight: RIGHT_RAIL_RESERVE }}>{actions.length > 0 && <div className="db-task-actions is-new">
     {single
       ? <button type="button" aria-label={single.hidden ? undefined : '新建任务'} title={single.hidden ? undefined : single.label} disabled={single.disabled || single.hidden}
-        aria-hidden={single.hidden || undefined} tabIndex={single.hidden ? -1 : undefined} style={single.hidden ? { visibility: 'hidden' } : undefined} onClick={single.onOpen}><Plus size={15}/></button>
+        aria-hidden={single.hidden || undefined} tabIndex={single.hidden ? -1 : undefined} style={single.hidden ? { visibility: 'hidden' } : undefined} onClick={single.onOpen}><Plus size={14} aria-hidden="true"/><span>{single.shortLabel ?? single.label}</span></button>
       : <ActionMenu label="新建任务" icon={<Plus size={15}/>}><>{actions.map(action => <button key={action.id} role="menuitem" disabled={action.disabled} onClick={action.onOpen}>{action.label}</button>)}</></ActionMenu>}
   </div>}<div ref={list} className="db-query-tabs" role="tablist" aria-label={label} onKeyDown={event => {
     if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === 'Tab') {
@@ -256,7 +304,7 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
     const buttons = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role=tab]') || [])
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
-    event.preventDefault(); buttons[next]?.focus(); onActivate(tabs[next].id)
+    event.preventDefault(); activateButton(buttons[next])
   }}>
     <div className="db-tab-pinned" role="presentation">{pinned.map(renderTab)}</div>
     <div ref={scroll} className={`db-tab-scroller ${sorting ? 'is-reordering' : ''}`} role="presentation" onPointerDown={event => { beginSort(event); beginDrag(event) }}
@@ -273,13 +321,13 @@ export function WorkspaceTabs({ tabs, active, onActivate, onClose, onCloseMany, 
   </div>}{overflow && <div className="db-task-actions">
     <ActionMenu label="任务列表" icon={<List size={15}/>}><>{tabs.map(tab => <button key={tab.id} role="menuitem" aria-current={tab.id === active ? 'page' : undefined} onClick={() => onActivate(tab.id)}>{tab.label}</button>)}</></ActionMenu>
   </div>}
-  {tabMenu && menuTarget && <MenuSurface anchor={{ element: null, x: tabMenu.x, y: tabMenu.y }} close={() => setTabMenu(undefined)} label="页签操作" className="db-classic-menu">
-    <button type="button" role="menuitem" onClick={() => runClose(closeIds.single)}>关闭</button>
+  {tabMenu && menuTarget && <MenuSurface anchor={{ element: null, x: tabMenu.x, y: tabMenu.y }} close={() => setTabMenu(undefined)} label="页签操作">
+    <button type="button" role="menuitem" onClick={() => runClose(closeIds.single)}><X size={14} aria-hidden="true" />关闭</button>
     <div role="separator" />
-    <button type="button" role="menuitem" disabled={!closeIds.others.length} onClick={() => runClose(closeIds.others)}>关闭其他</button>
-    <button type="button" role="menuitem" disabled={!closeIds.left.length} onClick={() => runClose(closeIds.left)}>关闭左侧</button>
-    <button type="button" role="menuitem" disabled={!closeIds.right.length} onClick={() => runClose(closeIds.right)}>关闭右侧</button>
-    <button type="button" role="menuitem" disabled={!closeIds.all.length} onClick={() => runClose(closeIds.all)}>关闭全部</button>
+    <button type="button" role="menuitem" disabled={!closeIds.others.length} onClick={() => runClose(closeIds.others)}><ListX size={14} aria-hidden="true" />关闭其他</button>
+    <button type="button" role="menuitem" disabled={!closeIds.left.length} onClick={() => runClose(closeIds.left)}><PanelLeftClose size={14} aria-hidden="true" />关闭左侧</button>
+    <button type="button" role="menuitem" disabled={!closeIds.right.length} onClick={() => runClose(closeIds.right)}><PanelRightClose size={14} aria-hidden="true" />关闭右侧</button>
+    <button type="button" role="menuitem" disabled={!closeIds.all.length} onClick={() => runClose(closeIds.all)}><X size={14} aria-hidden="true" />关闭全部</button>
   </MenuSurface>}
   </div>
 }

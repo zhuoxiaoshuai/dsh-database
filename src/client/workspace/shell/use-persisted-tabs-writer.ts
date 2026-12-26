@@ -3,16 +3,20 @@ import type { PersistedWorkbenchTab } from '../../../shared/workbench-tabs.ts'
 import type { WorkspaceNavigation } from '../source/workspace-navigation.ts'
 
 /** 只持久化仍打开的 SQL 页签；SQL 草稿从 tab runtime 读取，输入不触发结构 store 重渲染。 */
-export function usePersistedTabsWriter(navigation: WorkspaceNavigation, enabled: boolean, onSave?: (input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }) => void): void {
+export function usePersistedTabsWriter(navigation: WorkspaceNavigation, enabled: boolean, onSave?: (input: { tabs: PersistedWorkbenchTab[]; activeTabId?: string }) => Promise<boolean> | void): void {
   const saveRef = useRef(onSave)
   saveRef.current = onSave
   const signature = useRef('')
+  const pending = useRef(Promise.resolve())
   const { tabs, active } = navigation
-  const { currentTabs, readDraft, currentActive, subscribeDrafts, subscribeBudget } = navigation
+  const { currentTabs, readDraft, currentActive, subscribeDrafts } = navigation
   useEffect(() => {
     if (!enabled) return
     let timer: ReturnType<typeof setTimeout> | undefined
-    const schedule = () => {
+    let disposed = false
+    let revision = 0
+    const schedule = (retry = false) => {
+      const request = ++revision
       if (timer) clearTimeout(timer)
       // 输入高频触发时只重置防抖定时器，真正序列化草稿在静默 500ms 后执行一次。
       timer = setTimeout(() => {
@@ -31,18 +35,27 @@ export function usePersistedTabsWriter(navigation: WorkspaceNavigation, enabled:
         })
         const activeNow = navigation.currentActive()
         const next = JSON.stringify(rows) + '\0' + (activeNow || '')
-        if (next === signature.current) return
-        signature.current = next
-        saveRef.current?.({ tabs: rows, activeTabId: activeNow || undefined })
+        // 整份布局串行替换。排队期间若出现更新，仅后一次提交才有效。
+        pending.current = pending.current.then(async () => {
+          if (disposed || request !== revision || next === signature.current || !saveRef.current) return
+          try {
+            if (await saveRef.current({ tabs: rows, activeTabId: activeNow || undefined }) !== false) {
+              signature.current = next
+              return
+            }
+          } catch { /* 失败的快照不参与去重 */ }
+          // 响应丢失时远端可能已落盘。撤销回上一次成功内容也需要重写。
+          signature.current = ''
+          if (!disposed && request === revision && !retry) schedule(true)
+        })
       }, 500)
     }
     schedule()
     const unsubscribeDrafts = subscribeDrafts(schedule)
-    const unsubscribeBudget = subscribeBudget(schedule)
     return () => {
+      disposed = true
       if (timer) clearTimeout(timer)
       unsubscribeDrafts()
-      unsubscribeBudget()
     }
-  }, [currentTabs, readDraft, currentActive, subscribeDrafts, subscribeBudget, tabs, active, enabled])
+  }, [currentTabs, readDraft, currentActive, subscribeDrafts, tabs, active, enabled])
 }

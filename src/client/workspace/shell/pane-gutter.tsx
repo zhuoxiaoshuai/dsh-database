@@ -3,8 +3,8 @@ import { ChevronRight } from 'lucide-react'
 
 export { SQL_PANE_GUTTER as PANE_GUTTER } from '../../sql-pane-layout.ts'
 
-/** 折叠后的侧栏图标轨宽（设计稿 40）；x 轴拖拽命中带与 5px 分隔线一致，两者不共用。 */
-export const PANE_RAIL = 40
+/** 折叠后的侧栏图标轨宽：25px 浮卡（描边由 box-shadow 绘制）；只露一个顶部同位的展开图标。 */
+export const PANE_RAIL = 25
 
 export function PaneGutter({
   axis,
@@ -48,7 +48,7 @@ export function PaneGutter({
     onPointerDown={onRailDown}
     onDoubleClick={onReset}
   >
-    {/* 展开态只留 5px 拖拽线，折叠入口在标题行；收起后的 40px 图标轨保留展开按钮，确保能拉回来。 */}
+    {/* 展开态只留 5px 拖拽线，收起入口在标题行；收起后只留一条极窄轨与顶部同位的展开图标。 */}
     {vertical && collapsed && <div className="db-pane-gutter-btns">
       <button
         type="button"
@@ -57,7 +57,7 @@ export function PaneGutter({
         onPointerDown={event => event.stopPropagation()}
         onClick={onExpand || onToggle}
       >
-        <ChevronRight size={14} strokeWidth={1.7} />
+        <ChevronRight size={13} />
       </button>
     </div>}
   </div>

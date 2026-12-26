@@ -311,7 +311,7 @@ export interface Result {
   sql?: string
     stepIndex?: number
     batch?: Result[]
-  steps?: { index: number; sql: string; status: 'succeeded' | 'failed' | 'unknown' | 'not-run'; affectedRows?: number; message?: string }[]
+  steps?: { index: number; sql: string; status: 'succeeded' | 'failed' | 'unknown' | 'not-run'; affectedRows?: number; message?: string; scope?: 'statement' | 'script' }[]
 }
 export type ImportConnectionSkip = {
   name: string
@@ -319,9 +319,38 @@ export type ImportConnectionSkip = {
   port?: number
   username: string
   database: string
-  reason: 'duplicate' | 'invalid'
+  reason: 'duplicate' | 'conflict' | 'invalid'
   message?: string
 }
+export type ImportConnectionItem = {
+  name: string
+  dialect: string
+  host?: string
+  port?: number
+  database?: string
+  tenant?: string
+  cluster?: string
+  username?: string
+  oracleMode?: 'service' | 'sid'
+  tls?: boolean
+  redisMode?: 'standalone' | 'sentinel' | 'cluster'
+  sentinelMaster?: string
+  brokers?: string[]
+  saslMechanism?: 'none' | 'plain' | 'scram-sha-256' | 'scram-sha-512'
+  protocol?: 'http' | 'https'
+  contextPath?: string
+  sslmode?: string
+  instanceName?: string
+  authentication?: 'sql' | 'ntlm'
+  domain?: string
+  encrypt?: boolean
+  trustServerCertificate?: boolean
+  environment?: string
+  [key: string]: unknown
+}
+export type ImportPreviewStatus = 'importable' | 'existing' | 'conflict' | 'invalid'
+export type ImportPreviewItem = { index: number; status: ImportPreviewStatus; message?: string }
+export type ImportPreviewResult = ImportPreviewItem[]
 
 export type ImportQueryResult = {
   imported: { name: string; connectionName: string; merged: boolean; version: number }[]
@@ -348,14 +377,15 @@ export interface WorkspaceBridge {
   tables(connection: Connection): Table[]
   execute(connection: Connection, sql: string, signal: AbortSignal): Promise<Result>
   /** schema 是工作区当前选中的目标；缺省时由连接按方言推导，不由调用方拼 connection.database。 */
-  executeManual?(connection: Connection, sql: string, signal: AbortSignal, options?: { page?: number; schema?: string }): Promise<Result>
+  executeManual?(connection: Connection, sql: string, signal: AbortSignal, options?: { page?: number; schema?: string; commitEach?: boolean }): Promise<Result>
   executeKnowledge?(connection: Connection, sql: string, options: { signal: AbortSignal; stopSignal: AbortSignal }): Promise<Result & { executionStatus?: string; executionId?: string }>
   testConnection?(input: SourceConnectionInput, replaceId?: string, signal?: AbortSignal): Promise<ConnectionTest>
-  startConnection?(input: SourceConnectionInput, operationId: string, id?: string): Promise<import('./connection-lifecycle.ts').ConnectionStart & { connection?: Connection; failure?: string; revision?: number; structureRevision?: number }>
+  /** 新建连接可带目标文件夹 folderId：Host 在首次写入时直接归位，避免先落根目录再二次移动。 */
+  startConnection?(input: SourceConnectionInput, operationId: string, id?: string, folderId?: string): Promise<import('./connection-lifecycle.ts').ConnectionStart & { connection?: Connection; failure?: string; revision?: number; structureRevision?: number }>
   stopRecovery?(id: string): Promise<ConnectionStateReceipt | void>
   resumeRecovery?(id: string): Promise<ConnectionStateReceipt | void>
   cancelConnection?(id: string, operationId: string): Promise<ConnectionStateReceipt | void>
-  connect?(input: SourceConnectionInput): Promise<Connection>
+  connect?(input: SourceConnectionInput, folderId?: string): Promise<Connection>
   listWorkspace?(): Promise<DatabaseWorkspaceSnapshot>
   connectionState?(id: string): Promise<ConnectionStateReceipt>
   /** 整理文件夹与连接顺序；成功后返回最新快照 */
@@ -366,9 +396,12 @@ export interface WorkspaceBridge {
   /** 只读扫描本机 Navicat 连接配置，返回可导入候选；不读取密码。 */
   navicatScan?(): Promise<NavicatScanResult>
   /** 批量登记连接；不接收密码，去重与数量上限由 Host 负责。 */
-  importConnections?(items: NavicatImportItem[]): Promise<{ created: Connection[]; skipped: ImportConnectionSkip[] }>
+  importConnections?(items: ImportConnectionItem[]): Promise<{ created: Connection[]; skipped: ImportConnectionSkip[] }>
+  importPreview?(items: ImportConnectionItem[]): Promise<ImportPreviewResult>
   /** 重复导入对账：新增或原地更新，冲突只报告不覆盖。 */
   syncNavicat?(items: NavicatImportItem[]): Promise<NavicatSyncResult>
+  dbeaverScan?(): Promise<NavicatScanResult>
+  syncDbeaver?(items: NavicatImportItem[]): Promise<NavicatSyncResult>
   /** 把 Navicat 查询写入对应连接的「查询」列表；连接需已存在。 */
   importQueries?(items: NavicatQueryItem[]): Promise<ImportQueryResult>
   removeConnection?(id: string): Promise<ConnectionStateReceipt | void>
@@ -399,7 +432,7 @@ export interface BrowseRequest { schema: string; table: string; page: number; fi
  * 表统计是可选能力：方言在各自 catalog 模块实现 tableStats 后在此登记。
  * 共享层只读这份能力表，不写死方言分支；未登记的方言保持“未知”，不发请求。
  */
-export const TABLE_STATS_DIALECTS: readonly string[] = Object.freeze(['mysql'])
+export const TABLE_STATS_DIALECTS: readonly string[] = Object.freeze(['mysql', 'oceanbase-mysql'])
 export function supportsTableStats(dialect: string): boolean { return TABLE_STATS_DIALECTS.includes(dialect) }
 export interface TableStatsRequest { schema: string; tables: string[] }
 export interface TableStatsRow {
@@ -418,8 +451,10 @@ export interface TableStatsRow {
 export interface TableStatsResult { items: TableStatsRow[]; collectedAt?: string; source?: string }
 export interface CatalogRequest {
   kind: 'schemas' | 'schema' | 'tables' | 'columns' | 'table' | 'indexes'
-  detailScope?: 'full' | 'keys' | 'indexes' | 'definition' | 'storage' | 'types'
+  detailScope?: 'full' | 'keys' | 'indexes' | 'definition' | 'storage' | 'types' | 'preview'
   schema?: string
+  /** 批量表列表：一次查询多个已核验的库/schema（仅 kind=tables 的内部批量目录请求）。 */
+  schemas?: string[]
   table?: string
   search?: string
   offset?: number
@@ -432,6 +467,8 @@ export interface CatalogResult {
   items?: Record<string, unknown>[]
   more?: boolean
   columns?: Record<string, unknown>[]
+  /** 字段段读取失败/不可用时的原因（keys 等部分详情按段降级时提供）。 */
+  columnsUnavailable?: CatalogSection<unknown>
   indexes?: CatalogSection<CatalogIndex>
   constraints?: CatalogSection<CatalogConstraint>
   primaryKeys?: string[]

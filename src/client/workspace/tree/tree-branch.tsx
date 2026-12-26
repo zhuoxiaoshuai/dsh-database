@@ -13,6 +13,7 @@ export function TreeBranch({
   onDoubleClick,
   onContextMenu,
   onMouseDown,
+  rowData,
   pick,
   row,
   children,
@@ -27,6 +28,8 @@ export function TreeBranch({
   onDoubleClick?: React.MouseEventHandler
   onContextMenu?: React.MouseEventHandler
   onMouseDown?: React.MouseEventHandler
+  /** 行 DOM 上的 data-* 定位标记（例如数据库行的连接/库名）。 */
+  rowData?: Record<`data-${string}`, string | undefined>
   /** 行首多选槽（连接树按需注入）；不传则不占位。 */
   pick?: React.ReactNode
   row: React.ReactNode
@@ -37,6 +40,7 @@ export function TreeBranch({
   const expandable = showTwist && children !== undefined
   return <div className={`db-tree-branch ${expanded ? 'is-open' : ''} ${className || ''}`.trim()}>
     <div
+      {...rowData}
       className={`db-tree-row${selected ? ' is-selected' : ''}`}
       onClick={event => {
         // 只有落在本行 DOM 内的点击才执行本行选中，避免子树事件冒泡误触发

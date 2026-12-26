@@ -452,3 +452,58 @@ L1 的验收标准建议写成硬条件：**同尺寸截图 sha256 一致**（�
 - 修复 SQL 新建查询保存后状态不同步：`SqlTabSaveDialog` 在新的绑定回执到达时同步 `title` / `savedTitle` / `lastSavedSql` 并清除脏标记，`onTitle` 与 `onBound` 同时把页签 `name` 改为回执标题，保存后页签立即呈现已保存查询名且不再误标未保存。
 - 已绑定页签同步外部改名：SQL 页签 `useSqlTabKnowledge` 订阅知识域 revision，在版本号不变时仅同步标题（本地未改标题时覆盖输入框并更新页签；本地正编辑标题时只更新已保存基线，不覆盖本地输入）。命令页签在 revision 变化时重查，若正文未变仅更新绑定与页签名，不打断未保存的本地命令编辑。
 - 验收：`scripts/queries-tree-hierarchy-ui-acceptance.mjs` 增加左树双击/右键重命名、Esc 取消、列表双击标题/右键重命名入口；存储/准入测试补 `renameTemplate`、`renameKnowledge` 与 `knowledge-rename` / `knowledge-template-rename` 准入用例。
+
+---
+
+## 十九、当前页面查找（2026-12-21）
+
+**1. 交互与范围**
+- 在 SQL 编辑器、结果网格、字段详情等已自定义 Ctrl+F 的区域之外，按 Ctrl/Cmd+F 在当前活动页面右上角浮出紧凑查找条，不使用弹框/遮罩，不阻挡页面操作。
+- 只扫描当前活动页签（`.db-tab-slot:not([hidden])`）内的可见文本；排除隐藏页签、隐藏/折叠内容、`aria-hidden` 节点及自定义查找区域（`.cm-editor`、`.db-query-result-grid`、`.db-cell-detail-viewer`、`[data-page-find="off"]`）。
+- 输入即搜，大小写不敏感；显示「当前 / 总数」或「无结果」，支持 Enter 下一个、Shift+Enter 上一个、Esc 关闭并恢复原焦点；关闭后保留关键词，重开时全选。
+- 高亮使用 CSS Custom Highlight API（`db-page-find` / `db-page-find-current`），不改写页面 DOM；当前命中通过 `Range.getBoundingClientRect()` 逐层调整所有可滚动祖先的 `scrollTop` / `scrollLeft`，支持嵌套纵向与横向滚动容器。
+- `MutationObserver` 监听当前页签内容变化自动重算命中，内容更新时保留当前索引且不反复抢滚动位置；连续 DOM 变更按 120ms 窗口节流合并（最长等待 300ms），关键词为空时不触发重算；切换活动页签后在新页面重跑已有查询。
+
+**2. 实现位置**
+- `src/client/workspace/page-find/model.ts`：快捷键判定、文本匹配位置、索引循环、计数文案、滚动增量纯函数。
+- `src/client/workspace/page-find/engine.ts`：可见文本扫描、命中收集（上限 1000，超出标记 `+`）、CSS Highlight 注册/清理、逐层滚动定位。
+- `src/client/workspace/page-find/page-find.tsx`：查找条组件、全局快捷键兜底、内容监听、键盘/按钮交互与焦点恢复。
+- `src/client/workspace/shell/workbench-shell.tsx`：用 `.db-tab-stage` 包裹 `TabHost` 并挂载 `PageFind`，使查找条只覆盖活动页签区域、不压住右侧详情 dock。
+- `src/client/style.css`：`.db-tab-stage`、`.db-page-find*` 与 `::highlight(db-page-find*)` 样式；`style-css.ts` 由 `style:build` 生成。
+
+**3. 兜底与验收**
+- 全局快捷键在 `window` 冒泡阶段处理，仅当 `defaultPrevented` 为 false、非输入法组合态、无可见 `[role="dialog"][aria-modal="true"]` 且非 Alt/Shift 组合时兜底；自定义查找 `preventDefault` / `stopPropagation` 均优先。
+- 单测：`test/unit/client/page-find.test.mjs` 覆盖纯逻辑。
+- UI 验收：`scripts/page-find-ui-acceptance.mjs` 覆盖非弹框查找条、计数与双层高亮、DOM 不变、Enter/Shift+Enter/按钮循环、嵌套纵横滚动定位、动态内容重算、连续变更节流合并扫描、页签切换、Esc 清理与焦点恢复、自定义快捷键优先及模态弹窗豁免；脚本使用系统临时目录构建并在结束时清理。
+
+---
+
+## 二十、返回按钮只保留页面级来源（2026-12-22）
+
+- 页签内返回不再记录操作级历史：移除 SQL 对象子页签（数据/字段/索引/DDL/修改语句）、查询页签库切换、对象列表分类/库切换、命令源对象/查询切换、Kafka 对象内选中切换、Nacos 功能页签、历史版本/比对、配置视图切换的 `useTabBackLocation` 登记。
+- 返回按钮只依据页签来源（`origin`）：从其他页面打开或切回已有页签时记录来源，点击返回直接切回上一页面并保留来源页面的页面内状态；页签条手动切换、页签内任意点击与筛选均不写入返回历史，无来源时按钮保持禁用占位。
+- 命令台查询页签（Redis / Kafka）工具栏补 `TabBackButton`，从对象页签打开或再次切回已有已保存查询时记录/刷新 `origin`，可返回打开它的「对象」页签。
+- 验收：`scripts/tab-back-ui-acceptance.mjs` 断言页面内连续点击不启用返回、跨页签返回来源页并保留草稿/页内状态、页签条切换与关闭来源失效；`scripts/tab-results-ui-acceptance.mjs` 断言对象子页签切换不产生返回历史。
+
+---
+
+## 二十一、返回按钮右侧定位左侧连接（2026-12-22）
+
+**1. 交互**
+- 每个页面返回按钮右侧紧邻一个 24×24 定位图标按钮（`.db-tab-locate` 与 `.db-tab-back` 共尺寸、同组间隔 2px，包在 `.db-tab-back-pair` 内）；按钮可用性只取决于当前页签能否解析到连接，与返回历史无关。
+- 点击只定位左侧连接树，不切换当前活动页签、不离开当前页面；解析不到连接（连接已删除、页签无目标）时按钮禁用并给出提示。
+- 目标分级：SQL 查询页签、SQL 对象详情页签、SQL 结果/AI 页签、全局「对象」页签定位到连接并展开，选中并滚动到当前数据库（schema）；Kafka 对象/查询页签定位连接并同步当前 Topic/消费组分类根；Redis 命令台/对象/ AI 与 Nacos 页签至少定位到连接。
+- 定位前自动展开收起/折叠的左栏（窄屏打开连接抽屉）、清空左树搜索、展开连接与祖先文件夹；数据库目录异步加载时等待数据库行出现，超时或不可用时回退到连接行。命中行滚动到树可视区中央并做一次性背景脉冲反馈（`.db-locate-flash`，缩减弱动效时改为静态高亮）。
+
+**2. 实现**
+- `src/client/workspace/shell/tab-locate.ts`：`resolveTabLocateTarget` 纯函数把页签解析为 `{ connectionId, connectionName, schema?, root?, label }`；SQL 数据库由 `resolveTabSchema` 解析，Kafka 分类根映射 `topics`/`groups` 文案。
+- `src/client/workspace/tab-back.tsx`：新增 `TabLocateProvider` 上下文；`TabBackButton` 存在定位上下文时在同一组内渲染定位按钮，无上下文（独立组件/fixture）保持单返回按钮。
+- `src/client/workspace/shell/workbench-shell.tsx`：提供稳定定位上下文（`resolve` 读最新 ref，不随 `cacheTick` / 连接数组变化扩散到隐藏页签），按 `locateRequest` 驱动左树——必要时 `pickConnection` 切后台浏览连接，等 `connection.id` 提交后写入 SQL 控制器 `onSchema`/`onTreeFocus`（晚于浏览目录重置 effect，写入前先比较控制器当前值避免等价通知），同步 Kafka `setCatalogRoot`；定位请求命中/失败后立即消费清空，后续切连接或窗口尺寸变化不重放；目标行通过侧栏 `MutationObserver` + 首帧 rAF 定位（仅在目标连接卡片内查找，目录等待 1.5s / 总上限 3s），不再使用 50ms 全树轮询；不持久化定位状态、不改返回历史。
+- `src/client/sql/catalog-controller.ts`：`onTreeFocus` 按 `treeFocusKey` 做语义去重，等价焦点对象不更新 store、不通知订阅者。
+- `src/client/workspace/tree/tree-branch.tsx` / `src/client/schema-tree-node.tsx`：`TreeBranch` 支持行级 `data-*` 属性，数据库行为带 `data-tree-connection` / `data-tree-schema`，定位不依赖文本匹配。
+- `src/client/workspace/shell/connection-tree-list.tsx`：新增 `reveal` 定位请求，仅在 nonce 变化时展开目标连接祖先文件夹；连接/文件夹刷新不会重新展开用户已折叠的文件夹。
+- `src/client/style.css`：定位按钮与返回按钮共用样式，更新受 `.db-tab-back-pair` 包装影响的既有选择器与脉冲动画。
+
+**3. 验收**
+- 单测：`test/unit/client/workspace/tab-locate.test.mjs` 覆盖 SQL 查询/对象/AI、全局对象页签、Redis/Kafka/Nacos 及目标缺失；`test/unit/client/sql-catalog-controller.test.mjs` 覆盖焦点语义去重与 schema 变化通知。
+- UI 验收：`scripts/tab-locate-ui-acceptance.mjs` 覆盖返回右侧相邻定位按钮 24×24 且可用性独立、左栏收起自动展开、跨连接清除搜索并展开祖先文件夹、切换浏览连接后滚动到目标数据库且不切走当前页签、全局对象页签跟随当前数据库、命中反馈、定位请求一次性消费（切连接/改尺寸不重放）、刷新连接列表不重新展开已折叠文件夹；`scripts/unified-workspace-ui-acceptance.mjs` 补 Redis 命令台定位左侧连接。
