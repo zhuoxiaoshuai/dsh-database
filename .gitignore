@@ -34,10 +34,8 @@ ui-design-runs/
 tools/kafka-preview/out/
 *.pid
 
-# verify-report：验收输出不入库，只保留门禁输入与处置依据
+# verify-report：验收输出不入库，只保留历史处置依据（锚点门禁已于 2026-12-24 退役）
 verify-report/*
-!verify-report/anchors-baseline.json
-!verify-report/anchors-archive.json
 !verify-report/anchors-remediation-lists.md
 !verify-report/anchors-expired-classification.md
 !verify-report/mutation-attempts-schema.md

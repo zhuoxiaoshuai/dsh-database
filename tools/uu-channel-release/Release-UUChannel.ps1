@@ -60,6 +60,80 @@ public static class UuWts
 '@
 }
 
+if (-not ('UuSvcCtl' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class UuSvcCtl
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_STATUS { public uint dwServiceType; public uint dwCurrentState; public uint dwControlsAccepted; public uint dwWin32ExitCode; public uint dwServiceSpecificExitCode; public uint dwCheckPoint; public uint dwWaitHint; }
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenSCManagerW(string machine, string database, uint access);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ControlService(IntPtr svc, uint control, out SERVICE_STATUS status);
+    [DllImport("advapi32.dll")]
+    private static extern bool CloseServiceHandle(IntPtr h);
+
+    // GameViewerService 自定义控制码：132 = 停止被控服务端；133 = 启动/恢复被控服务端。
+    // 服务的 SDDL 允许交互用户打开 SERVICE_USER_DEFINED_CONTROL(0x100)，普通用户即可发送。
+    public static string Send(uint control)
+    {
+        IntPtr scm = OpenSCManagerW(null, null, 1);
+        if (scm == IntPtr.Zero) return "OpenSCManager err=" + Marshal.GetLastWin32Error();
+        IntPtr svc = OpenServiceW(scm, "GameViewerService", 0x100);
+        if (svc == IntPtr.Zero) { int e = Marshal.GetLastWin32Error(); CloseServiceHandle(scm); return "OpenService err=" + e; }
+        SERVICE_STATUS st;
+        bool ok = ControlService(svc, control, out st);
+        int err = Marshal.GetLastWin32Error();
+        CloseServiceHandle(svc);
+        CloseServiceHandle(scm);
+        return ok ? "ok" : ("failed err=" + err);
+    }
+}
+'@
+}
+
+function Get-SessionCountInConsole {
+    param([int]$ConsoleId)
+    $s = @(Get-CimInstance Win32_Process -Filter "Name='GameViewerServer.exe'" -ErrorAction SilentlyContinue)
+    return [pscustomobject]@{
+        All       = $s
+        InConsole = [bool]($s | Where-Object { $_.SessionId -eq $ConsoleId })
+        Any       = ($s.Count -gt 0)
+    }
+}
+
+function Get-ServerEstablishedCount {
+    param($ServerProcs)
+    $n = 0
+    foreach ($p in $ServerProcs) {
+        try {
+            $conns = Get-NetTCPConnection -OwningProcess $p.ProcessId -State Established -ErrorAction SilentlyContinue |
+                Where-Object { $_.RemoteAddress -and $_.RemoteAddress -ne '127.0.0.1' -and $_.RemoteAddress -ne '::1' }
+            $n += @($conns).Count
+        } catch { }
+    }
+    return $n
+}
+
+# 非管理员方式重启 UU 服务端：给 GameViewerService 发 132（停）再发 133（启）
+function Invoke-SvcRestart {
+    param([int]$ConsoleId)
+    Say '通过 GameViewerService 控制码重启 UU 服务端（132 停 -> 133 启）...' 'Cyan'
+    $r1 = [UuSvcCtl]::Send(132)
+    Start-Sleep -Milliseconds 1500
+    $r2 = [UuSvcCtl]::Send(133)
+    Say ("  控制码结果: 132={0}  133={1}" -f $r1, $r2)
+    Start-Sleep -Seconds 4
+    $st = Get-SessionCountInConsole -ConsoleId $ConsoleId
+    Say ("  GameViewerServer: {0}；在 console: {1}" -f (($st.All | ForEach-Object { "PID $($_.ProcessId)@会话$($_.SessionId)" }) -join ', '), $st.InConsole)
+    return $st.InConsole
+}
+
 function Get-StateText {
     param([int]$State)
     switch ($State) {
@@ -139,9 +213,17 @@ Show-Sessions -Sessions $sessions -ConsoleId $consoleId -MarkIds $shadow
 $uuProcs = Get-CimInstance Win32_Process -Property ProcessId, Name, SessionId | Where-Object { $_.Name -like 'GameViewer*' }
 $stuckUu = $uuProcs | Where-Object { $_.Name -match 'GameViewer(Server)?\.exe' -and $_.SessionId -ne $consoleId -and $_.SessionId -ne 0 }
 
+$srvState = Get-SessionCountInConsole -ConsoleId $consoleId
+$srvEst = if ($srvState.Any) { Get-ServerEstablishedCount -ServerProcs $srvState.All } else { 0 }
+$deadBefore = ($srvState.InConsole -and $srvEst -eq 0)
+
 if ($shadow.Count -gt 0) { Say ("影子会话: {0}" -f ($shadow -join ', ')) 'Yellow' }
 else { Say '没有影子会话。' 'Green' }
 if ($stuckUu) { Say ("UU 服务端被困在非 console 会话: {0}" -f (($stuckUu | ForEach-Object { "$($_.Name)($($_.ProcessId))@会话$($_.SessionId)" }) -join ', ')) 'Yellow' }
+if ($srvState.Any) { Say ("UU 服务端进程: {0}；到 UU 服务器的连接数 {1}" -f (($srvState.All | ForEach-Object { "PID $($_.ProcessId)@会话$($_.SessionId)" }) -join ', '), $srvEst) }
+elseif (-not $DryRun) {
+    Say 'UU 服务端进程不在。' 'Yellow'
+}
 Say ''
 
 if ($DryRun) {
@@ -168,24 +250,41 @@ foreach ($sid in $shadow) {
     }
 }
 
-Start-Sleep -Seconds 4
+Start-Sleep -Seconds 3
 
-# UU 服务端若没自动回到 console，再等一轮
-$uuNow = Get-CimInstance Win32_Process -Property ProcessId, Name, SessionId | Where-Object { $_.Name -like 'GameViewer*' }
-if (-not ($uuNow | Where-Object { $_.Name -eq 'GameViewerServer.exe' -and $_.SessionId -eq $consoleId })) {
-    Say 'UU 服务端还没回到 console，再等 6 秒 ...' 'Yellow'
-    Start-Sleep -Seconds 6
-    $uuNow = Get-CimInstance Win32_Process -Property ProcessId, Name, SessionId | Where-Object { $_.Name -like 'GameViewer*' }
+if ($shadow.Count -gt 0) {
+    # UU 服务端若没自动回到 console，再等一轮；还不回就用服务控制码重启
+    $st = Get-SessionCountInConsole -ConsoleId $consoleId
+    if (-not $st.InConsole) {
+        Say 'UU 服务端还没回到 console，再等 4 秒 ...' 'Yellow'
+        Start-Sleep -Seconds 4
+        $st = Get-SessionCountInConsole -ConsoleId $consoleId
+    }
+    if (-not $st.InConsole) {
+        $fixed = Invoke-SvcRestart -ConsoleId $consoleId
+        if (-not $fixed -and $admin) {
+            Say '以管理员身份重启 GameViewerService ...' 'Cyan'
+            try { Restart-Service GameViewerService -Force -ErrorAction Stop; Start-Sleep -Seconds 4 }
+            catch { Say ("  失败: {0}" -f $_.Exception.Message) 'Red' }
+        }
+        elseif (-not $fixed) {
+            Say '控制码重启后 UU 服务端仍未回到 console。' 'Red'
+            Say '提示: 若 132/133 只起了 GameViewerHealthd 没起 GameViewerServer，说明 UU 服务在 crash_threshold 限流期（连发重启后约 30 分钟），静默等待自动恢复，或重启电脑。' 'Yellow'
+        }
+    }
 }
-if (-not ($uuNow | Where-Object { $_.Name -eq 'GameViewerServer.exe' -and $_.SessionId -eq $consoleId })) {
-    if ($admin) {
+elseif ($deadBefore) {
+    # 没有影子会话，但服务端进程在、连接数为 0（进程卡死）：直接重启服务端
+    Say 'UU 服务端进程在但连接数为 0（已卡死），尝试重启服务端 ...' 'Yellow'
+    $fixed = Invoke-SvcRestart -ConsoleId $consoleId
+    if (-not $fixed -and $admin) {
         Say '以管理员身份重启 GameViewerService ...' 'Cyan'
-        Get-Process -Name 'GameViewerServer' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         try { Restart-Service GameViewerService -Force -ErrorAction Stop; Start-Sleep -Seconds 4 }
         catch { Say ("  失败: {0}" -f $_.Exception.Message) 'Red' }
     }
-    else {
-        Say 'UU 服务端没自动回来（重启服务需要管理员）——这时才需要提权。' 'Red'
+    elseif (-not $fixed) {
+        Say '控制码重启后 UU 服务端仍未回到 console。' 'Red'
+        Say '提示: 若 132/133 只起了 GameViewerHealthd 没起 GameViewerServer，说明 UU 服务在 crash_threshold 限流期（连发重启后约 30 分钟），静默等待自动恢复，或重启电脑。' 'Yellow'
     }
 }
 
@@ -199,8 +298,14 @@ Show-Sessions -Sessions $final -ConsoleId $consoleId -MarkIds $left
 
 $uuNow = Get-CimInstance Win32_Process -Property ProcessId, Name, SessionId | Where-Object { $_.Name -like 'GameViewer*' }
 Say ("UU 进程: {0}" -f (($uuNow | ForEach-Object { "$($_.Name)($($_.ProcessId))@会话$($_.SessionId)" }) -join ', '))
-if ($uuNow | Where-Object { $_.Name -eq 'GameViewerServer.exe' -and $_.SessionId -eq $consoleId }) {
-    Say 'OK：UU 服务端已在 console 会话，可以试连。' 'Green'
+$srvFinal = Get-SessionCountInConsole -ConsoleId $consoleId
+$estFinal = if ($srvFinal.Any) { Get-ServerEstablishedCount -ServerProcs $srvFinal.All } else { 0 }
+Say ("UU 服务端到 UU 服务器的 Established 连接数: {0}" -f $estFinal)
+if ($srvFinal.InConsole -and $estFinal -gt 0) {
+    Say 'OK：UU 服务端已在 console 会话且连接正常，可以试连。' 'Green'
+}
+elseif ($srvFinal.InConsole) {
+    Say 'UU 服务端已在 console 会话，但连接数为 0（刚重启可能还在连，过几秒再试连）。' 'Yellow'
 }
 else {
     Say 'UU 服务端仍不在 console 会话。' 'Red'

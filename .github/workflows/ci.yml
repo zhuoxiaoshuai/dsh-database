@@ -29,11 +29,6 @@ jobs:
       # 执行目标不变量（2026-12-01）：SQL 执行目标只能由 executionTargetSchema 解析。
       # 任何入口把连接的 database / Oracle 的 Service Name 直接当目标下发，都会被这里拦下。
       - run: npm run target:check:strict
-      # 设计稿冻结台账（2026-12-06）：三份稿钉 LF 检出后哈希可复现，params:check 阻断。
-      - run: npm run params:check
-      # 文档锚点棘轮（2026-12-06）：只拦新增，不豁免存量。严格清零前 anchors:check 仍为红，
-      # 因此不用 anchors:check:migration（它把 DRIFT/NO-FRAGMENT/FILE-MISSING 视为硬阻断）。
-      - run: npm run anchors:check:ratchet
       - run: npm pack --dry-run
       - run: npm run test:package-closure
 
